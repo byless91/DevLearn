@@ -1,0 +1,174 @@
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export interface Snapshot {
+  project: string;
+  workspace: string;
+  step: string;
+  objective: string;
+  file: string;
+  selection: string;
+  version: number;
+}
+export interface Start {
+  v: 1;
+  type: "start";
+  runId: string;
+  requestId: string;
+  mode: "simulated" | "real";
+  context: Snapshot;
+  question: string;
+  exercise: boolean;
+}
+export type Publish = (
+  type: string,
+  payload?: Record<string, unknown>,
+) => Promise<void>;
+
+let output = Promise.resolve();
+function send(record: Record<string, unknown>) {
+  output = output.then(async () => {
+    if (!process.stdout.write(JSON.stringify({ v: 1, ...record }) + "\n"))
+      await once(process.stdout, "drain");
+  });
+  return output;
+}
+
+let active:
+  { id: string; controller: AbortController; done: Promise<void> } | undefined;
+async function execute(cmd: Start, signal: AbortSignal) {
+  const emit: Publish = (type, payload = {}) =>
+    send({ runId: cmd.runId, type, payload });
+  try {
+    await emit("started");
+    if (cmd.mode === "real") {
+      const { teach } = await import("./session.js");
+      const { lessonTools } = await import("./tools.js");
+      await teach(cmd, signal, emit, lessonTools(cmd, signal, emit));
+    } else {
+      if (cmd.exercise) {
+        const { feedback } = await import("./tools.js");
+        await emit("tool", {
+          name: "exercise_feedback",
+          stage: "tool_execution_start",
+        });
+        const text = await feedback(cmd.runId, signal, emit);
+        await emit("tool", {
+          name: "exercise_feedback",
+          stage: "tool_execution_end",
+        });
+        await emit("delta", { text });
+      }
+      for (const text of [
+        "当前学习目标是",
+        cmd.context.objective,
+        "。请先说明你的思路。",
+      ]) {
+        await delay(35, undefined, { signal });
+        await emit("delta", { text });
+      }
+    }
+    await emit("completed");
+  } catch (error) {
+    const known = [
+      "provider_error",
+      "provider_auth",
+      "rate_limit",
+      "provider_network",
+      "tool_policy",
+      "missing_credential",
+    ];
+    const reason =
+      error instanceof Error && known.includes(error.message)
+        ? error.message
+        : "model_unavailable";
+    const cancelled =
+      signal.aborted ||
+      (error instanceof Error && error.message === "cancelled");
+    await emit(cancelled ? "cancelled" : "failed", {
+      reason: cancelled ? "cancelled" : reason,
+    });
+  }
+}
+
+async function dispatch(line: string) {
+  const cmd = JSON.parse(line);
+  if (cmd.v !== 1 || typeof cmd.requestId !== "string")
+    throw new Error("invalid_protocol");
+  if (cmd.type === "shutdown") {
+    active?.controller.abort();
+    await active?.done;
+    return false;
+  }
+  if (cmd.type === "cancel" && cmd.runId === active?.id)
+    active?.controller.abort();
+  else if (
+    cmd.type === "approval" &&
+    cmd.runId === active?.id &&
+    typeof cmd.allow === "boolean"
+  ) {
+    const { decide } = await import("./tools.js");
+    decide(cmd.runId, cmd.callId, cmd.allow);
+  } else if (cmd.type === "start") {
+    if (active) {
+      await send({
+        type: "rejected",
+        requestId: cmd.requestId,
+        runId: cmd.runId,
+        payload: { reason: "busy" },
+      });
+    } else {
+      if (
+        typeof cmd.runId !== "string" ||
+        !cmd.context ||
+        !["real", "simulated"].includes(cmd.mode)
+      )
+        throw new Error("invalid_start");
+      const controller = new AbortController();
+      const done = execute(cmd, controller.signal).finally(() => {
+        active = undefined;
+      });
+      active = { id: cmd.runId, controller, done };
+    }
+  }
+  return true;
+}
+async function main() {
+  const entry = fileURLToPath(
+    import.meta.resolve("@earendil-works/pi-coding-agent"),
+  );
+  const version = JSON.parse(
+    readFileSync(join(dirname(entry), "../package.json"), "utf8"),
+  ).version;
+  await send({ type: "ready", sdk: version });
+  let pending = Buffer.alloc(0);
+  for await (const chunk of process.stdin) {
+    pending = Buffer.concat([pending, chunk]);
+    let end: number;
+    while ((end = pending.indexOf(10)) !== -1) {
+      if (end > 262144) throw new Error("oversize");
+      const line = new TextDecoder("utf-8", { fatal: true }).decode(
+        pending.subarray(0, end),
+      );
+      pending = pending.subarray(end + 1);
+      if (!(await dispatch(line))) return;
+    }
+    if (pending.length > 262144) throw new Error("oversize");
+  }
+  if (pending.length) throw new Error("truncated");
+}
+try {
+  await main();
+} catch {
+  process.stderr.write("DevLearn Worker protocol failure\n");
+  process.exitCode = 1;
+} finally {
+  // EOF also occurs if FastAPI is force-closed. Bound shutdown even for a stuck provider.
+  const watchdog = setTimeout(() => process.exit(1), 4500).unref();
+  active?.controller.abort();
+  await active?.done;
+  clearTimeout(watchdog);
+}

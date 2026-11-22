@@ -1,0 +1,104 @@
+import json
+import sqlite3
+import logging
+from pathlib import Path
+
+
+class History:
+    """Only the authenticated local profile owns this database."""
+
+    def __init__(self, directory):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        self.log_path = Path(directory) / "runs.jsonl"
+        self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, 1):
+            self.db.close()
+            raise RuntimeError("不支持的数据库版本")
+        with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS runs (
+                id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, signature TEXT NOT NULL,
+                workspace TEXT NOT NULL, step TEXT NOT NULL, view TEXT NOT NULL)""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS progress (
+                workspace TEXT, step TEXT, status TEXT NOT NULL, PRIMARY KEY(workspace,step))""")
+            self.db.execute("PRAGMA user_version=1")
+            for rid, raw in self.db.execute(
+                "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
+            ).fetchall():
+                view = json.loads(raw)
+                view.update(
+                    status="failed",
+                    reason="service_interrupted",
+                    pending=None,
+                    seq=view["seq"] + 1,
+                )
+                self.db.execute(
+                    "UPDATE runs SET view=? WHERE id=?", (json.dumps(view), rid)
+                )
+
+    def create(self, run, signature):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                (
+                    run.id,
+                    str(run.body.key),
+                    signature,
+                    run.body.workspace,
+                    run.body.step,
+                    json.dumps(run.view(), ensure_ascii=False),
+                ),
+            )
+
+    def finish(self, run):
+        with self.db:
+            self.db.execute(
+                "UPDATE runs SET view=? WHERE id=?",
+                (json.dumps(run.view(), ensure_ascii=False), run.id),
+            )
+            if run.status == "completed":
+                self.db.execute(
+                    "INSERT OR REPLACE INTO progress VALUES(?,?,?)",
+                    (run.body.workspace, run.body.step, "learning"),
+                )
+        record = {
+            "runId": run.id,
+            "step": run.body.step,
+            "mode": run.body.mode,
+            "status": run.status,
+            "model": "deepseek-v4.1-flash" if run.body.mode == "real" else None,
+            "selectionBytes": len(run.body.selection.encode()),
+            "reason": run.reason,
+            **run.metrics,
+        }
+        try:
+            if self.log_path.exists() and self.log_path.stat().st_size >= 1048576:
+                self.log_path.replace(self.log_path.with_suffix(".previous.jsonl"))
+            with self.log_path.open("a", encoding="utf8") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            logging.getLogger(__name__).warning("DevLearn metrics log unavailable")
+
+    def by_key(self, key):
+        row = self.db.execute(
+            "SELECT signature,view FROM runs WHERE request_key=?", (str(key),)
+        ).fetchone()
+        return (row[0], json.loads(row[1])) if row else None
+
+    def get(self, rid):
+        row = self.db.execute("SELECT view FROM runs WHERE id=?", (rid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def recent(self, workspace, step):
+        row = self.db.execute(
+            "SELECT view FROM runs WHERE workspace=? AND step=? ORDER BY rowid DESC LIMIT 1",
+            (workspace, step),
+        ).fetchone()
+        progress = self.db.execute(
+            "SELECT status FROM progress WHERE workspace=? AND step=?",
+            (workspace, step),
+        ).fetchone()
+        return {
+            "last": json.loads(row[0]) if row else None,
+            "progress": progress[0] if progress else "new",
+        }

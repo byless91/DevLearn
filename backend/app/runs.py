@@ -1,0 +1,336 @@
+import asyncio
+import hashlib
+import sqlite3
+import time
+import uuid
+from collections import deque
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, ConfigDict, Field
+
+from .bridge import Worker
+from .storage import History
+from .contracts import State, wire
+
+router = APIRouter(prefix="/api/runs")
+CODE = "async def execute_tool(tool, args):\n    return await tool(**args)\n"
+STEPS = {
+    "loop": "理解一次 Agent Loop 的输入与输出",
+    "tools": "理解异步工具调用与返回值",
+}
+QUESTION = "请用两句话解释当前步骤中的 await。"
+TERMINAL = {"completed", "failed", "cancelled"}
+EVENTS = {
+    "started",
+    "delta",
+    "session",
+    "usage",
+    "tool",
+    "approval",
+    "approved",
+    "rejected",
+} | TERMINAL
+
+
+class Start(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: uuid.UUID
+    mode: Literal["simulated", "real"] = "simulated"
+    workspace: Literal["practice-a", "practice-b"] = "practice-a"
+    step: Literal["loop", "tools"] = "tools"
+    selection: str = Field(default="", max_length=2048)
+    version: int = Field(default=1, ge=1)
+    question: str = Field(default=QUESTION, min_length=1, max_length=500)
+    exercise: bool = False
+
+
+class Run:
+    def __init__(self, body, owner):
+        self.id = uuid.uuid4().hex
+        self.owner = owner
+        self.body = body
+        self.context = {
+            "project": "mini-agent",
+            "workspace": body.workspace,
+            "step": body.step,
+            "objective": STEPS[body.step],
+            "file": "loop.py",
+            "selection": body.selection,
+            "version": body.version,
+        }
+        self.scope = "mini-agent/" + body.workspace
+        self.seq = 0
+        self.events = deque()
+        self.sizes = deque()
+        self.event_bytes = 0
+        self.text_bytes = 0
+        self.changed = asyncio.Event()
+        self.status = "starting"
+        self.text = ""
+        self.metrics = {
+            "firstTokenMs": None,
+            "totalMs": None,
+            "usage": None,
+            "cost": None,
+        }
+        self.started = time.monotonic()
+        self.pending = None
+        self.pi_session = None
+        self.reason = None
+        self.timed_out = False
+        self.tool = None
+
+    def record(self, kind, data):
+        if self.status in TERMINAL:
+            return
+        ms = round((time.monotonic() - self.started) * 1000)
+        if kind == "delta":
+            size = len(data["text"].encode())
+            if self.text_bytes + size > 512 * 1024:
+                raise ValueError("回答超出 P0 容量")
+            self.text_bytes += size
+            self.text += data["text"]
+            if self.metrics["firstTokenMs"] is None:
+                self.metrics["firstTokenMs"] = ms
+        elif kind == "session":
+            self.pi_session = data["piSession"]
+        elif kind == "usage":
+            self.metrics.update(data)
+        elif kind == "approval":
+            self.pending = data["callId"]
+        elif kind in {"approved", "rejected"}:
+            self.pending = None
+        elif kind == "tool":
+            self.tool = data
+        if kind in TERMINAL:
+            self.status = kind
+            self.pending = None
+            self.metrics["totalMs"] = ms
+            self.reason = data.get("reason")
+        elif self.status == "starting":
+            self.status = "running"
+        self.seq += 1
+        event = wire.validate_python(
+            dict(
+                runId=self.id,
+                sessionId=self.scope,
+                seq=self.seq,
+                type=kind,
+                payload=data,
+            )
+        )
+        size = len(event.model_dump_json().encode())
+        self.events.append(event)
+        self.sizes.append(size)
+        self.event_bytes += size
+        while len(self.events) > 256 or self.event_bytes > 1024 * 1024:
+            self.events.popleft()
+            self.event_bytes -= self.sizes.popleft()
+        self.changed.set()
+
+    def view(self):
+        return dict(
+            runId=self.id,
+            sessionId=self.scope,
+            mode=self.body.mode,
+            context=self.context,
+            status=self.status,
+            seq=self.seq,
+            text=self.text,
+            metrics=self.metrics,
+            pending=self.pending,
+            tool=self.tool,
+            piSession=self.pi_session,
+            reason=self.reason,
+        )
+
+
+class Manager:
+    def __init__(self, directory):
+        self.runs = {}
+        self.keys = {}
+        self.active = None
+        self.lock = asyncio.Lock()
+        self.worker = Worker(self.receive, self.exited, Path(directory) / "worker")
+        self.history = History(directory)
+        self.deadline = None
+
+    def receive(self, event):
+        run = self.runs.get(event.get("runId"))
+        if run and run.id == self.active and event["type"] in EVENTS:
+            if run.timed_out and event["type"] in TERMINAL:
+                run.record("failed", {"reason": "model_timeout"})
+            else:
+                run.record(event["type"], event["payload"])
+            if run.status in TERMINAL:
+                self.active = None
+                if self.deadline:
+                    self.deadline.cancel()
+                try:
+                    self.history.finish(run)
+                except sqlite3.Error:
+                    run.status, run.reason = "failed", "storage_failed"
+                    run.events[-1] = wire.validate_python(
+                        dict(
+                            runId=run.id,
+                            sessionId=run.scope,
+                            seq=run.seq,
+                            type="failed",
+                            payload={"reason": run.reason},
+                        )
+                    )
+
+    def exited(self):
+        if self.active:
+            self.receive(
+                {
+                    "runId": self.active,
+                    "type": "failed",
+                    "payload": {"reason": "worker_exited"},
+                }
+            )
+
+    async def stop_slow(self, run_id, *, timed_out=False):
+        async with self.lock:
+            if self.active == run_id:
+                self.runs[run_id].timed_out = timed_out
+                await self.worker.close()
+
+    async def start(self, body, owner):
+        if body.mode == "real" and (
+            body.selection not in CODE or body.question != QUESTION
+        ):
+            raise HTTPException(422, "真实调用仅接受内置问题和原稿选区")
+        async with self.lock:
+            key = (owner, body.key)
+            if key in self.keys:
+                existing = self.runs[self.keys[key]]
+                if existing.body != body:
+                    raise HTTPException(409, "提交键已用于其他参数")
+                return existing.view()
+            signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+            archived = self.history.by_key(body.key)
+            if archived:
+                if archived[0] != signature:
+                    raise HTTPException(409, "提交键已用于其他参数")
+                return archived[1]
+            if self.active:
+                raise HTTPException(409, "当前已有执行中的提问")
+            if not self.worker.process or self.worker.process.returncode is not None:
+                await self.worker.close()
+                await self.worker.open()
+            for rid, r in list(self.runs.items()):
+                if r.status in TERMINAL and (
+                    time.monotonic() - r.started > 300 or len(self.runs) >= 32
+                ):
+                    del self.runs[rid]
+                    self.keys.pop((r.owner, r.body.key), None)
+            run = Run(body, owner)
+            try:
+                self.history.create(run, signature)
+            except sqlite3.Error:
+                raise HTTPException(503, "无法保存任务，请检查应用数据目录")
+            self.keys[key] = run.id
+            self.runs[run.id] = run
+            self.active = run.id
+            try:
+                await self.worker.send(
+                    "start",
+                    runId=run.id,
+                    mode=body.mode,
+                    context=run.context,
+                    question=body.question,
+                    exercise=body.exercise,
+                )
+                self.deadline = asyncio.get_running_loop().call_later(
+                    150,
+                    lambda: asyncio.create_task(self.stop_slow(run.id, timed_out=True)),
+                )
+            except (OSError, RuntimeError, TimeoutError):
+                self.exited()
+            return run.view()
+
+
+def get_run(request: Request, run_id: str):
+    run = request.app.state.manager.runs.get(run_id)
+    if not run or run.owner != request.cookies.get("devlearn"):
+        raise HTTPException(404, "任务不存在")
+    return run
+
+
+@router.post("", response_model=State)
+async def start(body: Start, request: Request):
+    return await request.app.state.manager.start(body, request.cookies["devlearn"])
+
+
+@router.get("/{run_id}", response_model=State)
+async def state(run_id: str, request: Request):
+    manager = request.app.state.manager
+    if run_id in manager.runs:
+        return get_run(request, run_id).view()
+    saved = manager.history.get(run_id)
+    if not saved:
+        raise HTTPException(404, "任务不存在")
+    return saved
+
+
+@router.post("/{run_id}/cancel")
+async def cancel(run_id: str, request: Request):
+    run = get_run(request, run_id)
+    manager = request.app.state.manager
+    if run.status not in TERMINAL:
+        run.status = "cancelling"
+        run.pending = None
+        await manager.worker.send("cancel", runId=run.id)
+        asyncio.get_running_loop().call_later(
+            5, lambda: asyncio.create_task(manager.stop_slow(run.id))
+        )
+    return {"status": run.status}
+
+
+class ApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    callId: uuid.UUID
+    allow: bool
+
+
+@router.post("/{run_id}/approval")
+async def approve(run_id: str, body: ApprovalRequest, request: Request):
+    run = get_run(request, run_id)
+    if run.status != "running" or run.pending != str(body.callId):
+        raise HTTPException(409, "授权已失效或与当前任务不符")
+    run.pending = None
+    await request.app.state.manager.worker.send(
+        "approval", runId=run.id, callId=str(body.callId), allow=body.allow
+    )
+    return {"accepted": True}
+
+
+@router.get(
+    "/{run_id}/events",
+    response_class=EventSourceResponse,
+    responses={200: {"description": "SSE data 为 Event，reset 携带当前完整任务"}},
+)
+async def events(request: Request, run: Run = Depends(get_run), after: int = 0):
+    try:
+        cursor = max(after, int(request.headers.get("last-event-id", "0")))
+    except ValueError:
+        cursor = 0
+    while True:
+        run.changed.clear()
+        if cursor > run.seq or (run.events and cursor < run.events[0].seq - 1):
+            cursor = run.seq
+            yield ServerSentEvent(event="reset", id=str(cursor), data=run.view())
+        for event in list(run.events):
+            if event.seq > cursor:
+                cursor = event.seq
+                yield ServerSentEvent(
+                    event="update", id=str(cursor), data=event.model_dump()
+                )
+        if run.status in TERMINAL and cursor >= run.seq:
+            break
+        if cursor == run.seq:
+            await run.changed.wait()

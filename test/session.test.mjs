@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runPrompt } from "../agent/dist/session.js";
+
+const command = {
+  exercise: false,
+  context: { step: "tools" },
+  question: "说明当前步骤",
+};
+function fixture(sequence, names = []) {
+  let listener;
+  return {
+    getActiveToolNames: () => names,
+    sessionId: "fixture",
+    waitForIdle: async () => {},
+    subscribe(fn) {
+      listener = fn;
+      return () => {
+        listener = undefined;
+      };
+    },
+    async prompt() {
+      for (const e of sequence) await listener(e);
+    },
+  };
+}
+const assistant = (stopReason, errorMessage) => ({
+  type: "message_end",
+  message: {
+    role: "assistant",
+    stopReason,
+    errorMessage,
+    usage: { totalTokens: 5, input: 3, output: 2, cacheRead: 0, cacheWrite: 0 },
+  },
+});
+const settled = { type: "agent_settled", aborted: false };
+const signal = new AbortController().signal;
+
+test("agent_end alone cannot finish the product run", async () => {
+  await assert.rejects(
+    runPrompt(
+      fixture([assistant("stop"), { type: "agent_end" }]),
+      command,
+      [],
+      signal,
+      async () => {},
+    ),
+    /provider_error/,
+  );
+});
+test("a successful retry settles once and counts completed messages", async () => {
+  const frames = [];
+  await runPrompt(
+    fixture([
+      assistant("error", "429"),
+      { type: "agent_end" },
+      { type: "auto_retry_start" },
+      assistant("stop"),
+      settled,
+    ]),
+    command,
+    [],
+    signal,
+    async (kind, data) => frames.push({ kind, data }),
+  );
+  assert.equal(frames.filter((f) => f.kind === "usage").length, 1);
+  assert.equal(frames.at(-1).data.usage.input, 6);
+});
+test("final provider failure and SDK abort remain distinguishable", async () => {
+  await assert.rejects(
+    runPrompt(
+      fixture([assistant("error", "401 unauthorized"), settled]),
+      command,
+      [],
+      signal,
+      async () => {},
+    ),
+    /provider_auth/,
+  );
+  await assert.rejects(
+    runPrompt(
+      fixture([assistant("stop"), { ...settled, aborted: true }]),
+      command,
+      [],
+      signal,
+      async () => {},
+    ),
+    /cancelled/,
+  );
+});
+test("unexpected active tools fail closed before prompting", async () => {
+  await assert.rejects(
+    runPrompt(fixture([], ["write"]), command, [], signal, async () => {}),
+    /tool_policy/,
+  );
+});
+import { learningSession } from "../agent/dist/session.js";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("Pi resumes within one course/workspace and isolates the other workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "devlearn-session-"));
+  const a = await learningSession(root, "mini-agent", "a");
+  a.appendMessage({ role: "user", content: "fixture", timestamp: Date.now() });
+  a.appendMessage({
+    ...assistant("stop").message,
+    provider: "fixture",
+    model: "fixture",
+    api: "openai-completions",
+    content: [{ type: "text", text: "scope A" }],
+    timestamp: Date.now(),
+  });
+  const resumed = await learningSession(root, "mini-agent", "a");
+  const b = await learningSession(root, "mini-agent", "b");
+  assert.equal(a.getSessionId(), resumed.getSessionId());
+  assert.notEqual(a.getSessionId(), b.getSessionId());
+  assert.equal(b.buildSessionContext().messages.length, 0);
+});

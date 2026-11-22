@@ -1,0 +1,223 @@
+@import "tailwindcss";
+:root {
+  color-scheme: dark;
+  font:
+    15px/1.55 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  color: #e7eaf0;
+  background: #151922;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+select,
+input,
+textarea {
+  background: #252d3a;
+  color: inherit;
+  border: 1px solid #495569;
+  border-radius: 5px;
+  padding: 6px 11px;
+}
+button {
+  cursor: pointer;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #64d9cb;
+}
+button[aria-pressed="true"],
+button:hover {
+  background: #194641;
+  border-color: #44a599;
+}
+button:disabled {
+  opacity: 0.5;
+}
+h1 {
+  font-size: clamp(24px, 3vw, 36px);
+  font-weight: 640;
+  margin: 17px 0;
+}
+h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 12px 0;
+}
+p {
+  margin: 12px 0;
+}
+small,
+.muted,
+label {
+  color: #b4c0d0;
+}
+.shell {
+  display: grid;
+  grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
+  height: 100dvh;
+}
+.pane {
+  min-width: 0;
+  overflow: auto;
+}
+.rail,
+.mentor {
+  background: #1d222d;
+  padding: 20px 15px;
+}
+.rail {
+  border-right: 1px solid #35404c;
+}
+.rail button,
+.rail select {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin: 7px 0;
+}
+.brand {
+  font-size: 26px;
+  font-weight: 700;
+}
+.brand::first-letter {
+  color: #70decd;
+}
+hr {
+  border: 0;
+  border-top: 1px solid #364050;
+  margin: 22px 0;
+}
+.lesson {
+  padding: 30px clamp(18px, 3vw, 48px);
+}
+.tag {
+  color: #b3e6dd;
+  background: #20443f;
+  padding: 3px 9px;
+  border-radius: 3px;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 18px 0;
+}
+.editor {
+  height: clamp(280px, 56vh, 720px);
+  border: 1px solid #364052;
+}
+.graph {
+  height: clamp(300px, 58vh, 720px);
+  background: #181d27;
+}
+.mentor {
+  border-left: 1px solid #35404c;
+  display: flex;
+  flex-direction: column;
+}
+.tutor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.history {
+  flex: 1;
+  min-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tutor form {
+  display: grid;
+  gap: 8px;
+}
+.tutor label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.tutor textarea {
+  width: 100%;
+  min-height: 72px;
+}
+.tutor button:not([type="button"]) {
+  background: #18685c;
+}
+.width {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 11px;
+  margin-top: 18px;
+}
+.width input {
+  width: 55%;
+  padding: 0;
+}
+.pair {
+  max-width: 430px;
+  margin: 14vh auto;
+  padding: 24px;
+}
+.pair form {
+  display: grid;
+  gap: 12px;
+}
+.pair input {
+  width: 100%;
+  margin: 8px 0;
+}
+.mobilebar {
+  display: none;
+}
+.history button {
+  margin: 5px;
+}
+@media (max-width: 850px) {
+  .shell {
+    display: flex;
+    flex-direction: column;
+  }
+  .mobilebar {
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+    background: #202631;
+  }
+  .pane {
+    display: none;
+    flex: 1;
+  }
+  .pane.mobile-active {
+    display: block;
+  }
+  .mentor.mobile-active {
+    display: flex;
+  }
+  .width {
+    display: none;
+  }
+}
+.history small {
+  display: block;
+  margin: 4px 0;
+}
+.history p {
+  line-height: 1.75;
+}
