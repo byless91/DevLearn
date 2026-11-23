@@ -5,6 +5,9 @@ import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Agent } from "node:http";
+import { createConnection } from "node:net";
+import { createServer as createViteServer } from "../frontend/node_modules/vite/dist/node/index.js";
 
 const dev = process.argv.includes("--dev");
 const live = process.argv.includes("--real");
@@ -31,26 +34,31 @@ let log = "",
 server.stdout.setEncoding("utf8").on("data", (s) => (log += s));
 server.stderr.on("data", (s) => (errors += s));
 const exited = new Promise((r) => server.once("exit", r));
-let vite, browser;
+let vite, agent, browser;
 try {
   for (let i = 0; i < 200 && !log.includes("READY "); i++) {
     if (server.exitCode !== null) throw new Error(errors.slice(-500));
     await sleep(80);
   }
   const code = log.match(/有效） (\S+)/)?.[1];
-  assert.ok(code && log.includes("READY "));
+  const ready = log.match(/READY (\d+) (\d+)/);
+  assert.ok(code && ready);
+  const workerPid = Number(ready[1]);
   if (dev) {
-    vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js"], {
-      cwd: resolve("frontend"),
-      windowsHide: true,
-      stdio: "ignore",
+    // Preserve the configured Vite proxy target and its Host rewriting.
+    // Only connect the proxy's TCP socket to the isolated test server.
+    agent = new Agent();
+    agent.createConnection = (options) =>
+      createConnection({ ...options, host: "127.0.0.1", port: Number(ready[2]) });
+    vite = await createViteServer({
+      root: resolve("frontend"),
+      server: {
+        proxy: {
+          "/api": { target: "http://127.0.0.1:8765", changeOrigin: true, agent },
+        },
+      },
     });
-    for (let i = 0; i < 120; i++) {
-      try {
-        if ((await fetch(base)).ok) break;
-      } catch {}
-      await sleep(150);
-    }
+    await vite.listen();
   }
   browser = await chromium.launch({
     channel: "msedge",
@@ -119,6 +127,32 @@ try {
   page.off("request", countSubmissions);
   await page.getByRole("button", { name: "允许一次" }).click();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  const exercise = page.getByLabel("验证工具授权");
+  const send = page.getByRole("button", { name: "发送提问" });
+  const approve = page.getByRole("button", { name: "允许一次" });
+  const interrupted = page.getByText("工具 · exercise_feedback · 已中断", { exact: true });
+  await exercise.check();
+  await send.click();
+  await approve.waitFor();
+  await page.getByRole("button", { name: "取消执行" }).click();
+  await page.getByText("模拟 · 已取消", { exact: true }).waitFor();
+  await interrupted.waitFor();
+  await page.screenshot({ path: join(dir, "tool-cancelled.png") });
+
+  await send.click();
+  await approve.waitFor();
+  process.kill(workerPid);
+  await page.getByText("模拟 · 失败", { exact: true }).waitFor();
+  await interrupted.waitFor();
+  await page.screenshot({ path: join(dir, "tool-interrupted.png") });
+
+  await send.click();
+  await approve.waitFor();
+  await approve.click();
+  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  await page.screenshot({ path: join(dir, "tool-recovered.png") });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".monaco-editor").first().waitFor();
   await page.screenshot({ path: join(dir, "workspace.png") });
@@ -163,16 +197,28 @@ try {
     dev ? "Vite development proxy" : "FastAPI static build",
   );
 } finally {
-  await browser?.close();
-  vite?.kill();
-  server.stdin.end("\n");
-  const result = await Promise.race([
-    exited,
-    sleep(12000, null, { ref: false }),
-  ]);
-  if (result !== 0 && server.exitCode === null) server.kill();
-  assert.ok(
-    log.includes("WORKER_REAPED"),
-    "Worker was not reaped: " + errors.slice(-500),
-  );
+  try {
+    try {
+      await browser?.close();
+    } finally {
+      agent?.destroy();
+      await vite?.close();
+    }
+  } finally {
+    server.stdin.end("\n");
+    const result = await Promise.race([exited, sleep(12000, null, { ref: false })]);
+    if (result !== 0 && server.exitCode === null) {
+      server.kill();
+      await exited;
+    }
+    assert.ok(
+      log.includes("WORKER_REAPED"),
+      "Worker was not reaped: " + errors.slice(-500),
+    );
+    const reaped = [...log.matchAll(/WORKER_REAPED (\d+)/g)].map((match) => Number(match[1]));
+    for (const pid of reaped) {
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
+    console.log("Worker PIDs reaped:", reaped.join(", "));
+  }
 }

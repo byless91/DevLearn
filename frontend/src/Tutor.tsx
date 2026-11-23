@@ -108,8 +108,19 @@ export function Tutor(props: TutorProps) {
       if (event.type === "tool") current.tool = event.payload;
       if (event.type === "approval") current.pending = event.payload.callId;
       if (["approved", "rejected"].includes(event.type)) current.pending = null;
+      if (
+        event.type === "completed" ||
+        event.type === "failed" ||
+        event.type === "cancelled"
+      ) {
+        current.status = event.type;
+        current.reason = event.payload.reason ?? null;
+        current.pending = null;
+        remember(current);
+        void finish();
+        return;
+      }
       remember(current);
-      if (terminal(event.type)) void finish();
     });
     source.onerror = () => {
       fail("事件流断开，正在重连");
@@ -183,7 +194,9 @@ export function Tutor(props: TutorProps) {
                 工具 · {String(visible.tool.name)} ·{" "}
                 {visible.tool.stage === "tool_execution_end"
                   ? "已结束"
-                  : "执行中"}
+                  : visible.status === "failed" || visible.status === "cancelled"
+                    ? "已中断"
+                    : "执行中"}
               </small>
             )}
             {visible.pending && (

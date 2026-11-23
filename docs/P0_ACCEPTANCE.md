@@ -18,6 +18,15 @@
 
 界面依据为指导书两张 JPG 及本机 ~/.codex/skills/frontend-design/SKILL.md。桌面保留章节、练习和导师并列，窄屏保留当前步骤与输入状态。图谱用箭头和文字补充类型色。验收截图在 test-results/dev 和 test-results/production 的 graph.png、workspace.png、narrow.png。已目视检查中文、层级与窄屏布局。
 
+### P0-签核定向补验与修复
+
+补验基线为 `545c891`。实际开发入口 `127.0.0.1:5173` 曾受理携带合法 Cookie、Origin 和 CSRF 的错误端口 Host 请求，返回 200 并创建一条模拟任务。Vite 在代理前增加原始 Host 校验，要求唯一 Host 为 `127.0.0.1:5173`。验收把代理的 TCP 连接导向临时 FastAPI，沿用开发入口和原有转发行为。现有 `8765` 服务与构建产物保留。
+
+- **开发入口授权。** `node --test test/dev-proxy.test.mjs` 在实际 5173 拒绝错误域名、错误或缺失端口和重复 Host，上游计数为 0；缺少整个 Host 头由 HTTP 层返回 400。合法 Host 的请求转发一次。使用独立 FastAPI 的补验再验证配对过期及重用、错误 Origin、未认证 SSE、缺少或错误 CSRF。拒绝矩阵前后 SQLite 行数为 `0 → 0`，合法提交后为 1。单独复验 `Host: 127.0.0.1:9000` 收到 403，行数保持 `1 → 1`。
+- **流与工具中断。** 收到第一段正文后取消，观察到 `started → delta → cancelled`，终态仅一次，下一次提问完成。`node test/browser.mjs --dev` 验证正常授权后显示「已结束」，等待批准时取消和 Worker 退出均显示「已中断」。替换 Worker 后授权与回复再次完成，工具显示「已结束」。回归截图在本地 `test-results/dev/tool-cancelled.png`、`tool-interrupted.png` 和 `tool-recovered.png`。
+- **协议与界面。** 独立协议驱动以拆分写入验证中文和补充平面字符。Python bridge 的测试子进程累计写出 8 MiB stderr 时仍能响应取消，记录约 0.79 ms。Edge 实测 Tab 焦点及 Enter 导航，CSS 模拟 125% 时桌面与 430 px 窄屏未出现横向溢出，窄屏可将发送按钮滚入视野。隔离的无头 Edge 未能打开原生缩放设置页，原生缩放待验。
+- **回归及退出。** 前端 TypeScript 检查和临时目录生产构建通过。Python 聚焦回归 13 项通过，2 项付费模型用例按开关跳过。Edge 验收会话已关闭，临时 FastAPI、Vite 和测试 Worker 均退出。本轮的生产证据为构建与后端回归，生产浏览器闭环沿用此前实测。临时矩阵和进程回收证据在本地 `test-results/p0-signoff-fix/dev-and-browser.json`。
+
 ## Agent 调用链与边界
 
 1. React 提交一次性提交键、步骤、工作区、选区和编辑版本。FastAPI 依据内置课程补全学习目标并冻结快照。同键同参数返回原 run，不同参数返回冲突。
