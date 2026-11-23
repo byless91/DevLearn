@@ -6,12 +6,15 @@ import { dirname, join } from "node:path";
 
 export interface Snapshot {
   project: string;
+  packVersion?: string;
   workspace: string;
   step: string;
+  title?: string;
   objective: string;
   file: string;
   selection: string;
   version: number;
+  knowledgeIds?: string[];
 }
 export interface Start {
   v: 1;
@@ -22,6 +25,7 @@ export interface Start {
   context: Snapshot;
   question: string;
   exercise: boolean;
+  exerciseFeedback?: string;
 }
 export type Publish = (
   type: string,
@@ -55,7 +59,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
           name: "exercise_feedback",
           stage: "tool_execution_start",
         });
-        const text = await feedback(cmd.runId, signal, emit);
+        const text = await feedback(cmd.runId, signal, emit, cmd.exerciseFeedback);
         await emit("tool", {
           name: "exercise_feedback",
           stage: "tool_execution_end",

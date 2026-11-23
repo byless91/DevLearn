@@ -9,6 +9,7 @@ test("expired approval cannot execute or be reused", async (t) => {
     "run",
     new AbortController().signal,
     async (type, data) => events.push({ type, data }),
+    "需批准的课程反馈",
   );
   t.mock.timers.tick(60001);
   const result = await pending;

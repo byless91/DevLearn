@@ -9,6 +9,7 @@ import uuid
 
 import pytest
 from backend.app.main import app
+from backend.app.course import Course
 from backend.app.runs import Start, Run
 from test_runs import client, start, outcome
 
@@ -49,7 +50,7 @@ def test_api_is_closed(client):
 
 
 def test_bounded_replay():
-    run = Run(Start(key=uuid.uuid4()), "local")
+    run = Run(Start(key=uuid.uuid4()), "local", Course())
     for i in range(300):
         run.record("delta", {"text": "字" * 100})
     assert len(run.events) == 256

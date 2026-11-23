@@ -12,6 +12,7 @@
     "monaco-editor": "0.55.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-markdown": "10.1.0",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {

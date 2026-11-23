@@ -4,27 +4,27 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker.js?worker";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
-export const ORIGINAL =
-  "async def execute_tool(tool, args):\n    return await tool(**args)\n";
 interface BufferState {
   text: string;
   version: number;
 }
 interface Props {
-  workspace: string;
+  scope: string;
+  file: string;
+  starter: string;
   diff: boolean;
   buffers: Map<string, BufferState>;
   onSelection: (text: string, version: number) => void;
 }
-export function Editor({ workspace, diff, buffers, onSelection }: Props) {
+export function Editor({ scope, file, starter, diff, buffers, onSelection }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const notify = useRef(onSelection);
   notify.current = onSelection;
   useEffect(() => {
     if (!host.current) return;
-    const buffer = buffers.get(workspace) ?? { text: ORIGINAL, version: 1 };
-    buffers.set(workspace, buffer);
-    const uri = monaco.Uri.parse("inmemory://" + workspace + "/loop.py");
+    const buffer = buffers.get(scope) ?? { text: starter, version: 1 };
+    buffers.set(scope, buffer);
+    const uri = monaco.Uri.parse("inmemory://mini-agent/" + scope + "/" + file);
     const model = monaco.editor.createModel(buffer.text, "python", uri);
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
@@ -35,7 +35,7 @@ export function Editor({ workspace, diff, buffers, onSelection }: Props) {
       scrollBeyondLastLine: false,
     };
     const original = diff
-      ? monaco.editor.createModel(ORIGINAL, "python")
+      ? monaco.editor.createModel(starter, "python")
       : null;
     const compare = diff
       ? monaco.editor.createDiffEditor(host.current, {
@@ -71,7 +71,7 @@ export function Editor({ workspace, diff, buffers, onSelection }: Props) {
       model.dispose();
       original?.dispose();
     };
-  }, [workspace, diff, buffers]);
+  }, [scope, file, starter, diff, buffers]);
   return (
     <div
       className="editor"

@@ -58,7 +58,7 @@ class History:
             )
             if run.status == "completed":
                 self.db.execute(
-                    "INSERT OR REPLACE INTO progress VALUES(?,?,?)",
+                    "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.body.workspace, run.body.step, "learning"),
                 )
         record = {
@@ -84,6 +84,21 @@ class History:
             "SELECT signature,view FROM runs WHERE request_key=?", (str(key),)
         ).fetchone()
         return (row[0], json.loads(row[1])) if row else None
+
+    def progress(self, workspace):
+        return dict(
+            self.db.execute(
+                "SELECT step,status FROM progress WHERE workspace=?", (workspace,)
+            )
+        )
+
+    def complete(self, workspace, step):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO progress VALUES(?,?,'completed') "
+                "ON CONFLICT(workspace,step) DO UPDATE SET status=excluded.status",
+                (workspace, step),
+            )
 
     def get(self, rid):
         row = self.db.execute("SELECT view FROM runs WHERE id=?", (rid,)).fetchone()

@@ -104,6 +104,33 @@ hr {
 .lesson {
   padding: 30px clamp(18px, 3vw, 48px);
 }
+.lesson-guide {
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+.lesson-guide h3 {
+  margin-top: 18px;
+  font-weight: 600;
+}
+.lesson-guide ol,
+.lesson-guide ul {
+  padding-inline-start: 1.5em;
+}
+.lesson-guide ol {
+  list-style: decimal;
+}
+.lesson-guide ul {
+  list-style: disc;
+}
+.lesson-guide code {
+  color: #b3e6dd;
+}
+.step-entry {
+  margin-bottom: 12px;
+}
+.step-entry small {
+  padding-inline-start: 11px;
+}
 .tag {
   color: #b3e6dd;
   background: #20443f;

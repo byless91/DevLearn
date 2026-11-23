@@ -40,9 +40,13 @@ export async function learningSession(
   root: string,
   project: string,
   workspace: string,
+  packVersion?: string,
 ) {
+  const scopeParts = packVersion
+    ? [project, workspace, packVersion]
+    : [project, workspace];
   const scope = createHash("sha256")
-    .update(JSON.stringify([project, workspace]))
+    .update(JSON.stringify(scopeParts))
     .digest("hex");
   const dir = join(root, "sessions", scope);
   await mkdir(dir, { recursive: true });
@@ -113,6 +117,7 @@ export async function teach(
       root,
       cmd.context.project,
       cmd.context.workspace,
+      cmd.context.packVersion,
     ),
     tools: names,
     customTools,

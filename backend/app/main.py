@@ -1,14 +1,15 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 import os
+import sqlite3
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .security import Pairing, guard
 from .runs import Manager, router
+from .course import CourseView, StepId, Workspace
 
 
 @asynccontextmanager
@@ -53,10 +54,35 @@ async def health(request: Request):
 @app.get("/api/history")
 async def history(
     request: Request,
-    workspace: Literal["practice-a", "practice-b"],
-    step: Literal["loop", "tools"],
+    workspace: Workspace,
+    step: StepId,
 ):
     return request.app.state.manager.history.recent(workspace, step)
+
+
+@app.get("/api/projects/mini-agent", response_model=CourseView)
+async def course(request: Request, workspace: Workspace):
+    manager = request.app.state.manager
+    return manager.course.view(manager.history.progress(workspace))
+
+
+class Completion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workspace: Workspace
+    step: StepId
+    packVersion: str = Field(max_length=32)
+
+
+@app.post("/api/progress")
+async def complete(body: Completion, request: Request):
+    manager = request.app.state.manager
+    if body.packVersion != manager.course.manifest.version:
+        raise HTTPException(409, "课程版本已更新，请重新加载课程")
+    try:
+        manager.history.complete(body.workspace, body.step)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "进度保存失败，请重试") from exc
+    return {"status": "completed"}
 
 
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"

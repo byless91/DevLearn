@@ -113,7 +113,10 @@ test("Pi resumes within one course/workspace and isolates the other workspace", 
   });
   const resumed = await learningSession(root, "mini-agent", "a");
   const b = await learningSession(root, "mini-agent", "b");
+  const p1 = await learningSession(root, "mini-agent", "a", "1.0.0");
   assert.equal(a.getSessionId(), resumed.getSessionId());
   assert.notEqual(a.getSessionId(), b.getSessionId());
   assert.equal(b.buildSessionContext().messages.length, 0);
+  assert.notEqual(a.getSessionId(), p1.getSessionId());
+  assert.equal(p1.buildSessionContext().messages.length, 0);
 });

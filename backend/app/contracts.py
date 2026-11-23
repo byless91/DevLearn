@@ -10,6 +10,9 @@ class Context(BaseModel):
     file: str
     selection: str
     version: int
+    packVersion: str | None = None
+    title: str | None = None
+    knowledgeIds: list[str] = Field(default_factory=list)
 
 
 class Metrics(BaseModel):

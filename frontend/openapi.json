@@ -306,6 +306,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "messages",
                 "loop",
                 "tools"
               ],
@@ -314,6 +315,85 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/mini-agent": {
+      "get": {
+        "summary": "Course",
+        "operationId": "course_api_projects_mini_agent_get",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "practice-a",
+                "practice-b"
+              ],
+              "type": "string",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/progress": {
+      "post": {
+        "summary": "Complete",
+        "operationId": "complete_api_progress_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Completion"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -359,6 +439,40 @@
         ],
         "title": "ApprovalRequest"
       },
+      "Completion": {
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "enum": [
+              "practice-a",
+              "practice-b"
+            ],
+            "title": "Workspace"
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Step"
+          },
+          "packVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Packversion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workspace",
+          "step",
+          "packVersion"
+        ],
+        "title": "Completion"
+      },
       "Context": {
         "properties": {
           "project": {
@@ -388,6 +502,35 @@
           "version": {
             "type": "integer",
             "title": "Version"
+          },
+          "packVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packversion"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "knowledgeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Knowledgeids"
           }
         },
         "type": "object",
@@ -402,6 +545,82 @@
         ],
         "title": "Context"
       },
+      "CourseView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "rights": {
+            "type": "string",
+            "title": "Rights"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "starter": {
+            "type": "string",
+            "title": "Starter"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "lessons": {
+            "items": {
+              "$ref": "#/components/schemas/Lesson"
+            },
+            "type": "array",
+            "title": "Lessons"
+          },
+          "progress": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "new",
+                "learning",
+                "completed"
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "messages",
+                "loop",
+                "tools"
+              ]
+            },
+            "type": "object",
+            "title": "Progress"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "version",
+          "source",
+          "rights",
+          "file",
+          "starter",
+          "question",
+          "lessons",
+          "progress"
+        ],
+        "title": "CourseView"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -414,6 +633,47 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Lesson": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "objective": {
+            "type": "string",
+            "title": "Objective"
+          },
+          "knowledgeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Knowledgeids"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "objective",
+          "knowledgeIds",
+          "markdown"
+        ],
+        "title": "Lesson"
       },
       "Metrics": {
         "properties": {
@@ -517,11 +777,24 @@
           "step": {
             "type": "string",
             "enum": [
+              "messages",
               "loop",
               "tools"
             ],
             "title": "Step",
             "default": "tools"
+          },
+          "packVersion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packversion"
           },
           "selection": {
             "type": "string",
@@ -536,11 +809,17 @@
             "default": 1
           },
           "question": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Question",
-            "default": "请用两句话解释当前步骤中的 await。"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
           },
           "exercise": {
             "type": "boolean",

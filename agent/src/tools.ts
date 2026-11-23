@@ -17,7 +17,9 @@ export async function feedback(
   runId: string,
   signal: AbortSignal,
   emit: Publish,
+  lessonFeedback?: string,
 ) {
+  if (!lessonFeedback) throw new Error("lesson_feedback_missing");
   signal.throwIfAborted();
   if (ticket) throw new Error("approval_busy");
   const callId = randomUUID();
@@ -35,7 +37,7 @@ export async function feedback(
     await emit(allow ? "approved" : "rejected", { callId });
     signal.throwIfAborted();
     return allow
-      ? "内置练习反馈：await 会等待异步工具结果。"
+      ? lessonFeedback
       : "未获得执行授权。";
   } finally {
     clearTimeout(timer);
@@ -64,7 +66,7 @@ export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
     async execute() {
       return {
         content: [
-          { type: "text", text: await feedback(cmd.runId, signal, emit) },
+          { type: "text", text: await feedback(cmd.runId, signal, emit, cmd.exerciseFeedback) },
         ],
         details: {},
       };

@@ -5,7 +5,6 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
-from backend.app.runs import CODE, QUESTION
 from test_security import BASE
 
 
@@ -67,7 +66,13 @@ def test_real_restricts_payload(client):
     os.getenv("DEVLEARN_TEST_REAL") != "1", reason="explicit live provider check"
 )
 def test_real(client):
-    rid = start(client, mode="real", question=QUESTION, selection=CODE.strip())
+    course = client.get("/api/projects/mini-agent?workspace=practice-a").json()
+    rid = start(
+        client,
+        mode="real",
+        question=course["question"],
+        selection="tool = TOOLS.get(name)",
+    )
     state, events = outcome(client, rid)
     print(
         json.dumps(

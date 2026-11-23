@@ -14,14 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .bridge import Worker
 from .storage import History
 from .contracts import State, wire
+from .course import Course, StepId, Workspace
 
 router = APIRouter(prefix="/api/runs")
-CODE = "async def execute_tool(tool, args):\n    return await tool(**args)\n"
-STEPS = {
-    "loop": "理解一次 Agent Loop 的输入与输出",
-    "tools": "理解异步工具调用与返回值",
-}
-QUESTION = "请用两句话解释当前步骤中的 await。"
 TERMINAL = {"completed", "failed", "cancelled"}
 EVENTS = {
     "started",
@@ -39,29 +34,24 @@ class Start(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: uuid.UUID
     mode: Literal["simulated", "real"] = "simulated"
-    workspace: Literal["practice-a", "practice-b"] = "practice-a"
-    step: Literal["loop", "tools"] = "tools"
+    workspace: Workspace = "practice-a"
+    step: StepId = "tools"
+    packVersion: str | None = Field(default=None, max_length=32)
     selection: str = Field(default="", max_length=2048)
     version: int = Field(default=1, ge=1)
-    question: str = Field(default=QUESTION, min_length=1, max_length=500)
+    question: str | None = Field(default=None, min_length=1, max_length=500)
     exercise: bool = False
 
 
 class Run:
-    def __init__(self, body, owner):
+    def __init__(self, body, owner, course: Course):
         self.id = uuid.uuid4().hex
         self.owner = owner
         self.body = body
-        self.context = {
-            "project": "mini-agent",
-            "workspace": body.workspace,
-            "step": body.step,
-            "objective": STEPS[body.step],
-            "file": "loop.py",
-            "selection": body.selection,
-            "version": body.version,
-        }
-        self.scope = "mini-agent/" + body.workspace
+        self.context = course.snapshot(
+            body.workspace, body.step, body.selection, body.version
+        ).model_dump()
+        self.scope = course.manifest.id + "/" + body.workspace
         self.seq = 0
         self.events = deque()
         self.sizes = deque()
@@ -150,6 +140,7 @@ class Run:
 
 class Manager:
     def __init__(self, directory):
+        self.course = Course()
         self.runs = {}
         self.keys = {}
         self.active = None
@@ -200,10 +191,6 @@ class Manager:
                 await self.worker.close()
 
     async def start(self, body, owner):
-        if body.mode == "real" and (
-            body.selection not in CODE or body.question != QUESTION
-        ):
-            raise HTTPException(422, "真实调用仅接受内置问题和原稿选区")
         async with self.lock:
             key = (owner, body.key)
             if key in self.keys:
@@ -214,9 +201,36 @@ class Manager:
             signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
             archived = self.history.by_key(body.key)
             if archived:
-                if archived[0] != signature:
+                expected = signature
+                if (
+                    "packVersion" not in archived[1]["context"]
+                    and body.packVersion is None
+                ):
+                    # Preserve P0 idempotency with its original field order and default question.
+                    legacy = body.model_copy(
+                        update={
+                            "question": body.question
+                            or "请用两句话解释当前步骤中的 await。"
+                        }
+                    )
+                    expected = hashlib.sha256(
+                        legacy.model_dump_json(exclude={"packVersion"}).encode()
+                    ).hexdigest()
+                if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return archived[1]
+            if (
+                body.packVersion is not None
+                and body.packVersion != self.course.manifest.version
+            ):
+                raise HTTPException(409, "课程版本已更新，请重新加载课程")
+            question = body.question or self.course.manifest.question
+            if body.mode == "real" and (
+                len(body.selection) > 512
+                or body.selection not in self.course.starter
+                or question != self.course.manifest.question
+            ):
+                raise HTTPException(422, "真实调用仅接受内置问题和不超过 512 字的原稿选区")
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
             if not self.worker.process or self.worker.process.returncode is not None:
@@ -228,7 +242,7 @@ class Manager:
                 ):
                     del self.runs[rid]
                     self.keys.pop((r.owner, r.body.key), None)
-            run = Run(body, owner)
+            run = Run(body, owner, self.course)
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
@@ -242,8 +256,13 @@ class Manager:
                     runId=run.id,
                     mode=body.mode,
                     context=run.context,
-                    question=body.question,
+                    question=question,
                     exercise=body.exercise,
+                    **(
+                        {"exerciseFeedback": self.course.steps[body.step].feedback}
+                        if body.exercise
+                        else {}
+                    ),
                 )
                 self.deadline = asyncio.get_running_loop().call_later(
                     150,
@@ -261,12 +280,12 @@ def get_run(request: Request, run_id: str):
     return run
 
 
-@router.post("", response_model=State)
+@router.post("", response_model=State, response_model_exclude_unset=True)
 async def start(body: Start, request: Request):
     return await request.app.state.manager.start(body, request.cookies["devlearn"])
 
 
-@router.get("/{run_id}", response_model=State)
+@router.get("/{run_id}", response_model=State, response_model_exclude_unset=True)
 async def state(run_id: str, request: Request):
     manager = request.app.state.manager
     if run_id in manager.runs:

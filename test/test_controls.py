@@ -33,7 +33,8 @@ def test_decision(client, allow):
     state, events = outcome(client, rid)
     assert state["status"] == "completed"
     assert sum(e["type"] == ("approved" if allow else "rejected") for e in events) == 1
-    assert ("await 会等待" in state["text"]) == allow
+    feedback = app.state.manager.course.steps["tools"].feedback
+    assert (feedback in state["text"]) == allow
 
 
 def test_cancel_and_crash(client):

@@ -140,6 +140,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/mini-agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Course */
+        get: operations["course_api_projects_mini_agent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["complete_api_progress_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -153,6 +187,21 @@ export interface components {
             callId: string;
             /** Allow */
             allow: boolean;
+        };
+        /** Completion */
+        Completion: {
+            /**
+             * Workspace
+             * @enum {string}
+             */
+            workspace: "practice-a" | "practice-b";
+            /**
+             * Step
+             * @enum {string}
+             */
+            step: "messages" | "loop" | "tools";
+            /** Packversion */
+            packVersion: string;
         };
         /** Context */
         Context: {
@@ -170,11 +219,58 @@ export interface components {
             selection: string;
             /** Version */
             version: number;
+            /** Packversion */
+            packVersion?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Knowledgeids */
+            knowledgeIds?: string[];
+        };
+        /** CourseView */
+        CourseView: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /** Source */
+            source: string;
+            /** Rights */
+            rights: string;
+            /** File */
+            file: string;
+            /** Starter */
+            starter: string;
+            /** Question */
+            question: string;
+            /** Lessons */
+            lessons: components["schemas"]["Lesson"][];
+            /** Progress */
+            progress: {
+                [key: string]: "new" | "learning" | "completed";
+            };
         };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Lesson */
+        Lesson: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "messages" | "loop" | "tools";
+            /** Title */
+            title: string;
+            /** Objective */
+            objective: string;
+            /** Knowledgeids */
+            knowledgeIds: string[];
+            /** Markdown */
+            markdown: string;
         };
         /** Metrics */
         Metrics: {
@@ -218,7 +314,9 @@ export interface components {
              * @default tools
              * @enum {string}
              */
-            step: "loop" | "tools";
+            step: "messages" | "loop" | "tools";
+            /** Packversion */
+            packVersion?: string | null;
             /**
              * Selection
              * @default
@@ -229,11 +327,8 @@ export interface components {
              * @default 1
              */
             version: number;
-            /**
-             * Question
-             * @default 请用两句话解释当前步骤中的 await。
-             */
-            question: string;
+            /** Question */
+            question?: string | null;
             /**
              * Exercise
              * @default false
@@ -663,13 +758,77 @@ export interface operations {
         parameters: {
             query: {
                 workspace: "practice-a" | "practice-b";
-                step: "loop" | "tools";
+                step: "messages" | "loop" | "tools";
             };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    course_api_projects_mini_agent_get: {
+        parameters: {
+            query: {
+                workspace: "practice-a" | "practice-b";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_api_progress_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Completion"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
-export const question = "请用两句话解释当前步骤中的 await。";
 export interface TutorProps {
   workspace: string;
   step: string;
   selection: string;
   version: number;
+  title?: string;
+  packVersion?: string;
+  courseQuestion?: string;
+  onCompleted: (context: Reply["context"]) => void;
 }
 type Reply = components["schemas"]["State"];
 const terminal = (s: string) =>
@@ -26,7 +29,8 @@ export function Tutor(props: TutorProps) {
   const [records, save] = useState<Record<string, Reply>>({});
   const [mode, setMode] = useState("simulated");
   const [exercise, setExercise] = useState(false);
-  const [draft, setDraft] = useState(question);
+  const [draft, setDraft] = useState<string>();
+  const prompt = (mode === "real" ? props.courseQuestion : draft ?? props.courseQuestion) ?? "";
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
@@ -53,6 +57,7 @@ export function Tutor(props: TutorProps) {
       ...previous,
       [run.context.workspace + "/" + run.context.step]: run,
     }));
+    if (run.status === "completed") props.onCompleted(run.context);
   }
   async function attach(run: Reply) {
     remember(run);
@@ -154,16 +159,21 @@ export function Tutor(props: TutorProps) {
     };
   }, []);
   async function send() {
+    if (!props.packVersion || !prompt.trim()) return;
     setBusy(true);
     fail("");
     try {
       await attach(
         await api("/runs", {
-          ...props,
+          workspace: props.workspace,
+          step: props.step,
+          selection: props.selection,
+          version: props.version,
+          packVersion: props.packVersion,
           key: crypto.randomUUID(),
           mode,
           exercise,
-          question: mode === "real" ? question : draft,
+          question: prompt,
         }),
       );
     } catch (e) {
@@ -177,7 +187,7 @@ export function Tutor(props: TutorProps) {
       <header>
         <h2>AI 学习导师</h2>
         <small>
-          已关联 · {props.step === "tools" ? "工具调用" : "Agent Loop"}
+          {props.title ? "已关联 · " + props.title : "正在等待课程"}
         </small>
       </header>
       <section className="history" aria-live="polite">
@@ -201,7 +211,7 @@ export function Tutor(props: TutorProps) {
             )}
             {visible.pending && (
               <div>
-                允许读取内置练习反馈？
+                允许读取本步练习反馈？
                 {[true, false].map((allow) => (
                   <button
                     key={String(allow)}
@@ -253,15 +263,15 @@ export function Tutor(props: TutorProps) {
             checked={exercise}
             onChange={(e) => setExercise(e.target.checked)}
           />
-          验证工具授权
+          获取本步反馈
         </label>
         <textarea
           aria-label="导师问题"
-          value={mode === "real" ? question : draft}
+          value={prompt}
           readOnly={mode === "real"}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button disabled={busy || !draft.trim()}>发送提问</button>
+        <button disabled={busy || !props.packVersion || !prompt.trim()}>发送提问</button>
         {busy && reply && (
           <button
             type="button"

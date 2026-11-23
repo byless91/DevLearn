@@ -75,6 +75,56 @@ try {
   await page.goto(base);
   await page.getByLabel("一次性配对码").fill(code);
   await page.getByRole("button", { name: "连接", exact: true }).click();
+  const messages = page.getByRole("button", { name: "01　消息与单次调用" });
+  const loop = page.getByRole("button", { name: "02　Agent Loop" });
+  const tools = page.getByRole("button", { name: "03　实现工具调用" });
+  const send = page.getByRole("button", { name: "发送提问" });
+  const complete = page.getByRole("button", { name: "标记完成" });
+  const lesson = page.getByRole("main");
+  await page.getByRole("heading", { name: "消息与单次调用" }).waitFor();
+  await messages.waitFor();
+  await page.getByRole("heading", { name: "分级提示" }).waitFor();
+  await page.screenshot({ path: join(dir, "p1-messages.png") });
+
+  const submissions = [];
+  const record = (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/runs")) {
+      submissions.push(request.postDataJSON());
+    }
+  };
+  page.on("request", record);
+  await send.click();
+  await page.getByText(/区分用户消息与助手回复，检查单次调用的消息顺序。/).waitFor();
+  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await loop.click();
+  await send.click();
+  await page.getByText(/区分最终回答、工具请求与轮次上限。/).waitFor();
+  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  page.off("request", record);
+  assert.deepEqual(submissions.map((request) => request.step), ["messages", "loop"]);
+  assert.equal(submissions[0].question, submissions[1].question);
+  assert.equal(submissions[0].packVersion, "1.0.0");
+
+  const progressPath = "**/api/progress";
+  const unavailable = (route) => route.fulfill({ status: 503, json: { detail: "进度保存失败，请重试" } });
+  await page.route(progressPath, unavailable);
+  await complete.click();
+  await lesson.getByRole("alert").getByText(/进度保存失败/).waitFor();
+  assert.equal(await lesson.getByRole("button", { name: "已完成" }).count(), 0);
+  await page.screenshot({ path: join(dir, "p1-progress-error.png") });
+  await page.unroute(progressPath, unavailable);
+  await complete.click();
+  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  await send.click();
+  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.reload();
+  await loop.click();
+  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  await page.getByLabel("当前练习目录").selectOption("practice-b");
+  await complete.waitFor();
+  await page.getByLabel("当前练习目录").selectOption("practice-a");
+  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+
   await page.getByRole("button", { name: "知识关系图谱" }).click();
   await page.locator(".graph canvas").first().waitFor();
   const graph = await page.locator(".graph").boundingBox();
@@ -87,6 +137,7 @@ try {
   await page.screenshot({ path: join(dir, "graph.png") });
   await page.getByRole("button", { name: "进入关联步骤" }).click();
   await page.getByRole("button", { name: "打开 loop.py" }).click();
+  await page.getByText("代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。", { exact: true }).waitFor();
   const editor = page.locator(".monaco-editor").first();
   await editor.waitFor();
   await editor.click();
@@ -98,8 +149,9 @@ try {
   assert.match((await posted).postDataJSON().selection, /execute_tool/);
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await editor.click();
-  await page.keyboard.press("Control+End");
-  await page.keyboard.insertText("# 内存练习");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("# 内存练习\n");
+  await editor.locator(".view-lines").getByText(/内存练习/).waitFor();
   await page.getByRole("button", { name: "Diff", exact: true }).click();
   await page.locator(".monaco-diff-editor").waitFor();
   await page
@@ -108,12 +160,12 @@ try {
     )
     .first()
     .waitFor({ state: "attached" });
-  await page.getByLabel("验证工具授权").check();
+  await page.getByLabel("获取本步反馈").check();
   await page.getByRole("button", { name: "发送提问" }).click();
   await page.getByRole("button", { name: "允许一次" }).waitFor();
-  await page.getByRole("button", { name: "01　Agent Loop" }).click();
+  await loop.click();
   assert.equal(await page.getByRole("button", { name: "允许一次" }).count(), 0);
-  await page.getByRole("button", { name: "02　实现工具调用" }).click();
+  await tools.click();
   const beforeReload = await page.evaluate(() => sessionStorage.getItem("devlearn.last"));
   let resubmitted = 0;
   const countSubmissions = (r) => {
@@ -121,6 +173,7 @@ try {
   };
   page.on("request", countSubmissions);
   await page.reload();
+  await tools.click();
   await page.getByRole("button", { name: "允许一次" }).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem("devlearn.last")), beforeReload);
   assert.equal(resubmitted, 0);
@@ -128,8 +181,7 @@ try {
   await page.getByRole("button", { name: "允许一次" }).click();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
-  const exercise = page.getByLabel("验证工具授权");
-  const send = page.getByRole("button", { name: "发送提问" });
+  const exercise = page.getByLabel("获取本步反馈");
   const approve = page.getByRole("button", { name: "允许一次" });
   const interrupted = page.getByText("工具 · exercise_feedback · 已中断", { exact: true });
   await exercise.check();
@@ -162,7 +214,7 @@ try {
     0,
   );
   if (live) {
-    await page.getByLabel("验证工具授权").uncheck();
+    await page.getByLabel("获取本步反馈").uncheck();
     await page.getByLabel("调用方式").selectOption("real");
     await page.getByRole("button", { name: "发送提问" }).click();
     await page
