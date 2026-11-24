@@ -16,6 +16,7 @@ class RelationCitation(BaseModel):
 class RelationSnapshot(BaseModel):
     id: str
     graphVersion: str
+    graphId: str | None = None
     source: RelationEndpoint
     target: RelationEndpoint
     kind: str

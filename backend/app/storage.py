@@ -12,7 +12,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3):
+        if version not in (0, 1, 2, 3, 4):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         with self.db:
@@ -28,7 +28,10 @@ class History:
                 id TEXT PRIMARY KEY, workspace TEXT NOT NULL, kind TEXT NOT NULL,
                 before_hash TEXT NOT NULL, after_hash TEXT NOT NULL, previous BLOB,
                 state TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=3")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS installed_packs (
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, version TEXT NOT NULL,
+                digest TEXT NOT NULL, info TEXT NOT NULL, snapshot TEXT NOT NULL)""")
+            self.db.execute("PRAGMA user_version=4")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -51,7 +54,7 @@ class History:
                     run.id,
                     str(run.body.key),
                     signature,
-                    run.body.workspace,
+                    run.storage_scope,
                     run.body.step,
                     json.dumps(run.view(), ensure_ascii=False),
                 ),
@@ -68,7 +71,7 @@ class History:
             if run.status == "completed" and run.body.relation is None and run.body.testToken is None:
                 self.db.execute(
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
-                    (run.body.workspace, run.body.step, "learning"),
+                    (run.storage_scope, run.body.step, "learning"),
                 )
         record = {
             "runId": run.id,

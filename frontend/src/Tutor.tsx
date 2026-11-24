@@ -7,6 +7,8 @@ export interface TutorProps {
   showingGraph: boolean;
   onBusy: (busy: boolean) => void;
   workspace: string;
+  project: string;
+  offlineOnly: boolean;
   step: string;
   selection: string;
   version: number;
@@ -41,16 +43,20 @@ export function Tutor(props: TutorProps) {
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
   const [draft, setDraft] = useState<string>();
-  const prompt = (mode === "real" ? props.courseQuestion : draft ?? props.courseQuestion) ?? "";
+  const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
+  const prompt = (actualMode === "real" ? props.courseQuestion : draft ?? props.courseQuestion) ?? "";
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
-  const selected = props.workspace + "/" + props.step;
+  const group = props.project + "/" + props.workspace;
+  const selected = group + "/" + props.step;
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
   useEffect(() => {
+    if (!props.packVersion) return;
     let current = true;
-    void api("/history?workspace=" + props.workspace + "&step=" + props.step)
+    void api("/history?workspace=" + props.workspace + "&step=" + props.step +
+      (props.project === "mini-agent" ? "" : "&project=" + props.project))
       .then(({ last }) => {
         if (current && last)
           save((previous) =>
@@ -63,13 +69,13 @@ export function Tutor(props: TutorProps) {
     return () => {
       current = false;
     };
-  }, [selected, props.workspace, props.step]);
+  }, [selected, props.workspace, props.step, props.project, props.packVersion]);
   function remember(run: Reply) {
     show(run);
     const { workspace, step, relation } = run.context;
     save((previous) => ({
       ...previous,
-      [workspace + "/" + (relation ? "graph" : step)]: run,
+      [run.context.project + "/" + workspace + "/" + (relation ? "graph" : step)]: run,
     }));
     if (!relation && run.status === "completed") props.onCompleted(run.context);
   }
@@ -183,13 +189,14 @@ export function Tutor(props: TutorProps) {
         await api("/runs", {
           workspace: props.workspace,
           step: props.step,
+          ...(props.project === "mini-agent" ? {} : { project: props.project }),
           packVersion: props.packVersion,
           key: crypto.randomUUID(),
           ...(relation ? { relation } : {
             selection: props.selection,
             version: props.version,
-            mode: props.disk ? "simulated" : mode,
-            exercise: props.disk ? false : exercise,
+            mode: actualMode,
+            exercise: props.disk || props.offlineOnly ? false : exercise,
             question: prompt,
             ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
           }),
@@ -201,7 +208,7 @@ export function Tutor(props: TutorProps) {
     }
   }
   useImperativeHandle(props.ref, () => ({ explain: (relation) => { void send(relation); } }));
-  const visible = records[props.showingGraph ? props.workspace + "/graph" : selected];
+  const visible = records[props.showingGraph ? group + "/graph" : selected];
   const relation = visible?.context.relation;
   return (
     <aside className="tutor">
@@ -287,7 +294,7 @@ export function Tutor(props: TutorProps) {
             <option value="guided">Guided · 分级提示</option>
             <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
           </select>
-        </label> : <><label>
+        </label> : props.offlineOnly ? <small>导入课程 · 离线指导</small> : <><label>
           调用方式
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="simulated">离线模拟</option>
@@ -306,7 +313,7 @@ export function Tutor(props: TutorProps) {
         <textarea
           aria-label="导师问题"
           value={prompt}
-          readOnly={!props.disk && mode === "real"}
+          readOnly={actualMode === "real"}
           onChange={(e) => setDraft(e.target.value)}
         />
         <button disabled={busy || !props.packVersion || !prompt.trim() ||

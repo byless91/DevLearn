@@ -1,0 +1,15 @@
+{
+  "id": "trace-basics",
+  "title": "响应轨迹练习",
+  "version": "1.0.0",
+  "source": "DevLearn 离线验收原创练习",
+  "rights": "本仓库测试材料",
+  "knowledgePack": "agent-development",
+  "knowledgeVersion": "1.0.0",
+  "starter": "starter/trace.txt",
+  "question": "我应该先观察轨迹中的哪条记录？",
+  "lessons": [
+    {"id":"trace-intro","title":"初读响应轨迹","objective":"找出用户消息和第一次响应","document":"lessons/intro.md","knowledgeIds":["messages"],"feedback":"先标出第一条 user 记录，再区分后续响应。"},
+    {"id":"tools","title":"追踪工具结果","objective":"辨认轨迹中调用与返回的顺序","document":"lessons/tools.md","knowledgeIds":["tools"],"feedback":"先找 tool_request，再沿相同调用 ID 找到 tool_result。"}
+  ]
+}

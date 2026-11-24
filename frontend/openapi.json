@@ -646,6 +646,140 @@
         }
       }
     },
+    "/api/packs": {
+      "get": {
+        "summary": "Packages",
+        "operationId": "packages_api_packs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PackInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Packages Api Packs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/packs/preview": {
+      "post": {
+        "summary": "Preview Package",
+        "operationId": "preview_package_api_packs_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/packs/confirm": {
+      "post": {
+        "summary": "Confirm Package",
+        "operationId": "confirm_package_api_packs_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/packs/cancel": {
+      "post": {
+        "summary": "Cancel Package",
+        "operationId": "cancel_package_api_packs_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -702,6 +836,19 @@
       "get": {
         "summary": "Knowledge Graph",
         "operationId": "knowledge_graph_api_knowledge_graph_get",
+        "parameters": [
+          {
+            "name": "pack",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "default": "agent-development",
+              "title": "Pack"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -709,6 +856,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GraphView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -736,13 +893,26 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "messages",
-                "loop",
-                "tools"
-              ],
               "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
               "title": "Step"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
             }
           }
         ],
@@ -768,11 +938,21 @@
         }
       }
     },
-    "/api/projects/mini-agent": {
+    "/api/projects/{project}": {
       "get": {
         "summary": "Course",
-        "operationId": "course_api_projects_mini_agent_get",
+        "operationId": "course_api_projects__project__get",
         "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          },
           {
             "name": "workspace",
             "in": "query",
@@ -781,6 +961,22 @@
               "type": "string",
               "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
               "title": "Workspace"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
             }
           }
         ],
@@ -878,12 +1074,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "messages",
-                "loop",
-                "tools"
-              ],
               "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
               "title": "Step"
             }
           }
@@ -1191,11 +1383,7 @@
           },
           "step": {
             "type": "string",
-            "enum": [
-              "messages",
-              "loop",
-              "tools"
-            ],
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Step"
           },
           "packVersion": {
@@ -1282,17 +1470,25 @@
           },
           "step": {
             "type": "string",
-            "enum": [
-              "messages",
-              "loop",
-              "tools"
-            ],
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Step"
           },
           "packVersion": {
             "type": "string",
             "maxLength": 32,
             "title": "Packversion"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
           }
         },
         "additionalProperties": false,
@@ -1463,23 +1659,30 @@
             "title": "Lessons"
           },
           "progress": {
-            "additionalProperties": {
-              "type": "string",
-              "enum": [
-                "new",
-                "learning",
-                "completed"
-              ]
-            },
-            "propertyNames": {
-              "enum": [
-                "messages",
-                "loop",
-                "tools"
-              ]
+            "patternProperties": {
+              "^[a-z][a-z0-9-]{0,39}$": {
+                "type": "string",
+                "enum": [
+                  "new",
+                  "learning",
+                  "completed"
+                ]
+              }
             },
             "type": "object",
             "title": "Progress"
+          },
+          "builtIn": {
+            "type": "boolean",
+            "title": "Builtin"
+          },
+          "knowledgePack": {
+            "type": "string",
+            "title": "Knowledgepack"
+          },
+          "knowledgeVersion": {
+            "type": "string",
+            "title": "Knowledgeversion"
           }
         },
         "type": "object",
@@ -1493,7 +1696,10 @@
           "starter",
           "question",
           "lessons",
-          "progress"
+          "progress",
+          "builtIn",
+          "knowledgePack",
+          "knowledgeVersion"
         ],
         "title": "CourseView"
       },
@@ -1681,6 +1887,8 @@
               "$ref": "#/components/schemas/Source"
             },
             "type": "object",
+            "maxProperties": 60,
+            "minProperties": 1,
             "title": "Sources"
           },
           "nodes": {
@@ -1689,7 +1897,7 @@
             },
             "type": "array",
             "maxItems": 30,
-            "minItems": 20,
+            "minItems": 1,
             "title": "Nodes"
           },
           "edges": {
@@ -1700,6 +1908,10 @@
             "maxItems": 120,
             "minItems": 1,
             "title": "Edges"
+          },
+          "packId": {
+            "type": "string",
+            "title": "Packid"
           },
           "lessons": {
             "additionalProperties": {
@@ -1720,6 +1932,7 @@
           "sources",
           "nodes",
           "edges",
+          "packId",
           "lessons"
         ],
         "title": "GraphView"
@@ -1741,11 +1954,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "enum": [
-              "messages",
-              "loop",
-              "tools"
-            ],
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Id"
           },
           "title": {
@@ -1782,22 +1991,28 @@
         "properties": {
           "id": {
             "type": "string",
-            "enum": [
-              "messages",
-              "loop",
-              "tools"
-            ],
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Id"
           },
           "title": {
             "type": "string",
             "title": "Title"
+          },
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "packVersion": {
+            "type": "string",
+            "title": "Packversion"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "title"
+          "title",
+          "project",
+          "packVersion"
         ],
         "title": "LessonLink"
       },
@@ -1906,7 +2121,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "const": "mini-agent"
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
               },
               {
                 "type": "null"
@@ -1925,6 +2140,110 @@
           "evidence"
         ],
         "title": "Node"
+      },
+      "PackConfirmation": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "PackConfirmation"
+      },
+      "PackInfo": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project",
+              "knowledge"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "rights": {
+            "type": "string",
+            "title": "Rights"
+          },
+          "builtIn": {
+            "type": "boolean",
+            "title": "Builtin",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "version",
+          "source",
+          "rights"
+        ],
+        "title": "PackInfo"
+      },
+      "PackInput": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "project",
+              "knowledge"
+            ],
+            "title": "Kind"
+          },
+          "root": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 3,
+            "title": "Root"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "root"
+        ],
+        "title": "PackInput"
+      },
+      "PackPreview": {
+        "properties": {
+          "pack": {
+            "$ref": "#/components/schemas/PackInfo"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack",
+          "token"
+        ],
+        "title": "PackPreview"
       },
       "PairCode": {
         "properties": {
@@ -2022,6 +2341,18 @@
             "type": "string",
             "maxLength": 32,
             "title": "Graphversion"
+          },
+          "graphId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graphid"
           }
         },
         "additionalProperties": false,
@@ -2041,6 +2372,17 @@
           "graphVersion": {
             "type": "string",
             "title": "Graphversion"
+          },
+          "graphId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graphid"
           },
           "source": {
             "$ref": "#/components/schemas/RelationEndpoint"
@@ -2168,11 +2510,7 @@
           },
           "step": {
             "type": "string",
-            "enum": [
-              "messages",
-              "loop",
-              "tools"
-            ],
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Step",
             "default": "tools"
           },
@@ -2249,6 +2587,18 @@
               }
             ],
             "title": "Testtoken"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
           }
         },
         "additionalProperties": false,

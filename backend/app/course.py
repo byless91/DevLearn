@@ -1,4 +1,4 @@
-"""The single bundled Mini Agent course and its public learning context."""
+"""Validated course content and its public learning context."""
 
 from pathlib import Path
 from typing import Annotated, Literal
@@ -8,8 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from .contracts import Context
 
 Workspace = Annotated[str, Field(pattern=r"^(practice-[ab]|[0-9a-f]{32})$")]
-StepId = Literal["messages", "loop", "tools"]
+ContentId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
+StepId = ContentId
 Progress = Literal["new", "learning", "completed"]
+BUILTIN_PROJECT = "mini-agent"
+BUILTIN_GRAPH = "agent-development"
 PACK_DIR = Path(__file__).resolve().parents[2] / "content/project-packs/mini-agent"
 
 EXERCISE_EDITS = {
@@ -50,20 +53,22 @@ class LessonSpec(BaseModel):
     document: str
     knowledgeIds: list[str] = Field(min_length=1)
     feedback: str = Field(min_length=1, max_length=400)
-    checkId: StepId
+    checkId: StepId | None = None
 
 
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: Literal["mini-agent"]
+    id: ContentId
     title: str = Field(min_length=1, max_length=80)
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
-    source: str = Field(min_length=1)
-    rights: str = Field(min_length=1)
+    source: str = Field(min_length=1, max_length=300)
+    rights: str = Field(min_length=1, max_length=300)
     starter: str
     question: str = Field(min_length=1, max_length=500)
-    lessons: list[LessonSpec]
+    lessons: list[LessonSpec] = Field(min_length=1, max_length=12)
+    knowledgePack: ContentId = BUILTIN_GRAPH
+    knowledgeVersion: str = Field(default="1.0.0", pattern=r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
 
 
 class Lesson(BaseModel):
@@ -85,6 +90,9 @@ class CourseView(BaseModel):
     question: str
     lessons: list[Lesson]
     progress: dict[StepId, Progress]
+    builtIn: bool
+    knowledgePack: str
+    knowledgeVersion: str
 
 
 def read_asset(root: Path, reference: str, directory: str, suffix: str) -> str:
@@ -103,24 +111,36 @@ def read_asset(root: Path, reference: str, directory: str, suffix: str) -> str:
 
 
 class Course:
-    def __init__(self, directory: Path = PACK_DIR):
-        root = directory.resolve()
-        manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
-        if [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
-            raise ValueError("Mini Agent 课程必须依次包含三个不同步骤")
-        if any(step.checkId != step.id for step in manifest.lessons):
-            raise ValueError("Mini Agent 内置检查必须与章节一一对应")
+    def __init__(self, directory: Path = PACK_DIR, *, snapshot: dict[str, str] | None = None):
+        self.built_in = snapshot is None
+        if snapshot is None:
+            root = directory.resolve()
+            manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
+            if manifest.id != BUILTIN_PROJECT or [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
+                raise ValueError("Mini Agent 课程必须依次包含三个内置步骤")
+            if any(step.checkId != step.id for step in manifest.lessons):
+                raise ValueError("Mini Agent 内置检查必须与章节一一对应")
+            starter = read_asset(root, manifest.starter, "starter", ".py")
+            lessons = {step.document: read_asset(root, step.document, "lessons", ".md") for step in manifest.lessons}
+        else:
+            manifest = Manifest.model_validate_json(snapshot["manifest.json"])
+            if manifest.id == BUILTIN_PROJECT or any(step.checkId is not None for step in manifest.lessons):
+                raise ValueError("导入项目不能继承内置练习权限")
+            starter = snapshot[manifest.starter]
+            lessons = snapshot
         self.manifest = manifest
         self.steps = {step.id: step for step in manifest.lessons}
+        if len(self.steps) != len(manifest.lessons):
+            raise ValueError("课程步骤 ID 重复")
         self.file = Path(manifest.starter).name
-        self.starter = read_asset(root, manifest.starter, "starter", ".py")
+        self.starter = starter
         self.lessons = [
             Lesson(
                 id=step.id,
                 title=step.title,
                 objective=step.objective,
                 knowledgeIds=step.knowledgeIds,
-                markdown=read_asset(root, step.document, "lessons", ".md"),
+                markdown=lessons[step.document],
             )
             for step in manifest.lessons
         ]
@@ -137,7 +157,13 @@ class Course:
             question=self.manifest.question,
             lessons=self.lessons,
             progress={step.id: progress.get(step.id, "new") for step in self.lessons},
+            builtIn=self.built_in,
+            knowledgePack=self.manifest.knowledgePack,
+            knowledgeVersion=self.manifest.knowledgeVersion,
         )
+
+    def storage_scope(self, workspace: str):
+        return workspace if self.built_in else f"{self.manifest.id}/{self.manifest.version}/{workspace}"
 
     def snapshot(
         self, workspace: Workspace, step_id: StepId, selection: str, version: int

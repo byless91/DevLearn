@@ -27,8 +27,9 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
     if (!host.current) return;
     const buffer = buffers.get(scope) ?? { text: starter, version: 1 };
     buffers.set(scope, buffer);
-    const uri = monaco.Uri.parse("inmemory://mini-agent/" + scope + "/" + file);
-    const model = monaco.editor.createModel(buffer.text, "python", uri);
+    const uri = monaco.Uri.parse("inmemory://devlearn/" + scope + "/" + file);
+    const language = file.endsWith(".py") ? "python" : "plaintext";
+    const model = monaco.editor.createModel(buffer.text, language, uri);
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
       theme: "vs-dark",
@@ -39,7 +40,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       readOnly,
     };
     const original = diff
-      ? monaco.editor.createModel(compareTo ?? starter, "python")
+      ? monaco.editor.createModel(compareTo ?? starter, language)
       : null;
     const compare = diff
       ? monaco.editor.createDiffEditor(host.current, {

@@ -266,6 +266,35 @@ hr {
   background: #19242d;
   overflow-wrap: anywhere;
 }
+.local-content {
+  max-width: 720px;
+  overflow-wrap: anywhere;
+}
+.local-content form {
+  display: grid;
+  gap: 8px;
+  max-width: 460px;
+}
+.local-content label {
+  display: grid;
+  gap: 4px;
+}
+.local-content input {
+  width: 100%;
+  min-width: 0;
+}
+.pack-list {
+  padding: 0;
+  list-style: none;
+}
+.pack-list li, .pack-preview {
+  border-block-start: 1px solid #344753;
+  padding: 12px 0;
+}
+.pack-list small {
+  margin-inline-start: 8px;
+  color: #bfcbd6;
+}
 .mentor {
   border-left: 1px solid #35404c;
   display: flex;

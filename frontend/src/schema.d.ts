@@ -259,6 +259,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Packages */
+        get: operations["packages_api_packs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/packs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Package */
+        post: operations["preview_package_api_packs_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/packs/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Package */
+        post: operations["confirm_package_api_packs_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/packs/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Package */
+        post: operations["cancel_package_api_packs_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -327,7 +395,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/mini-agent": {
+    "/api/projects/{project}": {
         parameters: {
             query?: never;
             header?: never;
@@ -335,7 +403,7 @@ export interface paths {
             cookie?: never;
         };
         /** Course */
-        get: operations["course_api_projects_mini_agent_get"];
+        get: operations["course_api_projects__project__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -492,11 +560,8 @@ export interface components {
         CheckInput: {
             /** Revision */
             revision: string;
-            /**
-             * Step
-             * @enum {string}
-             */
-            step: "messages" | "loop" | "tools";
+            /** Step */
+            step: string;
             /** Packversion */
             packVersion: string;
         };
@@ -526,13 +591,12 @@ export interface components {
         Completion: {
             /** Workspace */
             workspace: string;
-            /**
-             * Step
-             * @enum {string}
-             */
-            step: "messages" | "loop" | "tools";
+            /** Step */
+            step: string;
             /** Packversion */
             packVersion: string;
+            /** Project */
+            project?: string | null;
         };
         /** Confirmation */
         Confirmation: {
@@ -592,6 +656,12 @@ export interface components {
             progress: {
                 [key: string]: "new" | "learning" | "completed";
             };
+            /** Builtin */
+            builtIn: boolean;
+            /** Knowledgepack */
+            knowledgePack: string;
+            /** Knowledgeversion */
+            knowledgeVersion: string;
         };
         /** DiskContext */
         DiskContext: {
@@ -670,6 +740,8 @@ export interface components {
             nodes: components["schemas"]["Node"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+            /** Packid */
+            packId: string;
             /** Lessons */
             lessons: {
                 [key: string]: components["schemas"]["LessonLink"][];
@@ -682,11 +754,8 @@ export interface components {
         };
         /** Lesson */
         Lesson: {
-            /**
-             * Id
-             * @enum {string}
-             */
-            id: "messages" | "loop" | "tools";
+            /** Id */
+            id: string;
             /** Title */
             title: string;
             /** Objective */
@@ -698,13 +767,14 @@ export interface components {
         };
         /** LessonLink */
         LessonLink: {
-            /**
-             * Id
-             * @enum {string}
-             */
-            id: "messages" | "loop" | "tools";
+            /** Id */
+            id: string;
             /** Title */
             title: string;
+            /** Project */
+            project: string;
+            /** Packversion */
+            packVersion: string;
         };
         /** Metrics */
         Metrics: {
@@ -735,7 +805,54 @@ export interface components {
             /** Evidence */
             evidence: string[];
             /** Projectid */
-            projectId?: "mini-agent" | null;
+            projectId?: string | null;
+        };
+        /** PackConfirmation */
+        PackConfirmation: {
+            /**
+             * Token
+             * Format: uuid
+             */
+            token: string;
+        };
+        /** PackInfo */
+        PackInfo: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "project" | "knowledge";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /** Source */
+            source: string;
+            /** Rights */
+            rights: string;
+            /**
+             * Builtin
+             * @default false
+             */
+            builtIn: boolean;
+        };
+        /** PackInput */
+        PackInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "project" | "knowledge";
+            /** Root */
+            root: string;
+        };
+        /** PackPreview */
+        PackPreview: {
+            pack: components["schemas"]["PackInfo"];
+            /** Token */
+            token: string;
         };
         /** PairCode */
         PairCode: {
@@ -775,6 +892,8 @@ export interface components {
             id: string;
             /** Graphversion */
             graphVersion: string;
+            /** Graphid */
+            graphId?: string | null;
         };
         /** RelationSnapshot */
         RelationSnapshot: {
@@ -782,6 +901,8 @@ export interface components {
             id: string;
             /** Graphversion */
             graphVersion: string;
+            /** Graphid */
+            graphId?: string | null;
             source: components["schemas"]["RelationEndpoint"];
             target: components["schemas"]["RelationEndpoint"];
             /** Kind */
@@ -837,9 +958,8 @@ export interface components {
             /**
              * Step
              * @default tools
-             * @enum {string}
              */
-            step: "messages" | "loop" | "tools";
+            step: string;
             /** Packversion */
             packVersion?: string | null;
             /**
@@ -863,6 +983,8 @@ export interface components {
             disk?: components["schemas"]["DiskInput"] | null;
             /** Testtoken */
             testToken?: string | null;
+            /** Project */
+            project?: string | null;
         };
         /** State */
         State: {
@@ -1584,6 +1706,125 @@ export interface operations {
             };
         };
     };
+    packages_api_packs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackInfo"][];
+                };
+            };
+        };
+    };
+    preview_package_api_packs_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_package_api_packs_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_package_api_packs_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pair_api_pair_post: {
         parameters: {
             query?: never;
@@ -1639,7 +1880,9 @@ export interface operations {
     };
     knowledge_graph_api_knowledge_graph_get: {
         parameters: {
-            query?: never;
+            query?: {
+                pack?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1655,13 +1898,23 @@ export interface operations {
                     "application/json": components["schemas"]["GraphView"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     history_api_history_get: {
         parameters: {
             query: {
                 workspace: string;
-                step: "messages" | "loop" | "tools";
+                step: string;
+                project?: string | null;
             };
             header?: never;
             path?: never;
@@ -1689,13 +1942,16 @@ export interface operations {
             };
         };
     };
-    course_api_projects_mini_agent_get: {
+    course_api_projects__project__get: {
         parameters: {
             query: {
                 workspace: string;
+                version?: string | null;
             };
             header?: never;
-            path?: never;
+            path: {
+                project: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -1761,7 +2017,7 @@ export interface operations {
             header?: never;
             path: {
                 workspace: string;
-                step: "messages" | "loop" | "tools";
+                step: string;
             };
             cookie?: never;
         };

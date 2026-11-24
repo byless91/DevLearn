@@ -79,7 +79,7 @@ def test_manifest_and_reference_traces(tmp_path):
         Course(copied)
 
 
-def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch):
+def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tmp_path):
     manager = app.state.manager
     course = client.get("/api/projects/mini-agent?workspace=practice-a").json()
     assert course["progress"] == {"messages": "new", "loop": "new", "tools": "new"}
@@ -135,9 +135,10 @@ def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch):
     assert sent[1]["exerciseFeedback"] == feedback
     prompts = []
     for command, lesson in zip(sent, course["lessons"]):
+        fixture = tmp_path / (lesson["id"] + ".json")
+        fixture.write_text(json.dumps(command), encoding="utf-8")
         probe = subprocess.run(
-            ["node", "test/pi_prompt_fixture.mjs"],
-            input=json.dumps(command),
+            ["node", "test/pi_prompt_fixture.mjs", str(fixture)],
             text=True,
             encoding="utf-8",
             capture_output=True,
@@ -182,7 +183,7 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
     }
     signature = hashlib.sha256(
         Start(key=key, step="loop", question="请用两句话解释当前步骤中的 await。")
-        .model_dump_json(exclude={"packVersion", "relation", "disk", "testToken"})
+        .model_dump_json(exclude={"packVersion", "relation", "disk", "testToken", "project"})
         .encode()
     ).hexdigest()
 

@@ -27,16 +27,16 @@ const matchesTitle = (item: Node, value: string) =>
 
 type Props = {
   data: Knowledge;
-  open: (step: string) => void;
+  open: (step: string, project: string, packVersion: string) => void;
   target?: { id: string };
   explaining: boolean;
-  explain: (relation: { id: string; graphVersion: string }) => void;
+  explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
 };
 
 export function Graph({ data, open, target, explaining, explain }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
-  const [selected, select] = useState("agent");
+  const [selected, select] = useState(data.nodes.find((item) => item.id === "agent")?.id ?? data.nodes[0].id);
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [local, setLocal] = useState(false);
@@ -116,7 +116,7 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     });
     observer.observe(element);
     return () => { observer.disconnect(); cy.destroy(); graph.current = null; };
-  }, [data]);
+  }, [data.packId, data.version]);
 
   useEffect(() => {
     if (!target) return;
@@ -212,7 +212,8 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
         <p>{node.summary}</p>
         <div className="actions">
           {data.lessons[node.id]?.map((lesson) =>
-            <button key={lesson.id} onClick={() => open(lesson.id)}>学习：{lesson.title}</button>)}
+            <button key={lesson.project + "/" + lesson.id}
+              onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>学习：{lesson.title}</button>)}
         </div>
         <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
         {edges.length > 0 && <>
@@ -226,7 +227,10 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
         {current && <section className="graph-edge" aria-label="关系依据">
           <p>{current.reason}</p>
           {evidence(current.evidence)}
-          <button disabled={explaining} onClick={() => explain({ id: current.id, graphVersion: data.version })}>
+          <button disabled={explaining} onClick={() => explain({
+            id: current.id, graphVersion: data.version,
+            ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),
+          })}>
             解释这条关系
           </button>
         </section>}

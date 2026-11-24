@@ -4,9 +4,11 @@ import { api } from "./api";
 import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type Knowledge } from "./Graph";
 import { ExercisePanel } from "./ExercisePanel";
+import { LocalContent, type Pack } from "./LocalContent";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
+const builtin = "mini-agent";
 type Course = components["schemas"]["CourseView"];
 type Step = Course["lessons"][number]["id"];
 type Progress = NonNullable<Course["progress"][Step]>;
@@ -24,6 +26,13 @@ const progressLabels: Record<Progress, string> = {
 const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "strong", "em", "blockquote"];
 
 export function Workspace() {
+  const [project, setProject] = useState(builtin);
+  const [linkVersion, setLinkVersion] = useState<string>();
+  const [packs, setPacks] = useState<Pack[]>([]);
+  const [contentVisible, setContentVisible] = useState(false);
+  const [contentError, setContentError] = useState("");
+  const contentBack = useRef<HTMLButtonElement>(null);
+  const contentTrigger = useRef<HTMLButtonElement>(null);
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [bindingForm, showBindingForm] = useState(false);
@@ -43,6 +52,7 @@ export function Workspace() {
   const [graphOpened, setGraphOpened] = useState(false);
   const [graphVisible, setGraphVisible] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
+  const [graphPack, setGraphPack] = useState("agent-development");
   const [graphError, setGraphError] = useState("");
   const [graphRetry, setGraphRetry] = useState(0);
   const [graphTarget, setGraphTarget] = useState<{ id: string }>();
@@ -62,11 +72,12 @@ export function Workspace() {
   workspaceRef.current = workspace;
   const [rail, setRail] = useState(205);
   const [right, setRight] = useState(315);
-  const course = views[workspace];
-  const binding = bindings.find((item) => item.id === workspace);
+  const viewKey = project + "/" + workspace;
+  const course = views[viewKey];
+  const binding = project === builtin ? bindings.find((item) => item.id === workspace) : undefined;
   const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
-  const scope = course ? course.version + "/" + workspace : workspace;
+  const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
   const draft = buffers.current.get(bufferKey);
   const dirty = Boolean(binding && draft && draft.text !== draft.baseText);
@@ -75,6 +86,15 @@ export function Workspace() {
   const lessonKey = scope + "/" + step;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
+
+  async function refreshPacks() {
+    setPacks(await api("/packs"));
+    setContentError("");
+    setGraphRetry((value) => value + 1);
+  }
+
+  useEffect(() => { void api("/packs").then(setPacks).catch((error: Error) => setContentError(error.message)); }, []);
+  useEffect(() => { if (contentVisible) contentBack.current?.focus(); }, [contentVisible]);
 
   useEffect(() => {
     void api("/workspaces").then(setBindings).catch((error: Error) => setBindingError(error.message));
@@ -184,16 +204,22 @@ export function Workspace() {
   useEffect(() => {
     let current = true;
     setGraphError("");
-    void api("/knowledge/graph")
+    void api("/knowledge/graph" + (graphPack === "agent-development" ? "" : "?pack=" + graphPack))
       .then((value: Knowledge) => { if (current) setKnowledge(value); })
       .catch((error: Error) => { if (current) setGraphError(error.message); });
     return () => { current = false; };
-  }, [graphRetry]);
+  }, [graphPack, graphRetry]);
 
-  function showGraph(id?: string) {
+  function showGraph(id?: string, pack?: string) {
     const focused = document.activeElement;
     graphTrigger.current = focused instanceof HTMLElement ? focused : null;
     if (id) setGraphTarget({ id });
+    if (pack && pack !== graphPack) {
+      setGraphPack(pack);
+      setKnowledge(undefined);
+      if (!id) setGraphTarget(undefined);
+    }
+    setContentVisible(false);
     setGraphOpened(true);
     setGraphVisible(true);
     setPanel("学习");
@@ -209,11 +235,11 @@ export function Workspace() {
   useEffect(() => {
     let current = true;
     setLoadError("");
-    void api("/projects/mini-agent?workspace=" + workspace)
+    void api("/projects/" + project + "?workspace=" + workspace + (linkVersion ? "&version=" + linkVersion : ""))
       .then((loaded: Course) => {
         if (!current) return;
         setViews((previous) => {
-          const last = previous[workspace];
+          const last = previous[viewKey];
           const progress = { ...loaded.progress };
           if (last?.version === loaded.version) {
             for (const { id } of loaded.lessons) {
@@ -223,14 +249,27 @@ export function Workspace() {
               }
             }
           }
-          return { ...previous, [workspace]: { ...loaded, progress } };
+          return { ...previous, [viewKey]: { ...loaded, progress } };
         });
+        setStep((active) => loaded.lessons.some((lesson) => lesson.id === active) ? active : loaded.lessons[0].id);
       })
       .catch((error: Error) => {
         if (current) setLoadError(error.message);
       });
     return () => { current = false; };
-  }, [workspace, retry]);
+  }, [project, workspace, viewKey, linkVersion, retry]);
+
+  function openProject(id: string, target?: string, version?: string) {
+    if (id !== project) chooseWorkspace("practice-a");
+    setProject(id);
+    setLinkVersion(version);
+    if (target) setStep(target);
+    setSelected({ key: "", selection: "", version: 1 });
+    setTab("指导");
+    setGraphVisible(false);
+    setContentVisible(false);
+    setPanel("学习");
+  }
 
   function go(id: string) {
     const target = course?.lessons.find((lesson) => lesson.id === id);
@@ -242,16 +281,17 @@ export function Workspace() {
     setPanel("学习");
   }
 
-  function updateProgress(target: string, id: string, version: string | null | undefined, next: Progress) {
+  function updateProgress(owner: string, target: string, id: string, version: string | null | undefined, next: Progress) {
+    const key = owner + "/" + target;
     setViews((previous) => {
-      const view = previous[target];
+      const view = previous[key];
       const lesson = view?.lessons.find((item) => item.id === id);
       if (!view || !lesson || version !== view.version || view.progress[lesson.id] === "completed") {
         return previous;
       }
       return {
         ...previous,
-        [target]: { ...view, progress: { ...view.progress, [lesson.id]: next } },
+        [key]: { ...view, progress: { ...view.progress, [lesson.id]: next } },
       };
     });
   }
@@ -260,8 +300,9 @@ export function Workspace() {
     if (!course || completion?.busy) return;
     setCompletion({ key: lessonKey, busy: true, error: "" });
     try {
-      await api("/progress", { workspace, step, packVersion: course.version });
-      updateProgress(workspace, step, course.version, "completed");
+      await api("/progress", { workspace, step, packVersion: course.version,
+        ...(project === builtin ? {} : { project }) });
+      updateProgress(project, workspace, step, course.version, "completed");
       setCompletion((last) => last?.key === lessonKey ? undefined : last);
     } catch (error) {
       setCompletion((last) => last?.key === lessonKey
@@ -283,17 +324,25 @@ export function Workspace() {
         <button aria-pressed={graphVisible} onClick={() => showGraph()}>
           知识关系图谱
         </button>
+        <button ref={contentTrigger} aria-pressed={contentVisible}
+          onClick={() => { setContentVisible(true); setPanel("学习"); }}>本地内容与设置</button>
         <hr />
+        {packs.some((item) => item.kind === "project" && !item.builtIn) && <label>
+          当前项目<select value={project} onChange={(e) => openProject(e.target.value)}>
+            {packs.filter((item) => item.kind === "project").map((item) =>
+              <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </label>}
         <label>
           当前练习目录
           <select value={workspace} onChange={(e) => chooseWorkspace(e.target.value)}>
             <option value="practice-a">练习 A</option>
             <option value="practice-b">练习 B</option>
-            {bindings.map((item) => <option key={item.id} value={item.id}>{item.root}</option>)}
+            {project === builtin && bindings.map((item) => <option key={item.id} value={item.id}>{item.root}</option>)}
           </select>
         </label>
-        <button aria-expanded={bindingForm} onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>
-        {bindingForm && <form className="binding-form" onSubmit={(event) => {
+        {project === builtin && <button aria-expanded={bindingForm} onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>}
+        {project === builtin && bindingForm && <form className="binding-form" onSubmit={(event) => {
           event.preventDefault();
           void changeBinding("preview");
         }}>
@@ -338,11 +387,22 @@ export function Workspace() {
       </nav>
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         <small>Agent 开发{course && "　/　" + course.title}</small>
+        <div hidden={!contentVisible}>
+          <button ref={contentBack} onClick={() => {
+            setContentVisible(false);
+            requestAnimationFrame(() => contentTrigger.current?.focus());
+          }}>返回学习位置</button>
+          {contentError && <p role="alert">{contentError} <button onClick={() =>
+            void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
+          <LocalContent packs={packs} update={refreshPacks} openProject={openProject}
+            openGraph={(id) => showGraph(undefined, id)} />
+        </div>
+        <div hidden={contentVisible}>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}
         {!course && !loadError && <p role="status">正在加载课程…</p>}
         <div hidden={!graphVisible}>
           <header className="graph-heading">
-            <div><small>Agent 开发专区{knowledge && " · " + knowledge.version}</small>
+            <div><small>{knowledge?.title ?? "知识包"}{knowledge && " · " + knowledge.version}</small>
               <h1 tabIndex={-1} ref={graphHeading}>知识关系图谱</h1>
             </div>
             <button onClick={returnToCourse}>返回课程</button>
@@ -351,7 +411,8 @@ export function Workspace() {
             <p>{graphError}</p><button onClick={() => setGraphRetry((value) => value + 1)}>重新加载图谱</button>
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
-          {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget}
+          {graphOpened && knowledge && <Graph key={knowledge.packId} data={knowledge}
+            open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
             explaining={tutorBusy || !course} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);
@@ -360,12 +421,13 @@ export function Workspace() {
         <div hidden={graphVisible}>
         {course && chapter && <>
           <h1>{chapter.title}</h1>
-          <span className="tag">Python</span>
+          <span className="tag">{course.file.endsWith(".py") ? "Python" : "文本原稿"}</span>
           <p>{chapter.objective}</p>
           <div className="actions knowledge-links" aria-label="本章知识">
             {chapter.knowledgeIds.map((id) =>
-              <button key={id} onClick={() => showGraph(id)}>
-                知识：{knowledge?.nodes.find((item) => item.id === id)?.title ?? id}
+              <button key={id} onClick={() => showGraph(id, course.knowledgePack)}>
+                知识：{knowledge?.packId === course.knowledgePack
+                  ? knowledge.nodes.find((item) => item.id === id)?.title ?? id : id}
               </button>)}
           </div>
           <div className="actions">
@@ -397,7 +459,7 @@ export function Workspace() {
           ) : <>
             <p className="muted">{binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
               + diskFile?.revision.slice(0, 12) + (dirty ? " · 有未保存草稿" : " · 已保存")
-              : "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。"}</p>
+              : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读"}</p>
             {binding && diskFile && <>
               {stale && <p role="status">磁盘已更新。草稿仍保留，可与最新版本比较后确认。</p>}
               {diskFile.recoveryRequired && <p role="status">检测到未确认的磁盘变更。请先比较内容。</p>}
@@ -427,7 +489,7 @@ export function Workspace() {
               <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
                 starter={pending?.view.after ?? diskFile?.text ?? course.starter}
                 fileRevision={diskFile?.revision}
-                compareTo={pending?.view.before} readOnly={Boolean(pending || (binding && !binding.writable))}
+                compareTo={pending?.view.before} readOnly={!course.builtIn || Boolean(pending || (binding && !binding.writable))}
                 diff={tab === "Diff"} buffers={pending ? previews.current : buffers.current}
                 onSelection={(selection, version) => {
                   if (!pending) setSelected({ key: lessonKey, selection, version });
@@ -436,16 +498,18 @@ export function Workspace() {
           </>}
         </>}
         </div>
+        </div>
       </main>
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor ref={tutor} showingGraph={graphVisible} onBusy={setTutorBusy}
-          workspace={workspace} step={step} title={chapter?.title}
-          packVersion={course?.version} courseQuestion={course?.question}
+          workspace={workspace} project={project} offlineOnly={project !== builtin}
+          step={step} title={chapter?.title}
+          packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}
           disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
           onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
-          onCompleted={(context) => updateProgress(context.workspace, context.step, context.packVersion, "learning")} />
+          onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")} />
         <label className="width">
           导师栏宽度
           <input type="range" min="270" max="420" value={right} onChange={(e) => setRight(+e.target.value)} />

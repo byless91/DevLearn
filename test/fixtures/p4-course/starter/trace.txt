@@ -1,0 +1,4 @@
+user: 请统计字符
+assistant: tool_request length, call=1
+tool_result: 6, call=1
+assistant: 已完成

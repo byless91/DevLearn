@@ -77,7 +77,7 @@ def test_bad_relation_requests_have_no_side_effects(client, monkeypatch):
     ) == 0
 
 
-def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch):
+def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch, tmp_path):
     manager = app.state.manager
     sent = []
     send = manager.worker.send
@@ -95,8 +95,10 @@ def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch):
     assert len(sent) == 1
     assert sent[0]["context"]["selection"] == ""
     assert "exerciseFeedback" not in sent[0]
+    fixture = tmp_path / "relation.json"
+    fixture.write_text(json.dumps(sent[0]), encoding="utf-8")
     probe = subprocess.run(
-        ["node", "test/pi_prompt_fixture.mjs"], input=json.dumps(sent[0]),
+        ["node", "test/pi_prompt_fixture.mjs", str(fixture)],
         text=True, encoding="utf-8", capture_output=True, check=True, timeout=30,
     )
     probe = json.loads(probe.stdout)
@@ -118,7 +120,7 @@ def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch):
 def test_p1_archived_idempotency_and_shape(client):
     key = uuid.uuid4()
     body = Start(key=key, step="messages", packVersion="1.0.0")
-    digest = hashlib.sha256(body.model_dump_json(exclude={"relation", "disk", "testToken"}).encode()).hexdigest()
+    digest = hashlib.sha256(body.model_dump_json(exclude={"relation", "disk", "testToken", "project"}).encode()).hexdigest()
     archived, _ = outcome(client, start(client, step="messages", packVersion="1.0.0"))
     archived["runId"] = "old-p1"
     archived["text"] = "P1 独立历史夹具"

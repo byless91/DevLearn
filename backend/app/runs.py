@@ -14,10 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from .bridge import Worker
 from .storage import History
 from .contracts import DiskContext, State, wire
-from .course import Course, StepId, Workspace, suggested_edit
+from .course import ContentId, Course, StepId, Workspace, suggested_edit
 from .knowledge import RelationRef, relation_for
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
+from .packs import Packs
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -54,6 +55,7 @@ class Start(BaseModel):
     relation: RelationRef | None = None
     disk: DiskInput | None = None
     testToken: uuid.UUID | None = None
+    project: ContentId | None = None
 
 
 class Run:
@@ -70,8 +72,9 @@ class Run:
         if body.disk:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
+        self.storage_scope = course.storage_scope(body.workspace)
         if relation is not None:
-            self.context["relation"] = relation.model_dump()
+            self.context["relation"] = relation.model_dump(exclude_none=True)
             self.scope += "/graph"
         self.seq = 0
         self.events = deque()
@@ -175,6 +178,7 @@ class Manager:
         self.lock = asyncio.Lock()
         self.worker = Worker(self.receive, self.exited, Path(directory) / "worker")
         self.history = History(directory)
+        self.packs = Packs(self)
         self.workspaces = Workspaces(self.history.db, self.course)
         self.checks = ExerciseChecks(self.workspaces)
         self.check_task = None
@@ -269,9 +273,12 @@ class Manager:
 
     async def start(self, body, owner):
         async with self.lock:
+            course = self.packs.course(body.project)
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
+            if not course.built_in and (bound or body.mode != "simulated" or checking or body.exercise or body.disk):
+                raise HTTPException(422, "导入课程只支持离线指导和静态原稿")
             if bound and body.mode != "simulated":
                 raise HTTPException(422, "本机工作区只支持离线导师")
             if checking and (
@@ -287,11 +294,10 @@ class Manager:
                 if existing.body != body:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return existing.view()
-            signature_fields = {"relation"} if body.relation is None else set()
-            if body.disk is None:
-                signature_fields.add("disk")
-            if not checking:
-                signature_fields.add("testToken")
+            signature_fields = {field: True for field in ("relation", "disk", "testToken", "project")
+                                if getattr(body, field) is None}
+            if body.relation and body.relation.graphId is None:
+                signature_fields["relation"] = {"graphId"}
             signature = hashlib.sha256(
                 body.model_dump_json(exclude=signature_fields).encode()
             ).hexdigest()
@@ -311,18 +317,20 @@ class Manager:
                         }
                     )
                     expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk", "testToken"}).encode()
+                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk", "testToken", "project"}).encode()
                     ).hexdigest()
                 if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return archived[1]
             if (
                 body.packVersion is not None
-                and body.packVersion != self.course.manifest.version
+                and body.packVersion != course.manifest.version
             ):
                 raise HTTPException(409, "课程版本已更新，请重新加载课程")
+            if body.step not in course.steps:
+                raise HTTPException(422, "课程步骤不存在")
             relation = None
-            question = body.question or self.course.manifest.question
+            question = body.question or course.manifest.question
             current = None
             can_suggest = False
             if body.disk is not None:
@@ -347,8 +355,8 @@ class Manager:
                 question = "请解释这条有方向的知识关系。"
             if body.mode == "real" and (
                 len(body.selection) > 512
-                or body.selection not in self.course.starter
-                or question != self.course.manifest.question
+                or body.selection not in course.starter
+                or question != course.manifest.question
             ):
                 raise HTTPException(422, "真实调用仅接受内置问题和不超过 512 字的原稿选区")
             if self.active:
@@ -366,7 +374,7 @@ class Manager:
                 ):
                     del self.runs[rid]
                     self.keys.pop((r.owner, r.body.key), None)
-            run = Run(body, owner, self.course, relation)
+            run = Run(body, owner, course, relation)
             if current:
                 run.file_identity = current.file_identity
             if check_ticket:
@@ -395,9 +403,10 @@ class Manager:
                     context=run.context,
                     question=question,
                     exercise=body.exercise,
+                    **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
                     **({"canSuggest": can_suggest} if current else {}),
                     **(
-                        {"exerciseFeedback": self.course.steps[body.step].feedback}
+                        {"exerciseFeedback": course.steps[body.step].feedback}
                         if body.exercise
                         else {}
                     ),

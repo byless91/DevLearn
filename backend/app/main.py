@@ -9,11 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .security import Pairing, guard
 from .runs import Manager, router
-from .course import CourseView, StepId, Workspace
+from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
 from .knowledge import GraphView, graph_for
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .contracts import CheckContext, State
+from .packs import router as pack_router
 
 
 @asynccontextmanager
@@ -38,6 +39,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 app.middleware("http")(guard)
 app.include_router(router)
 app.include_router(workspace_router)
+app.include_router(pack_router)
 
 
 class PairCode(BaseModel):
@@ -61,8 +63,8 @@ async def health(request: Request):
 
 
 @app.get("/api/knowledge/graph", response_model=GraphView)
-async def knowledge_graph(request: Request):
-    return graph_for(request.app.state.manager)
+async def knowledge_graph(request: Request, pack: ContentId = BUILTIN_GRAPH):
+    return graph_for(request.app.state.manager, pack)
 
 
 @app.get("/api/history")
@@ -70,17 +72,28 @@ async def history(
     request: Request,
     workspace: Workspace,
     step: StepId,
+    project: ContentId | None = None,
 ):
     manager = request.app.state.manager
     manager.workspaces.require(workspace)
-    return manager.history.recent(workspace, step)
+    course = manager.packs.course(project)
+    if step not in course.steps:
+        raise HTTPException(422, "课程步骤不存在")
+    if not course.built_in and not workspace.startswith("practice-"):
+        raise HTTPException(422, "导入课程仅使用演示工作区")
+    return manager.history.recent(course.storage_scope(workspace), step)
 
 
-@app.get("/api/projects/mini-agent", response_model=CourseView)
-async def course(request: Request, workspace: Workspace):
+@app.get("/api/projects/{project}", response_model=CourseView)
+async def course(request: Request, workspace: Workspace, project: ContentId, version: str | None = None):
     manager = request.app.state.manager
     manager.workspaces.require(workspace)
-    return manager.course.view(manager.history.progress(workspace))
+    course = manager.packs.course(project)
+    if not course.built_in and not workspace.startswith("practice-"):
+        raise HTTPException(422, "导入课程仅使用演示工作区")
+    if version is not None and version != course.manifest.version:
+        raise HTTPException(409, "课程版本不匹配")
+    return course.view(manager.history.progress(course.storage_scope(workspace)))
 
 
 class Completion(BaseModel):
@@ -88,6 +101,7 @@ class Completion(BaseModel):
     workspace: Workspace
     step: StepId
     packVersion: str = Field(max_length=32)
+    project: ContentId | None = None
 
 
 class CheckInput(FileVersion):
@@ -105,6 +119,8 @@ async def preview_check(workspace: Workspace, body: CheckInput, request: Request
     manager = request.app.state.manager
     if body.packVersion != manager.course.manifest.version:
         raise HTTPException(409, "课程版本已更新，请重新加载课程")
+    if body.step not in manager.course.steps:
+        raise HTTPException(422, "课程步骤不存在")
     check_id = manager.course.steps[body.step].checkId
     with file_errors():
         token, check = manager.checks.preview(workspace, body.step, check_id, body.revision, request.cookies["devlearn"])
@@ -116,6 +132,8 @@ async def preview_check(workspace: Workspace, body: CheckInput, request: Request
 async def latest_check(workspace: Workspace, step: StepId, request: Request):
     manager = request.app.state.manager
     manager.workspaces.find(workspace)
+    if step not in manager.course.steps:
+        raise HTTPException(422, "课程步骤不存在")
     return manager.history.latest_check(workspace, step)
 
 
@@ -123,10 +141,15 @@ async def latest_check(workspace: Workspace, step: StepId, request: Request):
 async def complete(body: Completion, request: Request):
     manager = request.app.state.manager
     manager.workspaces.require(body.workspace)
-    if body.packVersion != manager.course.manifest.version:
+    course = manager.packs.course(body.project)
+    if not course.built_in and not body.workspace.startswith("practice-"):
+        raise HTTPException(422, "导入课程仅使用演示工作区")
+    if body.step not in course.steps:
+        raise HTTPException(422, "课程步骤不存在")
+    if body.packVersion != course.manifest.version:
         raise HTTPException(409, "课程版本已更新，请重新加载课程")
     try:
-        manager.history.complete(body.workspace, body.step)
+        manager.history.complete(course.storage_scope(body.workspace), body.step)
     except sqlite3.Error as exc:
         raise HTTPException(503, "进度保存失败，请重试") from exc
     return {"status": "completed"}

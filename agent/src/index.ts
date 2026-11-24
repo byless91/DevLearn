@@ -43,6 +43,7 @@ export interface Start {
   exercise: boolean;
   exerciseFeedback?: string;
   canSuggest?: boolean;
+  guidance?: string;
 }
 export type Publish = (
   type: string,
@@ -123,7 +124,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
       for (const text of [
         "当前学习目标是",
         cmd.context.objective,
-        "。请先说明你的思路。",
+        cmd.guidance ? "。" + cmd.guidance : "。请先说明你的思路。",
       ]) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
