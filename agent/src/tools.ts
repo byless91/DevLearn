@@ -46,6 +46,7 @@ export async function feedback(
   }
 }
 export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
+  if (cmd.context.relation) return [];
   const lesson = defineTool({
     name: "current_lesson",
     label: "当前学习目标",

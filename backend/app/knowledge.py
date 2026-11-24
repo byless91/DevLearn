@@ -7,9 +7,20 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .contracts import RelationSnapshot
 from .course import Course, StepId
 
 PACK_PATH = Path(__file__).resolve().parents[2] / "content/knowledge-packs/agent-development.json"
+RELATION_LABELS = {
+    "contains": "包含",
+    "requires": "依赖",
+    "uses": "使用",
+    "implements": "实现",
+    "extends": "扩展",
+    "alternative_to": "可替代",
+    "teaches": "教授",
+    "related_to": "关联",
+}
 
 
 class Source(BaseModel):
@@ -56,6 +67,13 @@ class Edge(BaseModel):
     kind: Literal["contains", "requires", "uses", "implements", "extends", "alternative_to", "teaches", "related_to"]
     reason: str = Field(min_length=1, max_length=200)
     evidence: list[str] = Field(min_length=1, max_length=4)
+
+
+class RelationRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=100)
+    graphVersion: str = Field(max_length=32)
 
 
 class KnowledgePack(BaseModel):
@@ -124,3 +142,26 @@ def graph_for(manager) -> GraphView:
         except (OSError, ValueError) as exc:
             raise HTTPException(503, "知识图谱暂不可用，请检查内置知识包后重试") from exc
     return manager.knowledge
+
+
+def relation_for(manager, ref: RelationRef) -> RelationSnapshot:
+    graph = graph_for(manager)
+    if ref.graphVersion != graph.version:
+        raise HTTPException(409, "知识包版本已更新，请重新加载图谱")
+    edge = next((edge for edge in graph.edges if edge.id == ref.id), None)
+    if edge is None:
+        raise HTTPException(404, "该知识关系不存在")
+    titles = {node.id: node.title for node in graph.nodes}
+    return RelationSnapshot(
+        id=edge.id,
+        graphVersion=graph.version,
+        source={"id": edge.source, "title": titles[edge.source]},
+        target={"id": edge.target, "title": titles[edge.target]},
+        kind=edge.kind,
+        label=RELATION_LABELS[edge.kind],
+        reason=edge.reason,
+        citations=[
+            graph.sources[source].model_dump(include={"title", "url", "version"})
+            for source in edge.evidence
+        ],
+    )

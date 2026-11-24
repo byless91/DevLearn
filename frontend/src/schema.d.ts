@@ -242,6 +242,7 @@ export interface components {
             title?: string | null;
             /** Knowledgeids */
             knowledgeIds?: string[];
+            relation?: components["schemas"]["RelationSnapshot"] | null;
         };
         /** CourseView */
         CourseView: {
@@ -372,6 +373,46 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** RelationCitation */
+        RelationCitation: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Version */
+            version: string;
+        };
+        /** RelationEndpoint */
+        RelationEndpoint: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** RelationRef */
+        RelationRef: {
+            /** Id */
+            id: string;
+            /** Graphversion */
+            graphVersion: string;
+        };
+        /** RelationSnapshot */
+        RelationSnapshot: {
+            /** Id */
+            id: string;
+            /** Graphversion */
+            graphVersion: string;
+            source: components["schemas"]["RelationEndpoint"];
+            target: components["schemas"]["RelationEndpoint"];
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Reason */
+            reason: string;
+            /** Citations */
+            citations: components["schemas"]["RelationCitation"][];
+        };
         /** Source */
         Source: {
             /** Title */
@@ -432,6 +473,7 @@ export interface components {
              * @default false
              */
             exercise: boolean;
+            relation?: components["schemas"]["RelationRef"] | null;
         };
         /** State */
         State: {

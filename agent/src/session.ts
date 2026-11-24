@@ -193,11 +193,13 @@ export async function runPrompt(
     const instruction = cmd.exercise
       ? "先调用 exercise_feedback 获取本次反馈，再回答。\n"
       : "";
-    await session.prompt(
-      instruction +
-        "本次内置练习的学习情境和问题\n" +
-        JSON.stringify({ context: cmd.context, question: cmd.question }),
-    );
+    const { context, question } = cmd;
+    const prompt = context.relation
+      ? "解释选中的知识关系，按所给方向和依据作答。\n" +
+        JSON.stringify({ relation: context.relation, question })
+      : instruction + "本次内置练习的学习情境和问题\n" +
+        JSON.stringify({ context, question });
+    await session.prompt(prompt);
     await session.waitForIdle();
     await emit("usage", { usage: usageSeen ? usage : null, cost: null });
     signal.throwIfAborted();

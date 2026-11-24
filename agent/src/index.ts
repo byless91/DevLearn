@@ -15,6 +15,16 @@ export interface Snapshot {
   selection: string;
   version: number;
   knowledgeIds?: string[];
+  relation?: {
+    id: string;
+    graphVersion: string;
+    source: { id: string; title: string };
+    target: { id: string; title: string };
+    kind: string;
+    label: string;
+    reason: string;
+    citations: { title: string; url: string; version: string }[];
+  };
 }
 export interface Start {
   v: 1;
@@ -48,6 +58,21 @@ async function execute(cmd: Start, signal: AbortSignal) {
     send({ runId: cmd.runId, type, payload });
   try {
     await emit("started");
+    const relation = cmd.context.relation;
+    if (relation) {
+      if (cmd.mode !== "simulated" || cmd.exercise || cmd.context.selection)
+        throw new Error("tool_policy");
+      for (const text of [
+        relation.source.title + " · " + relation.label,
+        " → " + relation.target.title + "。\n",
+        relation.reason + "。",
+      ]) {
+        await delay(35, undefined, { signal });
+        await emit("delta", { text });
+      }
+      await emit("completed");
+      return;
+    }
     if (cmd.mode === "real") {
       const { teach } = await import("./session.js");
       const { lessonTools } = await import("./tools.js");

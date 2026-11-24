@@ -11,7 +11,7 @@ import { createServer as createViteServer } from "../frontend/node_modules/vite/
 
 const dev = process.argv.includes("--dev");
 const live = process.argv.includes("--real");
-const base = dev ? "http://127.0.0.1:5173" : "http://127.0.0.1:8765";
+let base = dev ? "http://127.0.0.1:5173" : "http://127.0.0.1:8765";
 const dataDir = await mkdtemp(join(tmpdir(), "devlearn-browser-"));
 const dir = resolve("test-results", dev ? "dev" : "production");
 await mkdir(dir, { recursive: true });
@@ -44,6 +44,9 @@ try {
   const ready = log.match(/READY (\d+) (\d+)/);
   assert.ok(code && ready);
   const workerPid = Number(ready[1]);
+  if (!dev && process.env.DEVLEARN_BROWSER_STATIC_DIR) {
+    base = "http://127.0.0.1:" + ready[2];
+  }
   if (dev) {
     // Preserve the configured Vite proxy target and its Host rewriting.
     // Only connect the proxy's TCP socket to the isolated test server.
@@ -147,6 +150,10 @@ try {
   await page.locator(".graph canvas").first().waitFor();
   await search.fill("不存在的节点");
   await page.getByText("无匹配知识点，请调整筛选。").waitFor();
+  assert.equal(await graphDetails.getByRole("heading").count(), 0);
+  assert.equal(await graphDetails.getByRole("button").count(), 0);
+  assert.equal(await page.locator(".graph").evaluate((element) =>
+    element._cyreg.cy.elements(":visible").length), 0);
   await page.screenshot({ path: join(dir, "p2-graph-empty.png") });
   await search.fill("工具调用");
   await page.getByLabel("节点类型").selectOption("concept");
@@ -167,6 +174,55 @@ try {
   await page.getByRole("region", { name: "关系依据" })
     .getByRole("link", { name: /第 3 章/ }).waitFor();
   await page.screenshot({ path: join(dir, "p2-graph-desktop.png") });
+  const explain = page.getByRole("button", { name: "解释这条关系" });
+  const tutor = page.locator(".tutor");
+  const explanation = tutor.getByRole("heading", { name: "Mini Agent · 教授 → 工具调用" });
+  const explainRequest = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"));
+  await explain.click();
+  const explainData = (await explainRequest).postDataJSON();
+  assert.deepEqual(explainData.relation, { id: "mini.teaches.tools", graphVersion: "1.0.0" });
+  assert.ok(!("selection" in explainData) && !("exercise" in explainData) && !("question" in explainData));
+  await explanation.waitFor();
+  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText(/第三章练习等待已登记工具并回填结果/).waitFor();
+  await tutor.getByRole("link", { name: /第 3 章/ }).waitFor();
+  await page.screenshot({ path: join(dir, "p2-relation.png") });
+
+  const secondRelation = page.getByRole("button", { name: "Agent Loop · 使用 → 工具调用", exact: true });
+  await secondRelation.click();
+  await page.route("**/api/runs", (route) => {
+    const payload = route.request().postDataJSON();
+    return route.continue({
+      postData: { ...payload, relation: { ...payload.relation, graphVersion: "0.0.1" } },
+    });
+  }, { times: 1 });
+  await explain.click();
+  await tutor.getByRole("alert").getByText(/知识包版本已更新/).waitFor();
+  assert.ok(await explanation.isVisible());
+  await page.screenshot({ path: join(dir, "p2-relation-error.png") });
+  let releaseEvents;
+  const eventGate = new Promise((resolve) => { releaseEvents = resolve; });
+  const eventPath = "**/api/runs/*/events?*";
+  await page.route(eventPath, async (route) => { await eventGate; await route.continue(); }, { times: 1 });
+  const eventRequested = page.waitForRequest((request) => request.url().includes("/events?after="));
+  try {
+    await explain.click();
+    await eventRequested;
+    await page.getByRole("button", { name: "取消执行" }).waitFor();
+    assert.ok(await explain.isDisabled());
+    await relation.click();
+    assert.equal(await relation.getAttribute("aria-pressed"), "true");
+    assert.ok(await tutor.getByRole("heading", { name: "Agent Loop · 使用 → 工具调用" }).isVisible());
+    await messages.click();
+    await page.getByRole("heading", { name: "消息与单次调用" }).waitFor();
+    assert.equal(await tutor.getByRole("heading", { name: "Agent Loop · 使用 → 工具调用" }).count(), 0);
+  } finally {
+    releaseEvents();
+  }
+  await graphButton.click();
+  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText(/Agent Loop · 使用 → 工具调用。/).waitFor();
   function viewport() {
     return canvas.evaluate((element) => {
       const cy = element._cyreg.cy;
@@ -301,10 +357,12 @@ try {
   await search.fill("工具调用");
   await page.getByRole("button", { name: "工具调用", exact: true }).click();
   await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  await page.getByRole("button", { name: "适应视图" }).click();
   await page.evaluate(() => { document.body.style.zoom = "1.25"; });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(dir, "p2-graph-narrow-125.png") });
   await page.evaluate(() => { document.body.style.zoom = ""; });
+  await page.getByRole("button", { name: "返回课程" }).click();
   await page.getByRole("button", { name: "导师", exact: true }).click();
   assert.ok(await page.getByRole("button", { name: "发送提问" }).isVisible());
   assert.ok(

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { api } from "./api";
-import { Tutor } from "./Tutor";
+import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type Knowledge } from "./Graph";
 import type { components } from "./schema";
 
@@ -29,6 +29,8 @@ export function Workspace() {
   const [graphTarget, setGraphTarget] = useState<{ id: string }>();
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
+  const tutor = useRef<TutorControls>(null);
+  const [tutorBusy, setTutorBusy] = useState(false);
   const [panel, setPanel] = useState("学习");
   const [views, setViews] = useState<Partial<Record<WorkspaceId, Course>>>({});
   const [loadError, setLoadError] = useState("");
@@ -190,7 +192,11 @@ export function Workspace() {
             <p>{graphError}</p><button onClick={() => setGraphRetry((value) => value + 1)}>重新加载图谱</button>
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
-          {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget} />}
+          {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget}
+            explaining={tutorBusy || !course} explain={(relation) => {
+              setPanel("导师");
+              tutor.current?.explain(relation);
+            }} />}
         </div>
         <div hidden={graphVisible}>
         {course && chapter && <>
@@ -234,7 +240,8 @@ export function Workspace() {
         </div>
       </main>
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
-        <Tutor workspace={workspace} step={step} title={chapter?.title}
+        <Tutor ref={tutor} showingGraph={graphVisible} onBusy={setTutorBusy}
+          workspace={workspace} step={step} title={chapter?.title}
           packVersion={course?.version} courseQuestion={course?.question}
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}

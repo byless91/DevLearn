@@ -1,8 +1,9 @@
 // Exercise the real prompt boundary with an injected offline Session implementation.
 import { readFileSync } from "node:fs";
-import { runPrompt } from "../agent/dist/session.js";
-import { lessonTools } from "../agent/dist/tools.js";
 
+process.env.PI_OFFLINE = "1";
+const { runPrompt } = await import("../agent/dist/session.js");
+const { lessonTools } = await import("../agent/dist/tools.js");
 const input = JSON.parse(readFileSync(0, "utf8"));
 const signal = new AbortController().signal;
 const emit = async () => {};

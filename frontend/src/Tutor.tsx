@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
 export interface TutorProps {
+  ref?: Ref<TutorControls>;
+  showingGraph: boolean;
+  onBusy: (busy: boolean) => void;
   workspace: string;
   step: string;
   selection: string;
@@ -11,6 +14,10 @@ export interface TutorProps {
   packVersion?: string;
   courseQuestion?: string;
   onCompleted: (context: Reply["context"]) => void;
+}
+type RelationRef = components["schemas"]["RelationRef"];
+export interface TutorControls {
+  explain: (relation: RelationRef) => void;
 }
 type Reply = components["schemas"]["State"];
 const terminal = (s: string) =>
@@ -35,6 +42,8 @@ export function Tutor(props: TutorProps) {
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const selected = props.workspace + "/" + props.step;
+  const { onBusy } = props;
+  useEffect(() => onBusy(busy), [busy, onBusy]);
   useEffect(() => {
     let current = true;
     void api("/history?workspace=" + props.workspace + "&step=" + props.step)
@@ -53,11 +62,12 @@ export function Tutor(props: TutorProps) {
   }, [selected, props.workspace, props.step]);
   function remember(run: Reply) {
     show(run);
+    const { workspace, step, relation } = run.context;
     save((previous) => ({
       ...previous,
-      [run.context.workspace + "/" + run.context.step]: run,
+      [workspace + "/" + (relation ? "graph" : step)]: run,
     }));
-    if (run.status === "completed") props.onCompleted(run.context);
+    if (!relation && run.status === "completed") props.onCompleted(run.context);
   }
   async function attach(run: Reply) {
     remember(run);
@@ -158,8 +168,8 @@ export function Tutor(props: TutorProps) {
       stream.current?.close();
     };
   }, []);
-  async function send() {
-    if (!props.packVersion || !prompt.trim()) return;
+  async function send(relation?: RelationRef) {
+    if (busy || !props.packVersion || (!relation && !prompt.trim())) return;
     setBusy(true);
     fail("");
     try {
@@ -167,13 +177,15 @@ export function Tutor(props: TutorProps) {
         await api("/runs", {
           workspace: props.workspace,
           step: props.step,
-          selection: props.selection,
-          version: props.version,
           packVersion: props.packVersion,
           key: crypto.randomUUID(),
-          mode,
-          exercise,
-          question: prompt,
+          ...(relation ? { relation } : {
+            selection: props.selection,
+            version: props.version,
+            mode,
+            exercise,
+            question: prompt,
+          }),
         }),
       );
     } catch (e) {
@@ -181,23 +193,32 @@ export function Tutor(props: TutorProps) {
       setBusy(false);
     }
   }
-  const visible = records[selected];
+  useImperativeHandle(props.ref, () => ({ explain: (relation) => { void send(relation); } }));
+  const visible = records[props.showingGraph ? props.workspace + "/graph" : selected];
+  const relation = visible?.context.relation;
   return (
     <aside className="tutor">
       <header>
         <h2>AI 学习导师</h2>
         <small>
-          {props.title ? "已关联 · " + props.title : "正在等待课程"}
+          {props.showingGraph ? "图谱提问 · 离线模拟" : props.title ? "已关联 · " + props.title : "正在等待课程"}
         </small>
       </header>
       <section className="history" aria-live="polite">
         {visible ? (
           <>
+            {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
             <small>
               {visible.mode === "real" ? "DoCode" : "模拟"} ·{" "}
               {labels[visible.status]}
             </small>
             <p>{visible.text}</p>
+            {relation && <ul className="graph-sources">
+              {relation.citations.map((source) => <li key={source.url}>
+                <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+                <small>{source.version}</small>
+              </li>)}
+            </ul>}
             {visible.reason && <p>{visible.reason}</p>}
             {visible.tool && (
               <small>
@@ -241,7 +262,7 @@ export function Tutor(props: TutorProps) {
             )}
           </>
         ) : (
-          <p>选择练习代码，向导师询问当前步骤。</p>
+          <p>{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。" : "选择练习代码，向导师询问当前步骤。"}</p>
         )}
       </section>
       <form
@@ -250,7 +271,7 @@ export function Tutor(props: TutorProps) {
           void send();
         }}
       >
-        <label>
+        {!props.showingGraph && <><label>
           调用方式
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="simulated">离线模拟</option>
@@ -272,6 +293,7 @@ export function Tutor(props: TutorProps) {
           onChange={(e) => setDraft(e.target.value)}
         />
         <button disabled={busy || !props.packVersion || !prompt.trim()}>发送提问</button>
+        </>}
         {busy && reply && (
           <button
             type="button"

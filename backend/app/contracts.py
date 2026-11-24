@@ -2,6 +2,28 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
+class RelationEndpoint(BaseModel):
+    id: str
+    title: str
+
+
+class RelationCitation(BaseModel):
+    title: str
+    url: str
+    version: str
+
+
+class RelationSnapshot(BaseModel):
+    id: str
+    graphVersion: str
+    source: RelationEndpoint
+    target: RelationEndpoint
+    kind: str
+    label: str
+    reason: str
+    citations: list[RelationCitation]
+
+
 class Context(BaseModel):
     project: str
     workspace: str
@@ -13,6 +35,7 @@ class Context(BaseModel):
     packVersion: str | None = None
     title: str | None = None
     knowledgeIds: list[str] = Field(default_factory=list)
+    relation: RelationSnapshot | None = None
 
 
 class Metrics(BaseModel):

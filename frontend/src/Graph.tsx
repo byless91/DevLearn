@@ -22,13 +22,18 @@ const directions: Record<Edge["kind"], string> = {
   extends: "扩展", alternative_to: "可替代", teaches: "教授", related_to: "关联",
 };
 
+const matchesTitle = (item: Node, value: string) =>
+  item.title.toLowerCase().includes(value.trim().toLowerCase());
+
 type Props = {
   data: Knowledge;
   open: (step: string) => void;
   target?: { id: string };
+  explaining: boolean;
+  explain: (relation: { id: string; graphVersion: string }) => void;
 };
 
-export function Graph({ data, open, target }: Props) {
+export function Graph({ data, open, target, explaining, explain }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
   const [selected, select] = useState("agent");
@@ -36,14 +41,14 @@ export function Graph({ data, open, target }: Props) {
   const [type, setType] = useState("");
   const [local, setLocal] = useState(false);
   const [relation, setRelation] = useState("");
-  const node = data.nodes.find((item) => item.id === selected);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
-  const current = edges.find((edge) => edge.id === relation);
   const neighbors = new Set([selected, ...edges.flatMap((edge) => [edge.source, edge.target])]);
   const matches = data.nodes.filter((item) =>
     (!local || !selected || neighbors.has(item.id)) && (!type || item.type === type)
-    && item.title.toLowerCase().includes(query.trim().toLowerCase()),
+    && matchesTitle(item, query),
   );
+  const node = matches.find((item) => item.id === selected);
+  const current = node && edges.find((edge) => edge.id === relation);
   const title = (id: string) => data.nodes.find((item) => item.id === id)?.title ?? id;
 
   useEffect(() => {
@@ -88,8 +93,20 @@ export function Graph({ data, open, target }: Props) {
       ],
     });
     graph.current = cy;
-    cy.on("tap", "node", (event) => { select(event.target.id()); setRelation(""); });
-    cy.on("tap", "edge", (event) => { select(event.target.source().id()); setRelation(event.target.id()); });
+    cy.on("tap", "node", (event) => {
+      const item = data.nodes.find((entry) => entry.id === event.target.id());
+      if (!item) return;
+      setQuery((value) => matchesTitle(item, value) ? value : "");
+      setType((value) => item.type === value ? value : "");
+      select(item.id);
+      setRelation("");
+    });
+    cy.on("tap", "edge", (event) => {
+      const source = event.target.source().id();
+      const endpoint = event.target.target().id();
+      select((value) => value === endpoint ? value : source);
+      setRelation(event.target.id());
+    });
     cy.on("tap", (event) => { if (event.target === cy) { select(""); setRelation(""); } });
     let firstFit = true;
     const observer = new ResizeObserver(() => {
@@ -103,6 +120,10 @@ export function Graph({ data, open, target }: Props) {
 
   useEffect(() => {
     if (!target) return;
+    const item = data.nodes.find((entry) => entry.id === target.id);
+    if (!item) return;
+    setQuery((value) => matchesTitle(item, value) ? value : "");
+    setType((value) => item.type === value ? value : "");
     select(target.id);
     setRelation("");
     const center = requestAnimationFrame(() => {
@@ -116,19 +137,19 @@ export function Graph({ data, open, target }: Props) {
     const cy = graph.current;
     if (!cy) return;
     const visible = new Set(matches.map((item) => item.id));
-    if (visible.has(selected)) {
+    if (node) {
       for (const id of neighbors) visible.add(id);
-    } else if (selected) visible.add(selected);
+    }
     cy.batch(() => {
       cy.elements().removeClass("focus near chosen dim filtered");
-      if (selected) {
+      if (node) {
         cy.nodes().filter((item) => !neighbors.has(item.id())).addClass("dim");
         cy.edges().filter((edge) => !edges.some((item) => item.id === edge.id())).addClass("dim");
         const focused = cy.getElementById(selected);
         focused.addClass("focus");
         focused.connectedEdges().addClass("near");
       }
-      cy.getElementById(relation).addClass("chosen");
+      if (current) cy.getElementById(current.id).addClass("chosen");
       cy.nodes().filter((item) => !visible.has(item.id())).addClass("filtered");
       cy.edges().filter((edge) => !visible.has(edge.source().id()) || !visible.has(edge.target().id())).addClass("filtered");
     });
@@ -176,13 +197,15 @@ export function Graph({ data, open, target }: Props) {
         }}>适应视图</button>
       </div>
     </div>
-    <div className="graph" ref={container} role="img" aria-label="知识关系画布，节点也可在下方列表选择" />
-    <div className="graph-legend" aria-label="节点图例">
+    {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
+    <div hidden={matches.length === 0} className="graph" ref={container} role="img" aria-label="知识关系画布，节点也可在下方列表选择" />
+    <div className="graph-legend" aria-label="节点图例" hidden={matches.length === 0}>
       {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label, color]]) =>
         <span key={id}><i style={{ background: color }} />{label}</span>)}
       <span>箭头指向关系终点</span>
+      {node && (query || type) && <span>画布同时显示所选知识的直接邻居</span>}
     </div>
-    <section aria-label="图谱详情" className="graph-detail">
+    <section aria-label="图谱详情" className="graph-detail" hidden={matches.length === 0}>
       {node ? <>
         <small>{types[node.type][0]}</small>
         <h2>{node.title}</h2>
@@ -203,15 +226,18 @@ export function Graph({ data, open, target }: Props) {
         {current && <section className="graph-edge" aria-label="关系依据">
           <p>{current.reason}</p>
           {evidence(current.evidence)}
+          <button disabled={explaining} onClick={() => explain({ id: current.id, graphVersion: data.version })}>
+            解释这条关系
+          </button>
         </section>}
-      </> : <p>选择一个知识点以浏览关系、依据及关联课程。</p>}
+      </> : matches.length > 0 && <p>选择一个知识点以浏览关系、依据及关联课程。</p>}
     </section>
-    <details className="graph-results" open={Boolean(query || type || local)}>
+    {matches.length > 0 && <details className="graph-results" open={Boolean(query || type || local)}>
       <summary>节点列表（{matches.length}）</summary>
-      {matches.length ? <div className="actions">
+      <div className="actions">
         {matches.map((item) =>
           <button key={item.id} aria-pressed={selected === item.id} onClick={() => focus(item.id)}>{item.title}</button>)}
-      </div> : <p role="status">无匹配知识点，请调整筛选。</p>}
-    </details>
+      </div>
+    </details>}
   </>;
 }

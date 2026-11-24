@@ -15,6 +15,7 @@ from .bridge import Worker
 from .storage import History
 from .contracts import State, wire
 from .course import Course, StepId, Workspace
+from .knowledge import RelationRef, relation_for
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -41,17 +42,21 @@ class Start(BaseModel):
     version: int = Field(default=1, ge=1)
     question: str | None = Field(default=None, min_length=1, max_length=500)
     exercise: bool = False
+    relation: RelationRef | None = None
 
 
 class Run:
-    def __init__(self, body, owner, course: Course):
+    def __init__(self, body, owner, course: Course, relation=None):
         self.id = uuid.uuid4().hex
         self.owner = owner
         self.body = body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
-        ).model_dump()
+        ).model_dump(exclude={"relation"})
         self.scope = course.manifest.id + "/" + body.workspace
+        if relation is not None:
+            self.context["relation"] = relation.model_dump()
+            self.scope += "/graph"
         self.seq = 0
         self.events = deque()
         self.sizes = deque()
@@ -199,13 +204,17 @@ class Manager:
                 if existing.body != body:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return existing.view()
-            signature = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+            signature_fields = {"relation"} if body.relation is None else set()
+            signature = hashlib.sha256(
+                body.model_dump_json(exclude=signature_fields).encode()
+            ).hexdigest()
             archived = self.history.by_key(body.key)
             if archived:
                 expected = signature
                 if (
                     "packVersion" not in archived[1]["context"]
                     and body.packVersion is None
+                    and body.relation is None
                 ):
                     # Preserve P0 idempotency with its original field order and default question.
                     legacy = body.model_copy(
@@ -215,7 +224,7 @@ class Manager:
                         }
                     )
                     expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={"packVersion"}).encode()
+                        legacy.model_dump_json(exclude={"packVersion", "relation"}).encode()
                     ).hexdigest()
                 if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
@@ -225,7 +234,16 @@ class Manager:
                 and body.packVersion != self.course.manifest.version
             ):
                 raise HTTPException(409, "课程版本已更新，请重新加载课程")
+            relation = None
             question = body.question or self.course.manifest.question
+            if body.relation is not None:
+                if (
+                    body.mode != "simulated" or body.selection or body.exercise
+                    or body.question is not None or body.version != 1
+                ):
+                    raise HTTPException(422, "图谱解释仅接受内置关系的离线请求")
+                relation = relation_for(self, body.relation)
+                question = "请解释这条有方向的知识关系。"
             if body.mode == "real" and (
                 len(body.selection) > 512
                 or body.selection not in self.course.starter
@@ -243,7 +261,7 @@ class Manager:
                 ):
                     del self.runs[rid]
                     self.keys.pop((r.owner, r.body.key), None)
-            run = Run(body, owner, self.course)
+            run = Run(body, owner, self.course, relation)
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:

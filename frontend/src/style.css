@@ -194,6 +194,9 @@ hr {
   font-size: .82rem;
   color: #bfcbd6;
 }
+.graph-legend[hidden] {
+  display: none;
+}
 .graph-legend i {
   display: inline-block;
   width: 8px;

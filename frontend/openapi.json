@@ -549,6 +549,16 @@
             },
             "type": "array",
             "title": "Knowledgeids"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelationSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -974,6 +984,118 @@
         ],
         "title": "PairCode"
       },
+      "RelationCitation": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "version"
+        ],
+        "title": "RelationCitation"
+      },
+      "RelationEndpoint": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "RelationEndpoint"
+      },
+      "RelationRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "graphVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Graphversion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "graphVersion"
+        ],
+        "title": "RelationRef"
+      },
+      "RelationSnapshot": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "graphVersion": {
+            "type": "string",
+            "title": "Graphversion"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RelationEndpoint"
+          },
+          "target": {
+            "$ref": "#/components/schemas/RelationEndpoint"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/RelationCitation"
+            },
+            "type": "array",
+            "title": "Citations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "graphVersion",
+          "source",
+          "target",
+          "kind",
+          "label",
+          "reason",
+          "citations"
+        ],
+        "title": "RelationSnapshot"
+      },
       "Source": {
         "properties": {
           "title": {
@@ -1092,6 +1214,16 @@
             "type": "boolean",
             "title": "Exercise",
             "default": false
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelationRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
