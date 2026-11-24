@@ -327,6 +327,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/tutor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_tutor_get"];
+        put?: never;
+        /** Save Settings */
+        post: operations["save_settings_api_settings_tutor_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -710,6 +728,17 @@ export interface components {
             /** Evidence */
             evidence: string[];
         };
+        /** Execution */
+        Execution: {
+            /** Provider */
+            provider: "do-code" | null;
+            /** Requestedmodel */
+            requestedModel: string | null;
+            /** Model */
+            model: string | null;
+            /** Skillversion */
+            skillVersion: string | null;
+        };
         /** FileVersion */
         FileVersion: {
             /** Revision */
@@ -788,6 +817,22 @@ export interface components {
             } | null;
             /** Cost */
             cost: number | null;
+            /** Usagesource */
+            usageSource?: "pi" | null;
+        };
+        /** ModelStatus */
+        ModelStatus: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "deepseek-v4.1-flash" | "glm-5.3-flashx";
+            /**
+             * Gateway
+             * @default untested
+             * @constant
+             */
+            gateway: "untested";
         };
         /** Node */
         Node: {
@@ -859,6 +904,20 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** Preferences */
+        Preferences: {
+            /**
+             * Modelid
+             * @default deepseek-v4.1-flash
+             * @enum {string}
+             */
+            modelId: "deepseek-v4.1-flash" | "glm-5.3-flashx";
+            /**
+             * Skillenabled
+             * @default false
+             */
+            skillEnabled: boolean;
+        };
         /** Preview */
         Preview: {
             /** Token */
@@ -920,6 +979,17 @@ export interface components {
             revision: string;
             /** Text */
             text: string;
+        };
+        /** SkillInfo */
+        SkillInfo: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /** Purpose */
+            purpose: string;
         };
         /** Source */
         Source: {
@@ -1021,6 +1091,22 @@ export interface components {
             /** Proposal */
             proposal?: string | null;
             checkResult?: components["schemas"]["CheckResult"] | null;
+            execution?: components["schemas"]["Execution"] | null;
+        };
+        /** TutorSettings */
+        TutorSettings: {
+            preferences: components["schemas"]["Preferences"];
+            /** Credentialconfigured */
+            credentialConfigured: boolean;
+            /**
+             * Provider
+             * @default do-code
+             * @constant
+             */
+            provider: "do-code";
+            /** Models */
+            models: components["schemas"]["ModelStatus"][];
+            skill: components["schemas"]["SkillInfo"];
         };
         /** ValidationError */
         ValidationError: {
@@ -1201,6 +1287,8 @@ export interface components {
             } | null;
             /** Cost */
             cost: null;
+            /** Usagesource */
+            usageSource: "pi" | null;
         };
         /** UsageFrame */
         UsageFrame: {
@@ -1812,6 +1900,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_settings_tutor_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorSettings"];
+                };
+            };
+        };
+    };
+    save_settings_api_settings_tutor_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorSettings"];
                 };
             };
             /** @description Validation Error */

@@ -3,6 +3,13 @@ import sqlite3
 import logging
 from pathlib import Path
 
+LOG_REASONS = {
+    "cancelled", "worker_exited", "model_timeout", "provider_error", "provider_auth",
+    "rate_limit", "provider_network", "missing_credential", "model_unavailable",
+    "tool_policy", "service_interrupted", "check_timeout", "check_process_failed",
+    "check_bad_result", "check_output_limit", "check_unavailable",
+    "skill_unavailable",
+}
 
 class History:
     """Only the authenticated local profile owns this database."""
@@ -12,7 +19,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4):
+        if version not in (0, 1, 2, 3, 4, 5):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         with self.db:
@@ -31,7 +38,9 @@ class History:
             self.db.execute("""CREATE TABLE IF NOT EXISTS installed_packs (
                 id TEXT PRIMARY KEY, kind TEXT NOT NULL, version TEXT NOT NULL,
                 digest TEXT NOT NULL, info TEXT NOT NULL, snapshot TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=4")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS tutor_preferences (
+                id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)""")
+            self.db.execute("PRAGMA user_version=5")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -73,14 +82,23 @@ class History:
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.storage_scope, run.body.step, "learning"),
                 )
+        execution = run.execution or {}
         record = {
             "runId": run.id,
+            "project": run.context["project"],
             "step": run.body.step,
             "mode": run.body.mode,
+            "kind": "check" if run.body.testToken else "relation" if run.body.relation else "tutor",
             "status": run.status,
-            "model": "deepseek-v4.1-flash" if run.body.mode == "real" else None,
+            "provider": execution.get("provider"),
+            "requestedModel": execution.get("requestedModel"),
+            "model": execution.get("model"),
+            "skillVersion": execution.get("skillVersion"),
             "selectionBytes": len(run.body.selection.encode()),
-            "reason": run.reason,
+            "contextBytes": len(json.dumps(run.context, ensure_ascii=False).encode()),
+            "toolResult": run.tool_result or (run.tool["stage"] if run.tool else None),
+            "reason": run.reason if run.reason in LOG_REASONS else None,
+            "usageSource": run.metrics.get("usageSource"),
             **run.metrics,
         }
         try:

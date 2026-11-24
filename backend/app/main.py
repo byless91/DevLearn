@@ -15,6 +15,7 @@ from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .contracts import CheckContext, State
 from .packs import router as pack_router
+from .tutor_settings import router as settings_router
 
 
 @asynccontextmanager
@@ -40,6 +41,7 @@ app.middleware("http")(guard)
 app.include_router(router)
 app.include_router(workspace_router)
 app.include_router(pack_router)
+app.include_router(settings_router)
 
 
 class PairCode(BaseModel):

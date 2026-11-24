@@ -44,6 +44,8 @@ export interface Start {
   exerciseFeedback?: string;
   canSuggest?: boolean;
   guidance?: string;
+  modelId?: string;
+  skillVersion?: string;
 }
 export type Publish = (
   type: string,
@@ -66,6 +68,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
     send({ runId: cmd.runId, type, payload });
   try {
     await emit("started");
+    const skillHint = cmd.skillVersion === "1.0.0" ? ["先验证一个可观察结果，再继续下一步。"] : [];
     if (cmd.context.disk) {
       if (cmd.mode !== "simulated" || cmd.exercise) throw new Error("tool_policy");
       const { tutorMode } = cmd.context.disk;
@@ -79,7 +82,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
         : cmd.canSuggest
           ? "已定位本步骤的练习缺口。请在 Diff 中核对候选修改。"
           : "未能从当前选区定位本步骤的原稿 TODO。可清除选区后重试。";
-      for (const text of [cmd.context.objective + "。\n", help ?? "请对照本步骤目标检查选区。"]) {
+      for (const text of [cmd.context.objective + "。\n", help ?? "请对照本步骤目标检查选区。", ...skillHint]) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
       }
@@ -125,6 +128,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
         "当前学习目标是",
         cmd.context.objective,
         cmd.guidance ? "。" + cmd.guidance : "。请先说明你的思路。",
+        ...skillHint,
       ]) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
@@ -139,6 +143,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
       "provider_network",
       "tool_policy",
       "missing_credential",
+      "skill_unavailable",
     ];
     const reason =
       error instanceof Error && known.includes(error.message)

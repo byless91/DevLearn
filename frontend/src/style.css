@@ -295,6 +295,10 @@ hr {
   margin-inline-start: 8px;
   color: #bfcbd6;
 }
+.local-content .skill-toggle {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
 .mentor {
   border-left: 1px solid #35404c;
   display: flex;

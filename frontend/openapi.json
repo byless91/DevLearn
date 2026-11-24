@@ -780,6 +780,60 @@
         }
       }
     },
+    "/api/settings/tutor": {
+      "get": {
+        "summary": "Get Settings",
+        "operationId": "get_settings_api_settings_tutor_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save Settings",
+        "operationId": "save_settings_api_settings_tutor_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -1826,6 +1880,63 @@
         ],
         "title": "Edge"
       },
+      "Execution": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "do-code"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "requestedModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestedmodel"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "skillVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skillversion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "requestedModel",
+          "model",
+          "skillVersion"
+        ],
+        "title": "Execution"
+      },
       "FileVersion": {
         "properties": {
           "revision": {
@@ -2064,6 +2175,18 @@
               }
             ],
             "title": "Cost"
+          },
+          "usageSource": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "pi"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usagesource"
           }
         },
         "type": "object",
@@ -2074,6 +2197,29 @@
           "cost"
         ],
         "title": "Metrics"
+      },
+      "ModelStatus": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "deepseek-v4.1-flash",
+              "glm-5.3-flashx"
+            ],
+            "title": "Id"
+          },
+          "gateway": {
+            "type": "string",
+            "const": "untested",
+            "title": "Gateway",
+            "default": "untested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ModelStatus"
       },
       "Node": {
         "properties": {
@@ -2260,6 +2406,27 @@
         ],
         "title": "PairCode"
       },
+      "Preferences": {
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "enum": [
+              "deepseek-v4.1-flash",
+              "glm-5.3-flashx"
+            ],
+            "title": "Modelid",
+            "default": "deepseek-v4.1-flash"
+          },
+          "skillEnabled": {
+            "type": "boolean",
+            "title": "Skillenabled",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Preferences"
+      },
       "Preview": {
         "properties": {
           "token": {
@@ -2443,6 +2610,34 @@
           "text"
         ],
         "title": "SaveInput"
+      },
+      "SkillInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "purpose"
+        ],
+        "title": "SkillInfo"
       },
       "Source": {
         "properties": {
@@ -2717,6 +2912,16 @@
                 "type": "null"
               }
             ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Execution"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2735,6 +2940,41 @@
           "reason"
         ],
         "title": "State"
+      },
+      "TutorSettings": {
+        "properties": {
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "credentialConfigured": {
+            "type": "boolean",
+            "title": "Credentialconfigured"
+          },
+          "provider": {
+            "type": "string",
+            "const": "do-code",
+            "title": "Provider",
+            "default": "do-code"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelStatus"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "skill": {
+            "$ref": "#/components/schemas/SkillInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "preferences",
+          "credentialConfigured",
+          "models",
+          "skill"
+        ],
+        "title": "TutorSettings"
       },
       "ValidationError": {
         "properties": {
@@ -3168,11 +3408,24 @@
           "cost": {
             "title": "Cost",
             "type": "null"
+          },
+          "usageSource": {
+            "anyOf": [
+              {
+                "const": "pi",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usagesource"
           }
         },
         "required": [
           "usage",
-          "cost"
+          "cost",
+          "usageSource"
         ],
         "title": "Usage",
         "type": "object"

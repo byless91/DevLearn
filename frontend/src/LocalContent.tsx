@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
 export type Pack = components["schemas"]["PackInfo"];
 type Preview = components["schemas"]["PackPreview"];
+type TutorSettings = components["schemas"]["TutorSettings"];
+type Preferences = components["schemas"]["Preferences"];
 
 export function LocalContent({ packs, update, openProject, openGraph }: {
   packs: Pack[];
@@ -17,6 +19,28 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [settings, setSettings] = useState<TutorSettings>();
+  const [settingsDraft, setSettingsDraft] = useState<Preferences>();
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const [settingsNotice, setSettingsNotice] = useState("");
+
+  async function tutorSettings(save = false) {
+    setSettingsBusy(true);
+    setSettingsError("");
+    setSettingsNotice("");
+    try {
+      const current: TutorSettings = await api("/settings/tutor", save ? settingsDraft : undefined);
+      setSettings(current);
+      setSettingsDraft(current.preferences);
+      if (save) setSettingsNotice("导师设置已保存。");
+    } catch (e) {
+      setSettingsError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+  useEffect(() => { void tutorSettings(); }, []);
 
   async function act(action: "preview" | "confirm" | "cancel") {
     if (busy) return;
@@ -77,5 +101,29 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
     </div>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
+    <section className="pack-preview" aria-label="导师设置">
+      <h2>导师设置</h2>
+      {settings && settingsDraft && <form onSubmit={(event) => {
+        event.preventDefault();
+        void tutorSettings(true);
+      }}>
+        <label>DoCode 模型<select value={settingsDraft.modelId} disabled={settingsBusy} onChange={(event) =>
+          setSettingsDraft({ ...settingsDraft, modelId: event.target.value as Preferences["modelId"] })}>
+          {settings.models.map((item) => <option key={item.id} value={item.id}>{item.id}</option>)}
+        </select></label>
+        <p>{settings.credentialConfigured ? "服务端凭据已配置" : "服务端凭据未配置"}</p>
+        <ul>{settings.models.map((item) => <li key={item.id}>{item.id} · 网关未实测</li>)}</ul>
+        <label className="skill-toggle">
+          <input type="checkbox" checked={settingsDraft.skillEnabled} disabled={settingsBusy}
+            onChange={(event) => setSettingsDraft({ ...settingsDraft, skillEnabled: event.target.checked })} />
+          启用{settings.skill.name} Skill
+        </label>
+        <small>版本 {settings.skill.version} · {settings.skill.purpose}</small>
+        <button disabled={settingsBusy}>保存导师设置</button>
+      </form>}
+      <button type="button" disabled={settingsBusy} onClick={() => void tutorSettings()}>检查本地配置</button>
+      {settingsNotice && <p role="status">{settingsNotice}</p>}
+      {settingsError && <p role="alert">{settingsError}</p>}
+    </section>
   </section>;
 }

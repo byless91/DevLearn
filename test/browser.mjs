@@ -25,6 +25,7 @@ const server = spawn(
       PYTHONUTF8: "1",
       DEVLEARN_DEV_PROXY: dev ? "1" : "0",
       DEVLEARN_DATA_DIR: dataDir,
+      ...(live ? {} : { DOCODE_API_KEY: "P4_BROWSER_SECRET_MARKER" }),
     },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
@@ -556,6 +557,43 @@ try {
   await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
   await tutor.getByText(/先找 tool_request/).waitFor();
   assert.equal(externalAssets, 0);
+  await contentButton.click();
+  const settingsPanel = page.getByRole("region", { name: "导师设置" });
+  const modelSetting = settingsPanel.getByLabel("DoCode 模型");
+  const skillToggle = settingsPanel.getByLabel("启用分级提示 Skill");
+  await settingsPanel.getByText("deepseek-v4.1-flash · 网关未实测", { exact: true }).waitFor();
+  await settingsPanel.getByText("glm-5.3-flashx · 网关未实测", { exact: true }).waitFor();
+  assert.equal(await settingsPanel.getByText("P4_BROWSER_SECRET_MARKER", { exact: false }).count(), 0);
+  await modelSetting.selectOption("glm-5.3-flashx");
+  await skillToggle.check();
+  await settingsPanel.getByRole("button", { name: "保存导师设置" }).click();
+  await settingsPanel.getByText("导师设置已保存。").waitFor();
+  await page.screenshot({ path: join(dir, "p4-tutor-settings.png") });
+  await page.getByRole("button", { name: "返回学习位置" }).click();
+  await send.click();
+  await tutor.getByText(/先验证一个可观察结果/).waitFor();
+  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.reload();
+  await contentButton.click();
+  assert.equal(await modelSetting.inputValue(), "glm-5.3-flashx");
+  assert.ok(await skillToggle.isChecked());
+  await skillToggle.uncheck();
+  await settingsPanel.getByRole("button", { name: "保存导师设置" }).click();
+  await settingsPanel.getByText("导师设置已保存。").waitFor();
+  await page.getByRole("button", { name: "返回学习位置" }).click();
+  await page.getByLabel("当前项目").selectOption("trace-basics");
+  await page.getByRole("button", { name: /追踪工具结果/ }).click();
+  const finished = page.waitForResponse((response) =>
+    response.request().method() === "GET" && /\/api\/runs\/[0-9a-f]{32}$/.test(response.url()));
+  await send.click();
+  assert.equal((await finished).status(), 200);
+  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.equal(await tutor.getByText(/先验证一个可观察结果/).count(), 0);
+  assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(
+    "P4_BROWSER_SECRET_MARKER",
+  ));
+  const metricsLog = await readFile(join(dataDir, "runs.jsonl"), "utf8");
+  assert.ok(!metricsLog.includes("P4_BROWSER_SECRET_MARKER"));
   assert.deepEqual(pageErrors, []);
   assert.ok(workers.length > 0, "Monaco must start an editor worker");
   console.log(

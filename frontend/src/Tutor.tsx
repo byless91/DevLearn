@@ -34,6 +34,13 @@ const labels: Record<Reply["status"], string> = {
   failed: "失败",
   cancelled: "已取消",
 };
+const failures: Record<string, string> = {
+  missing_credential: "服务端尚未配置模型凭据。",
+  model_unavailable: "所选模型无法使用，请检查本地设置。",
+  provider_auth: "模型供应商拒绝了凭据。",
+  model_timeout: "模型响应超时，可稍后重试。",
+  skill_unavailable: "教学 Skill 无法加载，请检查安装内容。",
+};
 
 export function Tutor(props: TutorProps) {
   const [reply, show] = useState<Reply>();
@@ -227,6 +234,11 @@ export function Tutor(props: TutorProps) {
               {labels[visible.status]}
             </small>
             <p>{visible.text}</p>
+            {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
+            {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
+            {visible.mode === "real" && <small>
+              成本 {visible.metrics.cost ?? "未知"}{!visible.metrics.usage && " · 用量未知"}
+            </small>}
             {visible.proposal && visible.status === "completed" &&
               <button type="button" onClick={() => props.onProposal(visible.proposal!)}>查看修改提案</button>}
             {relation && <ul className="graph-sources">
@@ -235,7 +247,7 @@ export function Tutor(props: TutorProps) {
                 <small>{source.version}</small>
               </li>)}
             </ul>}
-            {visible.reason && <p>{visible.reason}</p>}
+            {visible.reason && <p>{failures[visible.reason] ?? visible.reason}</p>}
             {visible.tool && (
               <small>
                 工具 · {String(visible.tool.name)} ·{" "}

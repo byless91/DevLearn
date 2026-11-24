@@ -19,6 +19,7 @@ from .knowledge import RelationRef, relation_for
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
+from .tutor_settings import SKILL, preferences
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -67,6 +68,7 @@ class Run:
             body.workspace, body.step, body.selection, body.version
         ).model_dump(exclude={"relation", "disk", "check"})
         self.proposal = None
+        self.execution = None
         self.check_result = None
         self.file_identity = None
         if body.disk:
@@ -96,6 +98,7 @@ class Run:
         self.reason = None
         self.timed_out = False
         self.tool = None
+        self.tool_result = None
 
     def record(self, kind, data):
         if self.status in TERMINAL:
@@ -111,12 +114,15 @@ class Run:
                 self.metrics["firstTokenMs"] = ms
         elif kind == "session":
             self.pi_session = data["piSession"]
+            if self.execution and data["model"] == self.execution["requestedModel"]:
+                self.execution["model"] = data["model"]
         elif kind == "usage":
             self.metrics.update(data)
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
             self.pending = None
+            self.tool_result = kind
         elif kind == "tool":
             self.tool = data
         elif kind == "proposal":
@@ -165,6 +171,7 @@ class Run:
             reason=self.reason,
             **({"proposal": self.proposal} if self.proposal else {}),
             **({"checkResult": self.check_result} if self.check_result else {}),
+            **({"execution": self.execution} if self.execution else {}),
         )
 
 
@@ -375,6 +382,12 @@ class Manager:
                     del self.runs[rid]
                     self.keys.pop((r.owner, r.body.key), None)
             run = Run(body, owner, course, relation)
+            selected = preferences(self.history.db)
+            model_id = selected.modelId if body.mode == "real" else None
+            skill_version = SKILL["version"] if selected.skillEnabled and not relation and not checking else None
+            if model_id or skill_version:
+                run.execution = {"provider": "do-code" if model_id else None,
+                                 "requestedModel": model_id, "model": None, "skillVersion": skill_version}
             if current:
                 run.file_identity = current.file_identity
             if check_ticket:
@@ -403,6 +416,8 @@ class Manager:
                     context=run.context,
                     question=question,
                     exercise=body.exercise,
+                    **({"modelId": model_id} if model_id else {}),
+                    **({"skillVersion": skill_version} if skill_version else {}),
                     **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
                     **({"canSuggest": can_suggest} if current else {}),
                     **(

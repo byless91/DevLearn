@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import uuid
 
+from .tutor_settings import docode_key
+
 ROOT = Path(__file__).resolve().parents[2]
 LIMIT = 262144
 
@@ -16,6 +18,7 @@ class Worker:
         self.directory = directory
         self.lock = asyncio.Lock()
         self.process = None
+        self.credential_configured = False
         self.tasks = []
 
     async def open(self):
@@ -33,7 +36,6 @@ class Worker:
                 "USERPROFILE",
                 "APPDATA",
                 "LOCALAPPDATA",
-                "DOCODE_API_KEY",
                 "HTTPS_PROXY",
                 "HTTP_PROXY",
                 "NO_PROXY",
@@ -41,6 +43,10 @@ class Worker:
                 "COMSPEC",
             }
         }
+        credential = docode_key()
+        self.credential_configured = bool(credential)
+        if credential:
+            env["DOCODE_API_KEY"] = credential
         env["PI_OFFLINE"] = "1"
         env["PI_CODING_AGENT_DIR"] = str(self.directory.resolve())
         self.process = await asyncio.create_subprocess_exec(

@@ -77,6 +77,14 @@ class Metrics(BaseModel):
     totalMs: int | None
     usage: dict[str, int] | None
     cost: float | None
+    usageSource: Literal["pi"] | None = None
+
+
+class Execution(BaseModel):
+    provider: Literal["do-code"] | None
+    requestedModel: str | None
+    model: str | None
+    skillVersion: str | None
 
 
 class State(BaseModel):
@@ -96,6 +104,7 @@ class State(BaseModel):
     reason: str | None
     proposal: str | None = None
     checkResult: CheckResult | None = None
+    execution: Execution | None = None
 
 
 class Payload(BaseModel):
@@ -123,6 +132,7 @@ class Proposal(Payload):
 class Usage(Payload):
     usage: dict[str, int] | None
     cost: None
+    usageSource: Literal["pi"] | None
 
 
 class Session(Payload):
