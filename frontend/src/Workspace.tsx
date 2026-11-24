@@ -9,7 +9,10 @@ const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })
 type Course = components["schemas"]["CourseView"];
 type Step = Course["lessons"][number]["id"];
 type Progress = NonNullable<Course["progress"][Step]>;
-type WorkspaceId = "practice-a" | "practice-b";
+type WorkspaceId = string;
+type Binding = components["schemas"]["Binding"];
+type Preview = components["schemas"]["Preview"];
+type DiskFile = components["schemas"]["FileView"];
 const progressLabels: Record<Progress, string> = {
   new: "未开始",
   learning: "学习中",
@@ -19,6 +22,16 @@ const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "str
 
 export function Workspace() {
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
+  const [bindings, setBindings] = useState<Binding[]>([]);
+  const [bindingForm, showBindingForm] = useState(false);
+  const [bindingRoot, setBindingRoot] = useState("");
+  const [bindingAction, setBindingAction] = useState("read");
+  const [bindingPreview, setBindingPreview] = useState<Preview>();
+  const [bindingError, setBindingError] = useState("");
+  const [bindingBusy, setBindingBusy] = useState(false);
+  const [disk, setDisk] = useState<Partial<Record<string, DiskFile>>>({});
+  const [diskError, setDiskError] = useState("");
+  const [diskRetry, setDiskRetry] = useState(0);
   const [step, setStep] = useState<Step>("messages");
   const [tab, setTab] = useState("指导");
   const [graphOpened, setGraphOpened] = useState(false);
@@ -41,11 +54,64 @@ export function Workspace() {
   const [rail, setRail] = useState(205);
   const [right, setRight] = useState(315);
   const course = views[workspace];
+  const binding = bindings.find((item) => item.id === workspace);
+  const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const scope = course ? course.version + "/" + workspace : workspace;
   const lessonKey = scope + "/" + step;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
+
+  useEffect(() => {
+    void api("/workspaces").then(setBindings).catch((error: Error) => setBindingError(error.message));
+  }, []);
+
+  useEffect(() => {
+    if (!binding) return;
+    let current = true;
+    setDiskError("");
+    void api("/workspaces/" + binding.id + "/file")
+      .then((value: DiskFile) => { if (current) setDisk((old) => ({ ...old, [binding.id]: value })); })
+      .catch((error: Error) => { if (current) setDiskError(error.message); });
+    return () => { current = false; };
+  }, [binding, diskRetry]);
+
+  function chooseWorkspace(id: string) {
+    setSelected({ key: "", selection: "", version: 1 });
+    setDiskError("");
+    setWorkspace(id);
+  }
+
+  async function changeBinding(operation: "preview" | "confirm" | "unbind") {
+    if (bindingBusy) return;
+    setBindingBusy(true);
+    setBindingError("");
+    try {
+      if (operation === "preview") {
+        setBindingPreview(await api("/workspaces/preview", { root: bindingRoot, action: bindingAction }));
+      } else if (operation === "confirm" && bindingPreview) {
+        const added: Binding = await api("/workspaces/confirm", { token: bindingPreview.token });
+        setBindings((items) => [...items, added]);
+        chooseWorkspace(added.id);
+        setTab("编辑");
+        setGraphVisible(false);
+        setPanel("学习");
+        setBindingPreview(undefined);
+        setBindingRoot("");
+        showBindingForm(false);
+      } else if (operation === "unbind" && binding) {
+        await api("/workspaces/" + binding.id + "/unbind", {});
+        setBindings((items) => items.filter((item) => item.id !== binding.id));
+        buffers.current.delete(scope);
+        chooseWorkspace("practice-a");
+      }
+    } catch (error) {
+      setBindingError(error instanceof Error ? error.message : String(error));
+      setBindingPreview(undefined);
+    } finally {
+      setBindingBusy(false);
+    }
+  }
 
   useEffect(() => {
     let current = true;
@@ -109,7 +175,6 @@ export function Workspace() {
   }
 
   function updateProgress(target: string, id: string, version: string | null | undefined, next: Progress) {
-    if (target !== "practice-a" && target !== "practice-b") return;
     setViews((previous) => {
       const view = previous[target];
       const lesson = view?.lessons.find((item) => item.id === id);
@@ -153,14 +218,40 @@ export function Workspace() {
         <hr />
         <label>
           当前练习目录
-          <select value={workspace} onChange={(e) => {
-            setSelected({ key: "", selection: "", version: 1 });
-            setWorkspace(e.target.value as WorkspaceId);
-          }}>
+          <select value={workspace} onChange={(e) => chooseWorkspace(e.target.value)}>
             <option value="practice-a">练习 A</option>
             <option value="practice-b">练习 B</option>
+            {bindings.map((item) => <option key={item.id} value={item.id}>{item.root}</option>)}
           </select>
         </label>
+        <button aria-expanded={bindingForm} onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>
+        {bindingForm && <form className="binding-form" onSubmit={(event) => {
+          event.preventDefault();
+          void changeBinding("preview");
+        }}>
+          <label>本机绝对路径<input required value={bindingRoot} onChange={(event) => {
+            setBindingRoot(event.target.value);
+            setBindingPreview(undefined);
+          }} /></label>
+          <label>绑定方式<select value={bindingAction} onChange={(event) => {
+            setBindingAction(event.target.value);
+            setBindingPreview(undefined);
+          }}>
+            <option value="read">只读接入已有练习</option>
+            <option value="initialize">在空目录初始化练习</option>
+          </select></label>
+          <button disabled={bindingBusy}>预览绑定</button>
+          {bindingPreview && <div className="binding-info">
+            <p>{bindingPreview.root}</p>
+            <p>{bindingPreview.file} · {bindingPreview.writable ? "初始化可写副本" : "只读接入"}</p>
+            <button type="button" disabled={bindingBusy} onClick={() => void changeBinding("confirm")}>确认绑定</button>
+          </div>}
+        </form>}
+        {bindingError && <p role="alert">{bindingError}</p>}
+        {binding && <div className="binding-info">
+          <p title={binding.root}>{binding.file} · {binding.writable ? "已初始化" : "只读"}</p>
+          <button disabled={bindingBusy} onClick={() => void changeBinding("unbind")}>解除绑定</button>
+        </div>}
         {course && <>
           <h2>{course.title}</h2>
           {course.lessons.map((lesson, index) => (
@@ -193,7 +284,7 @@ export function Workspace() {
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
           {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget}
-            explaining={tutorBusy || !course} explain={(relation) => {
+            explaining={tutorBusy || !course || Boolean(binding)} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);
             }} />}
@@ -227,11 +318,17 @@ export function Workspace() {
               </div>
               {status?.error && <p role="alert">{status.error}</p>}
               <small>{course.source}。版本 {course.version}。{course.rights}</small>
-            </article>
+          </article>
+          ) : binding && (diskError || !diskFile) ? (
+            diskError ? <div role="alert"><p>{diskError}</p>
+              <button onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button></div>
+              : <p role="status">正在读取练习文件…</p>
           ) : <>
-            <p className="muted">代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。</p>
+            <p className="muted">{binding ? "正在查看本机文件 · " + diskFile?.revision.slice(0, 12)
+              : "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。"}</p>
             <Suspense fallback={<p>正在加载编辑器…</p>}>
-              <Editor scope={scope} file={course.file} starter={course.starter} diff={tab === "Diff"}
+              <Editor scope={binding ? scope + "/" + diskFile?.revision : scope} file={course.file}
+                starter={diskFile?.text ?? course.starter} readOnly={Boolean(binding)} diff={tab === "Diff"}
                 buffers={buffers.current}
                 onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version })} />
             </Suspense>
@@ -242,7 +339,7 @@ export function Workspace() {
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor ref={tutor} showingGraph={graphVisible} onBusy={setTutorBusy}
           workspace={workspace} step={step} title={chapter?.title}
-          packVersion={course?.version} courseQuestion={course?.question}
+          packVersion={binding ? undefined : course?.version} courseQuestion={course?.question}
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.workspace, context.step, context.packVersion, "learning")} />

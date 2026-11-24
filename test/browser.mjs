@@ -1,6 +1,6 @@
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -350,6 +350,21 @@ try {
     );
     console.log("synthetic tutor reply", last.last.text);
   }
+  const readOnly = join(dataDir, "已有练习");
+  await mkdir(readOnly);
+  await writeFile(join(readOnly, "loop.py"), "# 已有只读练习\n", "utf8");
+  const diskPicker = page.getByLabel("当前练习目录");
+  const bindButton = page.getByRole("button", { name: "绑定本机目录", exact: true });
+  const confirmBinding = page.getByRole("button", { name: "确认绑定", exact: true });
+  await bindButton.click();
+  await page.getByLabel("本机绝对路径").fill(readOnly);
+  await page.getByRole("button", { name: "预览绑定", exact: true }).click();
+  await confirmBinding.click();
+  await page.locator(".monaco-editor .view-lines").getByText(/已有只读练习/).waitFor();
+  await page.getByText("loop.py · 只读", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "解除绑定", exact: true }).click();
+  assert.equal(await readFile(join(readOnly, "loop.py"), "utf8"), "# 已有只读练习\n");
+  await diskPicker.selectOption("practice-b");
   await page.setViewportSize({ width: 430, height: 840 });
   await page.getByRole("button", { name: "章节", exact: true }).click();
   await graphButton.click();

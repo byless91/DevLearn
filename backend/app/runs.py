@@ -16,6 +16,7 @@ from .storage import History
 from .contracts import State, wire
 from .course import Course, StepId, Workspace
 from .knowledge import RelationRef, relation_for
+from .workspaces import DEMO_IDS, Workspaces
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -153,6 +154,7 @@ class Manager:
         self.lock = asyncio.Lock()
         self.worker = Worker(self.receive, self.exited, Path(directory) / "worker")
         self.history = History(directory)
+        self.workspaces = Workspaces(self.history.db, self.course)
         self.deadline = None
 
     def receive(self, event):
@@ -198,6 +200,9 @@ class Manager:
 
     async def start(self, body, owner):
         async with self.lock:
+            self.workspaces.require(body.workspace)
+            if body.workspace not in DEMO_IDS:
+                raise HTTPException(422, "此工作区的导师功能暂不可用")
             key = (owner, body.key)
             if key in self.keys:
                 existing = self.runs[self.keys[key]]

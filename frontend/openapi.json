@@ -230,6 +230,182 @@
         }
       }
     },
+    "/api/workspaces": {
+      "get": {
+        "summary": "List Bindings",
+        "operationId": "list_bindings_api_workspaces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Binding"
+                  },
+                  "type": "array",
+                  "title": "Response List Bindings Api Workspaces Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/preview": {
+      "post": {
+        "summary": "Preview Binding",
+        "operationId": "preview_binding_api_workspaces_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/confirm": {
+      "post": {
+        "summary": "Confirm Binding",
+        "operationId": "confirm_binding_api_workspaces_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/file": {
+      "get": {
+        "summary": "Workspace File",
+        "operationId": "workspace_file_api_workspaces__workspace__file_get",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/unbind": {
+      "post": {
+        "summary": "Unbind",
+        "operationId": "unbind_api_workspaces__workspace__unbind_post",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -310,11 +486,8 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "practice-a",
-                "practice-b"
-              ],
               "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
               "title": "Workspace"
             }
           },
@@ -365,11 +538,8 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "practice-a",
-                "practice-b"
-              ],
               "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
               "title": "Workspace"
             }
           }
@@ -457,14 +627,64 @@
         ],
         "title": "ApprovalRequest"
       },
+      "Binding": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "root": {
+            "type": "string",
+            "title": "Root"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "root",
+          "file",
+          "writable"
+        ],
+        "title": "Binding"
+      },
+      "BindingInput": {
+        "properties": {
+          "root": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 3,
+            "title": "Root"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "read",
+              "initialize"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "root",
+          "action"
+        ],
+        "title": "BindingInput"
+      },
       "Completion": {
         "properties": {
           "workspace": {
             "type": "string",
-            "enum": [
-              "practice-a",
-              "practice-b"
-            ],
+            "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
             "title": "Workspace"
           },
           "step": {
@@ -490,6 +710,21 @@
           "packVersion"
         ],
         "title": "Completion"
+      },
+      "Confirmation": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Confirmation"
       },
       "Context": {
         "properties": {
@@ -705,6 +940,24 @@
           "evidence"
         ],
         "title": "Edge"
+      },
+      "FileView": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "revision"
+        ],
+        "title": "FileView"
       },
       "GraphView": {
         "properties": {
@@ -984,6 +1237,34 @@
         ],
         "title": "PairCode"
       },
+      "Preview": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "root": {
+            "type": "string",
+            "title": "Root"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "root",
+          "file",
+          "writable"
+        ],
+        "title": "Preview"
+      },
       "RelationCitation": {
         "properties": {
           "title": {
@@ -1156,10 +1437,7 @@
           },
           "workspace": {
             "type": "string",
-            "enum": [
-              "practice-a",
-              "practice-b"
-            ],
+            "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
             "title": "Workspace",
             "default": "practice-a"
           },

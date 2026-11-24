@@ -11,6 +11,7 @@ from .security import Pairing, guard
 from .runs import Manager, router
 from .course import CourseView, StepId, Workspace
 from .knowledge import GraphView, graph_for
+from .workspaces import router as workspace_router
 
 
 @asynccontextmanager
@@ -30,6 +31,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.middleware("http")(guard)
 app.include_router(router)
+app.include_router(workspace_router)
 
 
 class PairCode(BaseModel):
@@ -63,12 +65,15 @@ async def history(
     workspace: Workspace,
     step: StepId,
 ):
-    return request.app.state.manager.history.recent(workspace, step)
+    manager = request.app.state.manager
+    manager.workspaces.require(workspace)
+    return manager.history.recent(workspace, step)
 
 
 @app.get("/api/projects/mini-agent", response_model=CourseView)
 async def course(request: Request, workspace: Workspace):
     manager = request.app.state.manager
+    manager.workspaces.require(workspace)
     return manager.course.view(manager.history.progress(workspace))
 
 
@@ -82,6 +87,7 @@ class Completion(BaseModel):
 @app.post("/api/progress")
 async def complete(body: Completion, request: Request):
     manager = request.app.state.manager
+    manager.workspaces.require(body.workspace)
     if body.packVersion != manager.course.manifest.version:
         raise HTTPException(409, "课程版本已更新，请重新加载课程")
     try:

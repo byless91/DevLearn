@@ -13,10 +13,11 @@ interface Props {
   file: string;
   starter: string;
   diff: boolean;
+  readOnly?: boolean;
   buffers: Map<string, BufferState>;
   onSelection: (text: string, version: number) => void;
 }
-export function Editor({ scope, file, starter, diff, buffers, onSelection }: Props) {
+export function Editor({ scope, file, starter, diff, readOnly = false, buffers, onSelection }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const notify = useRef(onSelection);
   notify.current = onSelection;
@@ -33,6 +34,7 @@ export function Editor({ scope, file, starter, diff, buffers, onSelection }: Pro
       minimap: { enabled: false },
       fontSize: 14,
       scrollBeyondLastLine: false,
+      readOnly,
     };
     const original = diff
       ? monaco.editor.createModel(starter, "python")
@@ -71,7 +73,7 @@ export function Editor({ scope, file, starter, diff, buffers, onSelection }: Pro
       model.dispose();
       original?.dispose();
     };
-  }, [scope, file, starter, diff, buffers]);
+  }, [scope, file, starter, diff, readOnly, buffers]);
   return (
     <div
       className="editor"

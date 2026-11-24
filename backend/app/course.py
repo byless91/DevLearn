@@ -1,13 +1,13 @@
 """The single bundled Mini Agent course and its public learning context."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import Context
 
-Workspace = Literal["practice-a", "practice-b"]
+Workspace = Annotated[str, Field(pattern=r"^(practice-[ab]|[0-9a-f]{32})$")]
 StepId = Literal["messages", "loop", "tools"]
 Progress = Literal["new", "learning", "completed"]
 PACK_DIR = Path(__file__).resolve().parents[2] / "content/project-packs/mini-agent"

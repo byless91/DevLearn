@@ -89,6 +89,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bindings */
+        get: operations["list_bindings_api_workspaces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Binding */
+        post: operations["preview_binding_api_workspaces_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Binding */
+        post: operations["confirm_binding_api_workspaces_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Workspace File */
+        get: operations["workspace_file_api_workspaces__workspace__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unbind */
+        post: operations["unbind_api_workspaces__workspace__unbind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -205,13 +290,31 @@ export interface components {
             /** Allow */
             allow: boolean;
         };
-        /** Completion */
-        Completion: {
+        /** Binding */
+        Binding: {
+            /** Id */
+            id: string;
+            /** Root */
+            root: string;
+            /** File */
+            file: string;
+            /** Writable */
+            writable: boolean;
+        };
+        /** BindingInput */
+        BindingInput: {
+            /** Root */
+            root: string;
             /**
-             * Workspace
+             * Action
              * @enum {string}
              */
-            workspace: "practice-a" | "practice-b";
+            action: "read" | "initialize";
+        };
+        /** Completion */
+        Completion: {
+            /** Workspace */
+            workspace: string;
             /**
              * Step
              * @enum {string}
@@ -219,6 +322,14 @@ export interface components {
             step: "messages" | "loop" | "tools";
             /** Packversion */
             packVersion: string;
+        };
+        /** Confirmation */
+        Confirmation: {
+            /**
+             * Token
+             * Format: uuid
+             */
+            token: string;
         };
         /** Context */
         Context: {
@@ -286,6 +397,13 @@ export interface components {
             reason: string;
             /** Evidence */
             evidence: string[];
+        };
+        /** FileView */
+        FileView: {
+            /** Text */
+            text: string;
+            /** Revision */
+            revision: string;
         };
         /** GraphView */
         GraphView: {
@@ -373,6 +491,17 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** Preview */
+        Preview: {
+            /** Token */
+            token: string;
+            /** Root */
+            root: string;
+            /** File */
+            file: string;
+            /** Writable */
+            writable: boolean;
+        };
         /** RelationCitation */
         RelationCitation: {
             /** Title */
@@ -445,9 +574,8 @@ export interface components {
             /**
              * Workspace
              * @default practice-a
-             * @enum {string}
              */
-            workspace: "practice-a" | "practice-b";
+            workspace: string;
             /**
              * Step
              * @default tools
@@ -841,6 +969,154 @@ export interface operations {
             };
         };
     };
+    list_bindings_api_workspaces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Binding"][];
+                };
+            };
+        };
+    };
+    preview_binding_api_workspaces_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindingInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_binding_api_workspaces_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Binding"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_file_api_workspaces__workspace__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unbind_api_workspaces__workspace__unbind_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pair_api_pair_post: {
         parameters: {
             query?: never;
@@ -917,7 +1193,7 @@ export interface operations {
     history_api_history_get: {
         parameters: {
             query: {
-                workspace: "practice-a" | "practice-b";
+                workspace: string;
                 step: "messages" | "loop" | "tools";
             };
             header?: never;
@@ -949,7 +1225,7 @@ export interface operations {
     course_api_projects_mini_agent_get: {
         parameters: {
             query: {
-                workspace: "practice-a" | "practice-b";
+                workspace: string;
             };
             header?: never;
             path?: never;

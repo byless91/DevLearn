@@ -1,0 +1,111 @@
+import codecs
+import hashlib
+import os
+import subprocess
+import uuid
+
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+from test_security import BASE
+
+
+def pair(client):
+    client.headers["Origin"] = BASE
+    response = client.post("/api/pair", json={"code": app.state.auth.code})
+    client.headers["X-CSRF-Token"] = response.json()["csrf"]
+
+
+def preview(client, root, action="initialize"):
+    return client.post("/api/workspaces/preview", json={"root": str(root), "action": action})
+
+
+def confirm(client, response):
+    return client.post("/api/workspaces/confirm", json={"token": response.json()["token"]})
+
+
+def test_workspace_lifecycle(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    root = tmp_path / "空白练习"
+    root.mkdir()
+    path = root / "loop.py"
+    with TestClient(app, base_url=BASE) as client:
+        assert preview(client, root).status_code == 403
+        pair(client)
+        proposed = preview(client, root)
+        assert proposed.status_code == 200, proposed.text
+        assert list(root.iterdir()) == []
+        confirmed = confirm(client, proposed)
+        assert confirmed.status_code == 200, confirmed.text
+        binding = confirmed.json()
+        endpoint = "/api/workspaces/" + binding["id"]
+        assert binding["writable"] and path.is_file()
+        assert client.get(endpoint + "/file").json()["revision"] == hashlib.sha256(path.read_bytes()).hexdigest()
+        assert confirm(client, proposed).status_code == 409
+        assert preview(client, root, "read").status_code == 409
+        assert client.get(endpoint + "/file/private.py").status_code == 404
+        assert client.get("/api/workspaces/" + uuid.uuid4().hex + "/file").status_code == 404
+        assert client.get("/api/workspaces/practice-a/file").status_code == 404
+        assert client.post("/api/runs", json={"key": str(uuid.uuid4()), "workspace": binding["id"], "mode": "real"}).status_code == 422
+
+    with TestClient(app, base_url=BASE) as client:
+        assert client.get(endpoint + "/file").status_code == 403
+        pair(client)
+        assert client.get("/api/workspaces").json() == [binding]
+        assert client.get(endpoint + "/file").status_code == 200
+        moved = tmp_path / "moved"
+        root.rename(moved)
+        root.mkdir()
+        path.write_text("unrelated", encoding="utf-8")
+        assert client.get(endpoint + "/file").status_code == 409
+        assert client.post(endpoint + "/unbind", json={}).status_code == 200
+        assert client.get(endpoint + "/file").status_code == 404
+        rebound = confirm(client, preview(client, root, "read")).json()
+        assert rebound["id"] != binding["id"] and not rebound["writable"]
+    assert (moved / "loop.py").is_file() and path.read_text() == "unrelated"
+
+
+def test_existing_files_and_unsafe_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    root = tmp_path / "existing"
+    root.mkdir()
+    path = root / "loop.py"
+    raw = codecs.BOM_UTF8 + "print('你好')\r\n".encode()
+    path.write_bytes(raw)
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert preview(client, root).status_code == 409
+        for invalid in ("relative", r"\\server\share", r"\\?\C:\thing",
+                        str(root) + ":stream", str(root) + r"\..\existing"):
+            assert preview(client, invalid, "read").status_code == 422
+        link = tmp_path / "alias"
+        os.link(path, link)
+        assert preview(client, root, "read").status_code == 422
+        link.unlink()
+        junction = tmp_path / "junction"
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(junction), str(root)],
+                       capture_output=True, check=True)
+        try:
+            assert preview(client, junction, "read").status_code == 422
+        finally:
+            junction.rmdir()
+        bound = confirm(client, preview(client, root, "read")).json()
+        assert not bound["writable"]
+        assert client.get("/api/workspaces/" + bound["id"] + "/file").json() == {
+            "text": "print('你好')\n", "revision": hashlib.sha256(raw).hexdigest()
+        }
+    assert path.read_bytes() == raw
+
+
+def test_confirm_checks_directory_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    root = tmp_path / "exercise"
+    root.mkdir()
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        proposed = preview(client, root)
+        assert proposed.status_code == 200
+        (root / "loop.py").write_bytes(b"existing")
+        assert confirm(client, proposed).status_code == 409
+        assert client.get("/api/workspaces").json() == []
+        assert (root / "loop.py").read_bytes() == b"existing"
