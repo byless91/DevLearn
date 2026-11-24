@@ -50,6 +50,7 @@ class LessonSpec(BaseModel):
     document: str
     knowledgeIds: list[str] = Field(min_length=1)
     feedback: str = Field(min_length=1, max_length=400)
+    checkId: StepId
 
 
 class Manifest(BaseModel):
@@ -107,6 +108,8 @@ class Course:
         manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
         if [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
             raise ValueError("Mini Agent 课程必须依次包含三个不同步骤")
+        if any(step.checkId != step.id for step in manifest.lessons):
+            raise ValueError("Mini Agent 内置检查必须与章节一一对应")
         self.manifest = manifest
         self.steps = {step.id: step for step in manifest.lessons}
         self.file = Path(manifest.starter).name

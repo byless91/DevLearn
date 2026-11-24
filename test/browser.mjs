@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Agent } from "node:http";
 import { createConnection } from "node:net";
+import { createHash } from "node:crypto";
 import { createServer as createViteServer } from "../frontend/node_modules/vite/dist/node/index.js";
 
 const dev = process.argv.includes("--dev");
@@ -374,7 +375,7 @@ try {
   await confirmBinding.waitFor();
   await assert.rejects(readFile(practiceFile), { code: "ENOENT" });
   await confirmBinding.click();
-  await page.getByText(/磁盘版本 [a-f0-9]{12}/).waitFor();
+  await page.getByText(/^磁盘版本 [a-f0-9]{12} · 已保存$/).waitFor();
   const originalBytes = await readFile(practiceFile);
   async function applyDisk(label) {
     const response = page.waitForResponse((item) =>
@@ -384,6 +385,18 @@ try {
     await page.getByText(/磁盘版本 [a-f0-9]{12} · 已保存/).waitFor();
   }
   await tools.click();
+  async function runDiskCheck(expected) {
+    await page.getByRole("button", { name: "测试", exact: true }).click();
+    const response = page.waitForResponse((item) =>
+      item.request().method() === "POST" && item.url().endsWith("/api/runs"));
+    await page.getByRole("button", { name: "预览本步测试" }).click();
+    await page.getByRole("button", { name: "确认运行测试" }).click();
+    assert.equal((await response).status(), 200);
+    await page.getByText(expected, { exact: true }).waitFor();
+  }
+  await runDiskCheck("检查未通过");
+  await page.screenshot({ path: join(dir, "p3-check-failed.png") });
+  await page.getByRole("button", { name: "指导", exact: true }).click();
   await page.getByRole("button", { name: "打开 loop.py" }).click();
   const diskEditor = page.locator(".monaco-editor:visible").first();
   const targetLine = originalBytes.toString("utf8").split("\n").findIndex((line) => line.includes("练习 03"));
@@ -407,10 +420,36 @@ try {
   await page.screenshot({ path: join(dir, "p3-proposal.png") });
   assert.deepEqual(await readFile(practiceFile), originalBytes);
   await applyDisk("应用修改");
-  assert.match(await readFile(practiceFile, "utf8"), /return await tool\(argument\)/);
+  const changedBytes = await readFile(practiceFile);
+  assert.match(changedBytes.toString("utf8"), /return await tool\(argument\)/);
+  await runDiskCheck("检查通过");
+  await page.screenshot({ path: join(dir, "p3-check-passed.png") });
+  await page.setViewportSize({ width: 430, height: 840 });
+  await page.evaluate(() => { document.body.style.zoom = "1.25"; });
+  const nextCheck = page.getByRole("button", { name: "预览本步测试" });
+  await nextCheck.focus();
+  assert.ok(await nextCheck.evaluate((element) => element === document.activeElement));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(dir, "p3-check-narrow-125.png") });
+  await page.evaluate(() => { document.body.style.zoom = ""; });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.getByRole("button", { name: "预览撤销" }).click();
   await applyDisk("确认撤销");
-  assert.deepEqual(await readFile(practiceFile), originalBytes);
+  const restoredBytes = await readFile(practiceFile);
+  assert.deepEqual(restoredBytes, originalBytes);
+  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByText(/旧版本结果/).waitFor();
+  await page.screenshot({ path: join(dir, "p3-check-stale.png") });
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const proof = {
+    entry: base, step: "tools",
+    before: digest(originalBytes), approved: digest(changedBytes), restored: digest(restoredBytes),
+    checks: { before: "assertion_failed", approved: "passed", restored: "old_revision" },
+  };
+  await writeFile(join(dir, "p3-disk-proof.json"), JSON.stringify(proof, null, 2) + "\n", "utf8");
+  console.log("P3 disk proof", JSON.stringify(proof));
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
 
   await diskEditor.click();
   await page.keyboard.press("Control+Home");

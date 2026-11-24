@@ -225,6 +225,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace}/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recovery View */
+        get: operations["recovery_view_api_workspaces__workspace__recovery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace}/commit": {
         parameters: {
             query?: never;
@@ -327,6 +344,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace}/tests/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Check */
+        post: operations["preview_check_api_workspaces__workspace__tests_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/tests/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest Check */
+        get: operations["latest_check_api_workspaces__workspace__tests__step__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/progress": {
         parameters: {
             query?: never;
@@ -399,13 +450,77 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "save" | "assist" | "undo";
+            kind: "save" | "assist" | "undo" | "recovery";
             /** Revision */
             revision: string;
             /** Before */
             before: string;
             /** After */
             after: string;
+        };
+        /** CheckBrief */
+        CheckBrief: {
+            /** Checkid */
+            checkId: string;
+            /** Checkerversion */
+            checkerVersion: string;
+            /** Passed */
+            passed: boolean;
+        };
+        /** CheckCase */
+        CheckCase: {
+            /** Name */
+            name: string;
+            /** Passed */
+            passed: boolean;
+            /** Detail */
+            detail: string | null;
+        };
+        /** CheckContext */
+        CheckContext: {
+            /**
+             * Checkid
+             * @enum {string}
+             */
+            checkId: "messages" | "loop" | "tools";
+            /** Checkerversion */
+            checkerVersion: string;
+            /** Revision */
+            revision: string;
+        };
+        /** CheckInput */
+        CheckInput: {
+            /** Revision */
+            revision: string;
+            /**
+             * Step
+             * @enum {string}
+             */
+            step: "messages" | "loop" | "tools";
+            /** Packversion */
+            packVersion: string;
+        };
+        /** CheckPreview */
+        CheckPreview: {
+            /** Token */
+            token: string;
+            check: components["schemas"]["CheckContext"];
+        };
+        /** CheckResult */
+        CheckResult: {
+            /**
+             * Checkid
+             * @enum {string}
+             */
+            checkId: "messages" | "loop" | "tools";
+            /** Checkerversion */
+            checkerVersion: string;
+            /** Revision */
+            revision: string;
+            /** Passed */
+            passed: boolean;
+            /** Cases */
+            cases: components["schemas"]["CheckCase"][];
         };
         /** Completion */
         Completion: {
@@ -451,6 +566,7 @@ export interface components {
             knowledgeIds?: string[];
             relation?: components["schemas"]["RelationSnapshot"] | null;
             disk?: components["schemas"]["DiskContext"] | null;
+            check?: components["schemas"]["CheckContext"] | null;
         };
         /** CourseView */
         CourseView: {
@@ -488,6 +604,7 @@ export interface components {
             tutorMode: "guided" | "assist";
             /** Dirty */
             dirty: boolean;
+            lastCheck?: components["schemas"]["CheckBrief"] | null;
         };
         /** DiskInput */
         DiskInput: {
@@ -744,6 +861,8 @@ export interface components {
             exercise: boolean;
             relation?: components["schemas"]["RelationRef"] | null;
             disk?: components["schemas"]["DiskInput"] | null;
+            /** Testtoken */
+            testToken?: string | null;
         };
         /** State */
         State: {
@@ -779,6 +898,7 @@ export interface components {
             reason: string | null;
             /** Proposal */
             proposal?: string | null;
+            checkResult?: components["schemas"]["CheckResult"] | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -792,6 +912,21 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** CheckFrame */
+        CheckFrame: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "checked";
+            payload: components["schemas"]["CheckResult"];
         };
         /** Decision */
         Decision: {
@@ -960,7 +1095,7 @@ export interface components {
             type: "usage";
             payload: components["schemas"]["Usage"];
         };
-        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
+        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["CheckFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
     };
     responses: never;
     parameters: never;
@@ -1383,6 +1518,37 @@ export interface operations {
             };
         };
     };
+    recovery_view_api_workspaces__workspace__recovery_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     commit_api_workspaces__workspace__commit_post: {
         parameters: {
             query?: never;
@@ -1541,6 +1707,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_check_api_workspaces__workspace__tests_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_check_api_workspaces__workspace__tests__step__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+                step: "messages" | "loop" | "tools";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["State"] | null;
                 };
             };
             /** @description Validation Error */

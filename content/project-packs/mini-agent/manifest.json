@@ -9,6 +9,7 @@
   "lessons": [
     {
       "id": "messages",
+      "checkId": "messages",
       "title": "消息与单次调用",
       "objective": "区分用户消息与助手回复，检查单次调用的消息顺序",
       "document": "lessons/messages.md",
@@ -17,6 +18,7 @@
     },
     {
       "id": "loop",
+      "checkId": "loop",
       "title": "Agent Loop",
       "objective": "区分最终回答、工具请求与轮次上限",
       "document": "lessons/loop.md",
@@ -25,6 +27,7 @@
     },
     {
       "id": "tools",
+      "checkId": "tools",
       "title": "实现工具调用",
       "objective": "等待已登记的异步工具返回，并把结果回填到消息列表",
       "document": "lessons/tools.md",

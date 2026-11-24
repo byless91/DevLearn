@@ -75,7 +75,7 @@ class ChangeConfirmation(FileVersion):
 class ChangeView(BaseModel):
     id: str
     file: str
-    kind: Literal["save", "assist", "undo"]
+    kind: Literal["save", "assist", "undo", "recovery"]
     revision: str
     before: str
     after: str
@@ -360,6 +360,18 @@ class Workspaces:
             raise HTTPException(409, "此磁盘版本没有可撤销的变更")
         return self.offer(workspace, current, latest[2], "undo", owner)
 
+    def recovery_view(self, workspace: str):
+        with self.target(workspace, write=True) as path:
+            current = read_checked(path)
+        row = self.db.execute(
+            "SELECT id, previous FROM file_changes WHERE workspace=? AND state IN ('pending','conflict') "
+            "AND previous IS NOT NULL ORDER BY rowid DESC LIMIT 1", (workspace,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "没有待核对的恢复记录")
+        return ChangeView(id=row[0], file=self.file, kind="recovery", revision=current.revision,
+                          before=decode_file(row[1]).text, after=current.text)
+
     def finish_change(self, change_id, workspace, before_hash, after_hash, actual):
         state = "applied" if actual == after_hash else "failed" if actual == before_hash else "conflict"
         with self.db:
@@ -478,8 +490,10 @@ async def workspace_file(workspace: Workspace, request: Request):
 
 @router.post("/{workspace}/unbind")
 async def unbind(workspace: Workspace, request: Request):
+    manager = request.app.state.manager
     with file_errors():
-        request.app.state.manager.workspaces.unbind(workspace)
+        manager.workspaces.unbind(workspace)
+        manager.checks.revoke(workspace)
     return {"status": "unbound"}
 
 
@@ -498,6 +512,12 @@ async def preview_undo(workspace: Workspace, body: FileVersion, request: Request
 @router.get("/{workspace}/changes/{change_id}", response_model=ChangeView)
 async def get_change(workspace: Workspace, change_id: uuid.UUID, request: Request):
     return request.app.state.manager.workspaces.pending_change(workspace, change_id.hex, request.cookies["devlearn"]).view
+
+
+@router.get("/{workspace}/recovery", response_model=ChangeView)
+async def recovery_view(workspace: Workspace, request: Request):
+    with file_errors():
+        return request.app.state.manager.workspaces.recovery_view(workspace)
 
 
 @router.post("/{workspace}/commit", response_model=FileView)

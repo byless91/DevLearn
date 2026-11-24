@@ -136,6 +136,28 @@ def test_journal_recovers_replace_before_bookkeeping(tmp_path, monkeypatch):
         assert hashlib.sha256(path.read_bytes()).hexdigest() == original["revision"]
 
 
+def test_recovery_compares_third_version_without_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        _, endpoint, path = initialize(client, tmp_path / "conflict")
+        original = client.get(endpoint + "/file").json()
+        change = save(client, endpoint, original["revision"], "# interrupted commit\n").json()
+        with monkeypatch.context() as context:
+            def fail(*_args):
+                raise sqlite3.OperationalError("fixture failure")
+            context.setattr(Workspaces, "finish_change", fail)
+            assert commit(client, endpoint, change).status_code == 503
+        path.write_bytes(b"# third version\n")
+        current = client.get(endpoint + "/file").json()
+        assert current["recoveryRequired"] and not current["canUndo"]
+        archive = client.get(endpoint + "/recovery").json()
+        assert archive["kind"] == "recovery"
+        assert archive["before"] == original["text"] and archive["after"] == "# third version\n"
+        assert commit(client, endpoint, archive).status_code == 409
+        assert path.read_bytes() == b"# third version\n"
+
+
 def test_disk_context_reaches_controlled_pi(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
     with TestClient(app, base_url=BASE) as client:

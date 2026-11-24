@@ -24,10 +24,35 @@ class RelationSnapshot(BaseModel):
     citations: list[RelationCitation]
 
 
+class CheckContext(BaseModel):
+    checkId: Literal["messages", "loop", "tools"]
+    checkerVersion: str
+    revision: str
+
+
+class CheckCase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    passed: bool
+    detail: str | None = Field(max_length=100)
+
+
+class CheckResult(CheckContext):
+    passed: bool
+    cases: list[CheckCase] = Field(min_length=1, max_length=8)
+
+
+class CheckBrief(BaseModel):
+    checkId: str
+    checkerVersion: str
+    passed: bool
+
+
 class DiskContext(BaseModel):
     revision: str
     tutorMode: Literal["guided", "assist"]
     dirty: bool
+    lastCheck: CheckBrief | None = None
 
 
 class Context(BaseModel):
@@ -43,6 +68,7 @@ class Context(BaseModel):
     knowledgeIds: list[str] = Field(default_factory=list)
     relation: RelationSnapshot | None = None
     disk: DiskContext | None = None
+    check: CheckContext | None = None
 
 
 class Metrics(BaseModel):
@@ -68,6 +94,7 @@ class State(BaseModel):
     piSession: str | None
     reason: str | None
     proposal: str | None = None
+    checkResult: CheckResult | None = None
 
 
 class Payload(BaseModel):
@@ -132,6 +159,11 @@ class ProposalFrame(Frame):
     payload: Proposal
 
 
+class CheckFrame(Frame):
+    type: Literal["checked"]
+    payload: CheckResult
+
+
 class UsageFrame(Frame):
     type: Literal["usage"]
     payload: Usage
@@ -148,7 +180,7 @@ class StatusFrame(Frame):
 
 
 WireEvent = Annotated[
-    TextFrame | ToolFrame | DecisionFrame | ProposalFrame | UsageFrame | SessionFrame | StatusFrame,
+    TextFrame | ToolFrame | DecisionFrame | ProposalFrame | CheckFrame | UsageFrame | SessionFrame | StatusFrame,
     Field(discriminator="type"),
 ]
 wire = TypeAdapter(WireEvent)

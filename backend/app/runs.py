@@ -17,6 +17,7 @@ from .contracts import DiskContext, State, wire
 from .course import Course, StepId, Workspace, suggested_edit
 from .knowledge import RelationRef, relation_for
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
+from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -30,6 +31,7 @@ EVENTS = {
     "approved",
     "rejected",
     "proposal",
+    "checked",
 } | TERMINAL
 
 
@@ -51,6 +53,7 @@ class Start(BaseModel):
     exercise: bool = False
     relation: RelationRef | None = None
     disk: DiskInput | None = None
+    testToken: uuid.UUID | None = None
 
 
 class Run:
@@ -60,11 +63,12 @@ class Run:
         self.body = body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
-        ).model_dump(exclude={"relation", "disk"})
+        ).model_dump(exclude={"relation", "disk", "check"})
         self.proposal = None
+        self.check_result = None
         self.file_identity = None
         if body.disk:
-            self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump()
+            self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
         if relation is not None:
             self.context["relation"] = relation.model_dump()
@@ -114,6 +118,8 @@ class Run:
             self.tool = data
         elif kind == "proposal":
             self.proposal = data["id"]
+        elif kind == "checked":
+            self.check_result = data
         if kind in TERMINAL:
             self.status = kind
             self.pending = None
@@ -155,6 +161,7 @@ class Run:
             piSession=self.pi_session,
             reason=self.reason,
             **({"proposal": self.proposal} if self.proposal else {}),
+            **({"checkResult": self.check_result} if self.check_result else {}),
         )
 
 
@@ -169,6 +176,8 @@ class Manager:
         self.worker = Worker(self.receive, self.exited, Path(directory) / "worker")
         self.history = History(directory)
         self.workspaces = Workspaces(self.history.db, self.course)
+        self.checks = ExerciseChecks(self.workspaces)
+        self.check_task = None
         self.deadline = None
 
     def receive(self, event):
@@ -218,7 +227,7 @@ class Manager:
                     )
 
     def exited(self):
-        if self.active:
+        if self.active and self.runs[self.active].body.testToken is None:
             self.receive(
                 {
                     "runId": self.active,
@@ -226,6 +235,31 @@ class Manager:
                     "payload": {"reason": "worker_exited"},
                 }
             )
+
+    async def run_check(self, run, check, raw):
+        def report(kind, payload):
+            self.receive({"runId": run.id, "type": kind, "payload": payload})
+
+        try:
+            report("started", {})
+            result = await execute_check(check, raw)
+            report("checked", result.model_dump())
+            report("completed", {})
+        except CheckFailure as exc:
+            report("failed", {"reason": str(exc)})
+        except asyncio.CancelledError:
+            report("cancelled", {"reason": "cancelled"})
+            raise
+        except (OSError, RuntimeError, ValueError):
+            report("failed", {"reason": "check_unavailable"})
+
+    async def stop_check(self, run):
+        task = self.check_task
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if self.active == run.id:
+            self.receive({"runId": run.id, "type": "cancelled", "payload": {"reason": "cancelled"}})
 
     async def stop_slow(self, run_id, *, timed_out=False):
         async with self.lock:
@@ -237,9 +271,15 @@ class Manager:
         async with self.lock:
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
+            checking = body.testToken is not None
             if bound and body.mode != "simulated":
                 raise HTTPException(422, "本机工作区只支持离线导师")
-            if (body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise):
+            if checking and (
+                not bound or body.relation or body.disk or body.selection or body.exercise
+                or body.question is not None or body.version != 1 or body.packVersion is None
+            ):
+                raise HTTPException(422, "测试需要本机练习和有效的单次授权")
+            if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
                 raise HTTPException(422, "本机练习提问需要当前文件版本")
             key = (owner, body.key)
             if key in self.keys:
@@ -250,6 +290,8 @@ class Manager:
             signature_fields = {"relation"} if body.relation is None else set()
             if body.disk is None:
                 signature_fields.add("disk")
+            if not checking:
+                signature_fields.add("testToken")
             signature = hashlib.sha256(
                 body.model_dump_json(exclude=signature_fields).encode()
             ).hexdigest()
@@ -269,7 +311,7 @@ class Manager:
                         }
                     )
                     expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk"}).encode()
+                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk", "testToken"}).encode()
                     ).hexdigest()
                 if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
@@ -311,7 +353,11 @@ class Manager:
                 raise HTTPException(422, "真实调用仅接受内置问题和不超过 512 字的原稿选区")
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
-            if not self.worker.process or self.worker.process.returncode is not None:
+            check_ticket = None
+            if checking:
+                with file_errors():
+                    check_ticket, current = self.checks.confirm(body.testToken, body.workspace, body.step, owner)
+            elif not self.worker.process or self.worker.process.returncode is not None:
                 await self.worker.close()
                 await self.worker.open()
             for rid, r in list(self.runs.items()):
@@ -323,6 +369,14 @@ class Manager:
             run = Run(body, owner, self.course, relation)
             if current:
                 run.file_identity = current.file_identity
+            if check_ticket:
+                run.context["check"] = check_ticket.context.model_dump()
+                run.scope += "/checks"
+            if body.disk:
+                previous = self.history.latest_check(body.workspace, body.step)
+                result = previous.get("checkResult") if previous and previous["status"] == "completed" else None
+                if result and result["revision"] == body.disk.revision:
+                    run.context["disk"]["lastCheck"] = {key: result[key] for key in ("checkId", "checkerVersion", "passed")}
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
@@ -330,6 +384,9 @@ class Manager:
             self.keys[key] = run.id
             self.runs[run.id] = run
             self.active = run.id
+            if check_ticket:
+                self.check_task = asyncio.create_task(self.run_check(run, check_ticket.context, current.raw))
+                return run.view()
             try:
                 await self.worker.send(
                     "start",
@@ -384,6 +441,9 @@ async def cancel(run_id: str, request: Request):
     if run.status not in TERMINAL:
         run.status = "cancelling"
         run.pending = None
+        if run.body.testToken:
+            await manager.stop_check(run)
+            return {"status": run.status}
         await manager.worker.send("cancel", runId=run.id)
         asyncio.get_running_loop().call_later(
             5, lambda: asyncio.create_task(manager.stop_slow(run.id))

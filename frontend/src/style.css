@@ -259,6 +259,13 @@ hr {
   font-size: .85rem;
   overflow-wrap: anywhere;
 }
+.exercise-result {
+  margin-top: 16px;
+  padding: 12px;
+  border-inline-start: 2px solid #51d1bb;
+  background: #19242d;
+  overflow-wrap: anywhere;
+}
 .mentor {
   border-left: 1px solid #35404c;
   display: flex;

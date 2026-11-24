@@ -65,7 +65,7 @@ class History:
                 "UPDATE runs SET view=? WHERE id=?",
                 (json.dumps(view, ensure_ascii=False), run.id),
             )
-            if run.status == "completed" and run.body.relation is None:
+            if run.status == "completed" and run.body.relation is None and run.body.testToken is None:
                 self.db.execute(
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.body.workspace, run.body.step, "learning"),
@@ -116,7 +116,8 @@ class History:
     def recent(self, workspace, step):
         row = self.db.execute(
             "SELECT view FROM runs WHERE workspace=? AND step=? "
-            "AND json_extract(view,'$.context.relation') IS NULL ORDER BY rowid DESC LIMIT 1",
+            "AND json_extract(view,'$.context.relation') IS NULL "
+            "AND json_extract(view,'$.context.check') IS NULL ORDER BY rowid DESC LIMIT 1",
             (workspace, step),
         ).fetchone()
         progress = self.db.execute(
@@ -127,3 +128,11 @@ class History:
             "last": json.loads(row[0]) if row else None,
             "progress": progress[0] if progress else "new",
         }
+
+    def latest_check(self, workspace, step):
+        row = self.db.execute(
+            "SELECT view FROM runs WHERE workspace=? AND step=? "
+            "AND json_extract(view,'$.context.check') IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+            (workspace, step),
+        ).fetchone()
+        return json.loads(row[0]) if row else None

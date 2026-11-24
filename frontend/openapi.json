@@ -556,6 +556,46 @@
         }
       }
     },
+    "/api/workspaces/{workspace}/recovery": {
+      "get": {
+        "summary": "Recovery View",
+        "operationId": "recovery_view_api_workspaces__workspace__recovery_get",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspace}/commit": {
       "post": {
         "summary": "Commit",
@@ -768,6 +808,118 @@
         }
       }
     },
+    "/api/workspaces/{workspace}/tests/preview": {
+      "post": {
+        "summary": "Preview Check",
+        "operationId": "preview_check_api_workspaces__workspace__tests_preview_post",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/tests/{step}": {
+      "get": {
+        "summary": "Latest Check",
+        "operationId": "latest_check_api_workspaces__workspace__tests__step__get",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          },
+          {
+            "name": "step",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "messages",
+                "loop",
+                "tools"
+              ],
+              "type": "string",
+              "title": "Step"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/State"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Latest Check Api Workspaces  Workspace  Tests  Step  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/progress": {
       "post": {
         "summary": "Complete",
@@ -916,7 +1068,8 @@
             "enum": [
               "save",
               "assist",
-              "undo"
+              "undo",
+              "recovery"
             ],
             "title": "Kind"
           },
@@ -943,6 +1096,182 @@
           "after"
         ],
         "title": "ChangeView"
+      },
+      "CheckBrief": {
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "title": "Checkid"
+          },
+          "checkerVersion": {
+            "type": "string",
+            "title": "Checkerversion"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checkId",
+          "checkerVersion",
+          "passed"
+        ],
+        "title": "CheckBrief"
+      },
+      "CheckCase": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "name",
+          "passed",
+          "detail"
+        ],
+        "title": "CheckCase",
+        "type": "object"
+      },
+      "CheckContext": {
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Checkid"
+          },
+          "checkerVersion": {
+            "type": "string",
+            "title": "Checkerversion"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checkId",
+          "checkerVersion",
+          "revision"
+        ],
+        "title": "CheckContext"
+      },
+      "CheckInput": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision"
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Step"
+          },
+          "packVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Packversion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "step",
+          "packVersion"
+        ],
+        "title": "CheckInput"
+      },
+      "CheckPreview": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "check": {
+            "$ref": "#/components/schemas/CheckContext"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "check"
+        ],
+        "title": "CheckPreview"
+      },
+      "CheckResult": {
+        "properties": {
+          "checkId": {
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Checkid",
+            "type": "string"
+          },
+          "checkerVersion": {
+            "title": "Checkerversion",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/CheckCase"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checkId",
+          "checkerVersion",
+          "revision",
+          "passed",
+          "cases"
+        ],
+        "title": "CheckResult",
+        "type": "object"
       },
       "Completion": {
         "properties": {
@@ -1068,6 +1397,16 @@
                 "type": "null"
               }
             ]
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1175,6 +1514,16 @@
           "dirty": {
             "type": "boolean",
             "title": "Dirty"
+          },
+          "lastCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1888,6 +2237,18 @@
                 "type": "null"
               }
             ]
+          },
+          "testToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testtoken"
           }
         },
         "additionalProperties": false,
@@ -1996,6 +2357,16 @@
               }
             ],
             "title": "Proposal"
+          },
+          "checkResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2054,6 +2425,39 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "CheckFrame": {
+        "properties": {
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "checked",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/CheckResult"
+          }
+        },
+        "required": [
+          "runId",
+          "sessionId",
+          "seq",
+          "type",
+          "payload"
+        ],
+        "title": "CheckFrame",
+        "type": "object"
       },
       "Decision": {
         "additionalProperties": false,
@@ -2462,6 +2866,7 @@
             "approval": "#/components/schemas/DecisionFrame",
             "approved": "#/components/schemas/DecisionFrame",
             "cancelled": "#/components/schemas/StatusFrame",
+            "checked": "#/components/schemas/CheckFrame",
             "completed": "#/components/schemas/StatusFrame",
             "delta": "#/components/schemas/TextFrame",
             "failed": "#/components/schemas/StatusFrame",
@@ -2486,6 +2891,9 @@
           },
           {
             "$ref": "#/components/schemas/ProposalFrame"
+          },
+          {
+            "$ref": "#/components/schemas/CheckFrame"
           },
           {
             "$ref": "#/components/schemas/UsageFrame"

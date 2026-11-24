@@ -12,6 +12,8 @@ from .runs import Manager, router
 from .course import CourseView, StepId, Workspace
 from .knowledge import GraphView, graph_for
 from .workspaces import router as workspace_router
+from .workspaces import FileVersion, file_errors
+from .contracts import CheckContext, State
 
 
 @asynccontextmanager
@@ -24,6 +26,10 @@ async def lifespan(app):
         await app.state.manager.worker.open()
         yield
     finally:
+        manager = app.state.manager
+        active = manager.runs.get(manager.active)
+        if active and active.body.testToken:
+            await manager.stop_check(active)
         await app.state.manager.worker.close()
         app.state.manager.history.db.close()
 
@@ -82,6 +88,35 @@ class Completion(BaseModel):
     workspace: Workspace
     step: StepId
     packVersion: str = Field(max_length=32)
+
+
+class CheckInput(FileVersion):
+    step: StepId
+    packVersion: str = Field(max_length=32)
+
+
+class CheckPreview(BaseModel):
+    token: str
+    check: CheckContext
+
+
+@app.post("/api/workspaces/{workspace}/tests/preview", response_model=CheckPreview)
+async def preview_check(workspace: Workspace, body: CheckInput, request: Request):
+    manager = request.app.state.manager
+    if body.packVersion != manager.course.manifest.version:
+        raise HTTPException(409, "课程版本已更新，请重新加载课程")
+    check_id = manager.course.steps[body.step].checkId
+    with file_errors():
+        token, check = manager.checks.preview(workspace, body.step, check_id, body.revision, request.cookies["devlearn"])
+    return CheckPreview(token=str(token), check=check)
+
+
+@app.get("/api/workspaces/{workspace}/tests/{step}", response_model=State | None,
+         response_model_exclude_unset=True)
+async def latest_check(workspace: Workspace, step: StepId, request: Request):
+    manager = request.app.state.manager
+    manager.workspaces.find(workspace)
+    return manager.history.latest_check(workspace, step)
 
 
 @app.post("/api/progress")

@@ -1,0 +1,194 @@
+"""Run approved bundled exercises under a bounded Windows Job Object."""
+import asyncio
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import uuid
+
+from fastapi import HTTPException
+from pydantic import TypeAdapter
+
+from .contracts import CheckCase, CheckContext, CheckResult
+from .workspaces import Workspaces, read_checked, same_version
+
+CHECKER = Path(__file__).with_name("exercise_checks.py").resolve()
+CHECKER_VERSION = "1.0.0"
+TIMEOUT = 5
+OUTPUT_LIMIT = 4096
+CASE_LIST = TypeAdapter(list[CheckCase])
+
+
+class BasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("per_process_time", ctypes.c_int64), ("per_job_time", ctypes.c_int64),
+        ("flags", wintypes.DWORD), ("min_working_set", ctypes.c_size_t),
+        ("max_working_set", ctypes.c_size_t), ("active_process_limit", wintypes.DWORD),
+        ("affinity", ctypes.c_size_t), ("priority", wintypes.DWORD),
+        ("scheduling", wintypes.DWORD),
+    ]
+
+
+class Limits(ctypes.Structure):
+    _fields_ = [
+        ("basic", BasicLimits), ("io_counters", ctypes.c_uint64 * 6),
+        ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+        ("peak_process_memory", ctypes.c_size_t), ("peak_job_memory", ctypes.c_size_t),
+    ]
+
+
+class Job:
+    def __enter__(self):
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = self.kernel.CreateJobObjectW
+        create.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        create.restype = wintypes.HANDLE
+        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.handle = create(None, None)
+        if not self.handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        limits = Limits()
+        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        set_limits = self.kernel.SetInformationJobObject
+        set_limits.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        if not set_limits(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            error = ctypes.WinError(ctypes.get_last_error())
+            self.__exit__()
+            raise error
+        return self
+
+    def assign(self, pid: int):
+        open_process = self.kernel.OpenProcess
+        open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        open_process.restype = wintypes.HANDLE
+        process = open_process(0x0101, False, pid)  # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        if not process:
+            raise ctypes.WinError(ctypes.get_last_error())
+        assign = self.kernel.AssignProcessToJobObject
+        assign.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        try:
+            if not assign(self.handle, process):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            self.kernel.CloseHandle(process)
+
+    def close(self):
+        if self.handle:
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class CheckFailure(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class CheckTicket:
+    token: uuid.UUID
+    workspace: str
+    step: str
+    context: CheckContext
+    file_identity: str
+    deadline: float
+    owner: str
+
+
+class ExerciseChecks:
+    def __init__(self, workspaces: Workspaces):
+        self.workspaces = workspaces
+        self.tickets: dict[uuid.UUID, CheckTicket] = {}
+
+    def preview(self, workspace, step, check_id, revision, owner):
+        with self.workspaces.target(workspace, write=True) as path:
+            file = read_checked(path)
+        same_version(file, revision)
+        now = time.monotonic()
+        self.tickets = {key: ticket for key, ticket in self.tickets.items() if ticket.deadline > now}
+        if len(self.tickets) >= 16:
+            self.tickets.pop(next(iter(self.tickets)))
+        token = uuid.uuid4()
+        check = CheckContext(checkId=check_id, checkerVersion=CHECKER_VERSION, revision=revision)
+        self.tickets[token] = CheckTicket(token, workspace, step, check, file.file_identity, now + 120, owner)
+        return token, check
+
+    def confirm(self, token, workspace, step, owner):
+        ticket = self.tickets.get(token)
+        if (
+            not ticket or ticket.deadline <= time.monotonic() or ticket.owner != owner
+            or ticket.workspace != workspace or ticket.step != step
+        ):
+            raise HTTPException(409, "测试授权已失效，请重新预览")
+        self.tickets.pop(token)
+        with self.workspaces.target(workspace, write=True) as path:
+            file = read_checked(path)
+        same_version(file, ticket.context.revision)
+        if file.file_identity != ticket.file_identity:
+            raise HTTPException(409, "文件身份已改变，请重新预览测试")
+        return ticket, file
+
+    def revoke(self, workspace):
+        self.tickets = {key: ticket for key, ticket in self.tickets.items() if ticket.workspace != workspace}
+
+
+async def bounded_output(process):
+    output = bytearray()
+    while chunk := await process.stdout.read(1024):
+        output.extend(chunk)
+        if len(output) > OUTPUT_LIMIT:
+            raise CheckFailure("check_output_limit")
+    if await process.wait():
+        raise CheckFailure("check_process_failed")
+    return bytes(output)
+
+
+async def execute_check(check: CheckContext, raw: bytes) -> CheckResult:
+    process = None
+    try:
+        with TemporaryDirectory(prefix="devlearn-check-") as directory, Job() as job:
+            try:
+                snapshot = Path(directory) / "loop.py"
+                snapshot.write_bytes(raw)
+                env = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
+                env.update(TEMP=directory, TMP=directory)
+                # The base interpreter avoids an intermediate venv redirector process on Windows.
+                process = await asyncio.create_subprocess_exec(
+                    sys._base_executable, "-I", "-S", "-B", str(CHECKER),
+                    check.checkId, str(snapshot), check.revision,
+                    cwd=directory, env=env, stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                # The trusted entry waits for this byte before loading the exercise.
+                job.assign(process.pid)
+                process.stdin.write(b"1")
+                await process.stdin.drain()
+                process.stdin.close()
+                output = await asyncio.wait_for(bounded_output(process), TIMEOUT)
+            finally:
+                job.close()
+                if process and process.returncode is None:
+                    # Closing the Job also terminates descendants, including after parent death.
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    await process.wait()
+    except TimeoutError as exc:
+        raise CheckFailure("check_timeout") from exc
+    except OSError as exc:
+        raise CheckFailure("check_unavailable") from exc
+    try:
+        cases = CASE_LIST.validate_json(output)
+        if not 1 <= len(cases) <= 8:
+            raise ValueError("unexpected check count")
+    except ValueError as exc:
+        raise CheckFailure("check_bad_result") from exc
+    return CheckResult(**check.model_dump(), passed=all(case.passed for case in cases), cases=cases)

@@ -15,7 +15,12 @@ export interface Snapshot {
   selection: string;
   version: number;
   knowledgeIds?: string[];
-  disk?: { revision: string; tutorMode: "guided" | "assist"; dirty: boolean };
+  disk?: {
+    revision: string;
+    tutorMode: "guided" | "assist";
+    dirty: boolean;
+    lastCheck?: { checkId: string; checkerVersion: string; passed: boolean };
+  };
   relation?: {
     id: string;
     graphVersion: string;

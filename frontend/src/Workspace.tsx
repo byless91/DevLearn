@@ -3,6 +3,7 @@ import Markdown from "react-markdown";
 import { api } from "./api";
 import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type Knowledge } from "./Graph";
+import { ExercisePanel } from "./ExercisePanel";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
@@ -94,6 +95,7 @@ export function Workspace() {
     setDiskError("");
     setChange(undefined);
     setChangeError("");
+    if (tab === "测试") setTab("指导");
     setWorkspace(id);
   }
 
@@ -107,7 +109,7 @@ export function Workspace() {
     setDisk((old) => ({ ...old, [id]: value }));
   }
 
-  async function diskChange(operation: "save" | "undo" | "proposal" | "commit", proposal?: string) {
+  async function diskChange(operation: "save" | "undo" | "proposal" | "commit" | "recovery", proposal?: string) {
     if (!binding?.writable || !diskFile || changeBusy) return;
     if (operation === "commit" && (!change || draft?.version !== change.version)) {
       setChangeError("草稿已改变，请重新预览。");
@@ -130,6 +132,7 @@ export function Workspace() {
       } else {
         const view: Change = operation === "proposal"
           ? await api(base + "/changes/" + proposal)
+          : operation === "recovery" ? await api(base + "/recovery")
           : await api(base + "/" + operation + "/preview", {
             revision: diskFile.revision,
             ...(operation === "save" ? { text: draft?.text ?? diskFile.text } : {}),
@@ -366,11 +369,14 @@ export function Workspace() {
               </button>)}
           </div>
           <div className="actions">
-            {["指导", "编辑", "Diff"].map((t) => (
+            {(binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"]).map((t) => (
               <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>{t}</button>
             ))}
           </div>
-          {tab === "指导" ? (
+          {binding?.writable && <ExercisePanel key={lessonKey} workspace={workspace} step={step}
+            packVersion={course.version} file={course.file} revision={diskError ? undefined : diskFile?.revision}
+            dirty={dirty} busyTutor={tutorBusy} hidden={tab !== "测试"} />}
+          {tab === "测试" ? null : tab === "指导" ? (
             <article className="lesson-guide">
               <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>
                 {chapter.markdown}
@@ -398,9 +404,9 @@ export function Workspace() {
               {changeError && <p role="alert">{changeError}</p>}
               <div className="actions">
                 {pending ? <>
-                  <button disabled={changeBusy} onClick={() => void diskChange("commit")}>
+                  {pending.view.kind !== "recovery" && <button disabled={changeBusy} onClick={() => void diskChange("commit")}>
                     {pending.view.kind === "undo" ? "确认撤销" : pending.view.kind === "save" ? "确认保存" : "应用修改"}
-                  </button>
+                  </button>}
                   <button disabled={changeBusy} onClick={() => { setChange(undefined); setTab("编辑"); }}>取消预览</button>
                 </> : <>
                   {binding.writable && <>
@@ -408,11 +414,14 @@ export function Workspace() {
                       {stale ? "与最新文件比较草稿" : "预览保存"}
                     </button>
                     <button disabled={!diskFile.canUndo || dirty || changeBusy} onClick={() => void diskChange("undo")}>预览撤销</button>
+                    {diskFile.recoveryRequired && <button disabled={changeBusy}
+                      onClick={() => void diskChange("recovery")}>比较恢复记录</button>}
                   </>}
                   <button disabled={changeBusy} onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button>
                 </>}
               </div>
               {pending && <p>目标 {pending.view.file} · 基准 {pending.view.revision.slice(0, 12)}</p>}
+              {pending?.view.kind === "recovery" && <p>比较操作前的快照和当前磁盘内容。</p>}
             </>}
             <Suspense fallback={<p>正在加载编辑器…</p>}>
               <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
