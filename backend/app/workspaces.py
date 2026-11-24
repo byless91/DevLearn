@@ -1,6 +1,6 @@
 """Bindings to the one file declared by the bundled Windows exercise."""
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import codecs
 import ctypes
 from ctypes import wintypes
@@ -13,7 +13,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 import time
-from typing import Literal
+from typing import Annotated, Literal
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request
@@ -24,6 +24,7 @@ from .course import Course, Workspace
 router = APIRouter(prefix="/api/workspaces")
 DEMO_IDS = {"practice-a", "practice-b"}
 MAX_BYTES = 32_768
+Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class BindingInput(BaseModel):
@@ -54,6 +55,41 @@ class Confirmation(BaseModel):
 class FileView(BaseModel):
     text: str
     revision: str
+    canUndo: bool
+    recoveryRequired: bool
+
+
+class FileVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: Revision
+
+
+class SaveInput(FileVersion):
+    text: str = Field(max_length=MAX_BYTES)
+
+
+class ChangeConfirmation(FileVersion):
+    id: uuid.UUID
+
+
+class ChangeView(BaseModel):
+    id: str
+    file: str
+    kind: Literal["save", "assist", "undo"]
+    revision: str
+    before: str
+    after: str
+
+
+@dataclass(frozen=True)
+class Change:
+    view: ChangeView
+    workspace: str
+    file_identity: str
+    after: bytes
+    deadline: float
+    owner: str
+    run_id: str | None
 
 
 @dataclass(frozen=True)
@@ -63,6 +99,7 @@ class File:
     revision: str
     bom: bool
     newline: str
+    file_identity: str = ""
 
 
 def metadata(path: Path, *, directory: bool):
@@ -164,7 +201,27 @@ def read_checked(path: Path):
             or final.st_mtime_ns != opened.st_mtime_ns
         ):
             raise HTTPException(409, "读取期间文件已改变，请重新读取")
-    return decode_file(raw)
+    return replace(decode_file(raw), file_identity=identity(initial))
+
+
+@contextmanager
+def staged_bytes(root: Path, raw: bytes):
+    with NamedTemporaryFile(dir=root, prefix=".devlearn-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            yield temporary
+        finally:
+            stream.close()
+            temporary.unlink(missing_ok=True)
+
+
+def same_version(file: File, revision: str):
+    if file.revision != revision:
+        raise HTTPException(409, "磁盘版本已改变，请比较最新文件后重新预览")
 
 
 class Workspaces:
@@ -173,6 +230,7 @@ class Workspaces:
         self.file = course.file
         self.starter = course.starter.encode("utf-8")
         self.previews = {}
+        self.changes: dict[str, Change] = {}
 
     def binding(self, row) -> Binding:
         return Binding(id=row[0], root=row[1], file=self.file, writable=bool(row[3]))
@@ -232,24 +290,16 @@ class Workspaces:
                 if writable:
                     if next(root.iterdir(), None) is not None:
                         raise HTTPException(409, "初始化需要空目录，已有文件未改动")
-                    with NamedTemporaryFile(dir=root, prefix=".devlearn-", delete=False) as stream:
-                        temporary = Path(stream.name)
-                        try:
-                            stream.write(self.starter)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                            stream.close()
-                            # Windows rename fails if the destination already exists.
-                            temporary.rename(root / self.file)
-                        finally:
-                            stream.close()
-                            temporary.unlink(missing_ok=True)
+                    with staged_bytes(root, self.starter) as temporary:
+                        # Windows rename fails if the destination already exists.
+                        temporary.rename(root / self.file)
         return Binding(id=workspace, root=str(root), file=self.file, writable=writable)
 
     def unbind(self, workspace: str):
         self.find(workspace)
         with self.db:
             self.db.execute("DELETE FROM bindings WHERE id=?", (workspace,))
+        self.changes = {key: change for key, change in self.changes.items() if change.workspace != workspace}
 
     @contextmanager
     def target(self, workspace: str, *, write: bool = False):
@@ -259,6 +309,131 @@ class Workspaces:
         root = local_directory(binding.root)
         with pinned_root(root, root_id):
             yield root / self.file
+
+    def latest_change(self, workspace: str):
+        return self.db.execute(
+            "SELECT kind, after_hash, previous FROM file_changes "
+            "WHERE workspace=? AND state='applied' ORDER BY rowid DESC LIMIT 1",
+            (workspace,),
+        ).fetchone()
+
+    def file_view(self, workspace: str, file: File):
+        latest = self.latest_change(workspace)
+        unresolved = self.db.execute(
+            "SELECT 1 FROM file_changes WHERE workspace=? AND state IN ('pending','conflict')",
+            (workspace,),
+        ).fetchone()
+        return FileView(text=file.text, revision=file.revision, recoveryRequired=unresolved is not None,
+                        canUndo=bool(latest and latest[0] != "undo" and latest[1] == file.revision and latest[2]))
+
+    def offer(self, workspace, current: File, after: bytes, kind, owner, run_id=None):
+        proposed = decode_file(after)
+        if proposed.revision == current.revision:
+            raise HTTPException(409, "文件没有变更")
+        now = time.monotonic()
+        self.changes = {key: change for key, change in self.changes.items() if change.deadline > now}
+        if len(self.changes) >= 16:
+            self.changes.pop(next(iter(self.changes)))
+        view = ChangeView(id=uuid.uuid4().hex, file=self.file, kind=kind, revision=current.revision,
+                          before=current.text, after=proposed.text)
+        self.changes[view.id] = Change(view, workspace, current.file_identity, after, now + 120, owner, run_id)
+        return view
+
+    def pending_change(self, workspace, change_id, owner):
+        change = self.changes.get(change_id)
+        if change is None or change.owner != owner or change.workspace != workspace or change.deadline <= time.monotonic():
+            raise HTTPException(409, "变更预览已失效，请重新预览")
+        return change
+
+    def preview_save(self, workspace, body: SaveInput, owner):
+        with self.target(workspace, write=True) as path:
+            current = read_checked(path)
+        same_version(current, body.revision)
+        return self.offer(workspace, current, encode_edit(current, body.text), "save", owner)
+
+    def preview_undo(self, workspace, revision, owner):
+        with self.target(workspace, write=True) as path:
+            current = read_checked(path)
+        same_version(current, revision)
+        latest = self.latest_change(workspace)
+        if not latest or latest[0] == "undo" or latest[1] != revision or latest[2] is None:
+            raise HTTPException(409, "此磁盘版本没有可撤销的变更")
+        return self.offer(workspace, current, latest[2], "undo", owner)
+
+    def finish_change(self, change_id, workspace, before_hash, after_hash, actual):
+        state = "applied" if actual == after_hash else "failed" if actual == before_hash else "conflict"
+        with self.db:
+            self.db.execute("UPDATE file_changes SET state=? WHERE id=?", (state, change_id))
+            if state == "applied":
+                self.db.execute(
+                    "UPDATE file_changes SET previous=NULL,"
+                    "state=CASE WHEN state='conflict' THEN 'superseded' ELSE state END "
+                    "WHERE workspace=? AND id!=?", (workspace, change_id),
+                )
+            elif state == "failed":
+                self.db.execute("UPDATE file_changes SET previous=NULL WHERE id=?", (change_id,))
+        return state
+
+    def reconcile(self):
+        pending = self.db.execute(
+            "SELECT id, workspace, before_hash, after_hash FROM file_changes "
+            "WHERE state='pending' ORDER BY rowid",
+        ).fetchall()
+        for change_id, workspace, before, after in pending:
+            try:
+                with self.target(workspace, write=True) as path:
+                    actual = read_checked(path).revision
+            except (HTTPException, OSError):
+                # Preserve the operation for a future recheck if the file is unavailable.
+                continue
+            self.finish_change(change_id, workspace, before, after, actual)
+
+    def commit(self, change: Change, revision: str):
+        view = change.view
+        if view.revision != revision:
+            raise HTTPException(409, "确认的版本与预览不一致")
+        self.changes.pop(view.id, None)
+        with self.target(change.workspace, write=True) as path:
+            current = read_checked(path)
+            same_version(current, revision)
+            if current.file_identity != change.file_identity:
+                raise HTTPException(409, "文件身份已改变，请重新预览")
+            if self.db.execute(
+                "SELECT 1 FROM file_changes WHERE workspace=? AND state='pending'", (change.workspace,),
+            ).fetchone():
+                raise HTTPException(409, "存在尚未恢复的变更，请重新读取文件")
+            after = decode_file(change.after)
+            with self.db:
+                self.db.execute("INSERT INTO file_changes VALUES(?,?,?,?,?,?,'pending')",
+                                (view.id, change.workspace, view.kind, revision, after.revision, current.raw))
+            try:
+                with staged_bytes(path.parent, change.after) as staged:
+                    latest = read_checked(path)
+                    same_version(latest, revision)
+                    if latest.file_identity != current.file_identity:
+                        raise HTTPException(409, "文件身份已改变，请重新预览")
+                    staged.replace(path)
+            except (OSError, HTTPException):
+                try:
+                    actual = read_checked(path)
+                except (OSError, HTTPException):
+                    raise HTTPException(409, "无法确认磁盘结果，已保留恢复记录")
+                self.finish_change(view.id, change.workspace, revision, after.revision, actual.revision)
+                raise
+            actual = read_checked(path)
+            if self.finish_change(view.id, change.workspace, revision, after.revision, actual.revision) != "applied":
+                raise HTTPException(409, "磁盘结果与批准的内容不一致，已保留恢复记录")
+            return self.file_view(change.workspace, actual)
+
+
+def encode_edit(current: File, text: str):
+    if "\r" in text:
+        raise HTTPException(422, "编辑草稿必须使用统一换行")
+    try:
+        encoded = text.replace("\n", current.newline).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise HTTPException(422, "内容包含无法保存的字符") from exc
+    return (codecs.BOM_UTF8 if current.bom else b"") + encoded
 
 
 @contextmanager
@@ -294,9 +469,11 @@ async def confirm_binding(body: Confirmation, request: Request):
 
 @router.get("/{workspace}/file", response_model=FileView)
 async def workspace_file(workspace: Workspace, request: Request):
-    with file_errors(), request.app.state.manager.workspaces.target(workspace) as path:
-        current = read_checked(path)
-        return FileView(text=current.text, revision=current.revision)
+    workspaces = request.app.state.manager.workspaces
+    with file_errors():
+        workspaces.reconcile()
+        with workspaces.target(workspace) as path:
+            return workspaces.file_view(workspace, read_checked(path))
 
 
 @router.post("/{workspace}/unbind")
@@ -304,3 +481,32 @@ async def unbind(workspace: Workspace, request: Request):
     with file_errors():
         request.app.state.manager.workspaces.unbind(workspace)
     return {"status": "unbound"}
+
+
+@router.post("/{workspace}/save/preview", response_model=ChangeView)
+async def preview_save(workspace: Workspace, body: SaveInput, request: Request):
+    with file_errors():
+        return request.app.state.manager.workspaces.preview_save(workspace, body, request.cookies["devlearn"])
+
+
+@router.post("/{workspace}/undo/preview", response_model=ChangeView)
+async def preview_undo(workspace: Workspace, body: FileVersion, request: Request):
+    with file_errors():
+        return request.app.state.manager.workspaces.preview_undo(workspace, body.revision, request.cookies["devlearn"])
+
+
+@router.get("/{workspace}/changes/{change_id}", response_model=ChangeView)
+async def get_change(workspace: Workspace, change_id: uuid.UUID, request: Request):
+    return request.app.state.manager.workspaces.pending_change(workspace, change_id.hex, request.cookies["devlearn"]).view
+
+
+@router.post("/{workspace}/commit", response_model=FileView)
+async def commit(workspace: Workspace, body: ChangeConfirmation, request: Request):
+    manager = request.app.state.manager
+    with file_errors():
+        change = manager.workspaces.pending_change(workspace, body.id.hex, request.cookies["devlearn"])
+        if change.run_id:
+            run = manager.runs.get(change.run_id)
+            if not run or run.status != "completed":
+                raise HTTPException(409, "导师提案尚未完成或已失效")
+        return manager.workspaces.commit(change, body.revision)

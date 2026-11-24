@@ -13,6 +13,8 @@ export interface TutorProps {
   title?: string;
   packVersion?: string;
   courseQuestion?: string;
+  disk?: { revision?: string; writable: boolean; dirty: boolean };
+  onProposal: (id: string) => void;
   onCompleted: (context: Reply["context"]) => void;
 }
 type RelationRef = components["schemas"]["RelationRef"];
@@ -36,6 +38,8 @@ export function Tutor(props: TutorProps) {
   const [records, save] = useState<Record<string, Reply>>({});
   const [mode, setMode] = useState("simulated");
   const [exercise, setExercise] = useState(false);
+  const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
+  const tutorMode = props.disk?.writable ? teaching : "guided";
   const [draft, setDraft] = useState<string>();
   const prompt = (mode === "real" ? props.courseQuestion : draft ?? props.courseQuestion) ?? "";
   const [error, fail] = useState("");
@@ -122,6 +126,7 @@ export function Tutor(props: TutorProps) {
       if (event.type === "delta") current.text += event.payload.text;
       if (event.type === "tool") current.tool = event.payload;
       if (event.type === "approval") current.pending = event.payload.callId;
+      if (event.type === "proposal") current.proposal = event.payload.id;
       if (["approved", "rejected"].includes(event.type)) current.pending = null;
       if (
         event.type === "completed" ||
@@ -170,6 +175,7 @@ export function Tutor(props: TutorProps) {
   }, []);
   async function send(relation?: RelationRef) {
     if (busy || !props.packVersion || (!relation && !prompt.trim())) return;
+    if (!relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
     fail("");
     try {
@@ -182,9 +188,10 @@ export function Tutor(props: TutorProps) {
           ...(relation ? { relation } : {
             selection: props.selection,
             version: props.version,
-            mode,
-            exercise,
+            mode: props.disk ? "simulated" : mode,
+            exercise: props.disk ? false : exercise,
             question: prompt,
+            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
           }),
         }),
       );
@@ -213,6 +220,8 @@ export function Tutor(props: TutorProps) {
               {labels[visible.status]}
             </small>
             <p>{visible.text}</p>
+            {visible.proposal && visible.status === "completed" &&
+              <button type="button" onClick={() => props.onProposal(visible.proposal!)}>查看修改提案</button>}
             {relation && <ul className="graph-sources">
               {relation.citations.map((source) => <li key={source.url}>
                 <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
@@ -271,7 +280,14 @@ export function Tutor(props: TutorProps) {
           void send();
         }}
       >
-        {!props.showingGraph && <><label>
+        {!props.showingGraph && <>
+        {props.disk ? <label>
+          教学模式
+          <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
+            <option value="guided">Guided · 分级提示</option>
+            <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
+          </select>
+        </label> : <><label>
           调用方式
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="simulated">离线模拟</option>
@@ -286,13 +302,16 @@ export function Tutor(props: TutorProps) {
           />
           获取本步反馈
         </label>
+        </>}
         <textarea
           aria-label="导师问题"
           value={prompt}
-          readOnly={mode === "real"}
+          readOnly={!props.disk && mode === "real"}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button disabled={busy || !props.packVersion || !prompt.trim()}>发送提问</button>
+        <button disabled={busy || !props.packVersion || !prompt.trim() ||
+          Boolean(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist")))}>发送提问</button>
+        {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
         </>}
         {busy && reply && (
           <button

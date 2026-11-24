@@ -185,7 +185,8 @@ export async function runPrompt(
     }
   });
   try {
-    if (session.getActiveToolNames().some((name) => !names.includes(name)))
+    const allowed = cmd.context.disk ? ["current_lesson"] : names;
+    if (session.getActiveToolNames().some((name) => !allowed.includes(name)))
       throw new Error("tool_policy");
     signal.throwIfAborted();
     signal.addEventListener("abort", abort, { once: true });
@@ -197,7 +198,11 @@ export async function runPrompt(
     const prompt = context.relation
       ? "解释选中的知识关系，按所给方向和依据作答。\n" +
         JSON.stringify({ relation: context.relation, question })
-      : instruction + "本次内置练习的学习情境和问题\n" +
+      : (context.disk
+        ? (context.disk.tutorMode === "guided"
+          ? "提供分级提示，保留学习者解题步骤。\n"
+          : "解释待审的补全建议。任何修改均需由学习者另行确认。\n")
+        : instruction + "本次内置练习的学习情境和问题\n") +
         JSON.stringify({ context, question });
     await session.prompt(prompt);
     await session.waitForIdle();

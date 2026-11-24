@@ -12,7 +12,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2):
+        if version not in (0, 1, 2, 3):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         with self.db:
@@ -24,7 +24,11 @@ class History:
             self.db.execute("""CREATE TABLE IF NOT EXISTS bindings (
                 id TEXT PRIMARY KEY, root TEXT NOT NULL, identity TEXT UNIQUE NOT NULL,
                 writable INTEGER NOT NULL)""")
-            self.db.execute("PRAGMA user_version=2")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS file_changes (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, kind TEXT NOT NULL,
+                before_hash TEXT NOT NULL, after_hash TEXT NOT NULL, previous BLOB,
+                state TEXT NOT NULL)""")
+            self.db.execute("PRAGMA user_version=3")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -54,10 +58,12 @@ class History:
             )
 
     def finish(self, run):
+        view = run.view()
+        view.pop("proposal", None)
         with self.db:
             self.db.execute(
                 "UPDATE runs SET view=? WHERE id=?",
-                (json.dumps(run.view(), ensure_ascii=False), run.id),
+                (json.dumps(view, ensure_ascii=False), run.id),
             )
             if run.status == "completed" and run.body.relation is None:
                 self.db.execute(

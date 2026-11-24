@@ -15,6 +15,7 @@ export interface Snapshot {
   selection: string;
   version: number;
   knowledgeIds?: string[];
+  disk?: { revision: string; tutorMode: "guided" | "assist"; dirty: boolean };
   relation?: {
     id: string;
     graphVersion: string;
@@ -36,6 +37,7 @@ export interface Start {
   question: string;
   exercise: boolean;
   exerciseFeedback?: string;
+  canSuggest?: boolean;
 }
 export type Publish = (
   type: string,
@@ -58,6 +60,28 @@ async function execute(cmd: Start, signal: AbortSignal) {
     send({ runId: cmd.runId, type, payload });
   try {
     await emit("started");
+    if (cmd.context.disk) {
+      if (cmd.mode !== "simulated" || cmd.exercise) throw new Error("tool_policy");
+      const { tutorMode } = cmd.context.disk;
+      const hints: Record<string, string> = {
+        messages: "先找到用户消息，再检查助手回复应放在何处以及需要哪些字段。",
+        loop: "先判断响应是工具请求还是最终回复，再追踪轮次退出条件。",
+        tools: "先排除未知工具，再追踪参数传入、等待异步结果和结果回填。",
+      };
+      const help = tutorMode === "guided"
+        ? hints[cmd.context.step]
+        : cmd.canSuggest
+          ? "已定位本步骤的练习缺口。请在 Diff 中核对候选修改。"
+          : "未能从当前选区定位本步骤的原稿 TODO。可清除选区后重试。";
+      for (const text of [cmd.context.objective + "。\n", help ?? "请对照本步骤目标检查选区。"]) {
+        await delay(35, undefined, { signal });
+        await emit("delta", { text });
+      }
+      signal.throwIfAborted();
+      if (tutorMode === "assist" && cmd.canSuggest) await emit("proposal");
+      await emit("completed");
+      return;
+    }
     const relation = cmd.context.relation;
     if (relation) {
       if (cmd.mode !== "simulated" || cmd.exercise || cmd.context.selection)

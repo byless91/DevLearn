@@ -13,6 +13,8 @@ type WorkspaceId = string;
 type Binding = components["schemas"]["Binding"];
 type Preview = components["schemas"]["Preview"];
 type DiskFile = components["schemas"]["FileView"];
+type Change = components["schemas"]["ChangeView"];
+type Draft = { text: string; version: number; baseRevision?: string; baseText?: string };
 const progressLabels: Record<Progress, string> = {
   new: "未开始",
   learning: "学习中",
@@ -32,6 +34,9 @@ export function Workspace() {
   const [disk, setDisk] = useState<Partial<Record<string, DiskFile>>>({});
   const [diskError, setDiskError] = useState("");
   const [diskRetry, setDiskRetry] = useState(0);
+  const [change, setChange] = useState<{ workspace: string; view: Change; version: number }>();
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeError, setChangeError] = useState("");
   const [step, setStep] = useState<Step>("messages");
   const [tab, setTab] = useState("指导");
   const [graphOpened, setGraphOpened] = useState(false);
@@ -50,7 +55,10 @@ export function Workspace() {
   const [retry, setRetry] = useState(0);
   const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
-  const buffers = useRef(new Map<string, { text: string; version: number }>());
+  const buffers = useRef(new Map<string, Draft>());
+  const previews = useRef(new Map<string, Draft>());
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
   const [rail, setRail] = useState(205);
   const [right, setRight] = useState(315);
   const course = views[workspace];
@@ -58,6 +66,11 @@ export function Workspace() {
   const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const scope = course ? course.version + "/" + workspace : workspace;
+  const bufferKey = binding ? "disk/" + workspace : scope;
+  const draft = buffers.current.get(bufferKey);
+  const dirty = Boolean(binding && draft && draft.text !== draft.baseText);
+  const stale = Boolean(dirty && diskFile && draft?.baseRevision !== diskFile.revision);
+  const pending = change?.workspace === workspace && tab === "Diff" ? change : undefined;
   const lessonKey = scope + "/" + step;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
@@ -71,7 +84,7 @@ export function Workspace() {
     let current = true;
     setDiskError("");
     void api("/workspaces/" + binding.id + "/file")
-      .then((value: DiskFile) => { if (current) setDisk((old) => ({ ...old, [binding.id]: value })); })
+      .then((value: DiskFile) => { if (current) installFile(binding.id, value); })
       .catch((error: Error) => { if (current) setDiskError(error.message); });
     return () => { current = false; };
   }, [binding, diskRetry]);
@@ -79,7 +92,59 @@ export function Workspace() {
   function chooseWorkspace(id: string) {
     setSelected({ key: "", selection: "", version: 1 });
     setDiskError("");
+    setChange(undefined);
+    setChangeError("");
     setWorkspace(id);
+  }
+
+  function installFile(id: string, value: DiskFile, replaceDraft = false) {
+    const key = "disk/" + id;
+    const existing = buffers.current.get(key);
+    if (replaceDraft || !existing || existing.text === existing.baseText) {
+      buffers.current.set(key, { text: value.text, baseText: value.text, baseRevision: value.revision,
+        version: (existing?.version ?? 0) + 1 });
+    }
+    setDisk((old) => ({ ...old, [id]: value }));
+  }
+
+  async function diskChange(operation: "save" | "undo" | "proposal" | "commit", proposal?: string) {
+    if (!binding?.writable || !diskFile || changeBusy) return;
+    if (operation === "commit" && (!change || draft?.version !== change.version)) {
+      setChangeError("草稿已改变，请重新预览。");
+      return;
+    }
+    if (dirty && (operation === "undo" || operation === "proposal")) {
+      setChangeError("请先保存或处理编辑草稿。");
+      return;
+    }
+    setChangeBusy(true);
+    setChangeError("");
+    const base = "/workspaces/" + workspace;
+    try {
+      if (operation === "commit" && change) {
+        const updated: DiskFile = await api(base + "/commit", { id: change.view.id, revision: change.view.revision });
+        installFile(workspace, updated, true);
+        if (workspaceRef.current !== workspace) return;
+        setChange(undefined);
+        setTab("编辑");
+      } else {
+        const view: Change = operation === "proposal"
+          ? await api(base + "/changes/" + proposal)
+          : await api(base + "/" + operation + "/preview", {
+            revision: diskFile.revision,
+            ...(operation === "save" ? { text: draft?.text ?? diskFile.text } : {}),
+          });
+        if (workspaceRef.current !== workspace) return;
+        previews.current.clear();
+        setChange({ workspace, view, version: draft?.version ?? 1 });
+        setTab("Diff");
+        setPanel("学习");
+      }
+    } catch (error) {
+      if (workspaceRef.current === workspace) setChangeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setChangeBusy(false);
+    }
   }
 
   async function changeBinding(operation: "preview" | "confirm" | "unbind") {
@@ -102,7 +167,7 @@ export function Workspace() {
       } else if (operation === "unbind" && binding) {
         await api("/workspaces/" + binding.id + "/unbind", {});
         setBindings((items) => items.filter((item) => item.id !== binding.id));
-        buffers.current.delete(scope);
+        buffers.current.delete(bufferKey);
         chooseWorkspace("practice-a");
       }
     } catch (error) {
@@ -284,7 +349,7 @@ export function Workspace() {
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
           {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget}
-            explaining={tutorBusy || !course || Boolean(binding)} explain={(relation) => {
+            explaining={tutorBusy || !course} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);
             }} />}
@@ -302,7 +367,7 @@ export function Workspace() {
           </div>
           <div className="actions">
             {["指导", "编辑", "Diff"].map((t) => (
-              <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</button>
+              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>{t}</button>
             ))}
           </div>
           {tab === "指导" ? (
@@ -324,13 +389,40 @@ export function Workspace() {
               <button onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button></div>
               : <p role="status">正在读取练习文件…</p>
           ) : <>
-            <p className="muted">{binding ? "正在查看本机文件 · " + diskFile?.revision.slice(0, 12)
+            <p className="muted">{binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
+              + diskFile?.revision.slice(0, 12) + (dirty ? " · 有未保存草稿" : " · 已保存")
               : "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。"}</p>
+            {binding && diskFile && <>
+              {stale && <p role="status">磁盘已更新。草稿仍保留，可与最新版本比较后确认。</p>}
+              {diskFile.recoveryRequired && <p role="status">检测到未确认的磁盘变更。请先比较内容。</p>}
+              {changeError && <p role="alert">{changeError}</p>}
+              <div className="actions">
+                {pending ? <>
+                  <button disabled={changeBusy} onClick={() => void diskChange("commit")}>
+                    {pending.view.kind === "undo" ? "确认撤销" : pending.view.kind === "save" ? "确认保存" : "应用修改"}
+                  </button>
+                  <button disabled={changeBusy} onClick={() => { setChange(undefined); setTab("编辑"); }}>取消预览</button>
+                </> : <>
+                  {binding.writable && <>
+                    <button disabled={!dirty || changeBusy} onClick={() => void diskChange("save")}>
+                      {stale ? "与最新文件比较草稿" : "预览保存"}
+                    </button>
+                    <button disabled={!diskFile.canUndo || dirty || changeBusy} onClick={() => void diskChange("undo")}>预览撤销</button>
+                  </>}
+                  <button disabled={changeBusy} onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button>
+                </>}
+              </div>
+              {pending && <p>目标 {pending.view.file} · 基准 {pending.view.revision.slice(0, 12)}</p>}
+            </>}
             <Suspense fallback={<p>正在加载编辑器…</p>}>
-              <Editor scope={binding ? scope + "/" + diskFile?.revision : scope} file={course.file}
-                starter={diskFile?.text ?? course.starter} readOnly={Boolean(binding)} diff={tab === "Diff"}
-                buffers={buffers.current}
-                onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version })} />
+              <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
+                starter={pending?.view.after ?? diskFile?.text ?? course.starter}
+                fileRevision={diskFile?.revision}
+                compareTo={pending?.view.before} readOnly={Boolean(pending || (binding && !binding.writable))}
+                diff={tab === "Diff"} buffers={pending ? previews.current : buffers.current}
+                onSelection={(selection, version) => {
+                  if (!pending) setSelected({ key: lessonKey, selection, version });
+                }} />
             </Suspense>
           </>}
         </>}
@@ -339,7 +431,9 @@ export function Workspace() {
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor ref={tutor} showingGraph={graphVisible} onBusy={setTutorBusy}
           workspace={workspace} step={step} title={chapter?.title}
-          packVersion={binding ? undefined : course?.version} courseQuestion={course?.question}
+          packVersion={course?.version} courseQuestion={course?.question}
+          disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
+          onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.workspace, context.step, context.packVersion, "learning")} />

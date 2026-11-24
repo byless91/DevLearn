@@ -73,5 +73,5 @@ export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
       };
     },
   });
-  return cmd.exercise ? [lesson, exercise] : [lesson];
+  return cmd.exercise && !cmd.context.disk ? [lesson, exercise] : [lesson];
 }

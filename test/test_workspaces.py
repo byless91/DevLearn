@@ -91,9 +91,9 @@ def test_existing_files_and_unsafe_names(tmp_path, monkeypatch):
             junction.rmdir()
         bound = confirm(client, preview(client, root, "read")).json()
         assert not bound["writable"]
-        assert client.get("/api/workspaces/" + bound["id"] + "/file").json() == {
-            "text": "print('你好')\n", "revision": hashlib.sha256(raw).hexdigest()
-        }
+        view = client.get("/api/workspaces/" + bound["id"] + "/file").json()
+        assert view == {"text": "print('你好')\n", "revision": hashlib.sha256(raw).hexdigest(),
+                        "canUndo": False, "recoveryRequired": False}
     assert path.read_bytes() == raw
 
 

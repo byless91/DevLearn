@@ -13,10 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .bridge import Worker
 from .storage import History
-from .contracts import State, wire
-from .course import Course, StepId, Workspace
+from .contracts import DiskContext, State, wire
+from .course import Course, StepId, Workspace, suggested_edit
 from .knowledge import RelationRef, relation_for
-from .workspaces import DEMO_IDS, Workspaces
+from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -29,7 +29,13 @@ EVENTS = {
     "approval",
     "approved",
     "rejected",
+    "proposal",
 } | TERMINAL
+
+
+class DiskInput(FileVersion):
+    tutorMode: Literal["guided", "assist"] = "guided"
+    dirty: bool = False
 
 
 class Start(BaseModel):
@@ -44,6 +50,7 @@ class Start(BaseModel):
     question: str | None = Field(default=None, min_length=1, max_length=500)
     exercise: bool = False
     relation: RelationRef | None = None
+    disk: DiskInput | None = None
 
 
 class Run:
@@ -53,7 +60,11 @@ class Run:
         self.body = body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
-        ).model_dump(exclude={"relation"})
+        ).model_dump(exclude={"relation", "disk"})
+        self.proposal = None
+        self.file_identity = None
+        if body.disk:
+            self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump()
         self.scope = course.manifest.id + "/" + body.workspace
         if relation is not None:
             self.context["relation"] = relation.model_dump()
@@ -101,6 +112,8 @@ class Run:
             self.pending = None
         elif kind == "tool":
             self.tool = data
+        elif kind == "proposal":
+            self.proposal = data["id"]
         if kind in TERMINAL:
             self.status = kind
             self.pending = None
@@ -132,7 +145,7 @@ class Run:
             runId=self.id,
             sessionId=self.scope,
             mode=self.body.mode,
-            context=self.context,
+            context={**self.context, "selection": ""} if self.body.disk else self.context,
             status=self.status,
             seq=self.seq,
             text=self.text,
@@ -141,6 +154,7 @@ class Run:
             tool=self.tool,
             piSession=self.pi_session,
             reason=self.reason,
+            **({"proposal": self.proposal} if self.proposal else {}),
         )
 
 
@@ -160,7 +174,28 @@ class Manager:
     def receive(self, event):
         run = self.runs.get(event.get("runId"))
         if run and run.id == self.active and event["type"] in EVENTS:
-            if run.timed_out and event["type"] in TERMINAL:
+            if event["type"] == "proposal":
+                if (
+                    not run.body.disk or run.body.disk.tutorMode != "assist"
+                    or run.proposal or run.status == "cancelling" or run.timed_out
+                ):
+                    return
+                try:
+                    with self.workspaces.target(run.body.workspace, write=True) as path:
+                        current = read_checked(path)
+                    same_version(current, run.body.disk.revision)
+                    if run.file_identity != current.file_identity:
+                        raise HTTPException(409, "文件身份已改变")
+                    candidate = suggested_edit(run.body.step, current.text, run.body.selection)
+                    if candidate is None:
+                        raise HTTPException(409, "未定位到本步骤的原稿 TODO")
+                    view = self.workspaces.offer(run.body.workspace, current,
+                                                 encode_edit(current, candidate), "assist",
+                                                 run.owner, run_id=run.id)
+                    run.record("proposal", {"id": view.id})
+                except (HTTPException, OSError, sqlite3.Error):
+                    run.record("delta", {"text": "\n无法预览提案，请检查文件并重新提问。"})
+            elif run.timed_out and event["type"] in TERMINAL:
                 run.record("failed", {"reason": "model_timeout"})
             else:
                 run.record(event["type"], event["payload"])
@@ -201,8 +236,11 @@ class Manager:
     async def start(self, body, owner):
         async with self.lock:
             self.workspaces.require(body.workspace)
-            if body.workspace not in DEMO_IDS:
-                raise HTTPException(422, "此工作区的导师功能暂不可用")
+            bound = body.workspace not in DEMO_IDS
+            if bound and body.mode != "simulated":
+                raise HTTPException(422, "本机工作区只支持离线导师")
+            if (body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise):
+                raise HTTPException(422, "本机练习提问需要当前文件版本")
             key = (owner, body.key)
             if key in self.keys:
                 existing = self.runs[self.keys[key]]
@@ -210,6 +248,8 @@ class Manager:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return existing.view()
             signature_fields = {"relation"} if body.relation is None else set()
+            if body.disk is None:
+                signature_fields.add("disk")
             signature = hashlib.sha256(
                 body.model_dump_json(exclude=signature_fields).encode()
             ).hexdigest()
@@ -229,7 +269,7 @@ class Manager:
                         }
                     )
                     expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={"packVersion", "relation"}).encode()
+                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk"}).encode()
                     ).hexdigest()
                 if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
@@ -241,6 +281,20 @@ class Manager:
                 raise HTTPException(409, "课程版本已更新，请重新加载课程")
             relation = None
             question = body.question or self.course.manifest.question
+            current = None
+            can_suggest = False
+            if body.disk is not None:
+                if body.packVersion is None:
+                    raise HTTPException(422, "本机练习需要课程版本")
+                assist = body.disk.tutorMode == "assist"
+                if assist and body.disk.dirty:
+                    raise HTTPException(409, "请先保存或处理编辑草稿，再请求修改建议")
+                with file_errors(), self.workspaces.target(body.workspace, write=assist) as path:
+                    current = read_checked(path)
+                same_version(current, body.disk.revision)
+                if body.selection and not body.disk.dirty and body.selection not in current.text:
+                    raise HTTPException(422, "选区与已保存文件不一致")
+                can_suggest = assist and suggested_edit(body.step, current.text, body.selection) is not None
             if body.relation is not None:
                 if (
                     body.mode != "simulated" or body.selection or body.exercise
@@ -267,6 +321,8 @@ class Manager:
                     del self.runs[rid]
                     self.keys.pop((r.owner, r.body.key), None)
             run = Run(body, owner, self.course, relation)
+            if current:
+                run.file_identity = current.file_identity
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
@@ -282,6 +338,7 @@ class Manager:
                     context=run.context,
                     question=question,
                     exercise=body.exercise,
+                    **({"canSuggest": can_suggest} if current else {}),
                     **(
                         {"exerciseFeedback": self.course.steps[body.step].feedback}
                         if body.exercise

@@ -24,6 +24,12 @@ class RelationSnapshot(BaseModel):
     citations: list[RelationCitation]
 
 
+class DiskContext(BaseModel):
+    revision: str
+    tutorMode: Literal["guided", "assist"]
+    dirty: bool
+
+
 class Context(BaseModel):
     project: str
     workspace: str
@@ -36,6 +42,7 @@ class Context(BaseModel):
     title: str | None = None
     knowledgeIds: list[str] = Field(default_factory=list)
     relation: RelationSnapshot | None = None
+    disk: DiskContext | None = None
 
 
 class Metrics(BaseModel):
@@ -60,6 +67,7 @@ class State(BaseModel):
     tool: dict | None
     piSession: str | None
     reason: str | None
+    proposal: str | None = None
 
 
 class Payload(BaseModel):
@@ -80,6 +88,9 @@ class Decision(Payload):
     callId: str
     action: Literal["exercise_feedback"] | None = None
 
+
+class Proposal(Payload):
+    id: str
 
 class Usage(Payload):
     usage: dict[str, int] | None
@@ -116,6 +127,11 @@ class DecisionFrame(Frame):
     payload: Decision
 
 
+class ProposalFrame(Frame):
+    type: Literal["proposal"]
+    payload: Proposal
+
+
 class UsageFrame(Frame):
     type: Literal["usage"]
     payload: Usage
@@ -132,7 +148,7 @@ class StatusFrame(Frame):
 
 
 WireEvent = Annotated[
-    TextFrame | ToolFrame | DecisionFrame | UsageFrame | SessionFrame | StatusFrame,
+    TextFrame | ToolFrame | DecisionFrame | ProposalFrame | UsageFrame | SessionFrame | StatusFrame,
     Field(discriminator="type"),
 ]
 wire = TypeAdapter(WireEvent)

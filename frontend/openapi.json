@@ -406,6 +406,206 @@
         }
       }
     },
+    "/api/workspaces/{workspace}/save/preview": {
+      "post": {
+        "summary": "Preview Save",
+        "operationId": "preview_save_api_workspaces__workspace__save_preview_post",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/undo/preview": {
+      "post": {
+        "summary": "Preview Undo",
+        "operationId": "preview_undo_api_workspaces__workspace__undo_preview_post",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileVersion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/changes/{change_id}": {
+      "get": {
+        "summary": "Get Change",
+        "operationId": "get_change_api_workspaces__workspace__changes__change_id__get",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          },
+          {
+            "name": "change_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Change Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace}/commit": {
+      "post": {
+        "summary": "Commit",
+        "operationId": "commit_api_workspaces__workspace__commit_post",
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "title": "Workspace"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -680,6 +880,70 @@
         ],
         "title": "BindingInput"
       },
+      "ChangeConfirmation": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "id"
+        ],
+        "title": "ChangeConfirmation"
+      },
+      "ChangeView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "save",
+              "assist",
+              "undo"
+            ],
+            "title": "Kind"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "before": {
+            "type": "string",
+            "title": "Before"
+          },
+          "after": {
+            "type": "string",
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "kind",
+          "revision",
+          "before",
+          "after"
+        ],
+        "title": "ChangeView"
+      },
       "Completion": {
         "properties": {
           "workspace": {
@@ -794,6 +1058,16 @@
                 "type": "null"
               }
             ]
+          },
+          "disk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -884,6 +1158,62 @@
         ],
         "title": "CourseView"
       },
+      "DiskContext": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "tutorMode": {
+            "type": "string",
+            "enum": [
+              "guided",
+              "assist"
+            ],
+            "title": "Tutormode"
+          },
+          "dirty": {
+            "type": "boolean",
+            "title": "Dirty"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "tutorMode",
+          "dirty"
+        ],
+        "title": "DiskContext"
+      },
+      "DiskInput": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision"
+          },
+          "tutorMode": {
+            "type": "string",
+            "enum": [
+              "guided",
+              "assist"
+            ],
+            "title": "Tutormode",
+            "default": "guided"
+          },
+          "dirty": {
+            "type": "boolean",
+            "title": "Dirty",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "DiskInput"
+      },
       "Edge": {
         "properties": {
           "id": {
@@ -941,6 +1271,21 @@
         ],
         "title": "Edge"
       },
+      "FileVersion": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "FileVersion"
+      },
       "FileView": {
         "properties": {
           "text": {
@@ -950,12 +1295,22 @@
           "revision": {
             "type": "string",
             "title": "Revision"
+          },
+          "canUndo": {
+            "type": "boolean",
+            "title": "Canundo"
+          },
+          "recoveryRequired": {
+            "type": "boolean",
+            "title": "Recoveryrequired"
           }
         },
         "type": "object",
         "required": [
           "text",
-          "revision"
+          "revision",
+          "canUndo",
+          "recoveryRequired"
         ],
         "title": "FileView"
       },
@@ -1377,6 +1732,27 @@
         ],
         "title": "RelationSnapshot"
       },
+      "SaveInput": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Revision"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 32768,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "text"
+        ],
+        "title": "SaveInput"
+      },
       "Source": {
         "properties": {
           "title": {
@@ -1502,6 +1878,16 @@
                 "type": "null"
               }
             ]
+          },
+          "disk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1599,6 +1985,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
           }
         },
         "type": "object",
@@ -1734,6 +2131,53 @@
           "text"
         ],
         "title": "Delta",
+        "type": "object"
+      },
+      "Proposal": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Proposal",
+        "type": "object"
+      },
+      "ProposalFrame": {
+        "properties": {
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "proposal",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/Proposal"
+          }
+        },
+        "required": [
+          "runId",
+          "sessionId",
+          "seq",
+          "type",
+          "payload"
+        ],
+        "title": "ProposalFrame",
         "type": "object"
       },
       "Result": {
@@ -2021,6 +2465,7 @@
             "completed": "#/components/schemas/StatusFrame",
             "delta": "#/components/schemas/TextFrame",
             "failed": "#/components/schemas/StatusFrame",
+            "proposal": "#/components/schemas/ProposalFrame",
             "rejected": "#/components/schemas/DecisionFrame",
             "session": "#/components/schemas/SessionFrame",
             "started": "#/components/schemas/StatusFrame",
@@ -2038,6 +2483,9 @@
           },
           {
             "$ref": "#/components/schemas/DecisionFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ProposalFrame"
           },
           {
             "$ref": "#/components/schemas/UsageFrame"

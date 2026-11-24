@@ -174,6 +174,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace}/save/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Save */
+        post: operations["preview_save_api_workspaces__workspace__save_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/undo/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Undo */
+        post: operations["preview_undo_api_workspaces__workspace__undo_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/changes/{change_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change */
+        get: operations["get_change_api_workspaces__workspace__changes__change_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit */
+        post: operations["commit_api_workspaces__workspace__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -311,6 +379,34 @@ export interface components {
              */
             action: "read" | "initialize";
         };
+        /** ChangeConfirmation */
+        ChangeConfirmation: {
+            /** Revision */
+            revision: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** ChangeView */
+        ChangeView: {
+            /** Id */
+            id: string;
+            /** File */
+            file: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "save" | "assist" | "undo";
+            /** Revision */
+            revision: string;
+            /** Before */
+            before: string;
+            /** After */
+            after: string;
+        };
         /** Completion */
         Completion: {
             /** Workspace */
@@ -354,6 +450,7 @@ export interface components {
             /** Knowledgeids */
             knowledgeIds?: string[];
             relation?: components["schemas"]["RelationSnapshot"] | null;
+            disk?: components["schemas"]["DiskContext"] | null;
         };
         /** CourseView */
         CourseView: {
@@ -380,6 +477,34 @@ export interface components {
                 [key: string]: "new" | "learning" | "completed";
             };
         };
+        /** DiskContext */
+        DiskContext: {
+            /** Revision */
+            revision: string;
+            /**
+             * Tutormode
+             * @enum {string}
+             */
+            tutorMode: "guided" | "assist";
+            /** Dirty */
+            dirty: boolean;
+        };
+        /** DiskInput */
+        DiskInput: {
+            /** Revision */
+            revision: string;
+            /**
+             * Tutormode
+             * @default guided
+             * @enum {string}
+             */
+            tutorMode: "guided" | "assist";
+            /**
+             * Dirty
+             * @default false
+             */
+            dirty: boolean;
+        };
         /** Edge */
         Edge: {
             /** Id */
@@ -398,12 +523,21 @@ export interface components {
             /** Evidence */
             evidence: string[];
         };
+        /** FileVersion */
+        FileVersion: {
+            /** Revision */
+            revision: string;
+        };
         /** FileView */
         FileView: {
             /** Text */
             text: string;
             /** Revision */
             revision: string;
+            /** Canundo */
+            canUndo: boolean;
+            /** Recoveryrequired */
+            recoveryRequired: boolean;
         };
         /** GraphView */
         GraphView: {
@@ -542,6 +676,13 @@ export interface components {
             /** Citations */
             citations: components["schemas"]["RelationCitation"][];
         };
+        /** SaveInput */
+        SaveInput: {
+            /** Revision */
+            revision: string;
+            /** Text */
+            text: string;
+        };
         /** Source */
         Source: {
             /** Title */
@@ -602,6 +743,7 @@ export interface components {
              */
             exercise: boolean;
             relation?: components["schemas"]["RelationRef"] | null;
+            disk?: components["schemas"]["DiskInput"] | null;
         };
         /** State */
         State: {
@@ -635,6 +777,8 @@ export interface components {
             piSession: string | null;
             /** Reason */
             reason: string | null;
+            /** Proposal */
+            proposal?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -678,6 +822,26 @@ export interface components {
         Delta: {
             /** Text */
             text: string;
+        };
+        /** Proposal */
+        Proposal: {
+            /** Id */
+            id: string;
+        };
+        /** ProposalFrame */
+        ProposalFrame: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "proposal";
+            payload: components["schemas"]["Proposal"];
         };
         /** Result */
         Result: {
@@ -796,7 +960,7 @@ export interface components {
             type: "usage";
             payload: components["schemas"]["Usage"];
         };
-        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
+        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
     };
     responses: never;
     parameters: never;
@@ -1104,6 +1268,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_save_api_workspaces__workspace__save_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_undo_api_workspaces__workspace__undo_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_change_api_workspaces__workspace__changes__change_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_api_workspaces__workspace__commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
                 };
             };
             /** @description Validation Error */

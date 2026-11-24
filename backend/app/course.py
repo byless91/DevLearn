@@ -12,6 +12,34 @@ StepId = Literal["messages", "loop", "tools"]
 Progress = Literal["new", "learning", "completed"]
 PACK_DIR = Path(__file__).resolve().parents[2] / "content/project-packs/mini-agent"
 
+EXERCISE_EDITS = {
+    "messages": (
+        "# TODO 01：把助手回复追加到消息列表。",
+        'messages.append({"role": "assistant", "content": reply})',
+    ),
+    "loop": (
+        'raise NotImplementedError("练习 02：处理最终回答")',
+        'messages.append({"role": "assistant", "content": response["text"]})\n'
+        '            return messages, "final"',
+    ),
+    "tools": (
+        'raise NotImplementedError("练习 03：等待工具")',
+        "return await tool(argument)",
+    ),
+}
+
+
+def suggested_edit(step: StepId, text: str, selection: str):
+    anchor, replacement = EXERCISE_EDITS[step]
+    if text.count(anchor) != 1:
+        return None
+    if selection.strip() and (
+        selection not in text or
+        (anchor not in selection and selection.strip() not in anchor)
+    ):
+        return None
+    return text.replace(anchor, replacement, 1)
+
 
 class LessonSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
