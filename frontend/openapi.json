@@ -282,6 +282,24 @@
         }
       }
     },
+    "/api/knowledge/graph": {
+      "get": {
+        "summary": "Knowledge Graph",
+        "operationId": "knowledge_graph_api_knowledge_graph_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/history": {
       "get": {
         "summary": "History",
@@ -621,6 +639,124 @@
         ],
         "title": "CourseView"
       },
+      "Edge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "requires",
+              "uses",
+              "implements",
+              "extends",
+              "alternative_to",
+              "teaches",
+              "related_to"
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "target",
+          "kind",
+          "reason",
+          "evidence"
+        ],
+        "title": "Edge"
+      },
+      "GraphView": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+$",
+            "title": "Version"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "object",
+            "title": "Sources"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 20,
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "maxItems": 120,
+            "minItems": 1,
+            "title": "Edges"
+          },
+          "lessons": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/LessonLink"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Lessons"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "title",
+          "sources",
+          "nodes",
+          "edges",
+          "lessons"
+        ],
+        "title": "GraphView"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -674,6 +810,29 @@
           "markdown"
         ],
         "title": "Lesson"
+      },
+      "LessonLink": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "loop",
+              "tools"
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "LessonLink"
       },
       "Metrics": {
         "properties": {
@@ -734,6 +893,72 @@
         ],
         "title": "Metrics"
       },
+      "Node": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "concept",
+              "framework",
+              "library",
+              "architecture",
+              "pattern",
+              "tool",
+              "project"
+            ],
+            "title": "Type"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Evidence"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "mini-agent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "type",
+          "summary",
+          "evidence"
+        ],
+        "title": "Node"
+      },
       "PairCode": {
         "properties": {
           "code": {
@@ -748,6 +973,48 @@
           "code"
         ],
         "title": "PairCode"
+      },
+      "Source": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Url"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Version"
+          },
+          "verifiedAt": {
+            "type": "string",
+            "format": "date",
+            "title": "Verifiedat"
+          },
+          "rights": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Rights"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "version",
+          "verifiedAt",
+          "rights"
+        ],
+        "title": "Source"
       },
       "Start": {
         "properties": {

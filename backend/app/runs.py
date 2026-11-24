@@ -141,6 +141,7 @@ class Run:
 class Manager:
     def __init__(self, directory):
         self.course = Course()
+        self.knowledge = None
         self.runs = {}
         self.keys = {}
         self.active = None

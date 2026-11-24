@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge Graph */
+        get: operations["knowledge_graph_api_knowledge_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -251,6 +268,43 @@ export interface components {
                 [key: string]: "new" | "learning" | "completed";
             };
         };
+        /** Edge */
+        Edge: {
+            /** Id */
+            id: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "contains" | "requires" | "uses" | "implements" | "extends" | "alternative_to" | "teaches" | "related_to";
+            /** Reason */
+            reason: string;
+            /** Evidence */
+            evidence: string[];
+        };
+        /** GraphView */
+        GraphView: {
+            /** Version */
+            version: string;
+            /** Title */
+            title: string;
+            /** Sources */
+            sources: {
+                [key: string]: components["schemas"]["Source"];
+            };
+            /** Nodes */
+            nodes: components["schemas"]["Node"][];
+            /** Edges */
+            edges: components["schemas"]["Edge"][];
+            /** Lessons */
+            lessons: {
+                [key: string]: components["schemas"]["LessonLink"][];
+            };
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -272,6 +326,16 @@ export interface components {
             /** Markdown */
             markdown: string;
         };
+        /** LessonLink */
+        LessonLink: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "messages" | "loop" | "tools";
+            /** Title */
+            title: string;
+        };
         /** Metrics */
         Metrics: {
             /** Firsttokenms */
@@ -285,10 +349,44 @@ export interface components {
             /** Cost */
             cost: number | null;
         };
+        /** Node */
+        Node: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
+            /** Summary */
+            summary: string;
+            /** Evidence */
+            evidence: string[];
+            /** Projectid */
+            projectId?: "mini-agent" | null;
+        };
         /** PairCode */
         PairCode: {
             /** Code */
             code: string;
+        };
+        /** Source */
+        Source: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Version */
+            version: string;
+            /**
+             * Verifiedat
+             * Format: date
+             */
+            verifiedAt: string;
+            /** Rights */
+            rights: string;
         };
         /** Start */
         Start: {
@@ -750,6 +848,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    knowledge_graph_api_knowledge_graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphView"];
                 };
             };
         };

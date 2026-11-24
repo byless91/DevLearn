@@ -1,0 +1,635 @@
+{
+  "version": "1.0.0",
+  "title": "Agent 开发",
+  "sources": {
+    "project": {
+      "title": "Mini Agent 清单与三个学习目标",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/manifest.json#L1-L34",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "messages": {
+      "title": "第 1 章：消息构造与角色",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/messages.md#L1-L21",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "loop": {
+      "title": "第 2 章：分支与退出轨迹",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/loop.md#L1-L20",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "limit": {
+      "title": "run_agent 的轮次与退出分支",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "tools": {
+      "title": "第 3 章：工具、自查与回填",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/tools.md#L1-L21",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "registry": {
+      "title": "原稿中已登记的字数工具与查找函数",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L12-L24",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "dispatch": {
+      "title": "原稿中工具请求、等待与结果回填",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "approval": {
+      "title": "P1 一次性工具反馈授权",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/tools.ts#L10-L46",
+      "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
+    },
+    "integration": {
+      "title": "DevLearn 通过 Pi 创建会话、订阅事件和提交提示",
+      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/session.ts#L109-L205",
+      "version": "DevLearn b8a1da6 / Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "DevLearn 本仓库集成源代码，未单列许可证，仅引证其定位。"
+    },
+    "session": {
+      "title": "Pi SDK 的 Session 生命周期与存储",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#session-lifecycle",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "prompt": {
+      "title": "Pi SDK 的 Prompting",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#prompting",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "stream": {
+      "title": "Pi SDK 的事件订阅",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#subscribing-to-events",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "models": {
+      "title": "Pi 模型配置的 contextWindow 字段",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/models-configuration.md#models",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "types": {
+      "title": "Pi Agent 的消息与内容块",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/message-types.md#content-blocks",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "register": {
+      "title": "Pi Extension 的工具登记",
+      "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#piregistertooldefinition",
+      "version": "Pi 1.6.0",
+      "verifiedAt": "2026-11-24",
+      "rights": "原资料采用 MIT 许可证，本站仅作引证和原创概述。"
+    },
+    "await": {
+      "title": "Python 语言参考的 await 表达式",
+      "url": "https://github.com/python/cpython/blob/v3.13.12/Doc/reference/expressions.rst#L1099-L1111",
+      "version": "Python 3.13.12",
+      "verifiedAt": "2026-11-24",
+      "rights": "Python 文档采用 PSF License Version 2，本站仅作引证和原创概述。"
+    }
+  },
+  "nodes": [
+    {
+      "id": "agent",
+      "title": "Agent 开发",
+      "type": "domain",
+      "summary": "本专区从消息、循环和工具实践入手，学习如何把一次模型响应接入受控流程。",
+      "evidence": [
+        "project"
+      ]
+    },
+    {
+      "id": "mini",
+      "title": "Mini Agent",
+      "type": "project",
+      "summary": "用 Python 内存原稿和预置响应完成三项练习。可逐步验证角色顺序、退出条件和工具回填。",
+      "evidence": [
+        "project"
+      ],
+      "projectId": "mini-agent"
+    },
+    {
+      "id": "messages",
+      "title": "消息",
+      "type": "concept",
+      "summary": "一次交互中可记录用户输入、助手响应和工具结果。Mini Agent 用有序列表保留这些记录。",
+      "evidence": [
+        "messages",
+        "types"
+      ]
+    },
+    {
+      "id": "roles",
+      "title": "消息角色",
+      "type": "concept",
+      "summary": "角色描述一条消息的来源。在本课程中会遇到 user、assistant 和 tool。",
+      "evidence": [
+        "messages",
+        "dispatch"
+      ]
+    },
+    {
+      "id": "model-call",
+      "title": "模型调用",
+      "type": "concept",
+      "summary": "宿主向模型提供提示；回复可包含文本或工具调用的数据。Mini Agent 用预置响应复现这些分支。",
+      "evidence": [
+        "prompt",
+        "types",
+        "loop"
+      ]
+    },
+    {
+      "id": "context",
+      "title": "模型上下文",
+      "type": "concept",
+      "summary": "模型处理当前请求时可用的消息和说明。Pi 会从当前会话分支构造上下文，并可能对历史做压缩。",
+      "evidence": [
+        "session"
+      ]
+    },
+    {
+      "id": "window",
+      "title": "上下文窗口",
+      "type": "concept",
+      "summary": "模型配置用 token 数描述窗口容量。记录更多历史会占用这部分预算。",
+      "evidence": [
+        "models",
+        "session"
+      ]
+    },
+    {
+      "id": "session",
+      "title": "会话",
+      "type": "concept",
+      "summary": "Pi 的 AgentSession 管理一段对话及其模型、工具和消息。会话历史可由 SessionManager 保存。",
+      "evidence": [
+        "session"
+      ]
+    },
+    {
+      "id": "loop",
+      "title": "Agent Loop",
+      "type": "architecture",
+      "summary": "逐轮读取响应，按内容决定记录最终回答、调用工具后继续，或因达到轮次上限结束。",
+      "evidence": [
+        "loop",
+        "limit"
+      ]
+    },
+    {
+      "id": "stop",
+      "title": "停止条件",
+      "type": "pattern",
+      "summary": "本课程区分收到最终回答、预置响应耗尽和达到轮次上限三个退出结果。",
+      "evidence": [
+        "loop",
+        "limit"
+      ]
+    },
+    {
+      "id": "budget",
+      "title": "轮次预算",
+      "type": "pattern",
+      "summary": "Mini Agent 使用 limit 限定最多读取多少轮响应。最后一轮仍可回填工具结果，但下一轮不再执行。",
+      "evidence": [
+        "limit",
+        "loop"
+      ]
+    },
+    {
+      "id": "tool-definition",
+      "title": "工具定义",
+      "type": "concept",
+      "summary": "工具定义提供名称、说明、参数约束和执行函数，让宿主可识别并调度一次请求。",
+      "evidence": [
+        "register"
+      ]
+    },
+    {
+      "id": "registry",
+      "title": "工具注册",
+      "type": "concept",
+      "summary": "Mini Agent 用名称到函数的映射登记可调用工具。Pi 扩展也可以登记自己的工具定义。",
+      "evidence": [
+        "registry",
+        "register"
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "工具调用",
+      "type": "concept",
+      "summary": "助手给出工具请求后，宿主按名称找到已登记函数，传入参数并取得结果。",
+      "evidence": [
+        "tools",
+        "dispatch"
+      ]
+    },
+    {
+      "id": "arguments",
+      "title": "工具参数",
+      "type": "concept",
+      "summary": "工具参数是本次调用所需的输入，例如字数工具接收待计算的字符串。",
+      "evidence": [
+        "registry",
+        "dispatch"
+      ]
+    },
+    {
+      "id": "tool-result",
+      "title": "工具结果",
+      "type": "concept",
+      "summary": "工具执行后的输出可以写回消息列表，供后续轮次或学习者检查。",
+      "evidence": [
+        "tools",
+        "dispatch"
+      ]
+    },
+    {
+      "id": "await",
+      "title": "异步等待",
+      "type": "concept",
+      "summary": "Python 的 await 让当前协程等待可等待对象。本课用它取得工具协程的返回值。",
+      "evidence": [
+        "await",
+        "tools"
+      ]
+    },
+    {
+      "id": "cancel",
+      "title": "取消任务",
+      "type": "pattern",
+      "summary": "取消允许宿主停止当前活动。Pi 提供 abort，并等待会话回到空闲。",
+      "evidence": [
+        "prompt"
+      ]
+    },
+    {
+      "id": "stream",
+      "title": "流式输出",
+      "type": "pattern",
+      "summary": "订阅 Pi 会话事件可以在任务结束前逐段获取文本增量。",
+      "evidence": [
+        "stream"
+      ]
+    },
+    {
+      "id": "approval",
+      "title": "工具授权",
+      "type": "pattern",
+      "summary": "DevLearn 的练习反馈先等待一次性决定。拒绝、取消或超时都不会得到受限反馈。",
+      "evidence": [
+        "approval"
+      ]
+    },
+    {
+      "id": "pi",
+      "title": "Pi SDK",
+      "type": "library",
+      "summary": "DevLearn 使用 Pi SDK 建立会话、提交提示和订阅事件。Mini Agent 课程用独立的预置响应示例教学。",
+      "evidence": [
+        "integration",
+        "session",
+        "prompt",
+        "project"
+      ]
+    },
+    {
+      "id": "python",
+      "title": "Python",
+      "type": "tool",
+      "summary": "本课程原稿使用 Python，第三章练习使用异步函数与 await。",
+      "evidence": [
+        "await",
+        "registry"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "agent.contains.mini",
+      "source": "agent",
+      "kind": "contains",
+      "target": "mini",
+      "reason": "Mini Agent 是本专区用于练习三项基本行为的项目",
+      "evidence": [
+        "project"
+      ]
+    },
+    {
+      "id": "agent.contains.pi",
+      "source": "agent",
+      "kind": "contains",
+      "target": "pi",
+      "reason": "Pi SDK 是当前 DevLearn 导师用于组织会话的 SDK",
+      "evidence": [
+        "integration"
+      ]
+    },
+    {
+      "id": "agent.contains.context",
+      "source": "agent",
+      "kind": "contains",
+      "target": "context",
+      "reason": "上下文决定模型能看到哪些对话和说明",
+      "evidence": [
+        "session"
+      ]
+    },
+    {
+      "id": "agent.contains.loop",
+      "source": "agent",
+      "kind": "contains",
+      "target": "loop",
+      "reason": "逐轮处理响应是本专区的核心练习",
+      "evidence": [
+        "project"
+      ]
+    },
+    {
+      "id": "agent.contains.tools",
+      "source": "agent",
+      "kind": "contains",
+      "target": "tools",
+      "reason": "第三章把工具登记、执行和结果回填接到同一条流程",
+      "evidence": [
+        "tools"
+      ]
+    },
+    {
+      "id": "mini.uses.python",
+      "source": "mini",
+      "kind": "uses",
+      "target": "python",
+      "reason": "教学原稿以 Python 编写并使用 async 函数",
+      "evidence": [
+        "registry"
+      ]
+    },
+    {
+      "id": "mini.teaches.messages",
+      "source": "mini",
+      "kind": "teaches",
+      "target": "messages",
+      "reason": "第一章练习按顺序记录用户与助手消息",
+      "evidence": [
+        "messages"
+      ]
+    },
+    {
+      "id": "mini.teaches.loop",
+      "source": "mini",
+      "kind": "teaches",
+      "target": "loop",
+      "reason": "第二章练习实现最终回答分支并追踪退出条件",
+      "evidence": [
+        "loop"
+      ]
+    },
+    {
+      "id": "mini.teaches.tools",
+      "source": "mini",
+      "kind": "teaches",
+      "target": "tools",
+      "reason": "第三章练习等待已登记工具并回填结果",
+      "evidence": [
+        "tools"
+      ]
+    },
+    {
+      "id": "messages.uses.roles",
+      "source": "messages",
+      "kind": "uses",
+      "target": "roles",
+      "reason": "角色字段区分记录中的用户、助手和工具",
+      "evidence": [
+        "messages",
+        "dispatch"
+      ]
+    },
+    {
+      "id": "model-call.uses.context",
+      "source": "model-call",
+      "kind": "uses",
+      "target": "context",
+      "reason": "Pi 提示的处理依赖当前会话可用的上下文",
+      "evidence": [
+        "prompt",
+        "session"
+      ]
+    },
+    {
+      "id": "context.uses.messages",
+      "source": "context",
+      "kind": "uses",
+      "target": "messages",
+      "reason": "Pi 从当前会话分支中的消息构造模型上下文",
+      "evidence": [
+        "session"
+      ]
+    },
+    {
+      "id": "context.related_to.window",
+      "source": "context",
+      "kind": "related_to",
+      "target": "window",
+      "reason": "发送给模型的上下文受其窗口容量约束",
+      "evidence": [
+        "models"
+      ]
+    },
+    {
+      "id": "session.uses.messages",
+      "source": "session",
+      "kind": "uses",
+      "target": "messages",
+      "reason": "Session 保存或保留当前会话分支上的消息",
+      "evidence": [
+        "session"
+      ]
+    },
+    {
+      "id": "loop.uses.stop",
+      "source": "loop",
+      "kind": "uses",
+      "target": "stop",
+      "reason": "所有执行轨迹都有明确的退出结果",
+      "evidence": [
+        "loop"
+      ]
+    },
+    {
+      "id": "loop.uses.budget",
+      "source": "loop",
+      "kind": "uses",
+      "target": "budget",
+      "reason": "每次读取预置响应占用一轮预算",
+      "evidence": [
+        "limit"
+      ]
+    },
+    {
+      "id": "loop.uses.tools",
+      "source": "loop",
+      "kind": "uses",
+      "target": "tools",
+      "reason": "当响应携带工具请求时循环进入工具分支",
+      "evidence": [
+        "dispatch"
+      ]
+    },
+    {
+      "id": "loop.related_to.model-call",
+      "source": "loop",
+      "kind": "related_to",
+      "target": "model-call",
+      "reason": "练习用预置响应充当模型每轮产出的输入",
+      "evidence": [
+        "limit",
+        "loop"
+      ]
+    },
+    {
+      "id": "registry.uses.tool-definition",
+      "source": "registry",
+      "kind": "uses",
+      "target": "tool-definition",
+      "reason": "Pi 注册时接收含参数和执行函数的工具定义",
+      "evidence": [
+        "register"
+      ]
+    },
+    {
+      "id": "tools.requires.registry",
+      "source": "tools",
+      "kind": "requires",
+      "target": "registry",
+      "reason": "Mini Agent 只调用能在映射中查到的工具",
+      "evidence": [
+        "registry",
+        "tools"
+      ]
+    },
+    {
+      "id": "tools.uses.arguments",
+      "source": "tools",
+      "kind": "uses",
+      "target": "arguments",
+      "reason": "执行字数工具时把预置响应中的参数传给函数",
+      "evidence": [
+        "dispatch"
+      ]
+    },
+    {
+      "id": "tools.uses.await",
+      "source": "tools",
+      "kind": "uses",
+      "target": "await",
+      "reason": "这个课程的已登记工具是异步函数，调用方等待执行结果",
+      "evidence": [
+        "tools",
+        "await"
+      ]
+    },
+    {
+      "id": "tools.related_to.tool-result",
+      "source": "tools",
+      "kind": "related_to",
+      "target": "tool-result",
+      "reason": "在本课程里执行工具后把工具消息追加到列表",
+      "evidence": [
+        "dispatch",
+        "tools"
+      ]
+    },
+    {
+      "id": "tool-result.uses.roles",
+      "source": "tool-result",
+      "kind": "uses",
+      "target": "roles",
+      "reason": "结果在列表中使用 tool 角色",
+      "evidence": [
+        "dispatch"
+      ]
+    },
+    {
+      "id": "pi.uses.session",
+      "source": "pi",
+      "kind": "uses",
+      "target": "session",
+      "reason": "SDK 通过会话对象提交提示和获取消息",
+      "evidence": [
+        "session",
+        "prompt"
+      ]
+    },
+    {
+      "id": "pi.uses.stream",
+      "source": "pi",
+      "kind": "uses",
+      "target": "stream",
+      "reason": "SDK 的订阅回调可读取 text_delta 事件",
+      "evidence": [
+        "stream"
+      ]
+    },
+    {
+      "id": "session.related_to.cancel",
+      "source": "session",
+      "kind": "related_to",
+      "target": "cancel",
+      "reason": "Pi 暴露可等待的终止当前操作的方法",
+      "evidence": [
+        "prompt"
+      ]
+    },
+    {
+      "id": "approval.related_to.tools",
+      "source": "approval",
+      "kind": "related_to",
+      "target": "tools",
+      "reason": "对于 DevLearn 的受限反馈工具，先等待本次授权再返回反馈",
+      "evidence": [
+        "approval"
+      ]
+    },
+    {
+      "id": "approval.related_to.cancel",
+      "source": "approval",
+      "kind": "related_to",
+      "target": "cancel",
+      "reason": "取消时拒绝尚未解决的授权并释放本次等待",
+      "evidence": [
+        "approval"
+      ]
+    }
+  ]
+}

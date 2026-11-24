@@ -20,7 +20,7 @@ class LessonSpec(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     objective: str = Field(min_length=1, max_length=200)
     document: str
-    knowledgeIds: list[Literal["loop", "tools"]] = Field(min_length=1)
+    knowledgeIds: list[str] = Field(min_length=1)
     feedback: str = Field(min_length=1, max_length=400)
 
 

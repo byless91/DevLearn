@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .security import Pairing, guard
 from .runs import Manager, router
 from .course import CourseView, StepId, Workspace
+from .knowledge import GraphView, graph_for
 
 
 @asynccontextmanager
@@ -49,6 +50,11 @@ async def pair(body: PairCode, request: Request, response: Response):
 @app.get("/api/health")
 async def health(request: Request):
     return {"status": "ready", "csrf": request.app.state.auth.csrf}
+
+
+@app.get("/api/knowledge/graph", response_model=GraphView)
+async def knowledge_graph(request: Request):
+    return graph_for(request.app.state.manager)
 
 
 @app.get("/api/history")

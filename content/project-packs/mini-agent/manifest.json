@@ -12,7 +12,7 @@
       "title": "消息与单次调用",
       "objective": "区分用户消息与助手回复，检查单次调用的消息顺序",
       "document": "lessons/messages.md",
-      "knowledgeIds": ["loop"],
+      "knowledgeIds": ["messages", "loop"],
       "feedback": "自查时检查第二条消息的 role 和 content。改动问题或回复后，列表仍应先记录 user，再记录 assistant。"
     },
     {
@@ -28,7 +28,7 @@
       "title": "实现工具调用",
       "objective": "等待已登记的异步工具返回，并把结果回填到消息列表",
       "document": "lessons/tools.md",
-      "knowledgeIds": ["tools", "loop"],
+      "knowledgeIds": ["tools", "loop", "await"],
       "feedback": "检查工具调用后的那条消息。字数工具收到 Python 时应回填 6，未知工具应回填 unknown_tool:missing。"
     }
   ]
