@@ -17,5 +17,6 @@
 |---|---|
 | P0 技术验证 | [阶段任务与签核](docs/P0_TASKS.md) |
 | P1 最小学习闭环 | [阶段任务与签核](docs/P1_TASKS.md) |
+| P2 Agent 知识图谱 | [阶段任务与签核](docs/P2_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
