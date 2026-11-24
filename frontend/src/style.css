@@ -148,8 +148,97 @@ hr {
   border: 1px solid #364052;
 }
 .graph {
-  height: clamp(300px, 58vh, 720px);
-  background: #181d27;
+  height: clamp(285px, 49vh, 590px);
+  background: radial-gradient(ellipse at center, #192832, #131a23 75%);
+  border: 1px solid #334953;
+  border-radius: 8px;
+}
+.graph-heading,
+.graph-controls,
+.graph-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.graph-heading {
+  justify-content: space-between;
+  margin: 12px 0;
+}
+.graph-heading h1 {
+  margin: 4px 0 0;
+}
+.graph-heading small,
+.graph-detail > small {
+  color: #9ee0d0;
+}
+.graph-controls {
+  align-items: end;
+  margin-bottom: 10px;
+}
+.graph-controls label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: .87rem;
+}
+.graph-controls input {
+  width: min(220px, 100%);
+}
+.graph-controls .actions,
+.graph-detail .actions {
+  margin: 0;
+}
+.graph-legend {
+  margin: 10px 0;
+  font-size: .82rem;
+  color: #bfcbd6;
+}
+.graph-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+}
+.graph-detail {
+  margin-block: 14px;
+  padding: 16px;
+  background: #19242d;
+  border: 1px solid #344753;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.graph-detail h2 {
+  margin-block: 4px;
+}
+.graph-detail details {
+  margin-top: 12px;
+}
+.graph-relations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+.graph-edge {
+  border-inline-start: 2px solid #51d1bb;
+  padding-inline-start: 12px;
+}
+.graph-sources {
+  padding-inline-start: 18px;
+}
+.graph-sources small {
+  display: block;
+  color: #bbced7;
+}
+.graph-sources a {
+  color: #a1eadd;
+}
+.knowledge-links button {
+  color: #a1eadd;
+  font-size: .85rem;
 }
 .mentor {
   border-left: 1px solid #35404c;

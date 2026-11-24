@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { api } from "./api";
 import { Tutor } from "./Tutor";
-import { Graph } from "./Graph";
+import { Graph, type Knowledge } from "./Graph";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
@@ -22,6 +22,13 @@ export function Workspace() {
   const [step, setStep] = useState<Step>("messages");
   const [tab, setTab] = useState("指导");
   const [graphOpened, setGraphOpened] = useState(false);
+  const [graphVisible, setGraphVisible] = useState(false);
+  const [knowledge, setKnowledge] = useState<Knowledge>();
+  const [graphError, setGraphError] = useState("");
+  const [graphRetry, setGraphRetry] = useState(0);
+  const [graphTarget, setGraphTarget] = useState<{ id: string }>();
+  const graphHeading = useRef<HTMLHeadingElement>(null);
+  const graphTrigger = useRef<HTMLElement | null>(null);
   const [panel, setPanel] = useState("学习");
   const [views, setViews] = useState<Partial<Record<WorkspaceId, Course>>>({});
   const [loadError, setLoadError] = useState("");
@@ -37,6 +44,31 @@ export function Workspace() {
   const lessonKey = scope + "/" + step;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
+
+  useEffect(() => {
+    let current = true;
+    setGraphError("");
+    void api("/knowledge/graph")
+      .then((value: Knowledge) => { if (current) setKnowledge(value); })
+      .catch((error: Error) => { if (current) setGraphError(error.message); });
+    return () => { current = false; };
+  }, [graphRetry]);
+
+  function showGraph(id?: string) {
+    const focused = document.activeElement;
+    graphTrigger.current = focused instanceof HTMLElement ? focused : null;
+    if (id) setGraphTarget({ id });
+    setGraphOpened(true);
+    setGraphVisible(true);
+    setPanel("学习");
+  }
+
+  useEffect(() => { if (graphVisible) graphHeading.current?.focus(); }, [graphVisible]);
+
+  function returnToCourse() {
+    setGraphVisible(false);
+    requestAnimationFrame(() => graphTrigger.current?.focus());
+  }
 
   useEffect(() => {
     let current = true;
@@ -70,6 +102,7 @@ export function Workspace() {
     setSelected({ key: "", selection: "", version: 1 });
     setStep(target.id);
     setTab("指导");
+    setGraphVisible(false);
     setPanel("学习");
   }
 
@@ -112,7 +145,7 @@ export function Workspace() {
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="brand">DevLearn</div>
         <p className="muted">工程学习空间</p>
-        <button onClick={() => { setGraphOpened(true); setTab("图谱"); setPanel("学习"); }}>
+        <button aria-pressed={graphVisible} onClick={() => showGraph()}>
           知识关系图谱
         </button>
         <hr />
@@ -130,7 +163,7 @@ export function Workspace() {
           <h2>{course.title}</h2>
           {course.lessons.map((lesson, index) => (
             <div className="step-entry" key={lesson.id}>
-              <button aria-pressed={tab !== "图谱" && step === lesson.id} onClick={() => go(lesson.id)}>
+              <button aria-pressed={!graphVisible && step === lesson.id} onClick={() => go(lesson.id)}>
                 0{index + 1}　{lesson.title}
               </button>
               <small>{progressLabels[course.progress[lesson.id] ?? "new"]}</small>
@@ -146,11 +179,30 @@ export function Workspace() {
         <small>Agent 开发{course && "　/　" + course.title}</small>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}
         {!course && !loadError && <p role="status">正在加载课程…</p>}
-        <div hidden={tab !== "图谱"}>{graphOpened && <Graph open={go} />}</div>
-        {tab !== "图谱" && course && chapter && <>
+        <div hidden={!graphVisible}>
+          <header className="graph-heading">
+            <div><small>Agent 开发专区{knowledge && " · " + knowledge.version}</small>
+              <h1 tabIndex={-1} ref={graphHeading}>知识关系图谱</h1>
+            </div>
+            <button onClick={returnToCourse}>返回课程</button>
+          </header>
+          {graphError && <div role="alert">
+            <p>{graphError}</p><button onClick={() => setGraphRetry((value) => value + 1)}>重新加载图谱</button>
+          </div>}
+          {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
+          {graphOpened && knowledge && <Graph data={knowledge} open={go} target={graphTarget} />}
+        </div>
+        <div hidden={graphVisible}>
+        {course && chapter && <>
           <h1>{chapter.title}</h1>
           <span className="tag">Python</span>
           <p>{chapter.objective}</p>
+          <div className="actions knowledge-links" aria-label="本章知识">
+            {chapter.knowledgeIds.map((id) =>
+              <button key={id} onClick={() => showGraph(id)}>
+                知识：{knowledge?.nodes.find((item) => item.id === id)?.title ?? id}
+              </button>)}
+          </div>
           <div className="actions">
             {["指导", "编辑", "Diff"].map((t) => (
               <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</button>
@@ -179,6 +231,7 @@ export function Workspace() {
             </Suspense>
           </>}
         </>}
+        </div>
       </main>
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor workspace={workspace} step={step} title={chapter?.title}

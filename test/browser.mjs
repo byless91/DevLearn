@@ -125,17 +125,62 @@ try {
   await page.getByLabel("当前练习目录").selectOption("practice-a");
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
 
-  await page.getByRole("button", { name: "知识关系图谱" }).click();
+  const graphButton = page.getByRole("button", { name: "知识关系图谱" });
+  const graphHeading = page.getByRole("heading", { name: "知识关系图谱" });
+  const search = page.getByLabel("搜索知识");
+  const graphDetails = page.getByRole("region", { name: "图谱详情" });
+  const graphRoute = "**/api/knowledge/graph";
+  await page.route(graphRoute, async (route) => {
+    await sleep(700);
+    await route.fulfill({ status: 503, json: { detail: "知识图谱暂不可用" } });
+  }, { times: 1 });
+  await page.reload();
+  await graphButton.click();
+  await page.getByText("正在加载知识图谱…", { exact: true }).waitFor();
+  await page.getByRole("alert").getByText("知识图谱暂不可用").waitFor();
+  await page.screenshot({ path: join(dir, "p2-graph-error.png") });
+  await page.getByRole("button", { name: "返回课程" }).click();
+  await page.getByRole("heading", { name: "消息与单次调用" }).waitFor();
+  await graphButton.click();
+  assert.ok(await graphHeading.evaluate((el) => el === document.activeElement));
+  await page.getByRole("button", { name: "重新加载图谱" }).click();
   await page.locator(".graph canvas").first().waitFor();
-  const graph = await page.locator(".graph").boundingBox();
-  await page.mouse.click(
-    graph.x + 0.75 * graph.width,
-    graph.y + 0.17 * graph.height,
-  );
-  await page.getByText("概念 · 工具调用", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "工具调用", exact: true }).click();
-  await page.screenshot({ path: join(dir, "graph.png") });
-  await page.getByRole("button", { name: "进入关联步骤" }).click();
+  await search.fill("不存在的节点");
+  await page.getByText("无匹配知识点，请调整筛选。").waitFor();
+  await page.screenshot({ path: join(dir, "p2-graph-empty.png") });
+  await search.fill("工具调用");
+  await page.getByLabel("节点类型").selectOption("concept");
+  const canvas = page.locator(".graph");
+  await page.getByRole("button", { name: "适应视图" }).click();
+  const nodePoint = await canvas.evaluate((element) => {
+    const { x, y } = element._cyreg.cy.getElementById("tools").renderedPosition();
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + x, y: rect.top + y };
+  });
+  await page.mouse.click(nodePoint.x, nodePoint.y);
+  await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  const local = page.getByRole("button", { name: "局部探索" });
+  await local.click();
+  const relation = page.getByRole("button", { name: "Mini Agent · 教授 → 工具调用", exact: true });
+  await relation.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("region", { name: "关系依据" })
+    .getByRole("link", { name: /第 3 章/ }).waitFor();
+  await page.screenshot({ path: join(dir, "p2-graph-desktop.png") });
+  function viewport() {
+    return canvas.evaluate((element) => {
+      const cy = element._cyreg.cy;
+      return { zoom: cy.zoom(), pan: cy.pan(), point: cy.getElementById("tools").position() };
+    });
+  }
+  await canvas.evaluate((element) => {
+    const cy = element._cyreg.cy;
+    cy.zoom(0.85);
+    cy.pan({ x: 180, y: 140 });
+    cy.getElementById("tools").shift({ x: 14, y: 18 });
+  });
+  const graphViewport = await viewport();
+  await page.getByRole("button", { name: "学习：实现工具调用" }).click();
   await page.getByRole("button", { name: "打开 loop.py" }).click();
   await page.getByText("代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。", { exact: true }).waitFor();
   const editor = page.locator(".monaco-editor").first();
@@ -152,6 +197,22 @@ try {
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("# 内存练习\n");
   await editor.locator(".view-lines").getByText(/内存练习/).waitFor();
+  await graphButton.click();
+  await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  assert.equal(await search.inputValue(), "工具调用");
+  assert.equal(await page.getByLabel("节点类型").inputValue(), "concept");
+  assert.equal(await local.getAttribute("aria-pressed"), "true");
+  assert.equal(await relation.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(await viewport(), graphViewport);
+  await page.getByRole("button", { name: "返回课程" }).click();
+  const knowledgeTag = page.getByRole("button", { name: "知识：异步等待" });
+  await knowledgeTag.click();
+  await graphDetails.getByRole("heading", { name: "异步等待", exact: true }).waitFor();
+  await page.getByRole("button", { name: "返回课程" }).click();
+  assert.ok(await knowledgeTag.evaluate((el) => el === document.activeElement));
+  assert.equal(await page.getByRole("button", { name: "编辑", exact: true }).getAttribute("aria-pressed"), "true");
+  await editor.locator(".view-lines").getByText(/内存练习/).waitFor();
+  await page.screenshot({ path: join(dir, "p2-course-return.png") });
   await page.getByRole("button", { name: "Diff", exact: true }).click();
   await page.locator(".monaco-diff-editor").waitFor();
   await page
@@ -234,6 +295,16 @@ try {
     console.log("synthetic tutor reply", last.last.text);
   }
   await page.setViewportSize({ width: 430, height: 840 });
+  await page.getByRole("button", { name: "章节", exact: true }).click();
+  await graphButton.click();
+  await page.getByRole("button", { name: "清除筛选与选择" }).click();
+  await search.fill("工具调用");
+  await page.getByRole("button", { name: "工具调用", exact: true }).click();
+  await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  await page.evaluate(() => { document.body.style.zoom = "1.25"; });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(dir, "p2-graph-narrow-125.png") });
+  await page.evaluate(() => { document.body.style.zoom = ""; });
   await page.getByRole("button", { name: "导师", exact: true }).click();
   assert.ok(await page.getByRole("button", { name: "发送提问" }).isVisible());
   assert.ok(
