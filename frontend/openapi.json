@@ -252,6 +252,24 @@
         }
       }
     },
+    "/api/workspaces/folder-picker": {
+      "post": {
+        "summary": "Pick Folder",
+        "operationId": "pick_folder_api_workspaces_folder_picker_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderSelection"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/preview": {
       "post": {
         "summary": "Preview Binding",
@@ -1995,6 +2013,26 @@
           "recoveryRequired"
         ],
         "title": "FileView"
+      },
+      "FolderSelection": {
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "FolderSelection"
       },
       "GraphView": {
         "properties": {

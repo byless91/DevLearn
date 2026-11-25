@@ -106,6 +106,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/folder-picker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pick Folder */
+        post: operations["pick_folder_api_workspaces_folder_picker_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/preview": {
         parameters: {
             query?: never;
@@ -756,6 +773,11 @@ export interface components {
             canUndo: boolean;
             /** Recoveryrequired */
             recoveryRequired: boolean;
+        };
+        /** FolderSelection */
+        FolderSelection: {
+            /** Path */
+            path: string | null;
         };
         /** GraphView */
         GraphView: {
@@ -1496,6 +1518,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Binding"][];
+                };
+            };
+        };
+    };
+    pick_folder_api_workspaces_folder_picker_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderSelection"];
                 };
             };
         };

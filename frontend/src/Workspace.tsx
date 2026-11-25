@@ -15,6 +15,7 @@ type Progress = NonNullable<Course["progress"][Step]>;
 type WorkspaceId = string;
 type Binding = components["schemas"]["Binding"];
 type Preview = components["schemas"]["Preview"];
+type FolderSelection = components["schemas"]["FolderSelection"];
 type DiskFile = components["schemas"]["FileView"];
 type Change = components["schemas"]["ChangeView"];
 type Draft = { text: string; version: number; baseRevision?: string; baseText?: string };
@@ -45,7 +46,7 @@ export function Workspace() {
   const [bindingAction, setBindingAction] = useState("read");
   const [bindingPreview, setBindingPreview] = useState<Preview>();
   const [bindingError, setBindingError] = useState("");
-  const [bindingBusy, setBindingBusy] = useState(false);
+  const [bindingOperation, setBindingOperation] = useState<"choose" | "preview" | "confirm" | "unbind">();
   const [disk, setDisk] = useState<Partial<Record<string, DiskFile>>>({});
   const [diskError, setDiskError] = useState("");
   const [diskRetry, setDiskRetry] = useState(0);
@@ -81,6 +82,8 @@ export function Workspace() {
   const viewKey = project + "/" + workspace;
   const course = views[viewKey];
   const binding = project === builtin ? bindings.find((item) => item.id === workspace) : undefined;
+  const bindingBusy = bindingOperation !== undefined;
+  const pickingFolder = bindingOperation === "choose";
   const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
@@ -192,12 +195,18 @@ export function Workspace() {
     }
   }
 
-  async function changeBinding(operation: "preview" | "confirm" | "unbind") {
+  async function changeBinding(operation: NonNullable<typeof bindingOperation>) {
     if (bindingBusy) return;
-    setBindingBusy(true);
+    setBindingOperation(operation);
     setBindingError("");
     try {
-      if (operation === "preview") {
+      if (operation === "choose") {
+        const selection: FolderSelection = await api("/workspaces/folder-picker", {});
+        if (selection.path !== null) {
+          setBindingRoot(selection.path);
+          setBindingPreview(undefined);
+        }
+      } else if (operation === "preview") {
         setBindingPreview(await api("/workspaces/preview", { root: bindingRoot, action: bindingAction }));
       } else if (operation === "confirm" && bindingPreview) {
         const added: Binding = await api("/workspaces/confirm", { token: bindingPreview.token });
@@ -217,9 +226,9 @@ export function Workspace() {
       }
     } catch (error) {
       setBindingError(error instanceof Error ? error.message : String(error));
-      setBindingPreview(undefined);
+      if (operation !== "choose") setBindingPreview(undefined);
     } finally {
-      setBindingBusy(false);
+      setBindingOperation(undefined);
     }
   }
 
@@ -370,10 +379,12 @@ export function Workspace() {
           event.preventDefault();
           void changeBinding("preview");
         }}>
-          <label>本机绝对路径<input required value={bindingRoot} onChange={(event) => {
+          <label>本机绝对路径<input required disabled={pickingFolder} value={bindingRoot} onChange={(event) => {
             setBindingRoot(event.target.value);
             setBindingPreview(undefined);
           }} /></label>
+          <button type="button" disabled={bindingBusy} onClick={() => void changeBinding("choose")}>选择文件夹</button>
+          {pickingFolder && <small role="status">请在 Windows 窗口选择文件夹，或取消后手动输入。</small>}
           <label>绑定方式<select value={bindingAction} onChange={(event) => {
             setBindingAction(event.target.value);
             setBindingPreview(undefined);

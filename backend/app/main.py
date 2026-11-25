@@ -13,6 +13,7 @@ from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
 from .knowledge import GraphView, graph_for
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
+from .folder_picker import FolderPicker
 from .contracts import CheckContext, State
 from .packs import router as pack_router
 from .tutor_settings import router as settings_router
@@ -24,10 +25,12 @@ async def lifespan(app):
     print(f"DevLearn 一次性配对码（5 分钟内有效） {app.state.auth.code}", flush=True)
     directory = Path(os.environ.get("DEVLEARN_DATA_DIR") or Path.home() / ".devlearn")
     app.state.manager = Manager(directory)
+    app.state.folder_picker = FolderPicker()
     try:
         await app.state.manager.worker.open()
         yield
     finally:
+        await app.state.folder_picker.close()
         manager = app.state.manager
         try:
             active = manager.runs.get(manager.active)

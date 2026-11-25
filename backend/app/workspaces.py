@@ -47,6 +47,10 @@ class Preview(BaseModel):
     writable: bool
 
 
+class FolderSelection(BaseModel):
+    path: str | None
+
+
 class Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: uuid.UUID
@@ -503,6 +507,17 @@ def file_errors():
 @router.get("", response_model=list[Binding])
 async def list_bindings(request: Request):
     return request.app.state.manager.workspaces.list()
+
+
+@router.post("/folder-picker", response_model=FolderSelection)
+async def pick_folder(request: Request):
+    chosen = await request.app.state.folder_picker.choose()
+    if chosen is None:
+        return FolderSelection(path=None)
+    if len(chosen) > 240:
+        raise HTTPException(422, "请选择绝对路径不超过 240 字符的练习目录")
+    with file_errors():
+        return FolderSelection(path=str(local_directory(chosen)))
 
 
 @router.post("/preview", response_model=Preview)

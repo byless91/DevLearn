@@ -370,7 +370,30 @@ try {
   const practiceFile = join(practice, "loop.py");
   await mkdir(practice);
   await bindButton.click();
-  await page.getByLabel("本机绝对路径").fill(practice);
+  const folderInput = page.getByLabel("本机绝对路径");
+  const selectFolder = page.getByRole("button", { name: "选择文件夹", exact: true });
+  const folderEndpoint = "**/api/workspaces/folder-picker";
+  const folderResponses = [
+    { status: 503, json: { detail: "无法打开 Windows 文件夹选择窗口，请手动输入绝对路径。" } },
+    { status: 200, json: { path: null } },
+    { status: 200, json: { path: practice } },
+  ];
+  const folderFixture = (route) => route.fulfill(folderResponses.shift());
+  await page.route(folderEndpoint, folderFixture, { times: 3 });
+  await folderInput.fill(readOnly);
+  await selectFolder.click();
+  await page.getByRole("alert").getByText(/手动输入绝对路径/).waitFor();
+  assert.equal(await folderInput.inputValue(), readOnly);
+  let folderResponse = page.waitForResponse((item) => item.url().endsWith("/folder-picker"));
+  await selectFolder.click();
+  assert.equal((await folderResponse).status(), 200);
+  await selectFolder.waitFor();
+  assert.equal(await folderInput.inputValue(), readOnly);
+  folderResponse = page.waitForResponse((item) => item.url().endsWith("/folder-picker"));
+  await selectFolder.click();
+  assert.equal((await folderResponse).status(), 200);
+  await page.waitForFunction((path) => document.querySelector(".binding-form input")?.value === path, practice);
+  await assert.rejects(readFile(practiceFile), { code: "ENOENT" });
   await page.getByLabel("绑定方式").selectOption("initialize");
   await page.getByRole("button", { name: "预览绑定", exact: true }).click();
   await confirmBinding.waitFor();
