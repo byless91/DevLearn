@@ -29,11 +29,15 @@ async def lifespan(app):
         yield
     finally:
         manager = app.state.manager
-        active = manager.runs.get(manager.active)
-        if active and active.body.testToken:
-            await manager.stop_check(active)
-        await app.state.manager.worker.close()
-        app.state.manager.history.db.close()
+        try:
+            active = manager.runs.get(manager.active)
+            if active and active.body.testToken:
+                await manager.stop_check(active)
+        finally:
+            try:
+                await manager.worker.close()
+            finally:
+                manager.history.db.close()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

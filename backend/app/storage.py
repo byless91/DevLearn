@@ -11,6 +11,7 @@ LOG_REASONS = {
     "skill_unavailable",
 }
 
+
 class History:
     """Only the authenticated local profile owns this database."""
 
@@ -22,6 +23,7 @@ class History:
         if version not in (0, 1, 2, 3, 4, 5):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
+        interrupted = []
         with self.db:
             self.db.execute("""CREATE TABLE IF NOT EXISTS runs (
                 id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, signature TEXT NOT NULL,
@@ -54,6 +56,9 @@ class History:
                 self.db.execute(
                     "UPDATE runs SET view=? WHERE id=?", (json.dumps(view), rid)
                 )
+                interrupted.append(view)
+        for view in interrupted:
+            self.log_terminal(view)
 
     def create(self, run, signature):
         with self.db:
@@ -82,24 +87,35 @@ class History:
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.storage_scope, run.body.step, "learning"),
                 )
-        execution = run.execution or {}
+        self.log_terminal(
+            view,
+            selection_size=len(run.body.selection.encode()),
+            context_size=len(json.dumps(run.context, ensure_ascii=False).encode()),
+            tool_result=run.tool_result or (run.tool["stage"] if run.tool else None),
+        )
+
+    def log_terminal(self, view, *, selection_size=None, context_size=None, tool_result=None):
+        execution = view.get("execution") or {}
+        context = view["context"]
+        metrics = view["metrics"]
+        reason = view.get("reason")
         record = {
-            "runId": run.id,
-            "project": run.context["project"],
-            "step": run.body.step,
-            "mode": run.body.mode,
-            "kind": "check" if run.body.testToken else "relation" if run.body.relation else "tutor",
-            "status": run.status,
+            "runId": view["runId"],
+            "project": context["project"],
+            "step": context["step"],
+            "mode": view["mode"],
+            "kind": "check" if context.get("check") else "relation" if context.get("relation") else "tutor",
+            "status": view["status"],
             "provider": execution.get("provider"),
             "requestedModel": execution.get("requestedModel"),
             "model": execution.get("model"),
             "skillVersion": execution.get("skillVersion"),
-            "selectionBytes": len(run.body.selection.encode()),
-            "contextBytes": len(json.dumps(run.context, ensure_ascii=False).encode()),
-            "toolResult": run.tool_result or (run.tool["stage"] if run.tool else None),
-            "reason": run.reason if run.reason in LOG_REASONS else None,
-            "usageSource": run.metrics.get("usageSource"),
-            **run.metrics,
+            "selectionBytes": selection_size,
+            "contextBytes": context_size,
+            "toolResult": tool_result,
+            "reason": reason if reason in LOG_REASONS else None,
+            "usageSource": metrics.get("usageSource"),
+            **metrics,
         }
         try:
             if self.log_path.exists() and self.log_path.stat().st_size >= 1048576:

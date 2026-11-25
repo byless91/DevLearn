@@ -14,7 +14,7 @@ pnpm build
 .\backend\.venv\Scripts\python.exe -m backend.serve
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765)，输入当前终端显示的一次性配对码。配对码 5 分钟有效，最多尝试 5 次，成功兑换后立即失效。失效后重启服务重新配对。关闭服务按 Ctrl+C。依赖与构建产物齐备时，后续启动只需最后一条命令。应用数据默认保存在用户主目录的 .devlearn 下；可在启动前用 DEVLEARN_DATA_DIR 指定私有数据目录。
+打开 [本机工作台](http://127.0.0.1:8765)，输入当前终端显示的一次性配对码。配对码 5 分钟有效，最多尝试 5 次，成功兑换后立即失效。失效后重启服务重新配对。依赖与构建产物齐备时，日常启动只需最后一条命令。停止时在运行服务的 PowerShell 窗口按 Ctrl+C，待进程退出后可再次启动。缺少构建产物时运行 pnpm build，端口被占用时先检查是否已有 DevLearn 实例。应用数据默认保存在用户主目录的 .devlearn 下，可在启动前用 DEVLEARN_DATA_DIR 指定私有数据目录。
 
 本机第一次使用默认注册表时 Corepack 遇到 DNS/连接问题。若需要沿用本机已配置的镜像，可在当前 PowerShell 会话设置 `$env:COREPACK_NPM_REGISTRY='https://registry.npmmirror.com'`，随后用 `pnpm install --frozen-lockfile --registry=https://registry.npmmirror.com` 安装。已缓存依赖可用 `pnpm install --frozen-lockfile --offline` 和 `uv sync --project backend --locked --offline` 校验。
 
@@ -31,7 +31,11 @@ pnpm build
 
 在「编辑」中修改代码，经 Diff 确认保存。导师的 Guided 模式提供提示，Assist 模式提供可预览的修改提案。应用后可预览并确认撤销。打开「测试」可确认运行当前章节的已保存版本。检查在临时目录以当前 Windows 用户权限执行，仅确认运行自己信任的代码。测试结果标明文件版本，学习进度仍可手动标记完成。绑定目录的导师调用仅在本机离线运行。
 
-真实模式会使用 Pi SDK 1.6.0 和 DoCode 的 `deepseek-v4.1-flash`。服务接受内置问题和不超过 512 字的原稿选区。Pi 会话按课程、课程版本和工作区隔离。真实模式的 P1 验收需单独批准。
+### 导入内容与设置导师
+
+在「本地内容与设置」选择项目包或知识包，填写本机目录的绝对路径并预览、确认。项目包使用 manifest.json、声明的章节 Markdown 和静态原稿，知识包使用 knowledge.json。可参考 test/fixtures 中的 P4 小样。导入后从项目选择器或知识图谱打开。导入课程支持离线指导和手动进度，已有课程记录按项目隔离。
+
+同页可启停分级提示 Skill，或在 DoCode 预设中选择 deepseek-v4.1-flash 与 glm-5.3-flashx。凭据从启动服务的环境或受限的 Pi 配置读取，界面只显示本地配置状态。真实模式使用 Pi SDK 1.6.0，仅接受内置问题与不超过 512 字的原稿选区。真实绑定和导入课程仅使用离线导师。网关连通和成本未经实测时显示未知。
 
 ## 开发与验证
 
@@ -44,9 +48,10 @@ node --test test/approval.test.mjs test/session.test.mjs test/dev-proxy.test.mjs
 node frontend/node_modules/openapi-typescript/bin/cli.js frontend/openapi.json -o frontend/src/schema.d.ts --check
 node test/browser.mjs --dev
 node test/browser.mjs
+node test/launcher_browser.mjs
 ```
 
-浏览器验收使用本机 Edge 和独立临时数据，截图位于 `test-results`。离线验收运行时保持 `DEVLEARN_TEST_REAL` 未设置，并使用默认浏览器参数。
+浏览器验收使用本机 Edge 和独立临时数据，截图位于 test-results。离线验收保持 DEVLEARN_TEST_REAL 未设置，并使用默认浏览器参数。正式启动器浏览器用例需要 8765 空闲，会在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。compare_latency.py 是单独的外部模型检查。
 
 ## P1 离线验收
 

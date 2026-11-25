@@ -1,4 +1,4 @@
-import sqlite3
+import json
 import uuid
 import pytest
 from fastapi.testclient import TestClient
@@ -43,19 +43,24 @@ def test_scopes_and_restart(tmp_path, monkeypatch):
             }
 
 
-def test_interrupted_row(client, tmp_path):
+def test_interrupted_row(tmp_path):
+    from backend.app.course import Course
+    from backend.app.runs import Run, Start
     from backend.app.storage import History
 
-    rid = start(client)
-    outcome(client, rid)
-    with sqlite3.connect(tmp_path / "learning.db") as db:
-        db.execute(
-            """UPDATE runs SET view=json_set(view,'$.status','running') WHERE id=?""",
-            (rid,),
-        )
+    run = Run(Start(key=uuid.uuid4(), selection="P4_RESTART_PRIVATE_TEXT"), "fixture", Course())
     store = History(tmp_path)
-    assert store.get(rid)["reason"] == "service_interrupted"
+    store.create(run, "fixture")
     store.db.close()
+    for _ in range(2):
+        store = History(tmp_path)
+        assert store.get(run.id)["reason"] == "service_interrupted"
+        store.db.close()
+    raw = (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
+    assert "P4_RESTART_PRIVATE_TEXT" not in raw
+    entries = [json.loads(line) for line in raw.splitlines()]
+    assert len(entries) == 1 and entries[0]["runId"] == run.id
+    assert entries[0]["reason"] == "service_interrupted" and entries[0]["selectionBytes"] is None
 
 
 def test_storage_refuses_start(client):

@@ -94,6 +94,17 @@ test("unexpected active tools fail closed before prompting", async () => {
     /tool_policy/,
   );
 });
+test("cancelled SDK execution retains known usage once", async () => {
+  const frame = assistant("aborted");
+  const output = [];
+  await assert.rejects(runPrompt(
+    fixture([frame, frame, { ...settled, aborted: true }]), command, [], signal,
+    async (kind, data) => output.push({ kind, data }),
+  ), /cancelled/);
+  assert.deepEqual(output.filter(({ kind }) => kind === "usage").map(({ data }) => data), [
+    { usage: { input: 3, output: 2, cacheRead: 0, cacheWrite: 0 }, cost: null, usageSource: "pi" },
+  ]);
+});
 import { learningSession } from "../agent/dist/session.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";

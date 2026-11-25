@@ -36,7 +36,8 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
         pair(client)
         assert client.get(CONFIG).json()["preferences"] == {"modelId": GLM, "skillEnabled": True}
         report = client.post("/api/runs", json={"key": str(uuid.uuid4()), "selection": "P4_PRIVATE_MARKER"})
-        state, _ = outcome(client, report.json()["runId"])
+        state, events = outcome(client, report.json()["runId"])
+        assert fake not in json.dumps([state, events])
         assert "可观察结果" in state["text"]
         assert state["execution"]["skillVersion"] == "1.0.0" and state["execution"]["model"] is None
         client.post(CONFIG, json={"modelId": GLM, "skillEnabled": False})

@@ -594,6 +594,15 @@ try {
   ));
   const metricsLog = await readFile(join(dataDir, "runs.jsonl"), "utf8");
   assert.ok(!metricsLog.includes("P4_BROWSER_SECRET_MARKER"));
+  await page.setViewportSize({ width: 430, height: 840 });
+  await page.getByRole("button", { name: "章节", exact: true }).click();
+  await contentButton.click();
+  await page.evaluate(() => { document.body.style.zoom = "1.25"; });
+  await modelSetting.focus();
+  assert.ok(await modelSetting.evaluate((element) => element === document.activeElement));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(dir, "p4-settings-narrow-125.png") });
+  await page.evaluate(() => { document.body.style.zoom = ""; });
   assert.deepEqual(pageErrors, []);
   assert.ok(workers.length > 0, "Monaco must start an editor worker");
   console.log(
