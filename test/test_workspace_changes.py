@@ -3,6 +3,7 @@ import json
 import sqlite3
 import subprocess
 import uuid
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
@@ -104,12 +105,66 @@ def test_assist_proposal_privacy_and_approval(tmp_path, monkeypatch):
         assert [event["type"] for event in events].count("proposal") == 1
         assert selected not in json.dumps(answer, ensure_ascii=False)
         change = client.get(endpoint + "/changes/" + answer["proposal"]).json()
+        url = endpoint + "/changes/" + change["id"]
         assert change["kind"] == "assist"
         assert selected in change["before"] and "return await tool(argument)" in change["after"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == revision
         assert commit(client, endpoint, {**change, "revision": "0" * 64}).status_code == 409
-        assert commit(client, endpoint, change).status_code == 200
+        before = path.read_bytes()
+        applied = commit(client, endpoint, change)
+        assert applied.status_code == 200
         assert b"return await tool(argument)" in path.read_bytes()
+        assert client.get(url).json() == {
+            **change, "after": applied.json()["text"], "reviewStatus": "applied",
+        }
+        assert commit(client, endpoint, change).status_code == 409
+        _, other, _ = initialize(client, tmp_path / "different")
+        assert client.get(other + "/changes/" + change["id"]).status_code == 409
+        manager = app.state.manager
+        review = manager.workspaces.applied_assist
+        manager.workspaces.applied_assist = replace(review, owner="another-fixture-session")
+        assert client.get(url).status_code == 409
+        manager.workspaces.applied_assist = review
+
+        revised = path.read_bytes()
+        with path.open("ab") as file:
+            file.write(b"# externally changed\n")
+        outdated = client.get(url).json()
+        assert outdated == {**change, "reviewStatus": "outdated"}
+        path.write_bytes(revised)
+        undo = client.post(endpoint + "/undo/preview", json={"revision": applied.json()["revision"]}).json()
+        assert commit(client, endpoint, undo).status_code == 200
+        assert path.read_bytes() == before
+        assert client.get(url).json() == {**change, "reviewStatus": "undone"}
+        assert client.post(endpoint + "/unbind", json={}).status_code == 200
+        assert client.get(url).status_code == 409
+
+
+def test_unapplied_assist_expires_or_conflicts_without_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        workspace, endpoint, path = initialize(client, tmp_path / "expiry")
+        original = client.get(endpoint + "/file").json()
+        selected = 'raise NotImplementedError("练习 03：等待工具")'
+        response = run(client, workspace, original["revision"], selection=selected)
+        answer, _ = outcome(client, response.json()["runId"])
+        url = endpoint + "/changes/" + answer["proposal"]
+        change = client.get(url).json()
+        workspaces = app.state.manager.workspaces
+        pending = workspaces.changes[change["id"]]
+        workspaces.changes[change["id"]] = replace(pending, deadline=0)
+        assert client.get(url).status_code == 409
+        assert commit(client, endpoint, change).status_code == 409
+        assert workspaces.applied_assist is None
+
+        workspaces.changes[change["id"]] = pending
+        external = path.read_bytes() + b"# external fixture\n"
+        path.write_bytes(external)
+        assert commit(client, endpoint, change).status_code == 409
+        assert client.get(url).status_code == 409
+        assert path.read_bytes() == external
+        assert workspaces.applied_assist is None
 
 
 def test_journal_recovers_replace_before_bookkeeping(tmp_path, monkeypatch):

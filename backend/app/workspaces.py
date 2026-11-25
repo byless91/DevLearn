@@ -79,6 +79,7 @@ class ChangeView(BaseModel):
     revision: str
     before: str
     after: str
+    reviewStatus: Literal["applied", "undone", "outdated"] | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,14 @@ class Change:
     deadline: float
     owner: str
     run_id: str | None
+
+
+@dataclass(frozen=True)
+class AppliedAssist:
+    view: ChangeView
+    workspace: str
+    owner: str
+    revision: str
 
 
 @dataclass(frozen=True)
@@ -231,6 +240,7 @@ class Workspaces:
         self.starter = course.starter.encode("utf-8")
         self.previews = {}
         self.changes: dict[str, Change] = {}
+        self.applied_assist: AppliedAssist | None = None
 
     def binding(self, row) -> Binding:
         return Binding(id=row[0], root=row[1], file=self.file, writable=bool(row[3]))
@@ -300,6 +310,8 @@ class Workspaces:
         with self.db:
             self.db.execute("DELETE FROM bindings WHERE id=?", (workspace,))
         self.changes = {key: change for key, change in self.changes.items() if change.workspace != workspace}
+        if self.applied_assist and self.applied_assist.workspace == workspace:
+            self.applied_assist = None
 
     @contextmanager
     def target(self, workspace: str, *, write: bool = False):
@@ -344,6 +356,16 @@ class Workspaces:
         if change is None or change.owner != owner or change.workspace != workspace or change.deadline <= time.monotonic():
             raise HTTPException(409, "变更预览已失效，请重新预览")
         return change
+
+    def change_view(self, workspace: str, change_id: str, owner: str):
+        review = self.applied_assist
+        if not review or (workspace, change_id, owner) != (review.workspace, review.view.id, review.owner):
+            return self.pending_change(workspace, change_id, owner).view
+        with self.target(workspace) as path:
+            current = read_checked(path)
+        if review.view.reviewStatus == "applied" and current.revision != review.revision:
+            return review.view.model_copy(update={"reviewStatus": "outdated"})
+        return review.view
 
     def preview_save(self, workspace, body: SaveInput, owner):
         with self.target(workspace, write=True) as path:
@@ -435,7 +457,23 @@ class Workspaces:
             actual = read_checked(path)
             if self.finish_change(view.id, change.workspace, revision, after.revision, actual.revision) != "applied":
                 raise HTTPException(409, "磁盘结果与批准的内容不一致，已保留恢复记录")
-            return self.file_view(change.workspace, actual)
+            result = self.file_view(change.workspace, actual)
+            self.remember_applied_assist(change, actual)
+            return result
+
+    def remember_applied_assist(self, change: Change, actual: File):
+        view = change.view
+        if view.kind == "assist":
+            review = view.model_copy(update={"after": actual.text, "reviewStatus": "applied"})
+            self.applied_assist = AppliedAssist(review, change.workspace, change.owner, actual.revision)
+            return
+        previous = self.applied_assist
+        if previous and previous.workspace == change.workspace and previous.view.reviewStatus == "applied":
+            undone = view.kind == "undo" and (
+                view.revision, actual.revision
+            ) == (previous.revision, previous.view.revision)
+            review = previous.view.model_copy(update={"reviewStatus": "undone" if undone else "outdated"})
+            self.applied_assist = replace(previous, view=review)
 
 
 def encode_edit(current: File, text: str):
@@ -497,24 +535,25 @@ async def unbind(workspace: Workspace, request: Request):
     return {"status": "unbound"}
 
 
-@router.post("/{workspace}/save/preview", response_model=ChangeView)
+@router.post("/{workspace}/save/preview", response_model=ChangeView, response_model_exclude_none=True)
 async def preview_save(workspace: Workspace, body: SaveInput, request: Request):
     with file_errors():
         return request.app.state.manager.workspaces.preview_save(workspace, body, request.cookies["devlearn"])
 
 
-@router.post("/{workspace}/undo/preview", response_model=ChangeView)
+@router.post("/{workspace}/undo/preview", response_model=ChangeView, response_model_exclude_none=True)
 async def preview_undo(workspace: Workspace, body: FileVersion, request: Request):
     with file_errors():
         return request.app.state.manager.workspaces.preview_undo(workspace, body.revision, request.cookies["devlearn"])
 
 
-@router.get("/{workspace}/changes/{change_id}", response_model=ChangeView)
+@router.get("/{workspace}/changes/{change_id}", response_model=ChangeView, response_model_exclude_none=True)
 async def get_change(workspace: Workspace, change_id: uuid.UUID, request: Request):
-    return request.app.state.manager.workspaces.pending_change(workspace, change_id.hex, request.cookies["devlearn"]).view
+    with file_errors():
+        return request.app.state.manager.workspaces.change_view(workspace, change_id.hex, request.cookies["devlearn"])
 
 
-@router.get("/{workspace}/recovery", response_model=ChangeView)
+@router.get("/{workspace}/recovery", response_model=ChangeView, response_model_exclude_none=True)
 async def recovery_view(workspace: Workspace, request: Request):
     with file_errors():
         return request.app.state.manager.workspaces.recovery_view(workspace)

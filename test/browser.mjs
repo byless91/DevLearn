@@ -423,6 +423,22 @@ try {
   await applyDisk("应用修改");
   const changedBytes = await readFile(practiceFile);
   assert.match(changedBytes.toString("utf8"), /return await tool\(argument\)/);
+  const appliedNotice = page.getByRole("status").filter({ hasText: "已将修改应用到 loop.py。" });
+  await appliedNotice.waitFor();
+  assert.ok(await appliedNotice.evaluate((element) => element === document.activeElement));
+  await page.getByRole("button", { name: "查看修改提案" }).click();
+  await page.getByText(/已应用 · 只读查看这次修改/).waitFor();
+  const reviewedDiff = page.locator(".monaco-diff-editor:visible");
+  async function expectToolDiff() {
+    await reviewedDiff.locator(".view-line").filter({ hasText: /return\s+await\s+tool/ }).first().waitFor();
+    await reviewedDiff.locator(".line-insert, .char-insert").first().waitFor();
+  }
+  await expectToolDiff();
+  assert.equal(await page.getByRole("button", { name: "应用修改", exact: true }).count(), 0);
+  assert.deepEqual(await readFile(practiceFile), changedBytes);
+  await page.screenshot({ path: join(dir, "p5-assist-reviewed.png"), mask: [diskPicker], maskColor: "#242a36" });
+  await appliedNotice.getByRole("button", { name: "打开本步测试" }).click();
+  await page.getByRole("heading", { name: "本步检查" }).waitFor();
   await runDiskCheck("检查通过");
   await page.screenshot({ path: join(dir, "p3-check-passed.png") });
   await page.setViewportSize({ width: 430, height: 840 });
@@ -442,6 +458,12 @@ try {
   await page.getByRole("button", { name: "测试", exact: true }).click();
   await page.getByText(/旧版本结果/).waitFor();
   await page.screenshot({ path: join(dir, "p3-check-stale.png") });
+  await page.getByRole("button", { name: "查看修改提案" }).click();
+  await page.getByText(/已撤销 · 只读查看撤销前的差异/).waitFor();
+  await expectToolDiff();
+  assert.equal(await page.getByRole("button", { name: "应用修改", exact: true }).count(), 0);
+  assert.equal(await appliedNotice.count(), 0);
+  await page.getByRole("button", { name: "关闭差异" }).click();
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const proof = {
     entry: base, step: "tools",

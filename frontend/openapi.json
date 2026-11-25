@@ -1330,6 +1330,22 @@
           "after": {
             "type": "string",
             "title": "After"
+          },
+          "reviewStatus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "applied",
+                  "undone",
+                  "outdated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewstatus"
           }
         },
         "type": "object",

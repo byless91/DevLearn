@@ -543,6 +543,8 @@ export interface components {
             before: string;
             /** After */
             after: string;
+            /** Reviewstatus */
+            reviewStatus?: ("applied" | "undone" | "outdated") | null;
         };
         /** CheckBrief */
         CheckBrief: {

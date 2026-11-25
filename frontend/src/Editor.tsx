@@ -15,11 +15,12 @@ interface Props {
   compareTo?: string;
   fileRevision?: string;
   diff: boolean;
+  revealChanges?: boolean;
   readOnly?: boolean;
   buffers: Map<string, BufferState>;
   onSelection: (text: string, version: number) => void;
 }
-export function Editor({ scope, file, starter, compareTo, fileRevision, diff, readOnly = false, buffers, onSelection }: Props) {
+export function Editor({ scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly = false, buffers, onSelection }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const notify = useRef(onSelection);
   notify.current = onSelection;
@@ -48,7 +49,10 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
           renderSideBySide: false,
         })
       : null;
-    if (compare && original) compare.setModel({ original, modified: model });
+    if (compare && original) {
+      compare.setModel({ original, modified: model });
+      if (revealChanges) void compare.revealFirstDiff();
+    }
     const editor = compare
       ? compare.getModifiedEditor()
       : monaco.editor.create(host.current, { ...options, model });
@@ -76,7 +80,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       model.dispose();
       original?.dispose();
     };
-  }, [scope, file, starter, compareTo, fileRevision, diff, readOnly, buffers]);
+  }, [scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly, buffers]);
   return (
     <div
       className="editor"
