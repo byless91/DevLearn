@@ -2,34 +2,48 @@
 
 在 Windows 浏览器中学习 Mini Agent 1.0.0 的三个章节，可使用内存原稿或绑定本机练习目录，并在右栏向当前步骤的导师提问。默认使用离线模拟。
 
-## 第一次启动
+## 第一次安装与构建
 
-在项目根目录打开 PowerShell。已验证 Node 24.14.0、Corepack 0.34.6、pnpm 10.32.1、Python 3.13.12 和 uv 0.11.28。第一次安装需要依赖源可达。
+在检出的项目根目录打开 PowerShell。准备 Microsoft Edge、Node 24.14.0、Corepack 0.34.6、uv 0.11.28 和 Python 3.13.12。项目锁定 pnpm 10.32.1。首次安装需要网络或完整的本机依赖缓存。下面的 Corepack 命令将 pnpm 启动文件放在临时目录，只为当前 PowerShell 会话添加 PATH，构建脚本里的 pnpm 也会使用它。
 
 ```powershell
-corepack pnpm@10.32.1 --version
-pnpm install --frozen-lockfile
-uv sync --project backend --locked
-pnpm build
+$devLearnBin = Join-Path ([IO.Path]::GetTempPath()) ("devlearn-pnpm-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $devLearnBin | Out-Null
+corepack enable --install-directory $devLearnBin pnpm
+$env:Path = "$devLearnBin;$env:Path"
+pnpm.cmd --version
+pnpm.cmd install --frozen-lockfile
+uv sync --project backend --locked --python 3.13.12
+pnpm.cmd build
+```
+
+`pnpm.cmd --version` 应输出 `10.32.1`。默认依赖源连接失败时，先修复网络，或使用你信任且可访问的 npm 镜像。设置 `COREPACK_NPM_REGISTRY` 后重试 pnpm 版本命令，并在安装命令末尾加 `--registry=<同一镜像的 HTTPS 地址>`。已有完整缓存时，可分别在 pnpm 安装和 uv 同步命令后加 `--offline`。
+
+## 日常启动与停止
+
+在项目根目录运行以下命令。构建完成后，日常启动和离线练习无需重新安装依赖或提供 API 密钥。
+
+```powershell
 .\backend\.venv\Scripts\python.exe -m backend.serve
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765)，输入当前终端显示的一次性配对码。配对码 5 分钟有效，最多尝试 5 次，成功兑换后立即失效。失效后重启服务重新配对。依赖与构建产物齐备时，日常启动只需最后一条命令。停止时在运行服务的 PowerShell 窗口按 Ctrl+C，待进程退出后可再次启动。缺少构建产物时运行 pnpm build，端口被占用时先检查是否已有 DevLearn 实例。应用数据默认保存在用户主目录的 .devlearn 下，可在启动前用 DEVLEARN_DATA_DIR 指定私有数据目录。
+用 Edge 打开 [本机工作台](http://127.0.0.1:8765)，输入终端显示的一次性配对码。进入后应看到 Mini Agent 的三个章节、指导内容和导师栏。配对码 5 分钟有效，最多尝试 5 次，成功兑换后立即失效。失效时按 Ctrl+C 退出，重启获取新码。
 
-本机第一次使用默认注册表时 Corepack 遇到 DNS/连接问题。若需要沿用本机已配置的镜像，可在当前 PowerShell 会话设置 `$env:COREPACK_NPM_REGISTRY='https://registry.npmmirror.com'`，随后用 `pnpm install --frozen-lockfile --registry=https://registry.npmmirror.com` 安装。已缓存依赖可用 `pnpm install --frozen-lockfile --offline` 和 `uv sync --project backend --locked --offline` 校验。
+应用数据默认保存在用户主目录的 `.devlearn` 下。可在启动前用 `DEVLEARN_DATA_DIR` 指定私有目录，重启后继续使用同一目录即可找回绑定和进度。
 
-## 用一次练习熟悉工作台
+- 浏览器显示连接被拒绝时，检查启动终端是否仍在运行。缺少构建产物时，完成上面的安装与构建后再启动。
+- 8765 被占用时，检查是否已有 DevLearn 实例。要重启该实例，在它的 PowerShell 窗口按 Ctrl+C，等退出后再启动。
 
-1. 在左侧选择「消息与单次调用」「Agent Loop」或「实现工具调用」。也可以从已有图谱节点进入关联步骤。练习 A/B 分别保存进度、导师会话和当前页面的编辑缓冲。
-2. 阅读指导、分级提示和预期结果，再打开 `loop.py` 补全对应 TODO。Diff 对照内置原稿。浏览器内的练习用手工追踪自查，刷新会丢弃编辑。窄屏用「章节 / 学习 / 导师」切换。
-3. 在导师栏发送离线提问，也可以带上代码选区。勾选「获取本步反馈」后，点击「允许一次」才会读取该步反馈。换步骤后旧回答仍归属原步骤。
-4. 核对自查条件后，在指导页点击「标记完成」。完成状态由学习者确认，服务重启后保留，继续提问也会保留。P0 历史可继续阅读。
+## 首次练习 · 实现工具调用
 
-### 练习本机文件
+1. 打开「知识关系图谱」，搜索并选中「工具调用」，阅读详情和「局部探索」中的关系，再点「学习：实现工具调用」，进入 Mini Agent 第三章。
+2. 在本机 NTFS 磁盘创建空目录。点「绑定本机目录」，填入绝对路径，选「在空目录初始化练习」，依次预览、确认。工作台会切换到该目录，并在磁盘创建 `loop.py`。已有目录可以只读接入。
+3. 打开「测试」，依次点「预览本步测试」和「确认运行测试」。原稿缺少第三章实现，应显示「检查未通过」。检查将已保存文件的副本放到临时目录，由当前 Windows 用户权限运行真实 Python。只确认运行你信任的代码。
+4. 回到「指导」，点「打开 loop.py」，选中 `# TODO 03` 注释下一行的整条 `raise NotImplementedError("练习 03：等待工具")`。在导师栏用 Guided 提问，阅读分级提示。切换到 Assist 再提问，点「查看修改提案」看 Diff，核对后点「应用修改」。两种导师模式都使用本机模拟，确认应用后才会保存到磁盘。也可在「编辑」中手写代码，经 Diff 确认保存。
+5. 再运行本步测试，确认显示「检查通过」，回「指导」点「标记完成」。测试结果对应一个文件版本，章节完成状态由学习者确认。
+6. 在服务终端按 Ctrl+C，重启并重新配对，从「当前练习目录」选回原目录，再打开第三章。应能找回已保存代码、导师回复、测试和完成状态。若要撤销应用，在「编辑」中点「预览撤销」再「确认撤销」。撤销后测试页会标出「旧版本结果」，手动完成仍保留。
 
-先在本机 NTFS 磁盘创建空目录。在工作台选择「绑定本机目录」，输入绝对路径并选择「在空目录初始化练习」，预览后确认。已有目录可选择只读接入，只开放课程声明的 `loop.py`。
-
-在「编辑」中修改代码，经 Diff 确认保存。导师的 Guided 模式提供提示，Assist 模式提供可预览的修改提案。应用后可预览并确认撤销。打开「测试」可确认运行当前章节的已保存版本。检查在临时目录以当前 Windows 用户权限执行，仅确认运行自己信任的代码。测试结果标明文件版本，学习进度仍可手动标记完成。绑定目录的导师调用仅在本机离线运行。
+如果先用演示练习 A/B，编辑只在当前页面保留，刷新会清除。两个演示目录的进度和导师会话各自保存。窄屏可以通过「章节 / 学习 / 导师」切换面板。
 
 ### 导入内容与设置导师
 
@@ -39,26 +53,22 @@ pnpm build
 
 ## 开发与验证
 
-开发模式先在后端终端设置 `$env:DEVLEARN_DEV_PROXY='1'`，按上述最后一条命令启动后端。另开终端在根目录运行 `pnpm dev`，访问 [开发工作台](http://127.0.0.1:5173)。发布模式在新终端使用默认环境即可。单个后端实例只管理一个 Node Worker。开发浏览器验收使用真实 5173 和独立的临时后端端口，生产浏览器验收需要 8765 空闲。
+开发模式先在后端终端设置 `$env:DEVLEARN_DEV_PROXY='1'`，用日常启动命令运行后端。另开终端在根目录准备 pnpm 后运行 `pnpm.cmd dev`，访问 [开发工作台](http://127.0.0.1:5173)。生产模式在新终端使用默认环境。开发浏览器验收需要 5173 空闲，生产和正式启动器验收需要 8765 空闲。运行以下离线回归前退出已启动的开发和生产服务。
 
 ```powershell
-.\backend\.venv\Scripts\python -m pytest -q test
-node --test test/approval.test.mjs test/session.test.mjs test/dev-proxy.test.mjs
-.\backend\.venv\Scripts\python scripts/export_api.py
+Remove-Item Env:DEVLEARN_TEST_REAL -ErrorAction SilentlyContinue
+.\backend\.venv\Scripts\python.exe -m pytest -q test
+node --test test/approval.test.mjs test/session.test.mjs test/dev-proxy.test.mjs test/teaching-settings.test.mjs
+.\backend\.venv\Scripts\python.exe scripts/export_api.py
 node frontend/node_modules/openapi-typescript/bin/cli.js frontend/openapi.json -o frontend/src/schema.d.ts --check
 node test/browser.mjs --dev
 node test/browser.mjs
 node test/launcher_browser.mjs
+node test/launcher_browser.mjs --mini-agent
 ```
 
-浏览器验收使用本机 Edge 和独立临时数据，截图位于 test-results。离线验收保持 DEVLEARN_TEST_REAL 未设置，并使用默认浏览器参数。正式启动器浏览器用例需要 8765 空闲，会在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。compare_latency.py 是单独的外部模型检查。
+浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
 
-## P1 离线验收
+## 阶段记录
 
-- **课程版本与范围。** Mini Agent 1.0.0 由一个清单、三篇 Markdown 和一份连续使用的内存原稿组成。每步有独立 TODO 和分级提示。测试在临时缓冲中补全参考解，核对消息顺序、三种循环退出情况、正常工具结果及未知工具反馈。工作台仍使用 P0 的图谱入口和单 Pi Worker。
-- **快照和外发边界。** `test/test_course.py` 通过 FastAPI 入口检查相邻步骤、工作区、版本和选区校验。测试把后端实际生成的 JSONL 参数交给 `test/pi_prompt_fixture.mjs`，用受控 Session 捕获 `session.prompt()` 的真实参数。两步使用同一内置问题，目标不同，需授权的反馈未出现在初始消息中。
-- **持久化与拒绝。** 覆盖 P0 原 JSON 归档读取及幂等键、P0/P1 模型目录隔离、A/B 进度隔离和重启恢复。模拟 503 要求工作台显示保存失败，SQLite 只读测试核对进度不变且恢复后可重试。显式完成后继续提问，仍显示已完成。
-- **命令与结果。** Windows 上 `python -m pytest -q test --ignore=test/test_launcher.py` 为 21 项通过、2 项付费用例跳过。Node 三个测试文件合计 7 项通过。Edge 的实际 5173 开发验收通过，覆盖同问跨步、旧流归属、编辑与 Diff、工具中断恢复、窄屏和编辑说明。确认测试 Worker 回收。TypeScript、OpenAPI 契约检查和临时生产构建通过。
-- **证据与限制。** 本机截图为 `test-results/dev/p1-messages.png`、`p1-progress-error.png`、`workspace.png` 和 `narrow.png`。原 8765 服务保留，生产端口用例留待空闲环境复验。构建仍提示 Monaco 等资源分块偏大，TestClient 仍有依赖弃用提示。P1 付费调用数为 0。
-
-参阅 [P0 验收报告](docs/P0_ACCEPTANCE.md)、[实施任务书](docs/P0_TASKS.md) 和 [调研依据](docs/P0_RESEARCH.md)。
+[P0 技术验证](docs/P0_ACCEPTANCE.md) · [P1 最小学习闭环](docs/P1_TASKS.md) · [P2 知识图谱](docs/P2_TASKS.md) · [P3 代码工作区](docs/P3_TASKS.md) · [P4 扩展与本机启停](docs/P4_TASKS.md) · [P5 Windows 候选版](docs/P5_TASKS.md)
