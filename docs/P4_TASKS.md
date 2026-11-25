@@ -2,7 +2,7 @@
 
 **目标**　内容作者只提供本地文件，学习者就能在现有工作台打开一个新项目，读课、提问、记录进度，重启后继续。导师可启用明确选择的教学 Skill。模型设置和用量记录能说明一次任务实际用了什么，以及哪些数据仍未知。
 
-**状态**　2026-11-25，用户已批准实施，原执行会话已收到任务。起始提交为 `e62a397`，已签核的 P3 产品为 `ca67ecf`，P4 获批方案为 `e9e8323`。调研依据为源码、锁定版本的 SDK 和已有验收记录。[P3 签核](P3_TASKS.md) · [总指导书第 6、8、12 至 15 节](DevLearn-guide-V1.2/MASTER_GUIDE.md)
+**状态**　2026-11-25，P4 三项已交付，规划者完成独立复核，建议签核，待用户决定。交付产品版本为 `606b97d`，获批方案为 `e9e8323`，批准记录为 `7f5b76c`。起始提交为 `e62a397`，已签核的 P3 产品为 `ca67ecf`。[P3 签核](P3_TASKS.md) · [总指导书第 6、8、12 至 15 节](DevLearn-guide-V1.2/MASTER_GUIDE.md)
 
 ## 调研结论
 
@@ -57,3 +57,23 @@
 ## 实施批准
 
 2026-11-25，用户明确“批准实施”。规划者已向执行会话 `01a2022f-1d16-7861-a7b7-748e170438c4` 下达 `e9e8323` 的三项交付。模型相关验收限离线替身与受控 Pi Session，真实模型连接或调用须另获授权。交付后由规划者独立复核，再提交用户签核。
+
+## 交付与独立验收（2026-11-25）
+
+执行会话在前两项推送后中断。用户要求提醒并续做，原执行者接回第三项，沿用已有改动完成测试和推送。
+
+| 产品提交 | 实施结果与可观察证据 |
+|---|---|
+| `d263ecd` | 用测试目录中的清单、Markdown 和文本原稿导入第二项目，图谱可进入其课程。安装登记和内容快照一起写入私有 SQLite 事务，写入失败可重试；原目录后续变化不影响安装版本。第二项目和 Mini Agent 共享 `practice-a` 及步骤 `tools`，各自读取自己的回复和完成状态。[包导入及重启测试](../test/test_packs.py) |
+| `a13cbf5` | 任务创建时冻结模型选择及教学 Skill 版本。受控 Pi Provider 捕获的请求显示两种模型标识均正确传递，开启时教学指令生效，关闭后下一次请求中该指令消失。工具限于 `current_lesson`，假密钥和本机路径均未进入该测试的提示。费用未知时保留空值。[Pi 受控测试](../test/teaching-settings.test.mjs) · [设置与日志测试](../test/test_tutor_settings.py) |
+| `606b97d` | 正式启动器检查构建产物、Node 及端口。在独立 Windows 控制台分别对等待批准的导师任务和运行中的练习检查发送 Ctrl+C 事件。任务持久化为已取消，进程退出，立即重启后可重新配对并读取终态。[启动器测试](../test/test_launcher.py) · [正式浏览器验收](../test/launcher_browser.mjs) |
+
+**执行者报告**　项目虚拟环境运行 `python -m pytest -q test`，54 项通过，2 项真实模型用例跳过。Node 的 approval、session、dev-proxy、teaching-settings 四份测试共 9 项通过。`pnpm build` 和 OpenAPI 类型一致性检查通过。`node test/browser.mjs --dev`、`node test/browser.mjs`、`node test/launcher_browser.mjs` 分别验证开发代理、静态生产入口和正式启动器重启流程。执行者收尾时核对了 5173、8765 及关联进程。
+
+**规划者复核**　独立分批运行项目虚拟环境的 `python -B -m pytest -q -p no:cacheprovider`，目标分别为 `test/test_packs.py`、`test/test_tutor_settings.py`、`test/test_launcher.py`，对应 2、4、4 项通过；另跑 `node --test test/teaching-settings.test.mjs`，1 项通过。pytest 有既有的 TestClient 依赖弃用提示。
+
+规划者另跑 `node test/launcher_browser.mjs`。Edge 在实际 8765 入口完成导入、提问、标记完成和服务重启，重新配对后取回原回复 `5e877c877ca14b108311774ea5e30eae`。第二项目进度为完成，内置项目同名章节为未开始。本次模拟首段 45 ms，总计 138 ms。对应本机证据为 `test-results/p4-formal/proof.json`、`after-restart.png`、`metrics-sample.json`；开发和生产截图分别在 `test-results/dev/` 和 `test-results/production/`。
+
+**关键调用链**　图谱的 LessonLink 将项目、版本和步骤交给 Workspace。Tutor 提交提问，FastAPI 冻结设置并通过 Start 交给单 Worker。createTeachingSession 在受信的 Pi 钩子中应用教学规则，runPrompt 接收增量和终态，由 FastAPI 经 SSE 回到发起提问的导师栏。[图谱](../frontend/src/Graph.tsx) · [会话适配](../agent/src/session.ts)
+
+**签核建议**　建议用户签核 `606b97d` 的 Windows 本地离线交付。真实模型请求及用户内容外发为零，供应商实际可达性、账单和真实教学效果尚未验证。窄屏 125% 使用 CSS 缩放，Edge 原生缩放未实测。P5 待用户决定。
