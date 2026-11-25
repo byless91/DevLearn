@@ -21,5 +21,6 @@
 | P3 代码工作区 | [阶段任务与签核](docs/P3_TASKS.md) |
 | P4 扩展与稳定性 | [阶段任务与签核](docs/P4_TASKS.md) |
 | P5 发布 | [阶段任务与签核](docs/P5_TASKS.md) |
+| P6 候选 · 学习工作台与多课程 | [设计讨论稿，待确认](docs/P6_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
