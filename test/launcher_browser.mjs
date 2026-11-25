@@ -95,7 +95,11 @@ function button(page, name) {
 }
 
 function screenshot(page, name) {
-  return page.screenshot({ path: join(artifacts, name + ".png") });
+  return page.screenshot({
+    path: join(artifacts, name + ".png"),
+    mask: [page.getByLabel("当前练习目录")],
+    maskColor: "#242a36",
+  });
 }
 
 function mutation(page, path) {
