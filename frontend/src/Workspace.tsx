@@ -454,7 +454,7 @@ export function Workspace() {
         </details>
         <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
         <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
-          onClick={() => { setContentVisible(true); setPanel("学习"); }}>本地内容与设置</button>
+          onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
         <details className="rail-disclosure layout-width">
           <summary>布局</summary>
           <label className="width">导航宽度<input type="range" min="180" max="250" value={rail} onChange={(e) => setRail(+e.target.value)} /></label>

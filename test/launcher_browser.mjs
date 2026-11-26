@@ -135,6 +135,7 @@ async function prepareDiskExercise(page) {
   await page.getByRole("region", { name: "图谱详情" })
     .getByRole("heading", { name: "工具调用", exact: true }).waitFor();
   await button(page, "局部探索").click();
+  await page.locator("summary").filter({ hasText: /^直接关系/ }).click();
   await button(page, "Mini Agent · 教授 → 工具调用").click();
   await page.getByRole("region", { name: "关系依据" }).getByRole("link", { name: /第 3 章/ }).waitFor();
   await screenshot(page, "graph");
@@ -306,7 +307,8 @@ async function runImportedProject(browser) {
   try {
     const firstPid = service.pid;
     const page = await open(browser, service.code);
-    await page.getByRole("button", { name: "本地内容与设置" }).click();
+    await page.getByRole("button", { name: "课程与内容" }).click();
+    await page.locator("summary").filter({ hasText: /^导入本机目录$/ }).click();
     await page.getByLabel("内容包绝对路径").fill(pack);
     await page.getByRole("button", { name: "预览导入" }).click();
     await page.getByRole("button", { name: "确认导入" }).click();

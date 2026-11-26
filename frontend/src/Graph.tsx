@@ -210,20 +210,19 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
         <small>{types[node.type][0]}</small>
         <h2>{node.title}</h2>
         <p>{node.summary}</p>
-        <div className="actions">
+        <div className="actions graph-lessons">
           {data.lessons[node.id]?.map((lesson) =>
             <button key={lesson.project + "/" + lesson.id}
               onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>学习：{lesson.title}</button>)}
         </div>
         <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
-        {edges.length > 0 && <>
-          <h3>直接关系</h3>
+        {edges.length > 0 && <details>
+          <summary>直接关系（{edges.length}）</summary>
           <ul className="graph-relations">{edges.map((edge) => <li key={edge.id}>
             <button aria-pressed={edge.id === relation} onClick={() => setRelation(edge.id)}>
               {title(edge.source)} · {directions[edge.kind]} → {title(edge.target)}
             </button>
           </li>)}</ul>
-        </>}
         {current && <section className="graph-edge" aria-label="关系依据">
           <p>{current.reason}</p>
           {evidence(current.evidence)}
@@ -234,6 +233,7 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
             解释这条关系
           </button>
         </section>}
+        </details>}
       </> : matches.length > 0 && <p>选择一个知识点以浏览关系、依据及关联课程。</p>}
     </section>
     {matches.length > 0 && <details className="graph-results" open={Boolean(query || type || local)}>

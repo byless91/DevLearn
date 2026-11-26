@@ -49,7 +49,7 @@ function App() {
             aria-describedby="pair-help pair-status" aria-invalid={message ? true : undefined}
             onChange={() => status("")} />
         </label>
-        <button type="submit">连接</button>
+        <button className="primary" type="submit">连接</button>
       </form>
       <p id="pair-status" role="status">{message}</p>
     </main>

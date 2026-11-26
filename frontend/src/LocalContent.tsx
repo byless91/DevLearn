@@ -71,17 +71,24 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
     void act("preview");
   }
 
-  return <section className="local-content" aria-label="本地内容与设置">
-    <h2>本地内容</h2>
-    {packs.length ? <ul className="pack-list">{packs.map((item) =>
-      <li key={item.kind + "/" + item.id}>
-        <strong>{item.title}</strong><small>{item.version} · {item.builtIn ? "内置" : "已导入"}</small>
-        <p>{item.source}。{item.rights}</p>
-        <button onClick={() => item.kind === "project" ? openProject(item.id) : openGraph(item.id)}>
-          {item.kind === "project" ? "打开项目" : "打开知识包"}
-        </button>
+  return <section className="local-content" aria-label="课程与内容">
+    <h1>课程与内容</h1>
+    {packs.some((item) => item.kind === "project") ? <ul className="pack-list">{packs.filter((item) => item.kind === "project").map((item) =>
+      <li className="course-row" key={item.id}>
+        <div><strong>{item.title}</strong>
+          <small>{item.builtIn ? "代码练习" : "阅读课"} · {item.version}</small></div>
+        <button onClick={() => openProject(item.id)}>继续学习</button>
       </li>)}</ul> : <p>尚无可显示的内容。</p>}
-    <h3>导入本机目录</h3>
+    <details className="content-disclosure">
+      <summary>知识包</summary>
+      <ul className="pack-list">{packs.filter((item) => item.kind === "knowledge").map((item) =>
+        <li className="course-row" key={item.id}>
+          <div><strong>{item.title}</strong><small>{item.version} · {item.builtIn ? "内置" : "已导入"}</small></div>
+          <button onClick={() => openGraph(item.id)}>打开知识包</button>
+        </li>)}</ul>
+    </details>
+    <details className="content-disclosure">
+    <summary>导入本机目录</summary>
     <form onSubmit={submit}>
       <label>内容类型<select disabled={busy || Boolean(preview)} value={kind} onChange={(e) => setKind(e.target.value as Pack["kind"])}>
         <option value="project">项目包</option><option value="knowledge">知识包</option>
@@ -95,14 +102,16 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
       <p>{preview.pack.source}。{preview.pack.rights}</p>
       <p>{preview.pack.kind === "project" ? "阅读、静态原稿、离线指导和进度记录" : "浏览节点、关系与引用"}</p>
       <div className="actions">
-        <button disabled={busy} onClick={() => void act("confirm")}>确认导入</button>
+        <button className="primary" disabled={busy} onClick={() => void act("confirm")}>确认导入</button>
         <button disabled={busy} onClick={() => void act("cancel")}>取消导入</button>
       </div>
     </div>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
-    <section className="pack-preview" aria-label="导师设置">
-      <h2>导师设置</h2>
+    </details>
+    <details className="content-disclosure">
+    <summary>导师设置</summary>
+    <section aria-label="导师设置">
       {settings && settingsDraft && <form onSubmit={(event) => {
         event.preventDefault();
         void tutorSettings(true);
@@ -125,5 +134,6 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
       {settingsNotice && <p role="status">{settingsNotice}</p>}
       {settingsError && <p role="alert">{settingsError}</p>}
     </section>
+    </details>
   </section>;
 }

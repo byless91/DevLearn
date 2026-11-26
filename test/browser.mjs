@@ -78,6 +78,8 @@ try {
   page.on("worker", (w) => workers.push(w.url()));
   page.on("pageerror", (e) => pageErrors.push(e.stack || String(e)));
   await page.goto(base);
+  await page.getByRole("heading", { name: "DevLearn 本机配对" }).waitFor();
+  await page.screenshot({ path: join(dir, "p6-pairing.png") });
   await page.getByLabel("一次性配对码").fill(code);
   await page.getByRole("button", { name: "连接", exact: true }).click();
   const messages = page.getByRole("button", { name: "01　消息与单次调用" });
@@ -181,6 +183,8 @@ try {
   await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
   const local = page.getByRole("button", { name: "局部探索" });
   await local.click();
+  const directRelations = page.locator("summary").filter({ hasText: /^直接关系/ });
+  await directRelations.press("Enter");
   const relation = page.getByRole("button", { name: "Mini Agent · 教授 → 工具调用", exact: true });
   await relation.focus();
   await page.keyboard.press("Enter");
@@ -291,7 +295,12 @@ try {
     .first()
     .waitFor({ state: "attached" });
   await page.getByLabel("获取本步反馈").check();
+  const approvalResponse = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/api/runs"));
   await page.getByRole("button", { name: "发送提问" }).click();
+  const submittedApproval = await approvalResponse;
+  assert.equal(submittedApproval.request().postDataJSON().exercise, true);
+  assert.equal(submittedApproval.status(), 200, await submittedApproval.text());
   await page.getByRole("button", { name: "允许一次" }).waitFor();
   await loop.click();
   assert.equal(await page.getByRole("button", { name: "允许一次" }).count(), 0);
@@ -476,8 +485,16 @@ try {
   assert.deepEqual(await readFile(practiceFile), changedBytes);
   await page.screenshot({ path: join(dir, "p5-assist-reviewed.png"), mask: [diskPicker], maskColor: "#242a36" });
   await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole("button", { name: "关闭差异" }).press("Enter");
+  await page.getByRole("button", { name: "查看修改提案" }).press("Enter");
+  await expectToolDiff();
   await page.waitForFunction(() => [...document.querySelectorAll(".pane")].every((element) =>
     element.scrollWidth <= element.clientWidth + 1));
+  const changedLine = reviewedDiff.locator(".view-line").filter({ hasText: /return\s+await\s+tool/ }).first();
+  const position = await changedLine.boundingBox();
+  assert.ok(position && position.y >= 0 && position.y + position.height <= 720, JSON.stringify(position));
+  assert.notEqual(await send.evaluate((button) => getComputedStyle(button).backgroundColor),
+    await appliedNotice.getByRole("button", { name: "打开本步测试" }).evaluate((button) => getComputedStyle(button).backgroundColor));
   await page.screenshot({ path: join(dir, "p6-workbench-1280.png"), mask: [diskPicker], maskColor: "#242a36" });
   await page.setViewportSize({ width: 1440, height: 900 });
   const zoomProfile = join(dataDir, "edge-zoom");
@@ -498,6 +515,8 @@ try {
     await zoomPage.getByRole("button", { name: "03　实现工具调用" }).press("Enter");
     await zoomPage.getByRole("button", { name: "打开 loop.py" }).press("Enter");
     await zoomPage.locator(".monaco-editor:visible").waitFor();
+    assert.ok(await zoomPage.getByText("调用方式", { exact: true }).evaluate((label) =>
+      label.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(label).lineHeight) + 1));
     assert.deepEqual(await zoomPage.evaluate(() => ({
       zoom: devicePixelRatio, css: getComputedStyle(document.body).zoom,
       fits: document.documentElement.scrollWidth <= innerWidth,
@@ -589,12 +608,15 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await diskPicker.selectOption("practice-a");
   await tools.click();
-  const contentButton = page.getByRole("button", { name: "本地内容与设置", exact: true });
-  const localContent = page.getByRole("region", { name: "本地内容与设置" });
+  const contentButton = page.getByRole("button", { name: "课程与内容", exact: true });
+  const localContent = page.getByRole("region", { name: "课程与内容" });
+  const disclosure = (name) => localContent.locator("summary").filter({ hasText: new RegExp("^" + name + "$") });
   const packPath = page.getByLabel("内容包绝对路径");
   let externalAssets = 0;
   await page.route("https://example.invalid/**", (route) => { externalAssets++; return route.abort(); });
   await contentButton.click();
+  await page.screenshot({ path: join(dir, "p6-content.png") });
+  await disclosure("导入本机目录").press("Enter");
   await packPath.fill(join(dataDir, "未找到的内容"));
   await page.getByRole("button", { name: "预览导入", exact: true }).click();
   await localContent.getByRole("alert").waitFor();
@@ -640,8 +662,10 @@ try {
   assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
   assert.equal(await tutor.getByText(/先找 tool_request/).count(), 0);
   await contentButton.click();
+  await disclosure("知识包").press("Enter");
   await localContent.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
     .getByRole("button", { name: "打开知识包" }).click();
+  await directRelations.press("Enter");
   await page.getByRole("button", { name: "轨迹阅读 · 包含 → 调用匹配" }).click();
   await page.getByRole("region", { name: "关系依据" }).getByText("轨迹阅读包括匹配调用与返回。").waitFor();
   await page.screenshot({ path: join(dir, "p4-imported-graph.png") });
@@ -652,6 +676,7 @@ try {
   await tutor.getByText(/先找 tool_request/).waitFor();
   assert.equal(externalAssets, 0);
   await contentButton.click();
+  await disclosure("导师设置").press("Enter");
   const settingsPanel = page.getByRole("region", { name: "导师设置" });
   const modelSetting = settingsPanel.getByLabel("DoCode 模型");
   const skillToggle = settingsPanel.getByLabel("启用分级提示 Skill");
@@ -669,6 +694,7 @@ try {
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await contentButton.click();
+  await disclosure("导师设置").press("Enter");
   assert.equal(await modelSetting.inputValue(), "glm-5.3-flashx");
   assert.ok(await skillToggle.isChecked());
   await skillToggle.uncheck();

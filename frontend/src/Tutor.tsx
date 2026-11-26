@@ -298,13 +298,13 @@ export function Tutor(props: TutorProps) {
       >
         {!props.showingGraph && <>
         {props.disk ? <label>
-          教学模式
+          <span>教学模式</span>
           <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
             <option value="guided">Guided · 分级提示</option>
             <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
           </select>
         </label> : props.offlineOnly ? <small>导入课程 · 离线指导</small> : <><label>
-          调用方式
+          <span>调用方式</span>
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="simulated">离线模拟</option>
             <option value="real">真实模型 · 仅内置样例</option>
@@ -325,7 +325,7 @@ export function Tutor(props: TutorProps) {
           readOnly={actualMode === "real"}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button className="primary" disabled={busy || !props.packVersion || !prompt.trim() ||
+        <button className="tutor-send" disabled={busy || !props.packVersion || !prompt.trim() ||
           Boolean(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist")))}>发送提问</button>
         {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
         </>}
