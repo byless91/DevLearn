@@ -22,6 +22,6 @@
 | P4 扩展与稳定性 | [阶段任务与签核](docs/P4_TASKS.md) |
 | P5 发布 | [阶段任务与签核](docs/P5_TASKS.md) |
 | P6 学习工作台与多课程 | [已批准任务与验收](docs/P6_TASKS.md) |
-| P7 候选 · 交互图谱与个人标签 | [设计方案，待确认](docs/P7_TASKS.md) |
+| P7 交互图谱与个人标签 | [实施任务与验收](docs/P7_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
