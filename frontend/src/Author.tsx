@@ -3,13 +3,20 @@ import { api } from "./api";
 import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
+import { LessonReading } from "./LessonReading";
 
 export type Draft = components["schemas"]["DraftView"];
 type Document = Draft["document"];
 type Chapter = Document["chapters"][number];
+type Question = NonNullable<Chapter["exercise"]>;
+type Publication = components["schemas"]["PublicationPreview"];
+type Issue = Publication["issues"][number];
 const draftsPath = "/author/drafts";
+const emptyQuestion = { prompt: "", answer: "", rationale: "" };
 
-export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[]; close: () => void }) {
+export function Author({ initial, packs, close, learn }: {
+  initial: Draft; packs: Pack[]; close: () => void; learn: (id: string) => Promise<void>;
+}) {
   const [saved, setSaved] = useState(initial);
   const [document, setDocument] = useState(initial.document);
   const [active, setActive] = useState(document.chapters[0].id);
@@ -26,6 +33,13 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
   const [dragging, setDragging] = useState<string>();
   const [dropAt, setDropAt] = useState<number>();
   const [showOutline, setShowOutline] = useState(false);
+  const [trial, setTrial] = useState(false);
+  const [publication, setPublication] = useState<Publication>();
+  const trialBack = useRef<HTMLButtonElement>(null);
+  const trialTrigger = useRef<HTMLButtonElement>(null);
+  const editScroll = useRef(0);
+  const settings = useRef<HTMLDetailsElement>(null);
+  const fields = useRef<Record<string, HTMLElement | null>>({});
   const heading = useRef<HTMLHeadingElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
@@ -36,6 +50,7 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
   const name = (entry: Chapter, position: number) => entry.title || `第 ${position + 1} 章`;
 
   useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => { if (trial) trialBack.current?.focus(); }, [trial]);
 
   useEffect(() => {
     let current = true;
@@ -57,12 +72,14 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
   function patch(data: Partial<Document>) {
     setDocument((previous) => ({ ...previous, ...data }));
     setNotice("");
+    setPublication(undefined);
   }
 
   function edit(data: Partial<Chapter>) {
     setDocument((previous) => ({ ...previous, chapters: previous.chapters.map((entry) =>
       entry.id === active ? { ...entry, ...data } : entry) }));
     setNotice("");
+    setPublication(undefined);
   }
 
   function select(id: string) {
@@ -79,6 +96,11 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
     chapters.splice(position, 0, moved);
     patch({ chapters });
     setNotice(`${name(moved, from)}已移至第 ${position + 1} 章。`);
+  }
+
+  function dropPosition(event: React.DragEvent<HTMLLIElement>, position: number) {
+    const box = event.currentTarget.getBoundingClientRect();
+    return position + Number(event.clientY >= box.top + box.height / 2);
   }
 
   async function persist(andClose = false) {
@@ -109,13 +131,69 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
     pickerTrigger.current?.focus();
   }
 
+  async function publish(confirm = false) {
+    if (busy || dirty) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (confirm) {
+        const result: Draft = await api(`${draftsPath}/${saved.id}/publish`, {
+          revision: saved.revision, token: publication?.token,
+        });
+        setSaved(result);
+        setDocument(result.document);
+        setPublication(undefined);
+        setNotice("课程已发布到本机。");
+      } else {
+        setPublication(await api(`${draftsPath}/${saved.id}/publication`, { revision: saved.revision }));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "发布失败，请重试");
+    } finally { setBusy(false); }
+  }
+
+  function locateIssue(issue: Issue) {
+    if (issue.chapterId) select(issue.chapterId);
+    else if (settings.current) settings.current.open = true;
+    if (issue.field === "exercise") {
+      const first = document.chapters.find((entry) => entry.id === issue.chapterId);
+      if (first && !first.exercise) {
+        patch({ chapters: document.chapters.map((entry) => entry === first ? { ...entry, exercise: emptyQuestion } : entry) });
+      }
+    }
+    requestAnimationFrame(() => fields.current[`${issue.chapterId ?? "course"}/${issue.field === "exercise" ? "prompt" : issue.field}`]?.focus());
+  }
+
+  function field(owner: string, key: string) {
+    return (element: HTMLElement | null) => { fields.current[`${owner}/${key}`] = element; };
+  }
+
+  const changeExercise = (key: keyof Question, value: string) => edit({ exercise: { ...(chapter.exercise ?? emptyQuestion), [key]: value } });
+
+  if (trial) return <main className="author author-trial">
+    <header className="author-header">
+      <button ref={trialBack} onClick={() => {
+        setTrial(false);
+        requestAnimationFrame(() => { window.scrollTo(0, editScroll.current); trialTrigger.current?.focus({ preventScroll: true }); });
+      }}>返回编辑</button>
+      <h1>正在试学 · 第 {index + 1} 章 {chapter.title}</h1>
+    </header>
+    {chapter.objective && <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>}
+    <article className="lesson-guide">
+      <LessonReading exercise={chapter.exercise?.prompt.trim() ? chapter.exercise : null}>{chapter.markdown}</LessonReading>
+    </article>
+  </main>;
+
   return <main className="author">
     <header className="author-header">
       <button disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>返回课程与内容</button>
       <h1 tabIndex={-1} ref={heading}>{document.title || "新建阅读课"}</h1>
       <div className="actions">
         <span role="status">{notice || (dirty ? "有未保存编辑" : `已保存 · 修订 ${saved.revision}`)}</span>
-        <button className="primary" disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
+        {saved.publishedId ? <button className="primary" onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button> : <>
+          <button className="primary" disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
+          <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>发布到本机</button>
+        </>}
       </div>
     </header>
     {leaving && <section className="author-alert" aria-label="处理未保存编辑">
@@ -138,13 +216,26 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
         }}>保留我的编辑以重新保存</button>}
       </div>}
     </section>}
-    <details className="author-settings" open={!saved.document.title || undefined}>
+    {publication && <section className="author-alert" aria-label="发布检查">
+      {publication.issues.length ? <>
+        <h2>补齐后才能发布</h2>
+        <ul>{publication.issues.map((issue) => <li key={`${issue.chapterId}/${issue.field}`}>
+          <button onClick={() => locateIssue(issue)}>{issue.message}</button>
+        </li>)}</ul>
+      </> : <>
+        <h2>确认发布到本机</h2>
+        <p>{publication.pack?.title} · {document.chapters.length} 章 · 版本 {publication.pack?.version}</p>
+        <button className="primary" disabled={busy} onClick={() => void publish(true)}>确认发布</button>
+      </>}
+      <button disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
+    </section>}
+    <details className="author-settings" ref={settings} open={!saved.document.title || undefined}>
       <summary>课程设置</summary>
-      <fieldset disabled={busy}>
-        <label>课程名称<input maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
-        <label>课程目标<textarea maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
-        <label>内容来源<input maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
-        <label>使用说明<input maxLength={300} value={document.rights} onChange={(e) => patch({ rights: e.target.value })} /></label>
+      <fieldset disabled={busy || Boolean(saved.publishedId)}>
+        <label>课程名称<input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
+        <label>课程目标<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
+        <label>内容来源<input ref={field("course", "source")} maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
+        <label>使用说明<input ref={field("course", "rights")} maxLength={300} value={document.rights} onChange={(e) => patch({ rights: e.target.value })} /></label>
         <label>共享阅读材料（可选）<textarea maxLength={16000} rows={3} value={document.material}
           onChange={(e) => patch({ material: e.target.value })} /></label>
         <label>知识包<select value={document.knowledgePack} onChange={(e) => {
@@ -168,18 +259,21 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
             onDragOver={(event) => {
               if (!dragging) return;
               event.preventDefault();
-              const box = event.currentTarget.getBoundingClientRect();
-              setDropAt(position + Number(event.clientY >= box.top + box.height / 2));
+              event.dataTransfer.dropEffect = "move";
+              setDropAt(dropPosition(event, position));
             }} onDrop={(event) => {
               event.preventDefault();
-              if (dragging && dropAt !== undefined) {
-                const from = document.chapters.findIndex((item) => item.id === dragging);
-                reorder(dragging, dropAt - Number(from < dropAt));
+              const id = event.dataTransfer.getData("text/plain");
+              if (dragging && id === dragging) {
+                const insertion = dropPosition(event, position);
+                const from = document.chapters.findIndex((item) => item.id === id);
+                reorder(id, insertion - Number(from < insertion));
               }
               setDragging(undefined); setDropAt(undefined);
             }}>
             <div className="author-outline-row">
-              <span draggable={!busy} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
+              <span draggable={!busy && !saved.publishedId} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("text/plain", entry.id); setDragging(entry.id);
               }} onDragEnd={() => { setDragging(undefined); setDropAt(undefined); }}>⠿</span>
               <button aria-current={active === entry.id ? "step" : undefined} onClick={() => select(entry.id)}>
@@ -187,12 +281,12 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
                 {!entry.markdown?.trim() && <small>缺正文</small>}
               </button>
             </div>
-            {active === entry.id && <div className="author-move">
+            {active === entry.id && !saved.publishedId && <div className="author-move">
               <button disabled={!position || busy} onClick={() => reorder(entry.id, position - 1)}>上移</button>
               <button disabled={position === document.chapters.length - 1 || busy} onClick={() => reorder(entry.id, position + 1)}>下移</button>
             </div>}
           </li>)}</ol>
-        <button disabled={busy || document.chapters.length >= 12} onClick={() => {
+        <button disabled={busy || Boolean(saved.publishedId) || document.chapters.length >= 12} onClick={() => {
           const id = "chapter-" + crypto.randomUUID().replaceAll("-", "");
           patch({ chapters: [...document.chapters, { id, title: "", objective: "", markdown: "" }] });
           select(id);
@@ -201,16 +295,31 @@ export function Author({ initial, packs, close }: { initial: Draft; packs: Pack[
       </nav>
       <section className="author-chapter" aria-label="编辑本章">
         <h2>第 {index + 1} 章{chapter.title && ` · ${chapter.title}`}</h2>
-        <fieldset disabled={busy}>
-          <label>章节名称<input ref={titleInput} maxLength={80} value={chapter.title ?? ""} onChange={(e) => edit({ title: e.target.value })} /></label>
-          <label>本章目标<textarea rows={2} maxLength={200} value={chapter.objective ?? ""} onChange={(e) => edit({ objective: e.target.value })} /></label>
-          <label>本章正文<textarea className="author-material" rows={9} maxLength={16000} value={chapter.markdown ?? ""} onChange={(e) => edit({ markdown: e.target.value })} /></label>
+        <fieldset disabled={busy || Boolean(saved.publishedId)}>
+          <label>章节名称<input ref={(element) => { titleInput.current = element; field(active, "title")(element); }} maxLength={80} value={chapter.title ?? ""} onChange={(e) => edit({ title: e.target.value })} /></label>
+          <label>本章目标<textarea ref={field(active, "objective")} rows={2} maxLength={200} value={chapter.objective ?? ""} onChange={(e) => edit({ objective: e.target.value })} /></label>
+          <label>本章正文<textarea ref={field(active, "markdown")} className="author-material" rows={9} maxLength={16000} value={chapter.markdown ?? ""} onChange={(e) => edit({ markdown: e.target.value })} /></label>
           <section aria-label="本章知识点">
             <p>{(chapter.knowledgeIds ?? []).map((id) => knowledge?.nodes.find((node) => node.id === id)?.title ?? id).join("、") || "尚未关联知识点"}</p>
-            <button ref={pickerTrigger} disabled={!knowledge} onClick={() => { setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>编辑关联</button>
+            <button ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }} disabled={!knowledge} onClick={() => { setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>编辑关联</button>
             {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
           </section>
+          <section aria-label="编辑本章自测" className="author-question">
+            <h3>本章自测</h3>
+            {chapter.exercise ? <>
+              {([ ["prompt", "题干", 1200], ["answer", "参考答案", 2000], ["rationale", "判断依据", 2000] ] as const).map(([key, label, limit]) =>
+                <label key={key}>{label}<textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
+                  onChange={(event) => changeExercise(key, event.target.value)} /></label>)}
+              <button onClick={() => {
+                if (!Object.values(chapter.exercise ?? {}).some((value) => value.trim()) || window.confirm("移除本章自测题？")) edit({ exercise: null });
+              }}>移除自测题</button>
+            </> : <button onClick={() => {
+              edit({ exercise: emptyQuestion });
+              requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
+            }}>添加自测题</button>}
+          </section>
         </fieldset>
+        <button ref={trialTrigger} className="author-trial-action" onClick={() => { editScroll.current = window.scrollY; setTrial(true); }}>试学本章</button>
       </section>
       {picking && <aside className="author-picker" aria-label="选择知识点" onKeyDown={(event) => {
         if (event.key === "Escape") endPicker();

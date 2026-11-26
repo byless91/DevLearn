@@ -1,11 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
 import { api } from "./api";
 import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type Knowledge } from "./Graph";
 import { ExercisePanel } from "./ExercisePanel";
 import { LocalContent, type Pack } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
+import { LessonReading } from "./LessonReading";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
@@ -33,7 +33,6 @@ const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
 type ChangeError = { text: string; retryProposal?: string; reload?: boolean };
 const tabLabels = { 指导: "指导", 编辑: "编辑", Diff: "修改对比", 测试: "测试" } as const;
 type LessonTab = keyof typeof tabLabels;
-const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "strong", "em", "blockquote"];
 
 export function Workspace() {
   const [project, setProject] = useState(builtin);
@@ -557,9 +556,7 @@ export function Workspace() {
                 <button className="primary" onClick={() => setTab("编辑")}>打开 {course.file}</button>
                 {course.builtIn && !binding && <button onClick={openPracticeDirectory}>配置练习目录</button>}
               </div>
-              <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>
-                {chapter.markdown}
-              </Markdown>
+              <LessonReading key={lessonKey} exercise={chapter.exercise}>{chapter.markdown}</LessonReading>
               <div className="actions">
                 <button disabled={progress === "completed" || completion?.busy} onClick={() => void complete()}>
                   {status?.busy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
@@ -632,9 +629,15 @@ export function Workspace() {
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")} />
       </div>
     </div>
-    {author && <Author key={author.id} initial={author} packs={packs} close={() => {
+    {author && <Author key={author.id} initial={author} packs={packs} learn={async (id) => {
+      await refreshPacks();
       setAuthor(undefined);
       setDraftReload((value) => value + 1);
+      openProject(id);
+    }} close={() => {
+      setAuthor(undefined);
+      setDraftReload((value) => value + 1);
+      void refreshPacks().catch((error: Error) => setContentError(error.message));
       requestAnimationFrame(() => document.getElementById("new-reading-course")?.focus());
     }} />}
   </>);

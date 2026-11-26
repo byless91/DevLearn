@@ -44,6 +44,14 @@ def suggested_edit(step: StepId, text: str, selection: str):
     return text.replace(anchor, replacement, 1)
 
 
+class SelfTest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    prompt: str = Field(min_length=1, max_length=1200)
+    answer: str = Field(min_length=1, max_length=2000)
+    rationale: str = Field(min_length=1, max_length=2000)
+
+
 class LessonSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +62,7 @@ class LessonSpec(BaseModel):
     knowledgeIds: list[str] = Field(min_length=1)
     feedback: str = Field(min_length=1, max_length=400)
     checkId: StepId | None = None
+    exercise: SelfTest | None = None
 
 
 class Manifest(BaseModel):
@@ -77,6 +86,7 @@ class Lesson(BaseModel):
     objective: str
     knowledgeIds: list[str]
     markdown: str
+    exercise: SelfTest | None = None
 
 
 class CourseView(BaseModel):
@@ -141,6 +151,7 @@ class Course:
                 objective=step.objective,
                 knowledgeIds=step.knowledgeIds,
                 markdown=lessons[step.document],
+                exercise=step.exercise,
             )
             for step in manifest.lessons
         ]

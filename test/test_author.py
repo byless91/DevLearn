@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 from test_security import BASE
 from test_workspaces import pair
+from test_runs import outcome, start
 
 
 DRAFTS = "/api/author/drafts"
@@ -52,3 +53,56 @@ def test_author_draft_revision_order_and_restart(tmp_path, monkeypatch):
         assert client.get(path).json() == confirmed
         assert client.get("/api/projects/mini-agent?workspace=practice-a").json()["progress"]["tools"] == "completed"
         assert client.get(DRAFTS).json() == [confirmed]
+
+
+def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        old = outcome(client, start(client, step="tools"))[0]
+        created = client.post(DRAFTS, json={}).json()
+        project = created["id"]
+        path = DRAFTS + "/" + project
+        issue_preview = client.post(path + "/publication", json={"revision": 1}).json()
+        assert {issue["field"] for issue in issue_preview["issues"]} >= {"title", "exercise", "markdown"}
+        assert issue_preview["token"] is None
+        document = created["document"]
+        document.update(title="本机阅读课", objective="核对调用 ID", source="自编合成内容", rights="本机学习")
+        chapter = document["chapters"][0]
+        chapter.update(title="核对结果", objective="匹配 ID", markdown="请求 B 对应结果 B。", knowledgeIds=["tools"],
+                       exercise={"prompt": "哪条返回属于 B？", "answer": "结果 B", "rationale": "两条记录共享 ID"})
+        change = {"document": document, "revision": 1}
+        assert client.post(path, json=change).status_code == 200
+        preview = client.post(path + "/publication", json={"revision": 2}).json()
+        assert preview["issues"] == [] and preview["pack"]["id"] == project
+        change["revision"] = 2
+        document["rights"] = "个人试学"
+        assert client.post(path, json=change).status_code == 200
+        assert client.post(path + "/publish", json={"revision": 2, "token": preview["token"]}).status_code == 409
+        assert client.get(f"/api/projects/{project}?workspace=practice-a").status_code == 404
+        ready = client.post(path + "/publication", json={"revision": 3}).json()
+        confirm = {"revision": 3, "token": ready["token"]}
+        assert client.post(path + "/publish", json={**confirm, "token": "0" * 64}).status_code == 409
+        client.portal.call(lambda: app.state.manager.history.db.execute("""CREATE TRIGGER fail_publish
+            BEFORE INSERT ON installed_packs BEGIN SELECT RAISE(ABORT, 'fixture'); END""").close())
+        assert client.post(path + "/publish", json=confirm).status_code == 503
+        assert client.get(path).json()["publishedId"] is None
+        client.portal.call(lambda: app.state.manager.history.db.execute("DROP TRIGGER fail_publish").close())
+        published = client.post(path + "/publish", json=confirm)
+        assert published.status_code == 200, published.text
+        assert client.post(path + "/publish", json=confirm).json() == published.json()
+        assert client.post(path, json={**change, "revision": 3}).status_code == 409
+        assert client.post(path + "/copy", json={}).json()["id"] != project
+        assert [pack["id"] for pack in client.get("/api/packs").json()].count(project) == 1
+        view = client.get(f"/api/projects/{project}?workspace=practice-a").json()
+        assert view["lessons"][0]["exercise"] == chapter["exercise"]
+        assert view["file"] == "reading.txt" and "本机阅读课" in view["starter"]
+        assert view["progress"][chapter["id"]] == "new"
+        graph = client.get("/api/knowledge/graph").json()
+        assert any(item["project"] == project and item["id"] == chapter["id"] for item in graph["lessons"]["tools"])
+        assert client.post("/api/progress", json={"workspace": "practice-a", "step": chapter["id"],
+                     "project": project, "packVersion": "1.0.0"}).status_code == 200
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.get("/api/runs/" + old["runId"]).json() == old
+        assert client.get(f"/api/projects/{project}?workspace=practice-a").json()["progress"][chapter["id"]] == "completed"

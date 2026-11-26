@@ -42,10 +42,13 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
     return () => { current = false; };
   }, [draftReload, draftRetry]);
 
-  async function editDraft(id?: string) {
+  async function editDraft(id?: string, copy = false) {
     setDraftBusy(true);
     setDraftError("");
-    try { openDraft(await (id ? api("/author/drafts/" + id) : api("/author/drafts", {}))); }
+    try {
+      const url = id ? `/author/drafts/${id}${copy ? "/copy" : ""}` : "/author/drafts";
+      openDraft(await (id && !copy ? api(url) : api(url, {})));
+    }
     catch (cause) { setDraftError(cause instanceof Error ? cause.message : "无法打开草稿"); }
     finally { setDraftBusy(false); }
   }
@@ -108,8 +111,11 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
     {drafts.length > 0 && <section aria-label="阅读课草稿">
       <h2>阅读课草稿</h2>
       <ul className="pack-list">{drafts.map((draft) => <li key={draft.id} className="course-row">
-        <div><strong>{draft.document.title || "未命名阅读课"}</strong><small>修订 {draft.revision}</small></div>
-        <button disabled={draftBusy} onClick={() => void editDraft(draft.id)}>继续编课</button>
+        <div><strong>{draft.document.title || "未命名阅读课"}</strong>
+          <small>{draft.publishedId ? "已发布到本机" : `修订 ${draft.revision}`}</small></div>
+        <button disabled={draftBusy} onClick={() => void editDraft(draft.id, Boolean(draft.publishedId))}>
+          {draft.publishedId ? "另存为新课" : "继续编课"}
+        </button>
       </li>)}</ul>
     </section>}
     {draftError && <p role="alert">{draftError} <button onClick={() => setDraftRetry(draftRetry + 1)}>重试读取草稿</button></p>}

@@ -178,15 +178,7 @@ class Packs:
                     raise ValueError("课程文档路径重复")
                 for name in sorted(refs):
                     read(name)
-                course = Course(snapshot=files)
-                graph = graph_for(self.manager, item.knowledgePack)
-                if graph.version != item.knowledgeVersion:
-                    raise ValueError(f"知识包版本不匹配。课程需要 {item.knowledgeVersion}，请选用匹配的课程包或知识包。")
-                known = {node.id for node in graph.nodes}
-                for step in course.lessons:
-                    if set(step.knowledgeIds) - known:
-                        missing = sorted(set(step.knowledgeIds) - known)[0]
-                        raise ValueError(f"步骤 {step.id} 引用了未知知识 {missing}。请核对清单和知识包后重试。")
+                self.validate_project(files)
             else:
                 item = ImportedKnowledge.model_validate_json(read("knowledge.json"))
                 if item.id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
@@ -197,6 +189,19 @@ class Packs:
         info = PackInfo(kind=body.kind, id=item.id, title=item.title, version=item.version,
                         source=item.source, rights=item.rights)
         return Candidate(info, digest.hexdigest(), json.dumps(files, ensure_ascii=False), root_id)
+
+    def validate_project(self, files):
+        course = Course(snapshot=files)
+        item = course.manifest
+        graph = graph_for(self.manager, item.knowledgePack)
+        if graph.version != item.knowledgeVersion:
+            raise ValueError(f"知识包版本不匹配。课程需要 {item.knowledgeVersion}，请选用匹配的课程包或知识包。")
+        known = {node.id for node in graph.nodes}
+        for step in course.lessons:
+            if set(step.knowledgeIds) - known:
+                missing = sorted(set(step.knowledgeIds) - known)[0]
+                raise ValueError(f"步骤 {step.id} 引用了未知知识 {missing}。请核对清单和知识包后重试。")
+        return item
 
     def inspect_or_reject(self, body):
         try:
@@ -214,6 +219,15 @@ class Packs:
         if row and row != (item.info.kind, item.info.version, item.digest):
             raise HTTPException(409, "同名包已安装，内容或版本不匹配。可继续使用已安装版本。")
         return row is not None
+
+    def install(self, item: Candidate):
+        if self.existing(item):
+            return
+        if self.db.execute("SELECT count(*) FROM installed_packs").fetchone()[0] >= MAX_PACKS:
+            raise HTTPException(409, "已达到本地包安装上限")
+        info = item.info
+        self.db.execute("INSERT INTO installed_packs VALUES(?,?,?,?,?,?)",
+                        (info.id, info.kind, info.version, item.digest, info.model_dump_json(), item.snapshot))
 
     def preview(self, body, owner):
         candidate = self.inspect_or_reject(body)
@@ -240,14 +254,8 @@ class Packs:
         if (current.root_identity, current.digest) != (approved.root_identity, approved.digest):
             raise HTTPException(409, "原目录在预览后已变化，请重新预览")
         info = approved.info
-        if not self.existing(approved):
-            if self.db.execute("SELECT count(*) FROM installed_packs").fetchone()[0] >= MAX_PACKS:
-                raise HTTPException(409, "已达到本地包安装上限")
-            # The complete copied snapshot and its registry entry publish in one transaction.
-            with self.db:
-                self.db.execute("INSERT INTO installed_packs VALUES(?,?,?,?,?,?)",
-                                (info.id, info.kind, info.version, approved.digest,
-                                 info.model_dump_json(), approved.snapshot))
+        with self.db:
+            self.install(approved)
         self.previews.pop(token, None)
         if len(self.confirmed) >= 16:
             self.confirmed.pop(next(iter(self.confirmed)))

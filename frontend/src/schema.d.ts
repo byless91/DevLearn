@@ -398,6 +398,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/author/drafts/{draft_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Published */
+        post: operations["copy_published_api_author_drafts__draft_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Publication */
+        post: operations["preview_publication_api_author_drafts__draft_id__publication_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Draft */
+        post: operations["publish_draft_api_author_drafts__draft_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -872,6 +923,11 @@ export interface components {
              */
             rationale: string;
         };
+        /** DraftRevision */
+        DraftRevision: {
+            /** Revision */
+            revision: number;
+        };
         /** DraftSave */
         DraftSave: {
             /** Revision */
@@ -976,6 +1032,7 @@ export interface components {
             knowledgeIds: string[];
             /** Markdown */
             markdown: string;
+            exercise?: components["schemas"]["SelfTest"] | null;
         };
         /** LessonLink */
         LessonLink: {
@@ -1114,6 +1171,33 @@ export interface components {
             /** Writable */
             writable: boolean;
         };
+        /** PublicationConfirm */
+        PublicationConfirm: {
+            /** Revision */
+            revision: number;
+            /** Token */
+            token: string;
+        };
+        /** PublicationIssue */
+        PublicationIssue: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "title" | "objective" | "source" | "rights" | "markdown" | "knowledgeIds" | "prompt" | "answer" | "rationale" | "exercise";
+            /** Chapterid */
+            chapterId?: string | null;
+            /** Message */
+            message: string;
+        };
+        /** PublicationPreview */
+        PublicationPreview: {
+            /** Issues */
+            issues: components["schemas"]["PublicationIssue"][];
+            /** Token */
+            token?: string | null;
+            pack?: components["schemas"]["PackInfo"] | null;
+        };
         /** RelationCitation */
         RelationCitation: {
             /** Title */
@@ -1164,6 +1248,15 @@ export interface components {
             revision: string;
             /** Text */
             text: string;
+        };
+        /** SelfTest */
+        SelfTest: {
+            /** Prompt */
+            prompt: string;
+            /** Answer */
+            answer: string;
+            /** Rationale */
+            rationale: string;
         };
         /** SkillInfo */
         SkillInfo: {
@@ -2290,6 +2383,107 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DraftSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_published_api_author_drafts__draft_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_publication_api_author_drafts__draft_id__publication_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftRevision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_draft_api_author_drafts__draft_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicationConfirm"];
             };
         };
         responses: {

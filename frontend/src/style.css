@@ -275,6 +275,12 @@ summary { color: var(--muted); cursor: pointer; }
 .author-picker-list { display: grid; gap: 8px; max-height: 46vh; overflow: auto; padding: 10px 4px; }
 .author-picker-list input { margin-inline-end: 8px; }
 .author-alert { margin-block: 12px; padding: 12px; border-inline-start: 3px solid var(--accent); }
+.author-question, .self-test { border-top: 1px solid var(--line); padding-block: 12px; }
+.author-question label, .self-test label { display: grid; gap: 4px; margin-block: 10px; }
+.self-test textarea { width: 100%; max-width: 100%; }
+.self-test-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.author-trial { max-width: 870px; }
+.author-trial-action { margin-top: 14px; }
 .author-outline-toggle { display: none; }
 @media (max-width: 720px) {
   .author-body { grid-template-columns: minmax(0, 1fr); }
