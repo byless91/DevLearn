@@ -1126,6 +1126,221 @@
         }
       }
     },
+    "/api/author/drafts/{draft_id}/prepare-review": {
+      "post": {
+        "summary": "Prepare Review",
+        "operationId": "prepare_review_api_author_drafts__draft_id__prepare_review_post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewInput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/author/drafts/{draft_id}/tasks": {
+      "post": {
+        "summary": "Start Task",
+        "operationId": "start_task_api_author_drafts__draft_id__tasks_post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AuthorChat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AuthorReview"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "chat": "#/components/schemas/AuthorChat",
+                    "draft": "#/components/schemas/AuthorReview",
+                    "review": "#/components/schemas/AuthorReview"
+                  }
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/author/drafts/{draft_id}/tasks/{run_id}": {
+      "get": {
+        "summary": "Get Task",
+        "operationId": "get_task_api_author_drafts__draft_id__tasks__run_id__get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/author/drafts/{draft_id}/adopt": {
+      "post": {
+        "summary": "Adopt Review",
+        "operationId": "adopt_review_api_author_drafts__draft_id__adopt_post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Adoption"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -1559,6 +1774,33 @@
   },
   "components": {
     "schemas": {
+      "Adoption": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          },
+          "runId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Runid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "chapterId",
+          "runId"
+        ],
+        "title": "Adoption"
+      },
       "ApprovalRequest": {
         "properties": {
           "callId": {
@@ -1578,6 +1820,249 @@
           "allow"
         ],
         "title": "ApprovalRequest"
+      },
+      "AuthorChat": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "chat",
+            "title": "Kind"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AuthorTurn"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "History"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "question"
+        ],
+        "title": "AuthorChat"
+      },
+      "AuthorReview": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "review"
+            ],
+            "title": "Kind"
+          },
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Excerpt",
+            "default": ""
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Intent",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "kind",
+          "chapterId"
+        ],
+        "title": "AuthorReview"
+      },
+      "AuthorRunView": {
+        "properties": {
+          "runId": {
+            "type": "string",
+            "title": "Runid"
+          },
+          "sessionId": {
+            "type": "string",
+            "title": "Sessionid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Context"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "running",
+              "cancelling",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "piSession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pisession"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "checkResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Execution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "runId",
+          "sessionId",
+          "mode",
+          "context",
+          "status",
+          "seq",
+          "text",
+          "metrics",
+          "pending",
+          "tool",
+          "piSession",
+          "reason"
+        ],
+        "title": "AuthorRunView"
+      },
+      "AuthorTurn": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "answer": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Answer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question",
+          "answer"
+        ],
+        "title": "AuthorTurn"
       },
       "Binding": {
         "properties": {
@@ -3320,6 +3805,111 @@
           "citations"
         ],
         "title": "RelationSnapshot"
+      },
+      "ReviewInput": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "review"
+            ],
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "objective": {
+            "type": "string",
+            "title": "Objective"
+          },
+          "material": {
+            "type": "string",
+            "title": "Material"
+          },
+          "knowledge": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Knowledge"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intent": {
+            "type": "string",
+            "title": "Intent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "objective",
+          "material",
+          "knowledge",
+          "intent"
+        ],
+        "title": "ReviewInput"
+      },
+      "ReviewResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "suggestion",
+              "insufficient",
+              "keep"
+            ],
+            "title": "Kind"
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "exercise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfTest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "feedback"
+        ],
+        "title": "ReviewResult"
       },
       "SaveInput": {
         "properties": {

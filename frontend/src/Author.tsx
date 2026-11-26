@@ -4,6 +4,7 @@ import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
+import { AuthorChatPanel, taskError, useAuthorTask, type AuthorReply, type ChatTurn, type ReviewInput, type ReviewRequest } from "./AuthorAssistant";
 
 export type Draft = components["schemas"]["DraftView"];
 type Document = Draft["document"];
@@ -11,6 +12,7 @@ type Chapter = Document["chapters"][number];
 type Question = NonNullable<Chapter["exercise"]>;
 type Publication = components["schemas"]["PublicationPreview"];
 type Issue = Publication["issues"][number];
+type ReviewState = { request?: ReviewRequest; materials?: ReviewInput; reply?: AuthorReply; error?: string };
 const draftsPath = "/author/drafts";
 const emptyQuestion = { prompt: "", answer: "", rationale: "" };
 
@@ -35,6 +37,18 @@ export function Author({ initial, packs, close, learn }: {
   const [showOutline, setShowOutline] = useState(false);
   const [trial, setTrial] = useState(false);
   const [publication, setPublication] = useState<Publication>();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatPrompt, setChatPrompt] = useState("");
+  const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
+  const [chatPartial, setChatPartial] = useState("");
+  const [chatError, setChatError] = useState("");
+  const [reviewIntent, setReviewIntent] = useState<Record<string, string>>({});
+  const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
+  const [reviewPending, setReviewPending] = useState<string>();
+  const chatInput = useRef<HTMLTextAreaElement>(null);
+  const materialInput = useRef<HTMLTextAreaElement>(null);
+  const carets = useRef<Record<string, [number, number]>>({});
+  const assistant = useAuthorTask(initial.id);
   const trialBack = useRef<HTMLButtonElement>(null);
   const trialTrigger = useRef<HTMLButtonElement>(null);
   const editScroll = useRef(0);
@@ -47,6 +61,7 @@ export function Author({ initial, packs, close, learn }: {
   const dirty = document !== saved.document;
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
   const chapter = document.chapters[index];
+  const review = reviews[active];
   const name = (entry: Chapter, position: number) => entry.title || `第 ${position + 1} 章`;
 
   useEffect(() => { heading.current?.focus(); }, []);
@@ -131,6 +146,94 @@ export function Author({ initial, packs, close, learn }: {
     pickerTrigger.current?.focus();
   }
 
+  const issueText = (cause: unknown) => cause instanceof Error ? cause.message : "暂时不可用，请重试。";
+  function reviewState(id: string, value: ReviewState) {
+    setReviews((previous) => ({ ...previous, [id]: value }));
+  }
+
+  async function chat() {
+    const question = chatPrompt.trim();
+    if (!question || assistant.pending) return;
+    setChatPartial("");
+    setChatError("");
+    try {
+      const reply = await assistant.run({ kind: "chat", question, history: chatTurns.slice(-4) }, setChatPartial);
+      if (reply.status !== "completed" || !reply.text.trim()) throw new Error(taskError(reply));
+      setChatTurns((turns) => [...turns, { question, answer: reply.text }]);
+      setChatPrompt("");
+    } catch (cause) { setChatError(issueText(cause)); }
+    finally { setChatPartial(""); }
+  }
+
+  function toggleChat(open: boolean) {
+    setChatOpen(open);
+    requestAnimationFrame(() => {
+      if (open) chatInput.current?.focus();
+      else {
+        const caret = carets.current[active];
+        materialInput.current?.focus({ preventScroll: true });
+        if (caret) materialInput.current?.setSelectionRange(...caret);
+      }
+    });
+  }
+
+  async function prepareReview(kind: ReviewRequest["kind"]) {
+    const id = active;
+    if (dirty) {
+      reviewState(id, { ...reviews[id], error: "请先保存草稿，再发送本章材料。" });
+      return;
+    }
+    const selection = carets.current[id];
+    const excerpt = selection && selection[0] !== selection[1] ? chapter.markdown.slice(...selection) : "";
+    if (excerpt.length > 4000) {
+      reviewState(id, { ...reviews[id], error: "选区超过 4000 字，请缩短后重试。" });
+      return;
+    }
+    const request = { kind, chapterId: id, revision: saved.revision, excerpt, intent: reviewIntent[id] ?? "" };
+    try {
+      const materials: ReviewInput = await api(`${draftsPath}/${saved.id}/prepare-review`, request);
+      reviewState(id, { request, materials });
+    } catch (cause) { reviewState(id, { ...reviews[id], error: issueText(cause) }); }
+  }
+
+  async function requestReview(state: ReviewState) {
+    if (!state.request || assistant.pending) return;
+    const id = state.request.chapterId;
+    setReviewPending(id);
+    reviewState(id, { ...state, reply: undefined, error: undefined });
+    try {
+      const reply = await assistant.run(state.request);
+      if (reply.status !== "completed" || !reply.result) throw new Error(taskError(reply));
+      reviewState(id, { ...state, reply });
+    } catch (cause) { reviewState(id, { ...state, error: issueText(cause) }); }
+    finally { setReviewPending(undefined); }
+  }
+
+  async function adopt(state: ReviewState) {
+    if (!state.reply || busy || dirty || state.reply.context.version !== saved.revision) return;
+    const id = active;
+    setBusy(true);
+    try {
+      const result: Draft = await api(`${draftsPath}/${saved.id}/adopt`, {
+        runId: state.reply.runId, chapterId: id, revision: saved.revision,
+      });
+      setSaved(result);
+      setDocument(result.document);
+      setPublication(undefined);
+      reviewState(id, {});
+      setNotice(chapter.exercise ? "已替换本章原题，并保存草稿。" : "已加入本章，并保存草稿。");
+    } catch (cause) { reviewState(id, { ...state, error: issueText(cause) }); }
+    finally { setBusy(false); }
+  }
+
+  function jumpToMaterial(quote?: string) {
+    const input = materialInput.current;
+    if (!input) return;
+    input.focus();
+    const start = quote ? chapter.markdown.indexOf(quote) : -1;
+    if (start >= 0 && quote) input.setSelectionRange(start, start + quote.length);
+  }
+
   async function publish(confirm = false) {
     if (busy || dirty) return;
     setBusy(true);
@@ -184,12 +287,13 @@ export function Author({ initial, packs, close, learn }: {
     </article>
   </main>;
 
-  return <main className="author">
+  return <main className={chatOpen ? "author author-chat-open" : "author"}>
     <header className="author-header">
       <button disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>返回课程与内容</button>
       <h1 tabIndex={-1} ref={heading}>{document.title || "新建阅读课"}</h1>
       <div className="actions">
         <span role="status">{notice || (dirty ? "有未保存编辑" : `已保存 · 修订 ${saved.revision}`)}</span>
+        {!saved.publishedId && <button aria-expanded={chatOpen} onClick={() => toggleChat(!chatOpen)}>问 Agent</button>}
         {saved.publishedId ? <button className="primary" onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button> : <>
           <button className="primary" disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
           <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>发布到本机</button>
@@ -251,7 +355,7 @@ export function Author({ initial, packs, close, learn }: {
       </fieldset>
     </details>
     <button className="author-outline-toggle" onClick={() => setShowOutline(!showOutline)} aria-expanded={showOutline}>章节目录</button>
-    <div className="author-body">
+    <div className={"author-body" + (chatOpen ? " chatting" : "")}>
       <nav className={"author-outline" + (showOutline ? " open" : "")} aria-label="编课章节">
         <ol onDragOver={(event) => { if (dragging) event.preventDefault(); }}>
           {document.chapters.map((entry, position) => <li key={entry.id}
@@ -298,7 +402,10 @@ export function Author({ initial, packs, close, learn }: {
         <fieldset disabled={busy || Boolean(saved.publishedId)}>
           <label>章节名称<input ref={(element) => { titleInput.current = element; field(active, "title")(element); }} maxLength={80} value={chapter.title ?? ""} onChange={(e) => edit({ title: e.target.value })} /></label>
           <label>本章目标<textarea ref={field(active, "objective")} rows={2} maxLength={200} value={chapter.objective ?? ""} onChange={(e) => edit({ objective: e.target.value })} /></label>
-          <label>本章正文<textarea ref={field(active, "markdown")} className="author-material" rows={9} maxLength={16000} value={chapter.markdown ?? ""} onChange={(e) => edit({ markdown: e.target.value })} /></label>
+          <label>本章正文<textarea ref={(element) => { materialInput.current = element; field(active, "markdown")(element); }}
+            className="author-material" rows={9} maxLength={16000} value={chapter.markdown ?? ""}
+            onSelect={(event) => { carets.current[active] = [event.currentTarget.selectionStart, event.currentTarget.selectionEnd]; }}
+            onChange={(event) => edit({ markdown: event.target.value })} /></label>
           <section aria-label="本章知识点">
             <p>{(chapter.knowledgeIds ?? []).map((id) => knowledge?.nodes.find((node) => node.id === id)?.title ?? id).join("、") || "尚未关联知识点"}</p>
             <button ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }} disabled={!knowledge} onClick={() => { setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>编辑关联</button>
@@ -317,6 +424,40 @@ export function Author({ initial, packs, close, learn }: {
               edit({ exercise: emptyQuestion });
               requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
             }}>添加自测题</button>}
+            {!saved.publishedId && <div className="author-review">
+              <label>出题意图（可选）<input maxLength={500} value={reviewIntent[active] ?? ""}
+                onChange={(event) => setReviewIntent({ ...reviewIntent, [active]: event.target.value })} /></label>
+              <div className="actions">
+                <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按本章目标拟题</button>
+                {chapter.exercise && <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>}
+              </div>
+              {reviewPending === active && <div role="status">离线模拟生成中… <button onClick={() => void assistant.cancel().catch((cause) =>
+                reviewState(active, { ...review, error: issueText(cause) }))}>取消拟题</button></div>}
+              {review?.error && <p role="alert">{review.error}</p>}
+              {review?.materials && !review.reply && reviewPending !== active && <section className="author-alert" aria-label="本次发送的材料">
+                <h3>本次发送的材料 · 离线模拟</h3>
+                <p>{review.materials.title} · {review.materials.objective}</p>
+                <p>{review.materials.knowledge.join("、")}</p>
+                <div className="self-test-text">{review.materials.material || "本章正文为空。"}</div>
+                {review.materials.original && <div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div>}
+                {review.materials.intent && <p>{review.materials.intent}</p>}
+                <button disabled={dirty || saved.revision !== review.request?.revision || Boolean(assistant.pending)}
+                  onClick={() => void requestReview(review)}>确认发送本章材料</button>
+                <button onClick={() => reviewState(active, {})}>关闭材料预览</button>
+              </section>}
+              {review?.reply?.result && <section className="author-alert" aria-label="本章建议">
+                <h3>编课建议 · 离线模拟</h3>
+                <p>{review.reply.result.feedback}</p>
+                {review.reply.result.quote && <blockquote>{review.reply.result.quote}</blockquote>}
+                <button onClick={() => jumpToMaterial(review.reply?.result?.quote ?? undefined)}>回到材料</button>
+                {review.materials?.original && <div><h4>原题</h4><div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div></div>}
+                {review.reply.result.exercise && <div><h4>建议题</h4><div className="self-test-text">{Object.values(review.reply.result.exercise).join("\n")}</div></div>}
+                {(dirty || saved.revision !== review.reply.context.version) && <p role="status">草稿材料或修订已有变化，请重新核对并生成建议。</p>}
+                {review.reply.result.exercise && <button className="primary" disabled={dirty || busy || saved.revision !== review.reply.context.version}
+                  onClick={() => void adopt(review)}>{chapter.exercise ? "替换本章原题" : "采纳到本章"}</button>}
+                <button onClick={() => reviewState(active, {})}>放弃建议</button>
+              </section>}
+            </div>}
           </section>
         </fieldset>
         <button ref={trialTrigger} className="author-trial-action" onClick={() => { editScroll.current = window.scrollY; setTrial(true); }}>试学本章</button>
@@ -337,6 +478,9 @@ export function Author({ initial, packs, close, learn }: {
           <button onClick={endPicker}>取消关联编辑</button>
         </div>
       </aside>}
+      {chatOpen && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
+        pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
+        cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false)} />}
     </div>
   </main>;
 }

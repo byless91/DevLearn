@@ -3,13 +3,14 @@ import hashlib
 import hmac
 import json
 import sqlite3
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .course import BUILTIN_GRAPH, ContentId, Manifest, StepId
+from .contracts import State
+from .course import BUILTIN_GRAPH, ContentId, Manifest, SelfTest, StepId
 from .knowledge import knowledge_pack_for
 from .packs import Candidate, MAX_FILE, MAX_TOTAL, PackInfo
 
@@ -80,6 +81,61 @@ class PublicationPreview(AuthorModel):
 
 class PublicationConfirm(DraftRevision):
     token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class AuthorTurn(AuthorModel):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+class AuthorChat(AuthorModel):
+    kind: Literal["chat"]
+    question: str = Field(min_length=1, max_length=2000)
+    history: list[AuthorTurn] = Field(default_factory=list, max_length=4)
+
+
+class AuthorReview(DraftRevision):
+    kind: Literal["draft", "review"]
+    chapterId: StepId
+    excerpt: str = Field(default="", max_length=4000)
+    intent: str = Field(default="", max_length=500)
+
+
+AuthorTask = Annotated[AuthorChat | AuthorReview, Field(discriminator="kind")]
+
+
+class ReviewInput(AuthorModel):
+    kind: Literal["draft", "review"]
+    title: str
+    objective: str
+    material: str
+    knowledge: list[str]
+    original: DraftQuestion | None = None
+    intent: str
+
+
+class ReviewResult(AuthorModel):
+    kind: Literal["suggestion", "insufficient", "keep"]
+    feedback: str = Field(min_length=1, max_length=1000)
+    quote: str | None = Field(default=None, min_length=1, max_length=500)
+    exercise: SelfTest | None = None
+
+    @model_validator(mode="after")
+    def validate_shape(self):
+        if (self.kind == "suggestion") != bool(self.exercise):
+            raise ValueError("只有候选题应包含完整答案")
+        if self.kind != "insufficient" and (not self.quote or not self.quote.strip()):
+            raise ValueError("候选和保留原题均需要原文依据")
+        return self
+
+
+class AuthorRunView(State):
+    result: ReviewResult | None = None
+
+
+class Adoption(DraftRevision):
+    chapterId: StepId
+    runId: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 def read_draft(db, draft_id):
@@ -166,6 +222,41 @@ def build_publication(manager, draft):
 def publication_token(request, candidate, revision):
     topic = f"author-publication/{candidate.info.id}/{revision}/{candidate.digest}"
     return hmac.new(request.cookies["devlearn"].encode(), topic.encode(), "sha256").hexdigest()
+
+
+def require_unpublished(draft):
+    if draft.publishedId:
+        raise HTTPException(409, "课程已发布，请另存为新课后继续编写")
+    return draft
+
+
+def review_input(manager, draft_id, body):
+    draft = require_unpublished(current_revision(manager.history.db, draft_id, body.revision))
+    chapter = next((entry for entry in draft.document.chapters if entry.id == body.chapterId), None)
+    if chapter is None:
+        raise HTTPException(404, "章节不存在")
+    if body.excerpt and body.excerpt not in chapter.markdown:
+        raise HTTPException(422, "选区与已保存的本章正文不一致")
+    material = body.excerpt or chapter.markdown
+    if len(material) > 4000:
+        raise HTTPException(422, "本章材料超过 4000 字，请在正文中选取一段后重试")
+    if body.kind == "review" and not chapter.exercise:
+        raise HTTPException(422, "请先手写并保存题目，再请 Agent 审题")
+    validate_knowledge(manager, draft.document)
+    knowledge = knowledge_pack_for(manager, draft.document.knowledgePack)
+    names = {node.id: node.title for node in knowledge.nodes}
+    return ReviewInput(kind=body.kind, title=chapter.title, objective=chapter.objective,
+                       material=material, knowledge=[names[id] for id in chapter.knowledgeIds],
+                       original=chapter.exercise, intent=body.intent)
+
+
+def checked_review(text, data):
+    result = ReviewResult.model_validate_json(text)
+    if result.quote and result.quote not in data.material:
+        raise ValueError("出题依据不存在于所选原文")
+    if result.kind == "keep" and (data.kind != "review" or not data.original):
+        raise ValueError("没有原题可保留")
+    return result
 
 
 @router.get("", response_model=list[DraftView])
@@ -259,3 +350,56 @@ async def publish_draft(draft_id: ContentId, body: PublicationConfirm, request: 
     except sqlite3.Error as exc:
         raise HTTPException(503, "课程发布失败，请重试") from exc
     return draft.model_copy(update={"publishedId": draft_id})
+
+
+@router.post("/{draft_id}/prepare-review", response_model=ReviewInput)
+async def prepare_review(draft_id: ContentId, body: AuthorReview, request: Request):
+    return review_input(request.app.state.manager, draft_id, body)
+
+
+def author_run(request, draft_id, run_id):
+    run = request.app.state.manager.runs.get(run_id)
+    if not run or not run.author_kind or run.context["project"] != draft_id or run.owner != request.cookies.get("devlearn"):
+        raise HTTPException(404, "编课任务不存在")
+    return run
+
+
+@router.post("/{draft_id}/tasks", response_model=AuthorRunView)
+async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
+    manager = request.app.state.manager
+    if isinstance(body, AuthorChat):
+        require_unpublished(read_draft(manager.history.db, draft_id))
+        if not body.question.strip():
+            raise HTTPException(422, "请输入你想问的问题")
+        run = await manager.start_author(request.cookies["devlearn"], draft_id, "chat", 1,
+                                         lambda: (body.model_dump(), None))
+    else:
+        def prepare():
+            data = review_input(manager, draft_id, body)
+            return data.model_dump(), lambda text: checked_review(text, data)
+
+        run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision, prepare)
+    return AuthorRunView(**run.view(), result=run.author_result)
+
+
+@router.get("/{draft_id}/tasks/{run_id}", response_model=AuthorRunView)
+async def get_task(draft_id: ContentId, run_id: str, request: Request):
+    run = author_run(request, draft_id, run_id)
+    return AuthorRunView(**run.view(), result=run.author_result)
+
+
+@router.post("/{draft_id}/adopt", response_model=DraftView)
+async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
+    manager = request.app.state.manager
+    run = author_run(request, draft_id, body.runId)
+    current = require_unpublished(current_revision(manager.history.db, draft_id, body.revision))
+    result = run.author_result
+    if (run.status != "completed" or not result or not result.exercise or run.context["step"] != body.chapterId
+            or run.context["version"] != body.revision):
+        raise HTTPException(409, "建议与当前章节或草稿修订不符，请重新拟题")
+    document = current.document
+    for chapter in document.chapters:
+        if chapter.id == body.chapterId:
+            chapter.exercise = DraftQuestion.model_validate(result.exercise.model_dump())
+            return await save_draft(draft_id, DraftSave(revision=body.revision, document=document), request)
+    raise HTTPException(404, "章节不存在")

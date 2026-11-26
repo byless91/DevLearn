@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
 assert.ok(process.argv[2], "Pass the isolated production bundle.");
+const formal = process.argv.includes("--formal");
+const withAssistant = process.argv.includes("--assistant");
 const data = await mkdtemp(join(tmpdir(), "devlearn-author-"));
 const screenshots = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? "test-results/p8/author");
 await mkdir(screenshots, { recursive: true });
 const browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--disable-background-networking"] });
 
 async function launch() {
+  if (formal) return launchFormal();
   const child = spawn(resolve("backend/.venv/Scripts/python.exe"), ["test/browser_server.py"], {
     env: { ...process.env, DEVLEARN_DATA_DIR: data, DEVLEARN_BROWSER_STATIC_DIR: resolve(process.argv[2]),
       DEVLEARN_DEV_PROXY: "0", DOCODE_API_KEY: "P8_OFFLINE_FIXTURE", PYTHONUTF8: "1" },
@@ -41,6 +44,34 @@ async function launch() {
   throw new Error("Isolated service was not ready.");
 }
 
+async function launchFormal() {
+  const files = await mkdtemp(join(data, "launcher-"));
+  const log = join(files, "serve.log");
+  const signal = join(files, "stop");
+  const child = spawn(resolve("backend/.venv/Scripts/python.exe"), ["test/launcher_console.py", "browser", log, signal], {
+    env: { ...process.env, DEVLEARN_DATA_DIR: join(data, "profile"), PYTHONUTF8: "1", PI_OFFLINE: "1" },
+    windowsHide: true, stdio: ["ignore", "ignore", "inherit"],
+  });
+  const exited = once(child, "exit");
+  const stop = async () => {
+    if (child.exitCode === null) await writeFile(signal, "");
+    const result = await Promise.race([exited, sleep(20000, "timeout", { ref: false })]);
+    if (result === "timeout") { child.kill(); await exited; }
+    assert.equal(result[0], 0, "Formal launcher did not exit after Ctrl+C");
+  };
+  const base = "http://127.0.0.1:8765";
+  for (let wait = 0; wait < 180 && child.exitCode === null; wait++) {
+    const output = await readFile(log, "utf8").catch(() => "");
+    const code = output.match(/有效） (\S+)/)?.[1];
+    if (code && output.includes("Application startup complete.") && await fetch(base).then((response) => response.ok).catch(() => false)) {
+      return { base, code, stop };
+    }
+    await sleep(80);
+  }
+  await stop();
+  throw new Error("Formal launcher was not ready.");
+}
+
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 async function pair(service) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
@@ -50,6 +81,169 @@ async function pair(service) {
   await button(page, "连接").press("Enter");
   await button(page, "课程与内容").press("Enter");
   return page;
+}
+
+async function verifyAssistant(page, service) {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: service.base });
+  await button(page, "新建阅读课").press("Enter");
+  await button(page, "问 Agent").press("Enter");
+  const chat = page.getByRole("complementary", { name: "问 Agent" });
+  const prompt = chat.getByLabel("编课问题");
+  const answer = chat.locator(".author-answer");
+  await prompt.fill("什么是 Python？");
+  await button(chat, "发送编课问题").press("Enter");
+  await chat.getByRole("button", { name: "复制回答" }).first().waitFor();
+  await prompt.fill("用两句话讲给从没写过程序的人听，再举个例子");
+  const outgoing = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/tasks"));
+  await button(chat, "发送编课问题").press("Enter");
+  const followup = (await outgoing).postDataJSON();
+  assert.deepEqual(Object.keys(followup).sort(), ["history", "kind", "question"]);
+  assert.equal(followup.history[0].question, "什么是 Python？");
+  await chat.getByRole("button", { name: "复制回答" }).nth(1).waitFor();
+
+  const sentence = "Python 是一种通用编程语言。";
+  await answer.first().evaluate((element, sentence) => {
+    const range = new Range();
+    range.setStart(element.firstChild, 0);
+    range.setEnd(element.firstChild, sentence.length);
+    const selection = window.getSelection();
+    selection.removeAllRanges(); selection.addRange(range);
+  }, sentence);
+  await page.keyboard.press("Control+c");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), sentence);
+  await button(chat, "返回正文").press("Enter");
+  const body = page.getByLabel("本章正文");
+  await body.press("Control+v");
+  assert.equal(await body.inputValue(), sentence);
+  await page.getByLabel("章节名称").fill("第一章");
+  await button(page, "添加章节").press("Enter");
+  await page.getByLabel("章节名称").fill("第二章");
+  await button(page, "问 Agent").press("Enter");
+  await prompt.fill("未发送的问题留在问答面板");
+  await chat.getByRole("button", { name: "复制回答" }).nth(1).press("Enter");
+  await chat.getByText("已复制", { exact: true }).waitFor();
+  const paragraph = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(paragraph, /\n    print\(/);
+  await button(chat, "返回正文").press("Enter");
+  await body.press("Control+v");
+  assert.equal(await body.inputValue(), paragraph.replaceAll("\r\n", "\n"));
+  await body.press("Home");
+  const caret = await body.evaluate((element) => element.selectionStart);
+  await button(page, "问 Agent").press("Enter");
+  assert.equal(await prompt.inputValue(), "未发送的问题留在问答面板");
+  await page.screenshot({ path: join(screenshots, "author-chat-1280.png") });
+  await page.setViewportSize({ width: 430, height: 820 });
+  assert.ok(await chat.isVisible() && !(await body.isVisible()));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(screenshots, "author-chat-narrow.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", { configurable: true,
+    value: async () => { throw new Error("fixture"); } }));
+  await chat.getByRole("button", { name: "复制回答" }).first().press("Enter");
+  await chat.getByText("剪贴板不可用，请选中回答后手动复制。").waitFor();
+  await button(chat, "返回正文").press("Enter");
+  assert.equal(await body.evaluate((element) => element.selectionStart), caret);
+  await button(page, "试学本章").press("Enter");
+  assert.equal(await page.getByText("未发送的问题留在问答面板", { exact: true }).count(), 0);
+  await button(page, "返回编辑").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.textContent === "试学本章");
+  await page.getByText("有未保存编辑", { exact: true }).waitFor();
+  await button(page, "返回课程与内容").press("Enter");
+  await button(page, "舍弃未保存编辑").press("Enter");
+  await button(page, "新建阅读课").press("Enter");
+  await button(page, "问 Agent").press("Enter");
+  assert.equal(await prompt.inputValue(), "");
+  assert.equal(await answer.count(), 0);
+  let startTask;
+  const gate = new Promise((resume) => { startTask = resume; });
+  await page.route("**/api/author/drafts/*/tasks", async (route) => { await gate; await route.continue(); }, { times: 1 });
+  await prompt.fill("稍后再问的问题");
+  await button(chat, "发送编课问题").press("Enter");
+  try { await button(chat, "取消编课问答").press("Enter"); }
+  finally { startTask(); }
+  await chat.getByRole("alert").getByText(/任务已取消/).waitFor();
+  assert.equal(await prompt.inputValue(), "稍后再问的问题");
+  await button(chat, "返回正文").press("Enter");
+
+  const trace = await readFile(resolve("content/project-packs/agent-trace/starter/trace.txt"), "utf8");
+  const active = page.getByRole("heading", { name: /第 1 章/ });
+  await page.getByLabel("章节名称").fill("匹配返回");
+  await page.getByLabel("本章目标", { exact: true }).fill("按调用 ID 匹配请求和结果");
+  await body.fill(trace.split(/\r?\n/).slice(5, 7).join("\n"));
+  const save = async () => {
+    await button(page, "保存草稿").press("Enter");
+    await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  };
+  const prepare = async (key = "按本章目标拟题") => {
+    await button(page, key).press("Enter");
+    await page.getByRole("region", { name: "本次发送的材料" }).waitFor();
+    await button(page, "确认发送本章材料").press("Enter");
+  };
+  const suggestion = page.getByRole("region", { name: "本章建议" });
+  await save();
+  await prepare();
+  await suggestion.getByText(/缺少把 c-18 与输入对应起来的请求行/).waitFor();
+  await button(page, "放弃建议").press("Enter");
+  await body.fill(trace.replaceAll("\r\n", "\n"));
+  await button(page, "添加章节").press("Enter");
+  await page.getByLabel("章节名称").fill("继续阅读");
+  await button(page, "01　匹配返回").press("Enter");
+  await save();
+  await prepare();
+  await page.getByRole("navigation", { name: "编课章节" }).getByRole("button", { name: /继续阅读/ }).press("Enter");
+  assert.equal(await suggestion.count(), 0);
+  await button(page, "01　匹配返回").press("Enter");
+  await suggestion.getByText(/6 对应 Pi SDK/).waitFor();
+  await active.waitFor();
+  await body.press("End");
+  await body.press("Space");
+  assert.equal(await button(suggestion, "采纳到本章").isEnabled(), false);
+  await save();
+  await button(page, "放弃建议").press("Enter");
+  await button(page, "添加自测题").press("Enter");
+  await page.getByLabel("题干").fill("什么是调用 ID？");
+  await page.getByLabel("参考答案").fill("识别请求的编号");
+  await page.getByLabel("判断依据").fill("凭定义背诵");
+  await save();
+  await prepare("请 AI 检查这道题");
+  await suggestion.getByText(/原题可以只靠背定义作答/).waitFor();
+  await page.screenshot({ path: join(screenshots, "author-review.png") });
+  await button(suggestion, "替换本章原题").press("Enter");
+  await page.getByText("已替换本章原题，并保存草稿。").waitFor();
+  await prepare("请 AI 检查这道题");
+  await suggestion.getByText(/原题可保留/).waitFor();
+  await page.getByLabel("题干").fill("改写后的题干");
+  await save();
+  console.log("P8 controlled author chat, clipboard, review and adoption passed", service.base);
+}
+
+async function verifyNativeZoom(page, service) {
+  const profile = join(data, "edge-zoom");
+  const prefs = join(profile, "Default");
+  await mkdir(prefs, { recursive: true });
+  await writeFile(join(prefs, "Preferences"), JSON.stringify({
+    partition: { default_zoom_level: { x: Math.log(1.25) / Math.log(1.2) } },
+  }));
+  const context = await chromium.launchPersistentContext(profile, { channel: "msedge", headless: true, viewport: null,
+    args: ["--window-size=1280,720", "--force-device-scale-factor=1", "--disable-background-networking"] });
+  try {
+    await context.addCookies(await page.context().cookies());
+    const zoom = context.pages()[0];
+    await zoom.goto(service.base);
+    await button(zoom, "课程与内容").press("Enter");
+    await button(zoom, "新建阅读课").press("Enter");
+    await zoom.locator("summary").filter({ hasText: /^课程设置$/ }).press("Enter");
+    await button(zoom, "问 Agent").press("Enter");
+    assert.deepEqual(await zoom.evaluate(() => ({ ratio: devicePixelRatio, css: getComputedStyle(document.body).zoom,
+      fits: document.documentElement.scrollWidth <= innerWidth })), { ratio: 1.25, css: "1", fits: true });
+    await zoom.waitForFunction(() => document.activeElement?.closest(".author-chat") && document.activeElement.matches("textarea"));
+    const capture = await context.newCDPSession(zoom);
+    const { data: png } = await capture.send("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(screenshots, "author-edge-native-125.png"), Buffer.from(png, "base64"));
+    console.log("P8 Edge native 125% passed", service.base);
+  } finally {
+    await context.close();
+  }
 }
 
 let service;
@@ -185,6 +379,11 @@ try {
   assert.equal(await learner.getByText("返回 B 属于第二次请求", { exact: true }).count(), 0);
   await learner.screenshot({ path: join(screenshots, "published-after-restart.png") });
   console.log("P8 trial, publication, graph and progress restart passed", service.base);
+  if (withAssistant) {
+    await button(learner, "课程与内容").press("Enter");
+    await verifyAssistant(learner, service);
+  }
+  if (formal) await verifyNativeZoom(learner, service);
 } finally {
   await browser.close();
   await service?.stop();

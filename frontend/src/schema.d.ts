@@ -449,6 +449,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/author/drafts/{draft_id}/prepare-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare Review */
+        post: operations["prepare_review_api_author_drafts__draft_id__prepare_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Task */
+        post: operations["start_task_api_author_drafts__draft_id__tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/tasks/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Task */
+        get: operations["get_task_api_author_drafts__draft_id__tasks__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adopt Review */
+        post: operations["adopt_review_api_author_drafts__draft_id__adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -607,6 +675,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Adoption */
+        Adoption: {
+            /** Revision */
+            revision: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Runid */
+            runId: string;
+        };
         /** ApprovalRequest */
         ApprovalRequest: {
             /**
@@ -616,6 +693,85 @@ export interface components {
             callId: string;
             /** Allow */
             allow: boolean;
+        };
+        /** AuthorChat */
+        AuthorChat: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "chat";
+            /** Question */
+            question: string;
+            /** History */
+            history?: components["schemas"]["AuthorTurn"][];
+        };
+        /** AuthorReview */
+        AuthorReview: {
+            /** Revision */
+            revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "draft" | "review";
+            /** Chapterid */
+            chapterId: string;
+            /**
+             * Excerpt
+             * @default
+             */
+            excerpt: string;
+            /**
+             * Intent
+             * @default
+             */
+            intent: string;
+        };
+        /** AuthorRunView */
+        AuthorRunView: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            context: components["schemas"]["Context"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
+            metrics: components["schemas"]["Metrics"];
+            /** Pending */
+            pending: string | null;
+            /** Tool */
+            tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Pisession */
+            piSession: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Proposal */
+            proposal?: string | null;
+            checkResult?: components["schemas"]["CheckResult"] | null;
+            execution?: components["schemas"]["Execution"] | null;
+            result?: components["schemas"]["ReviewResult"] | null;
+        };
+        /** AuthorTurn */
+        AuthorTurn: {
+            /** Question */
+            question: string;
+            /** Answer */
+            answer: string;
         };
         /** Binding */
         Binding: {
@@ -1241,6 +1397,38 @@ export interface components {
             reason: string;
             /** Citations */
             citations: components["schemas"]["RelationCitation"][];
+        };
+        /** ReviewInput */
+        ReviewInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "draft" | "review";
+            /** Title */
+            title: string;
+            /** Objective */
+            objective: string;
+            /** Material */
+            material: string;
+            /** Knowledge */
+            knowledge: string[];
+            original?: components["schemas"]["DraftQuestion"] | null;
+            /** Intent */
+            intent: string;
+        };
+        /** ReviewResult */
+        ReviewResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "suggestion" | "insufficient" | "keep";
+            /** Feedback */
+            feedback: string;
+            /** Quote */
+            quote?: string | null;
+            exercise?: components["schemas"]["SelfTest"] | null;
         };
         /** SaveInput */
         SaveInput: {
@@ -2484,6 +2672,143 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PublicationConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_review_api_author_drafts__draft_id__prepare_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorReview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewInput"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_task_api_author_drafts__draft_id__tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorChat"] | components["schemas"]["AuthorReview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorRunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_task_api_author_drafts__draft_id__tasks__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorRunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopt_review_api_author_drafts__draft_id__adopt_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Adoption"];
             };
         };
         responses: {

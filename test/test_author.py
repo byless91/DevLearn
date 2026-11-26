@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -106,3 +107,72 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         pair(client)
         assert client.get("/api/runs/" + old["runId"]).json() == old
         assert client.get(f"/api/projects/{project}?workspace=practice-a").json()["progress"][chapter["id"]] == "completed"
+
+
+def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        manager = app.state.manager
+        calls = []
+
+        async def simulated_send(kind, **extra):
+            calls.append((kind, extra))
+            if kind == "cancel":
+                manager.receive({"runId": extra["runId"], "type": "cancelled", "payload": {"reason": "cancelled"}})
+
+        monkeypatch.setattr(manager.worker, "send", simulated_send)
+        first = client.post(DRAFTS, json={}).json()
+        second = client.post(DRAFTS, json={}).json()
+        path = DRAFTS + "/" + first["id"]
+        tasks = path + "/tasks"
+        question = {"kind": "chat", "question": "什么是 Python？", "history": []}
+        assert client.post(tasks, json={**question, "mode": "real"}).status_code == 422
+        chat = client.post(tasks, json=question).json()
+        assert chat["context"]["project"] == first["id"]
+        assert calls[0][1]["author"] == question
+        assert calls[0][1]["mode"] == "simulated" and calls[0][1]["exercise"] is False
+        assert client.post(tasks, json=question).status_code == 409
+        assert client.get(f"{DRAFTS}/{second['id']}/tasks/{chat['runId']}").status_code == 404
+        assert client.post(f"/api/runs/{chat['runId']}/cancel", json={}).status_code == 200
+        assert client.get(f"{tasks}/{chat['runId']}").json()["status"] == "cancelled"
+
+        document = first["document"]
+        chapter = document["chapters"][0]
+        chapter.update(title="工具", objective="匹配两条记录", markdown="请求 B 对应结果 B。", knowledgeIds=["tools"])
+        document["chapters"].append({"id": "other"})
+        assert client.post(path, json={"document": document, "revision": 1}).status_code == 200
+        review = {"kind": "draft", "chapterId": chapter["id"], "revision": 2, "intent": "核对 ID"}
+        assert client.post(path + "/prepare-review", json={**review, "excerpt": "不在原文"}).status_code == 422
+        preview = client.post(path + "/prepare-review", json=review).json()
+        assert preview["material"] == chapter["markdown"] and preview["knowledge"] == ["工具调用"]
+        assert preview["intent"] == "核对 ID"
+
+        def respond(run, text):
+            def events():
+                manager.receive({"runId": run, "type": "delta", "payload": {"text": text}})
+                manager.receive({"runId": run, "type": "completed", "payload": {}})
+            client.portal.call(events)
+            return client.get(f"{tasks}/{run}").json()
+
+        exercise = {"prompt": "哪条结果和请求 B 相配？", "answer": "结果 B", "rationale": "依据原文"}
+        candidate = {"kind": "suggestion", "feedback": "请核对依据。", "quote": chapter["markdown"], "exercise": exercise}
+        for invalid in ("错误格式", json.dumps({**candidate, "quote": "假引文"})):
+            run = client.post(tasks, json=review).json()["runId"]
+            assert calls[-1][1]["author"] == preview
+            result = respond(run, invalid)
+            assert (result["status"], result["reason"], result["result"]) == ("failed", "invalid_author_result", None)
+        run = client.post(tasks, json=review).json()["runId"]
+        assert respond(run, json.dumps(candidate))["result"] == candidate
+        assert client.get(path).json()["document"]["chapters"][0]["exercise"] is None
+        adoption = {"runId": run, "chapterId": chapter["id"], "revision": 2}
+        assert client.post(path + "/adopt", json={**adoption, "chapterId": "other"}).status_code == 409
+        assert client.post(path, json={"document": document, "revision": 2}).status_code == 200
+        assert client.post(path + "/adopt", json=adoption).status_code == 409
+        run = client.post(tasks, json={**review, "revision": 3}).json()["runId"]
+        respond(run, json.dumps(candidate))
+        result = client.post(path + "/adopt", json={**adoption, "runId": run, "revision": 3}).json()
+        assert result["document"]["chapters"][0]["exercise"] == exercise
+        assert result["document"]["chapters"][1]["exercise"] is None
+        assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM runs").fetchone()[0]) == 0
+        assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM progress").fetchone()[0]) == 0

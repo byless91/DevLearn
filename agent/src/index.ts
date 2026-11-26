@@ -46,6 +46,59 @@ export interface Start {
   guidance?: string;
   modelId?: string;
   skillVersion?: string;
+  author?: AuthorPrompt;
+}
+
+type AuthorPrompt = { kind: "chat"; question: string; history: { question: string; answer: string }[] }
+  | { kind: "draft" | "review"; title: string; objective: string; material: string; knowledge: string[];
+      original?: { prompt: string; answer: string; rationale: string } | null; intent: string };
+
+function simulateReview(prompt: Extract<AuthorPrompt, { kind: "draft" | "review" }>) {
+  const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
+  const trace = lines.some((line) => line.includes("call_id=c-18"));
+  const request = lines.find((line) => line.includes("tool.request") && line.includes("call_id=c-18") && line.includes("Pi SDK"));
+  const returned = lines.find((line) => line.includes("tool.result") && line.includes("call_id=c-18") && line.includes("count=6"));
+  if (!prompt.objective.trim() || !lines.length || (trace && (!request || !returned))) {
+    return { kind: "insufficient", feedback: trace && !request
+      ? "材料缺少把 c-18 与输入对应起来的请求行，单凭结果无法判断 6 属于哪个输入。请补上请求记录。"
+      : trace && !returned ? "缺少 c-18 的返回行，无法核对字符数。请补上对应返回记录。"
+      : "请先补充一个可观察的学习目标，以及学习者用来判断答案的原文。" };
+  }
+  if (request && returned) {
+    if (prompt.kind === "review" && prompt.original && /c-18|共享调用 ID/.test(prompt.original.prompt) &&
+        prompt.original.answer.includes("Pi SDK") && prompt.original.rationale.includes("c-18")) {
+      return { kind: "keep", feedback: "原题要求实际核对调用 ID。请求和结果的 c-18 一致，原题可保留。", quote: request };
+    }
+    return { kind: "suggestion", quote: request, feedback: prompt.kind === "review"
+      ? "原题可以只靠背定义作答。改为要求在请求和返回间配对并指出原文。"
+      : "让读者用调用 ID 配对，并按记录给出依据。", exercise: {
+      prompt: "第一条返回的 6 对应哪个输入？请找出共享调用 ID 的请求和返回。",
+      answer: "6 对应 Pi SDK。请求是第 05 行，返回是第 06 行。",
+      rationale: "两行都含 c-18。另一组 c-17 对应 agent，返回先后不决定归属。",
+    } };
+  }
+  const quote = lines[0].slice(0, 240);
+  return { kind: "suggestion", quote, feedback: "这是离线示例，请按本章目标检查题目与材料的关联。", exercise: {
+    prompt: `请用自己的话解释这句材料，并说明它怎样帮助你完成本章目标。\n${quote}`,
+    answer: `作答应准确解释原文：${quote}`,
+    rationale: "对照原文保留关键事实，再说明它和本章目标的关联。",
+  } };
+}
+
+async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: Publish) {
+  if (prompt.kind === "chat") {
+    const first = /python/i.test(prompt.question) || /python/i.test(prompt.history.at(-1)?.question ?? "");
+    const lines = first && prompt.history.length ? ["Python 是一种让人用接近自然语言的方式写指令的编程语言。\n", "例如，执行下面的指令会显示一句问候：\n    print(\"你好\")"]
+      : first ? ["Python 是一种通用编程语言。\n", "它可以用来处理表格、自动整理文件，也可以编写网页服务。"]
+      : ["可以先从一个读者熟悉的问题开始，再写一段能观察到的结果。\n", "如果要讨论具体措辞，可以把那一句贴到下一问。"];
+    for (const text of lines) {
+      await delay(70, undefined, { signal });
+      await emit("delta", { text });
+    }
+  } else {
+    await delay(150, undefined, { signal });
+    await emit("delta", { text: JSON.stringify(simulateReview(prompt)) });
+  }
 }
 export type Publish = (
   type: string,
@@ -68,6 +121,13 @@ async function execute(cmd: Start, signal: AbortSignal) {
     send({ runId: cmd.runId, type, payload });
   try {
     await emit("started");
+    if (cmd.author) {
+      if (cmd.mode !== "simulated" || cmd.exercise || cmd.context.disk || cmd.context.relation)
+        throw new Error("tool_policy");
+      await simulateAuthor(cmd.author, signal, emit);
+      await emit("completed");
+      return;
+    }
     const skillHint = cmd.skillVersion === "1.0.0" ? ["先验证一个可观察结果，再继续下一步。"] : [];
     if (cmd.context.disk) {
       if (cmd.mode !== "simulated" || cmd.exercise) throw new Error("tool_policy");

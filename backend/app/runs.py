@@ -99,6 +99,9 @@ class Run:
         self.timed_out = False
         self.tool = None
         self.tool_result = None
+        self.author_kind = None
+        self.author_validate = None
+        self.author_result = None
 
     def record(self, kind, data):
         if self.status in TERMINAL:
@@ -194,6 +197,18 @@ class Manager:
     def receive(self, event):
         run = self.runs.get(event.get("runId"))
         if run and run.id == self.active and event["type"] in EVENTS:
+            if run.author_kind:
+                if event["type"] not in {"started", "delta", *TERMINAL}:
+                    event = {"type": "failed", "payload": {"reason": "tool_policy"}}
+                if event["type"] in TERMINAL and run.status == "cancelling":
+                    event = {"type": "cancelled", "payload": {"reason": "cancelled"}}
+                if event["type"] == "completed" and run.author_validate and not run.timed_out:
+                    try:
+                        run.author_result = run.author_validate(run.text)
+                    except ValueError:
+                        event = {"type": "failed", "payload": {"reason": "invalid_author_result"}}
+                if event["type"] in TERMINAL:
+                    run.author_validate = None
             if event["type"] == "proposal":
                 if (
                     not run.body.disk or run.body.disk.tutorMode != "assist"
@@ -223,6 +238,8 @@ class Manager:
                 self.active = None
                 if self.deadline:
                     self.deadline.cancel()
+                if run.author_kind:
+                    return
                 try:
                     self.history.finish(run)
                 except sqlite3.Error:
@@ -277,6 +294,50 @@ class Manager:
             if self.active == run_id:
                 self.runs[run_id].timed_out = timed_out
                 await self.worker.close()
+
+    def prune_finished(self):
+        for rid, run in list(self.runs.items()):
+            if run.status in TERMINAL and (time.monotonic() - run.started > 300 or len(self.runs) >= 32):
+                del self.runs[rid]
+                self.keys.pop((run.owner, run.body.key), None)
+
+    async def ensure_worker(self):
+        if not self.worker.process or self.worker.process.returncode is not None:
+            await self.worker.close()
+            await self.worker.open()
+
+    async def dispatch_worker(self, run, **fields):
+        try:
+            await self.worker.send("start", runId=run.id, **fields)
+            if self.active == run.id:
+                self.deadline = asyncio.get_running_loop().call_later(
+                    150, lambda: asyncio.create_task(self.stop_slow(run.id, timed_out=True)),
+                )
+        except (OSError, RuntimeError, TimeoutError, ValueError):
+            self.exited()
+
+    async def start_author(self, owner, draft_id, chapter_id, revision, prepare):
+        async with self.lock:
+            if self.active:
+                raise HTTPException(409, "当前已有执行中的任务，请等它完成或取消")
+            payload, validate = prepare()
+            try:
+                await self.ensure_worker()
+            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                raise HTTPException(503, "编课助手暂不可用，请重试") from exc
+            self.prune_finished()
+            run = Run(Start(key=uuid.uuid4()), owner, self.course)
+            run.author_kind, run.author_validate = payload["kind"], validate
+            run.scope = f"author/{draft_id}/{run.author_kind}"
+            run.context = dict(project=draft_id, workspace="practice-a", step=chapter_id,
+                               objective="", file="", selection="", version=revision)
+            selected = preferences(self.history.db)
+            run.execution = {"provider": None, "requestedModel": selected.modelId, "model": None, "skillVersion": None}
+            self.runs[run.id] = run
+            self.active = run.id
+            await self.dispatch_worker(run, mode="simulated", context=run.context,
+                                       question="", exercise=False, author=payload)
+            return run
 
     async def start(self, body, owner):
         async with self.lock:
@@ -372,15 +433,9 @@ class Manager:
             if checking:
                 with file_errors():
                     check_ticket, current = self.checks.confirm(body.testToken, body.workspace, body.step, owner)
-            elif not self.worker.process or self.worker.process.returncode is not None:
-                await self.worker.close()
-                await self.worker.open()
-            for rid, r in list(self.runs.items()):
-                if r.status in TERMINAL and (
-                    time.monotonic() - r.started > 300 or len(self.runs) >= 32
-                ):
-                    del self.runs[rid]
-                    self.keys.pop((r.owner, r.body.key), None)
+            else:
+                await self.ensure_worker()
+            self.prune_finished()
             run = Run(body, owner, course, relation)
             selected = preferences(self.history.db)
             model_id = selected.modelId if body.mode == "real" else None
@@ -408,30 +463,18 @@ class Manager:
             if check_ticket:
                 self.check_task = asyncio.create_task(self.run_check(run, check_ticket.context, current.raw))
                 return run.view()
-            try:
-                await self.worker.send(
-                    "start",
-                    runId=run.id,
-                    mode=body.mode,
-                    context=run.context,
-                    question=question,
-                    exercise=body.exercise,
-                    **({"modelId": model_id} if model_id else {}),
-                    **({"skillVersion": skill_version} if skill_version else {}),
-                    **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
-                    **({"canSuggest": can_suggest} if current else {}),
-                    **(
-                        {"exerciseFeedback": course.steps[body.step].feedback}
-                        if body.exercise
-                        else {}
-                    ),
-                )
-                self.deadline = asyncio.get_running_loop().call_later(
-                    150,
-                    lambda: asyncio.create_task(self.stop_slow(run.id, timed_out=True)),
-                )
-            except (OSError, RuntimeError, TimeoutError):
-                self.exited()
+            await self.dispatch_worker(
+                run,
+                mode=body.mode,
+                context=run.context,
+                question=question,
+                exercise=body.exercise,
+                **({"modelId": model_id} if model_id else {}),
+                **({"skillVersion": skill_version} if skill_version else {}),
+                **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
+                **({"canSuggest": can_suggest} if current else {}),
+                **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
+            )
             return run.view()
 
 
