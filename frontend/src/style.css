@@ -229,6 +229,9 @@ summary { color: var(--muted); cursor: pointer; }
   border: 1px solid #334953;
   border-radius: 8px;
 }
+.graph-dragging {
+  cursor: grabbing !important;
+}
 .graph-heading,
 .graph-controls,
 .graph-legend {

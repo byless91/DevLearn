@@ -25,6 +25,29 @@ const directions: Record<Edge["kind"], string> = {
 const matchesTitle = (item: Node, value: string) =>
   item.title.toLowerCase().includes(value.trim().toLowerCase());
 
+function defaultPositions(nodes: Node[]) {
+  return new Map(nodes.map((item, index) => {
+    const inner = index < 9;
+    const angle = (index - (inner ? 1 : 9)) * Math.PI * 2 / (inner ? 8 : nodes.length - 9);
+    const radius = index === 0 ? 0 : inner ? 154 : 300;
+    return [item.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.75 }];
+  }));
+}
+
+function savedPositions(key: string, nodes: Node[]) {
+  const positions = new Map<string, cytoscape.Position>();
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+    for (const { id } of nodes) {
+      const point = saved?.[id];
+      if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(id, point);
+    }
+  } catch {
+    // A blocked or invalid cache does not affect the default layout.
+  }
+  return positions;
+}
+
 type Props = {
   data: Knowledge;
   open: (step: string, project: string, packVersion: string) => void;
@@ -36,6 +59,9 @@ type Props = {
 export function Graph({ data, open, target, explaining, explain }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
+  const restoreLayout = useRef<() => void>(null);
+  const [hasPositions, setHasPositions] = useState(false);
+  const [layoutStatus, setLayoutStatus] = useState("");
   const [selected, select] = useState(data.nodes.find((item) => item.id === "agent")?.id ?? data.nodes[0].id);
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
@@ -54,21 +80,22 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
   useEffect(() => {
     const element = container.current;
     if (!element) return;
+    const key = `devlearn.graph.positions.${data.packId}.${data.version}`;
+    const defaults = defaultPositions(data.nodes);
+    const saved = savedPositions(key, data.nodes);
+    setHasPositions(saved.size > 0);
+    setLayoutStatus("");
     const cy = cytoscape({
       container: element,
       layout: { name: "preset", fit: false },
+      autounselectify: true,
       minZoom: 0.22,
       maxZoom: 2.5,
       elements: [
-        ...data.nodes.map((item, index) => {
-          const inner = index < 9;
-          const angle = (index - (inner ? 1 : 9)) * Math.PI * 2 / (inner ? 8 : data.nodes.length - 9);
-          const radius = index === 0 ? 0 : inner ? 154 : 300;
-          return {
-            data: { id: item.id, label: item.title, color: types[item.type][1] },
-            position: { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.75 },
-          };
-        }),
+        ...data.nodes.map((item) => ({
+          data: { id: item.id, label: item.title, color: types[item.type][1] },
+          position: { ...(saved.get(item.id) ?? defaults.get(item.id)!) },
+        })),
         ...data.edges.map((edge) => ({ data: { ...edge, label: directions[edge.kind] } })),
       ],
       style: [
@@ -93,6 +120,35 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
       ],
     });
     graph.current = cy;
+    cy.on("mouseover", "node", () => { element.style.cursor = "grab"; });
+    cy.on("mouseout", "node", () => { element.style.cursor = ""; });
+    cy.on("grabon", "node", () => { element.classList.add("graph-dragging"); });
+    cy.on("freeon", "node", () => { element.classList.remove("graph-dragging"); });
+    cy.on("dragfreeon", "node", (event) => {
+      const id = event.target.id();
+      const { x, y } = event.target.position();
+      const previous = saved.get(id) ?? defaults.get(id);
+      if (previous && previous.x === x && previous.y === y) return;
+      saved.set(id, { x, y });
+      setHasPositions(true);
+      try {
+        localStorage.setItem(key, JSON.stringify(Object.fromEntries(saved)));
+        setLayoutStatus("");
+      } catch {
+        setLayoutStatus("当前位置仅保留在当前页面，浏览器无法保存布局。");
+      }
+    });
+    restoreLayout.current = () => {
+      cy.nodes().positions((item) => defaults.get(item.id()) ?? item.position());
+      saved.clear();
+      try {
+        localStorage.removeItem(key);
+        setHasPositions(false);
+        setLayoutStatus("已恢复默认布局。");
+      } catch {
+        setLayoutStatus("当前画布已恢复，浏览器无法清除已保存的布局。");
+      }
+    };
     cy.on("tap", "node", (event) => {
       const item = data.nodes.find((entry) => entry.id === event.target.id());
       if (!item) return;
@@ -115,7 +171,12 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
       if (firstFit) { cy.fit(undefined, 26); firstFit = false; }
     });
     observer.observe(element);
-    return () => { observer.disconnect(); cy.destroy(); graph.current = null; };
+    return () => {
+      observer.disconnect();
+      cy.destroy();
+      graph.current = null;
+      restoreLayout.current = null;
+    };
   }, [data.packId, data.version]);
 
   useEffect(() => {
@@ -195,8 +256,10 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
           const cy = graph.current;
           if (cy) cy.fit(cy.elements(":visible"), 26);
         }}>适应视图</button>
+        <button disabled={!hasPositions} onClick={() => restoreLayout.current?.()}>恢复默认布局</button>
       </div>
     </div>
+    {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
     {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
     <div hidden={matches.length === 0} className="graph" ref={container} role="img" aria-label="知识关系画布，节点也可在下方列表选择" />
     <div className="graph-legend" aria-label="节点图例" hidden={matches.length === 0}>

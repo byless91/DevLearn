@@ -163,6 +163,66 @@ try {
   assert.ok(await graphHeading.evaluate((el) => el === document.activeElement));
   await page.getByRole("button", { name: "重新加载图谱" }).click();
   await page.locator(".graph canvas").first().waitFor();
+  const canvas = page.locator(".graph");
+  const placement = () => canvas.evaluate((element) => Object.fromEntries(
+    element._cyreg.cy.nodes().map((node) => [node.id(), { ...node.position() }]),
+  ));
+  const pointOnGraph = (id) => canvas.evaluate((element, id) => {
+    const { x, y } = element._cyreg.cy.getElementById(id).renderedPosition();
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + x, y: rect.top + y };
+  }, id);
+  const drag = async (start, end) => {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const resetLayout = page.getByRole("button", { name: "恢复默认布局" });
+  const layoutKey = "devlearn.graph.positions.agent-development.1.0.0";
+  await canvas.scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "适应视图" }).click();
+  assert.equal(await resetLayout.isEnabled(), false);
+  const initialPlacement = await placement();
+  const first = await pointOnGraph("tools");
+  const second = await pointOnGraph("mini");
+  const overlap = { x: second.x + (first.x < second.x ? -8 : 8), y: second.y };
+  await page.mouse.move(first.x, first.y);
+  assert.equal(await canvas.evaluate((element) => getComputedStyle(element).cursor), "grab");
+  await drag(first, overlap);
+  const movedToOverlap = await pointOnGraph("tools");
+  assert.ok(Math.hypot(movedToOverlap.x - second.x, movedToOverlap.y - second.y) < 11);
+  await page.screenshot({ path: join(dir, "p7-layout-overlap.png") });
+  await drag(movedToOverlap, first);
+  const finalPointer = { x: first.x + 24, y: first.y + 20 };
+  await drag(await pointOnGraph("tools"), finalPointer);
+  const movedPlacement = await placement();
+  assert.deepEqual(Object.keys(movedPlacement).filter((id) =>
+    movedPlacement[id].x !== initialPlacement[id].x || movedPlacement[id].y !== initialPlacement[id].y,
+  ), ["tools"]);
+  assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), layoutKey), {
+    tools: movedPlacement.tools,
+  });
+  assert.deepEqual(await canvas.evaluate((element) => {
+    const edge = element._cyreg.cy.getElementById("mini.teaches.tools");
+    return [edge.source().id(), edge.target().id(), { ...edge.target().position() }];
+  }), ["mini", "tools", movedPlacement.tools]);
+  await graphDetails.getByRole("heading", { name: "Agent 开发", exact: true }).waitFor();
+  const draggedPoint = await pointOnGraph("tools");
+  await page.mouse.click(draggedPoint.x, draggedPoint.y);
+  await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  await page.screenshot({ path: join(dir, "p7-layout-arranged.png") });
+  await page.getByRole("button", { name: "返回课程" }).click();
+  await graphButton.click();
+  assert.deepEqual(await placement(), movedPlacement);
+  await page.reload();
+  await graphButton.click();
+  await canvas.locator("canvas").first().waitFor();
+  assert.deepEqual(await placement(), movedPlacement);
+  await resetLayout.press("Enter");
+  await page.getByText("已恢复默认布局。").waitFor();
+  assert.deepEqual(await placement(), initialPlacement);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), layoutKey), null);
   await search.fill("不存在的节点");
   await page.getByText("无匹配知识点，请调整筛选。").waitFor();
   assert.equal(await graphDetails.getByRole("heading").count(), 0);
@@ -172,7 +232,6 @@ try {
   await page.screenshot({ path: join(dir, "p2-graph-empty.png") });
   await search.fill("工具调用");
   await page.getByLabel("节点类型").selectOption("concept");
-  const canvas = page.locator(".graph");
   await page.getByRole("button", { name: "适应视图" }).click();
   const nodePoint = await canvas.evaluate((element) => {
     const { x, y } = element._cyreg.cy.getElementById("tools").renderedPosition();
