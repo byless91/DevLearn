@@ -4,6 +4,10 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker.js?worker";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+monaco.editor.defineTheme("devlearn", {
+  base: "vs-dark", inherit: true, rules: [],
+  colors: { "editor.background": "#151E2B", "editorLineNumber.foreground": "#9CACBE" },
+});
 interface BufferState {
   text: string;
   version: number;
@@ -33,10 +37,11 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
     const model = monaco.editor.createModel(buffer.text, language, uri);
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
-      theme: "vs-dark",
+      theme: "devlearn",
       occurrencesHighlight: "off",
       minimap: { enabled: false },
       fontSize: 14,
+      fontFamily: "Consolas, monospace",
       scrollBeyondLastLine: false,
       readOnly,
     };

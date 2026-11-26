@@ -29,6 +29,9 @@ const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
   undone: "已撤销 · 只读查看撤销前的差异",
   outdated: "当前文件版本已变化 · 只读查看这次修改",
 };
+type ChangeError = { text: string; retryProposal?: string; reload?: boolean };
+const tabLabels = { 指导: "指导", 编辑: "编辑", Diff: "修改对比", 测试: "测试" } as const;
+type LessonTab = keyof typeof tabLabels;
 const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "strong", "em", "blockquote"];
 
 export function Workspace() {
@@ -42,6 +45,8 @@ export function Workspace() {
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [bindingForm, showBindingForm] = useState(false);
+  const directoryPanel = useRef<HTMLDetailsElement>(null);
+  const directoryTrigger = useRef<HTMLButtonElement>(null);
   const [bindingRoot, setBindingRoot] = useState("");
   const [bindingAction, setBindingAction] = useState("read");
   const [bindingPreview, setBindingPreview] = useState<Preview>();
@@ -52,12 +57,12 @@ export function Workspace() {
   const [diskRetry, setDiskRetry] = useState(0);
   const [change, setChange] = useState<{ lesson: string; view: Change; version: number }>();
   const [changeBusy, setChangeBusy] = useState(false);
-  const [changeError, setChangeError] = useState("");
+  const [changeError, setChangeError] = useState<ChangeError>();
   const [applied, setApplied] = useState<{ id: string; lesson: string; file: string; revision: string }>();
   const appliedStatus = useRef<HTMLDivElement>(null);
   const diffHeading = useRef<HTMLParagraphElement>(null);
   const [step, setStep] = useState<Step>("messages");
-  const [tab, setTab] = useState("指导");
+  const [tab, setTab] = useState<LessonTab>("指导");
   const [graphOpened, setGraphOpened] = useState(false);
   const [graphVisible, setGraphVisible] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
@@ -77,8 +82,8 @@ export function Workspace() {
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
   const buffers = useRef(new Map<string, Draft>());
   const previews = useRef(new Map<string, Draft>());
-  const [rail, setRail] = useState(205);
-  const [right, setRight] = useState(315);
+  const [rail, setRail] = useState(216);
+  const [right, setRight] = useState(300);
   const viewKey = project + "/" + workspace;
   const course = views[viewKey];
   const binding = project === builtin ? bindings.find((item) => item.id === workspace) : undefined;
@@ -86,6 +91,7 @@ export function Workspace() {
   const pickingFolder = bindingOperation === "choose";
   const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
+  const chapterNumber = course?.lessons.findIndex((lesson) => lesson.id === step);
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
   const draft = buffers.current.get(bufferKey);
@@ -99,6 +105,7 @@ export function Workspace() {
   const appliedHere = applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
+  const lessonTabs: LessonTab[] = binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"];
 
   useEffect(() => { if (appliedHere) appliedStatus.current?.focus(); }, [appliedHere]);
   useEffect(() => { if (pending) diffHeading.current?.focus(); }, [pending]);
@@ -121,7 +128,11 @@ export function Workspace() {
     let current = true;
     setDiskError("");
     void api("/workspaces/" + binding.id + "/file")
-      .then((value: DiskFile) => { if (current) installFile(binding.id, value); })
+      .then((value: DiskFile) => {
+        if (!current) return;
+        installFile(binding.id, value);
+        setChangeError((previous) => previous?.reload ? undefined : previous);
+      })
       .catch((error: Error) => { if (current) setDiskError(error.message); });
     return () => { current = false; };
   }, [binding, diskRetry]);
@@ -130,7 +141,7 @@ export function Workspace() {
     setSelected({ key: "", selection: "", version: 1 });
     setDiskError("");
     setChange(undefined);
-    setChangeError("");
+    setChangeError(undefined);
     if (tab === "测试") setTab("指导");
     setWorkspace(id);
   }
@@ -148,17 +159,17 @@ export function Workspace() {
   async function diskChange(operation: "save" | "undo" | "proposal" | "commit" | "recovery", proposal?: string) {
     if (!binding?.writable || !diskFile || changeBusy) return;
     if (operation === "commit" && (!pending || review || draft?.version !== pending.version)) {
-      setChangeError("草稿已改变，请重新预览。");
+      setChangeError({ text: "草稿已改变，请重新预览。" });
       return;
     }
     if (dirty && operation === "undo") {
-      setChangeError("请先保存或处理编辑草稿。");
+      setChangeError({ text: "请先保存或处理编辑草稿。" });
       return;
     }
     if (operation === "commit" || (operation === "proposal" && applied?.id !== proposal)) setApplied(undefined);
     if (operation === "proposal") setPanel("学习");
     setChangeBusy(true);
-    setChangeError("");
+    setChangeError(undefined);
     const base = "/workspaces/" + workspace;
     try {
       if (operation === "commit" && pending) {
@@ -179,7 +190,7 @@ export function Workspace() {
           });
         if (lessonRef.current !== lessonKey) return;
         if (dirty && operation === "proposal" && !view.reviewStatus) {
-          setChangeError("请先保存或处理编辑草稿。");
+          setChangeError({ text: "请先保存或处理编辑草稿。" });
           return;
         }
         if (view.reviewStatus && view.reviewStatus !== "applied") setApplied(undefined);
@@ -189,10 +200,34 @@ export function Workspace() {
         setPanel("学习");
       }
     } catch (error) {
-      if (lessonRef.current === lessonKey) setChangeError(error instanceof Error ? error.message : String(error));
+      if (lessonRef.current !== lessonKey) return;
+      const interrupted = error instanceof TypeError;
+      const detail = interrupted ? "连接暂时中断。" : error instanceof Error ? error.message : String(error);
+      if (operation === "proposal") {
+        setChange(undefined);
+        setChangeError({ text: "修改提案暂时无法读取。" + detail, retryProposal: interrupted ? proposal : undefined });
+      } else if (operation === "commit") {
+        setChange(undefined);
+        setTab("编辑");
+        setChangeError({ text: "未能确认写入结果。请重新读取文件，核对磁盘内容。" + detail, reload: true });
+      } else {
+        setChangeError({ text: "无法预览变更。" + detail, reload: true });
+      }
     } finally {
       setChangeBusy(false);
     }
+  }
+
+  function reloadFile() {
+    setChange(undefined);
+    setDiskRetry((value) => value + 1);
+  }
+
+  function openPracticeDirectory() {
+    if (directoryPanel.current) directoryPanel.current.open = true;
+    showBindingForm(true);
+    setPanel("章节");
+    requestAnimationFrame(() => directoryTrigger.current?.focus());
   }
 
   async function changeBinding(operation: NonNullable<typeof bindingOperation>) {
@@ -307,7 +342,7 @@ export function Workspace() {
     if (!target) return;
     setSelected({ key: "", selection: "", version: 1 });
     setChange(undefined);
-    setChangeError("");
+    setChangeError(undefined);
     setStep(target.id);
     setTab("指导");
     setGraphVisible(false);
@@ -353,19 +388,30 @@ export function Workspace() {
       </div>
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="brand">DevLearn</div>
-        <p className="muted">工程学习空间</p>
-        <button aria-pressed={graphVisible} onClick={() => showGraph()}>
-          知识关系图谱
-        </button>
-        <button ref={contentTrigger} aria-pressed={contentVisible}
-          onClick={() => { setContentVisible(true); setPanel("学习"); }}>本地内容与设置</button>
-        <hr />
+        {course && <section className="chapter-list" aria-label="课程章节">
+          <h2>{course.title}</h2>
+          {course.lessons.map((lesson, index) => {
+            const state = course.progress[lesson.id] ?? "new";
+            const number = String(index + 1).padStart(2, "0");
+            return <button className="chapter-link" key={lesson.id}
+              aria-label={number + "　" + lesson.title} aria-description={progressLabels[state]}
+              aria-pressed={!graphVisible && !contentVisible && step === lesson.id} onClick={() => go(lesson.id)}>
+              <span className="chapter-number">{number}</span>
+              <span>{lesson.title}</span>
+              <small aria-hidden="true" data-progress={state}>
+                {state === "completed" ? "✓" : state === "learning" ? "◔" : "○"} {progressLabels[state]}
+              </small>
+            </button>;
+          })}
+        </section>}
         {packs.some((item) => item.kind === "project" && !item.builtIn) && <label>
           当前项目<select value={project} onChange={(e) => openProject(e.target.value)}>
             {packs.filter((item) => item.kind === "project").map((item) =>
               <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>
         </label>}
+        <details ref={directoryPanel} className="rail-disclosure">
+        <summary>练习目录</summary>
         <label>
           当前练习目录
           <select value={workspace} onChange={(e) => chooseWorkspace(e.target.value)}>
@@ -374,7 +420,8 @@ export function Workspace() {
             {project === builtin && bindings.map((item) => <option key={item.id} value={item.id}>{item.root}</option>)}
           </select>
         </label>
-        {project === builtin && <button aria-expanded={bindingForm} onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>}
+        {project === builtin && <button ref={directoryTrigger} aria-expanded={bindingForm}
+          onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>}
         {project === builtin && bindingForm && <form className="binding-form" onSubmit={(event) => {
           event.preventDefault();
           void changeBinding("preview");
@@ -404,21 +451,15 @@ export function Workspace() {
           <p title={binding.root}>{binding.file} · {binding.writable ? "已初始化" : "只读"}</p>
           <button disabled={bindingBusy} onClick={() => void changeBinding("unbind")}>解除绑定</button>
         </div>}
-        {course && <>
-          <h2>{course.title}</h2>
-          {course.lessons.map((lesson, index) => (
-            <div className="step-entry" key={lesson.id}>
-              <button aria-pressed={!graphVisible && step === lesson.id} onClick={() => go(lesson.id)}>
-                0{index + 1}　{lesson.title}
-              </button>
-              <small>{progressLabels[course.progress[lesson.id] ?? "new"]}</small>
-            </div>
-          ))}
-        </>}
-        <label className="width">
-          导航宽度
-          <input type="range" min="160" max="250" value={rail} onChange={(e) => setRail(+e.target.value)} />
-        </label>
+        </details>
+        <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
+        <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
+          onClick={() => { setContentVisible(true); setPanel("学习"); }}>本地内容与设置</button>
+        <details className="rail-disclosure layout-width">
+          <summary>布局</summary>
+          <label className="width">导航宽度<input type="range" min="180" max="250" value={rail} onChange={(e) => setRail(+e.target.value)} /></label>
+          <label className="width">导师栏宽度<input type="range" min="265" max="400" value={right} onChange={(e) => setRight(+e.target.value)} /></label>
+        </details>
       </nav>
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         <small>Agent 开发{course && "　/　" + course.title}</small>
@@ -455,9 +496,11 @@ export function Workspace() {
         </div>
         <div hidden={graphVisible}>
         {course && chapter && <>
-          <h1>{chapter.title}</h1>
-          <span className="tag">{course.file.endsWith(".py") ? "Python" : "文本原稿"}</span>
-          <p>{chapter.objective}</p>
+          <header className="chapter-heading">
+            <small>第 {(chapterNumber ?? 0) + 1} 章</small>
+            <h1>{chapter.title}</h1>
+            <p className="chapter-objective">{chapter.objective}</p>
+          </header>
           <div className="actions knowledge-links" aria-label="本章知识">
             {chapter.knowledgeIds.map((id) =>
               <button key={id} onClick={() => showGraph(id, course.knowledgePack)}>
@@ -465,26 +508,33 @@ export function Workspace() {
                   ? knowledge.nodes.find((item) => item.id === id)?.title ?? id : id}
               </button>)}
           </div>
-          <div className="actions">
-            {(binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"]).map((t) => (
-              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>{t}</button>
+          <div className="lesson-tabs" role="group" aria-label="章节视图">
+            {lessonTabs.map((t) => (
+              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>{tabLabels[t]}</button>
             ))}
           </div>
           {appliedHere && <div className="file-change-notice" ref={appliedStatus} tabIndex={-1} role="status">
             <strong>已将修改应用到 {appliedHere.file}。</strong>
-            {tab !== "测试" && <button onClick={() => { setChange(undefined); setTab("测试"); }}>打开本步测试</button>}
+            {tab !== "测试" && <button className="primary" onClick={() => { setChange(undefined); setTab("测试"); }}>打开本步测试</button>}
           </div>}
-          {changeError && <p role="alert">{changeError}</p>}
+          {changeError && <div className="operation-alert" role="alert">
+            <p>{changeError.text}</p>
+            {changeError.retryProposal && <button onClick={() => void diskChange("proposal", changeError.retryProposal)}>重试读取提案</button>}
+            {changeError.reload && !diskError && <button onClick={reloadFile}>重新读取文件</button>}
+          </div>}
           {binding?.writable && <ExercisePanel key={lessonKey} workspace={workspace} step={step}
             packVersion={course.version} file={course.file} revision={diskError ? undefined : diskFile?.revision}
             dirty={dirty} busyTutor={tutorBusy} hidden={tab !== "测试"} />}
           {tab === "测试" ? null : tab === "指导" ? (
             <article className="lesson-guide">
+              <div className="actions lesson-entry">
+                <button className="primary" onClick={() => setTab("编辑")}>打开 {course.file}</button>
+                {course.builtIn && !binding && <button onClick={openPracticeDirectory}>配置练习目录</button>}
+              </div>
               <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>
                 {chapter.markdown}
               </Markdown>
               <div className="actions">
-                <button onClick={() => setTab("编辑")}>打开 {course.file}</button>
                 <button disabled={progress === "completed" || completion?.busy} onClick={() => void complete()}>
                   {status?.busy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
                 </button>
@@ -494,7 +544,7 @@ export function Workspace() {
           </article>
           ) : binding && (diskError || !diskFile) ? (
             diskError ? <div role="alert"><p>{diskError}</p>
-              <button onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button></div>
+              <button onClick={reloadFile}>重新读取文件</button></div>
               : <p role="status">正在读取练习文件…</p>
           ) : <>
             <p className="muted">{binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
@@ -509,7 +559,7 @@ export function Workspace() {
               </p>}
               <div className="actions">
                 {pending ? <>
-                  {!review && pending.view.kind !== "recovery" && <button disabled={changeBusy} onClick={() => void diskChange("commit")}>
+                  {!review && pending.view.kind !== "recovery" && <button className="primary" disabled={changeBusy} onClick={() => void diskChange("commit")}>
                     {pending.view.kind === "undo" ? "确认撤销" : pending.view.kind === "save" ? "确认保存" : "应用修改"}
                   </button>}
                   <button disabled={changeBusy} onClick={() => { setChange(undefined); setTab("编辑"); }}>
@@ -517,14 +567,14 @@ export function Workspace() {
                   </button>
                 </> : <>
                   {binding.writable && <>
-                    <button disabled={!dirty || changeBusy} onClick={() => void diskChange("save")}>
+                    <button className={dirty ? "primary" : undefined} disabled={!dirty || changeBusy || changeError?.reload} onClick={() => void diskChange("save")}>
                       {stale ? "与最新文件比较草稿" : "预览保存"}
                     </button>
-                    <button disabled={!diskFile.canUndo || dirty || changeBusy} onClick={() => void diskChange("undo")}>预览撤销</button>
+                    <button disabled={!diskFile.canUndo || dirty || changeBusy || changeError?.reload} onClick={() => void diskChange("undo")}>预览撤销</button>
                     {diskFile.recoveryRequired && <button disabled={changeBusy}
                       onClick={() => void diskChange("recovery")}>比较恢复记录</button>}
                   </>}
-                  <button disabled={changeBusy} onClick={() => setDiskRetry((value) => value + 1)}>重新读取文件</button>
+                  {!changeError?.reload && <button disabled={changeBusy} onClick={reloadFile}>重新读取文件</button>}
                 </>}
               </div>
               {pending?.view.kind === "recovery" && <p>比较操作前的快照和当前磁盘内容。</p>}
@@ -554,10 +604,6 @@ export function Workspace() {
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")} />
-        <label className="width">
-          导师栏宽度
-          <input type="range" min="270" max="420" value={right} onChange={(e) => setRight(+e.target.value)} />
-        </label>
       </div>
     </div>
   );

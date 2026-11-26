@@ -114,15 +114,16 @@ export function ExercisePanel(props: Props) {
       <p>运行内置检查 {preview.check.checkId} · 检查器 {preview.check.checkerVersion} · 版本 {preview.check.revision.slice(0, 12)}</p>
       <p>在临时目录运行本次已保存的练习副本。代码使用当前 Windows 用户权限，请仅确认运行你信任的代码。</p>
       <div className="actions">
-        <button type="button" disabled={submitting || dirty || busyTutor || revision !== preview.check.revision}
+        <button className="primary" type="button" disabled={submitting || dirty || busyTutor || revision !== preview.check.revision}
           onClick={() => void action("start")}>确认运行测试</button>
         <button type="button" onClick={() => setPreview(undefined)}>取消测试预览</button>
       </div>
     </div>}
-    {!preview && !active && <button type="button" disabled={submitting || dirty || busyTutor || !revision}
+    {!preview && !active && <button className="primary" type="button" disabled={submitting || dirty || busyTutor || !revision}
       onClick={() => void action("preview")}>预览本步测试</button>}
     {active && <button type="button" disabled={submitting} onClick={() => void action("cancel")}>取消测试</button>}
-    {run && <div className="exercise-result" aria-live="polite">
+    {run && <div className="exercise-result" aria-live="polite"
+      data-result={stale ? "stale" : run.checkResult?.passed ? "pass" : active ? "active" : "attention"}>
       <strong>{active ? "正在检查…" : run.status === "cancelled" ? "测试已取消"
         : run.status === "failed" ? errors[run.reason ?? ""] ?? "无法完成测试，请重试。"
         : run.checkResult?.passed ? "检查通过" : "检查未通过"}</strong>

@@ -14,7 +14,7 @@ const dev = process.argv.includes("--dev");
 const live = process.argv.includes("--real");
 let base = dev ? "http://127.0.0.1:5173" : "http://127.0.0.1:8765";
 const dataDir = await mkdtemp(join(tmpdir(), "devlearn-browser-"));
-const dir = resolve("test-results", dev ? "dev" : "production");
+const dir = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? join("test-results", dev ? "dev" : "production"));
 await mkdir(dir, { recursive: true });
 const server = spawn(
   resolve("backend/.venv/Scripts/python.exe"),
@@ -90,6 +90,16 @@ try {
   await messages.waitFor();
   await page.getByRole("heading", { name: "分级提示" }).waitFor();
   await page.screenshot({ path: join(dir, "p1-messages.png") });
+  const layout = page.locator("summary").filter({ hasText: /^布局$/ });
+  await layout.press("Enter");
+  const railWidth = page.getByRole("slider", { name: "导航宽度" });
+  const originalWidth = await railWidth.inputValue();
+  await railWidth.press("ArrowRight");
+  assert.ok(Number(await railWidth.inputValue()) > Number(originalWidth));
+  await railWidth.press("ArrowLeft");
+  await layout.press("Enter");
+  assert.ok(await layout.evaluate((element) => element === document.activeElement));
+  const practiceDirectory = page.locator("summary").filter({ hasText: /^练习目录$/ });
 
   const submissions = [];
   const record = (request) => {
@@ -125,6 +135,7 @@ try {
   await page.reload();
   await loop.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  await practiceDirectory.press("Enter");
   await page.getByLabel("当前练习目录").selectOption("practice-b");
   await complete.waitFor();
   await page.getByLabel("当前练习目录").selectOption("practice-a");
@@ -271,7 +282,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "编辑", exact: true }).getAttribute("aria-pressed"), "true");
   await editor.locator(".view-lines").getByText(/内存练习/).waitFor();
   await page.screenshot({ path: join(dir, "p2-course-return.png") });
-  await page.getByRole("button", { name: "Diff", exact: true }).click();
+  await page.getByRole("button", { name: "修改对比", exact: true }).click();
   await page.locator(".monaco-diff-editor").waitFor();
   await page
     .locator(
@@ -293,6 +304,7 @@ try {
   page.on("request", countSubmissions);
   await page.reload();
   await tools.click();
+  await practiceDirectory.press("Enter");
   await page.getByRole("button", { name: "允许一次" }).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem("devlearn.last")), beforeReload);
   assert.equal(resubmitted, 0);
@@ -439,7 +451,10 @@ try {
   await tutor.getByText(/等待异步结果/).waitFor();
   await page.getByLabel("教学模式").selectOption("assist");
   await send.click();
-  await page.getByRole("button", { name: "查看修改提案" }).click();
+  await page.route("**/api/workspaces/*/changes/*", (route) => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: "查看修改提案" }).press("Enter");
+  await page.getByRole("alert").getByText(/修改提案暂时无法读取.*连接暂时中断/).waitFor();
+  await page.getByRole("button", { name: "重试读取提案" }).press("Enter");
   await page.locator(".monaco-diff-editor:visible").waitFor();
   await page.screenshot({ path: join(dir, "p3-proposal.png") });
   assert.deepEqual(await readFile(practiceFile), originalBytes);
@@ -449,7 +464,7 @@ try {
   const appliedNotice = page.getByRole("status").filter({ hasText: "已将修改应用到 loop.py。" });
   await appliedNotice.waitFor();
   assert.ok(await appliedNotice.evaluate((element) => element === document.activeElement));
-  await page.getByRole("button", { name: "查看修改提案" }).click();
+  await page.getByRole("button", { name: "查看修改提案" }).press("Enter");
   await page.getByText(/已应用 · 只读查看这次修改/).waitFor();
   const reviewedDiff = page.locator(".monaco-diff-editor:visible");
   async function expectToolDiff() {
@@ -460,7 +475,41 @@ try {
   assert.equal(await page.getByRole("button", { name: "应用修改", exact: true }).count(), 0);
   assert.deepEqual(await readFile(practiceFile), changedBytes);
   await page.screenshot({ path: join(dir, "p5-assist-reviewed.png"), mask: [diskPicker], maskColor: "#242a36" });
-  await appliedNotice.getByRole("button", { name: "打开本步测试" }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForFunction(() => [...document.querySelectorAll(".pane")].every((element) =>
+    element.scrollWidth <= element.clientWidth + 1));
+  await page.screenshot({ path: join(dir, "p6-workbench-1280.png"), mask: [diskPicker], maskColor: "#242a36" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const zoomProfile = join(dataDir, "edge-zoom");
+  const zoomPreferences = join(zoomProfile, "Default");
+  await mkdir(zoomPreferences, { recursive: true });
+  // Edge reads the Chromium page-zoom preference for the default partition.
+  await writeFile(join(zoomPreferences, "Preferences"), JSON.stringify({
+    partition: { default_zoom_level: { x: Math.log(1.25) / Math.log(1.2) } },
+  }));
+  const zoomContext = await chromium.launchPersistentContext(zoomProfile, {
+    channel: "msedge", headless: true, viewport: null,
+    args: ["--window-size=1280,720", "--force-device-scale-factor=1", "--disable-background-networking"],
+  });
+  try {
+    await zoomContext.addCookies(await page.context().cookies());
+    const zoomPage = zoomContext.pages()[0];
+    await zoomPage.goto(base);
+    await zoomPage.getByRole("button", { name: "03　实现工具调用" }).press("Enter");
+    await zoomPage.getByRole("button", { name: "打开 loop.py" }).press("Enter");
+    await zoomPage.locator(".monaco-editor:visible").waitFor();
+    assert.deepEqual(await zoomPage.evaluate(() => ({
+      zoom: devicePixelRatio, css: getComputedStyle(document.body).zoom,
+      fits: document.documentElement.scrollWidth <= innerWidth,
+      promptVisible: document.querySelector(".tutor textarea").getBoundingClientRect().bottom <= innerHeight,
+    })), { zoom: 1.25, css: "1", fits: true, promptVisible: true });
+    const capture = await zoomContext.newCDPSession(zoomPage);
+    const { data } = await capture.send("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(dir, "p6-edge-native-125.png"), Buffer.from(data, "base64"));
+  } finally {
+    await zoomContext.close();
+  }
+  await appliedNotice.getByRole("button", { name: "打开本步测试" }).press("Enter");
   await page.getByRole("heading", { name: "本步检查" }).waitFor();
   await runDiskCheck("检查通过");
   await page.screenshot({ path: join(dir, "p3-check-passed.png") });

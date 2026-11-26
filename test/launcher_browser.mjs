@@ -144,6 +144,7 @@ async function prepareDiskExercise(page) {
   const practice = join(data, "Mini Agent 练习");
   const path = join(practice, "loop.py");
   await mkdir(practice);
+  await page.locator("summary").filter({ hasText: /^练习目录$/ }).click();
   await button(page, "绑定本机目录").click();
   await page.getByLabel("本机绝对路径").fill(practice);
   await page.getByLabel("绑定方式").selectOption("initialize");
@@ -229,6 +230,7 @@ async function learnTools(page, workspace, path, original) {
 }
 
 async function recoverDiskExercise(page, workspace, path, original, saved) {
+  await page.locator("summary").filter({ hasText: /^练习目录$/ }).click();
   await page.getByLabel("当前练习目录").selectOption(workspace);
   await button(page, "03　实现工具调用").click();
   await button(page, "已完成").waitFor();

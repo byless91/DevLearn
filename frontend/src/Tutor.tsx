@@ -233,7 +233,7 @@ export function Tutor(props: TutorProps) {
               {visible.mode === "real" ? "DoCode" : "模拟"} ·{" "}
               {labels[visible.status]}
             </small>
-            <p>{visible.text}</p>
+          <p className="tutor-response">{visible.text}</p>
             {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
             {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
             {visible.mode === "real" && <small>
@@ -276,18 +276,15 @@ export function Tutor(props: TutorProps) {
                 ))}
               </div>
             )}
-            {visible.metrics.totalMs !== null && (
-              <small>
-                总耗时 {visible.metrics.totalMs} ms · 首段{" "}
-                {visible.metrics.firstTokenMs ?? "—"} ms
-              </small>
-            )}
-            {visible.metrics.usage && (
-              <small>
-                输入 {visible.metrics.usage.input} · 输出{" "}
-                {visible.metrics.usage.output} tokens
-              </small>
-            )}
+            {(visible.metrics.totalMs !== null || visible.metrics.usage) && <details className="run-details">
+              <summary>调用详情</summary>
+              {visible.metrics.totalMs !== null && <small>
+                总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
+              </small>}
+              {visible.metrics.usage && <small>
+                输入 {visible.metrics.usage.input} · 输出 {visible.metrics.usage.output} tokens
+              </small>}
+            </details>}
           </>
         ) : (
           <p>{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。" : "选择练习代码，向导师询问当前步骤。"}</p>
@@ -328,7 +325,7 @@ export function Tutor(props: TutorProps) {
           readOnly={actualMode === "real"}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <button disabled={busy || !props.packVersion || !prompt.trim() ||
+        <button className="primary" disabled={busy || !props.packVersion || !prompt.trim() ||
           Boolean(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist")))}>发送提问</button>
         {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
         </>}
