@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .security import Pairing, guard
 from .runs import Manager, router
 from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
-from .knowledge import GraphView, graph_for
+from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, tags_for
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .folder_picker import FolderPicker
@@ -74,6 +74,16 @@ async def health(request: Request):
 @app.get("/api/knowledge/graph", response_model=GraphView)
 async def knowledge_graph(request: Request, pack: ContentId = BUILTIN_GRAPH):
     return graph_for(request.app.state.manager, pack)
+
+
+@app.get("/api/knowledge/tags", response_model=list[TagGroup])
+async def knowledge_tags(request: Request):
+    return tags_for(request.app.state.manager)
+
+
+@app.post("/api/knowledge/tags", response_model=list[TagGroup])
+async def update_knowledge_tag(body: TagChange, request: Request):
+    return change_tag(request.app.state.manager, body)
 
 
 @app.get("/api/history")

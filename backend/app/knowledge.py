@@ -1,7 +1,9 @@
-"""Read and validate the bundled Agent development graph."""
+"""Read knowledge graphs and manage local personal tags."""
 from datetime import date
 from pathlib import Path
-from typing import Literal
+import sqlite3
+from typing import Annotated, Literal
+from unicodedata import category, normalize
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -21,6 +23,7 @@ RELATION_LABELS = {
     "teaches": "教授",
     "related_to": "关联",
 }
+NodeId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
 
 
 class Source(BaseModel):
@@ -50,7 +53,7 @@ class Source(BaseModel):
 class Node(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    id: NodeId
     title: str = Field(min_length=1, max_length=64)
     type: Literal["domain", "concept", "framework", "library", "architecture", "pattern", "tool", "project"]
     summary: str = Field(min_length=1, max_length=200)
@@ -126,6 +129,39 @@ class ImportedKnowledge(KnowledgePack):
     rights: str = Field(min_length=1, max_length=300)
 
 
+class TagChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    packId: ContentId
+    packVersion: str = Field(max_length=32, pattern=r"^\d+\.\d+\.\d+$")
+    nodeId: NodeId
+    name: str = Field(min_length=1, max_length=24)
+    action: Literal["add", "remove"]
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value):
+        if not isinstance(value, str):
+            return value
+        name = normalize("NFC", value.strip())
+        if any(category(character) in {"Cc", "Cs"} for character in name):
+            raise ValueError("标签不能包含控制字符")
+        return name
+
+
+class TaggedNode(BaseModel):
+    packId: str
+    packVersion: str
+    packTitle: str
+    nodeId: str
+    nodeTitle: str
+
+
+class TagGroup(BaseModel):
+    name: str
+    nodes: list[TaggedNode]
+
+
 def graph_view(pack_id: str, pack: KnowledgePack, courses: list[Course]):
     links: dict[str, list[LessonLink]] = {node.id: [] for node in pack.nodes}
     for course in courses:
@@ -156,14 +192,61 @@ def load_knowledge(course: Course) -> GraphView:
     return graph_view(BUILTIN_GRAPH, pack, [course])
 
 
-def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
+def knowledge_pack_for(manager, pack_id):
     try:
         if pack_id == BUILTIN_GRAPH and manager.knowledge is None:
             manager.knowledge = load_knowledge(manager.course)
-        pack = manager.knowledge if pack_id == BUILTIN_GRAPH else manager.packs.knowledge(pack_id)
-        return graph_view(pack_id, pack, list(manager.packs.courses()))
+        return manager.knowledge if pack_id == BUILTIN_GRAPH else manager.packs.knowledge(pack_id)
     except (OSError, ValueError) as exc:
         raise HTTPException(503, "知识图谱暂不可用，请检查已安装内容后重试") from exc
+
+
+def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
+    try:
+        return graph_view(pack_id, knowledge_pack_for(manager, pack_id), list(manager.packs.courses()))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "知识图谱暂不可用，请检查已安装内容后重试") from exc
+
+
+def tags_for(manager) -> list[TagGroup]:
+    packs = {}
+    groups = {}
+    try:
+        for name, pack_id, version, node_id in manager.history.knowledge_tags():
+            if pack_id not in packs:
+                try:
+                    packs[pack_id] = knowledge_pack_for(manager, pack_id)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                    packs[pack_id] = None
+            pack = packs[pack_id]
+            if pack is None or pack.version != version:
+                continue
+            node = next((node for node in pack.nodes if node.id == node_id), None)
+            if node is not None:
+                group = groups.setdefault(name, [])
+                group.append(TaggedNode(packId=pack_id, packVersion=version, packTitle=pack.title,
+                                        nodeId=node_id, nodeTitle=node.title))
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "暂时无法读取标签，请重试") from exc
+    return [TagGroup(name=name, nodes=nodes) for name, nodes in groups.items()]
+
+
+def change_tag(manager, body: TagChange) -> list[TagGroup]:
+    try:
+        pack = knowledge_pack_for(manager, body.packId)
+        if pack.version != body.packVersion:
+            raise HTTPException(409, "知识包版本已变更，请重新加载图谱")
+        if all(node.id != body.nodeId for node in pack.nodes):
+            raise HTTPException(404, "该知识点不存在")
+        history = manager.history
+        with history.db:
+            history.change_knowledge_tag(body.name, body.packId, body.packVersion, body.nodeId,
+                                         add=body.action == "add")
+            return tags_for(manager)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "暂时无法保存标签，请重试") from exc
 
 
 def relation_for(manager, ref: RelationRef) -> RelationSnapshot:

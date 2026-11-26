@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import cytoscape from "cytoscape";
+import { api } from "./api";
 import type { components } from "./schema";
 
 export type Knowledge = components["schemas"]["GraphView"];
 type Edge = Knowledge["edges"][number];
 type Node = Knowledge["nodes"][number];
+type Tag = components["schemas"]["TagGroup"];
+type TagAction = components["schemas"]["TagChange"]["action"];
+const tagsPath = "/knowledge/tags";
 
 const types: Record<Node["type"], [string, string]> = {
   domain: ["领域", "#51d1bb"],
@@ -48,6 +52,73 @@ function savedPositions(key: string, nodes: Node[]) {
   return positions;
 }
 
+function NodeTags({ groups, names, busy, change }: {
+  groups: Tag[];
+  names: string[];
+  busy: boolean;
+  change: (name: string, action: TagAction) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const namesId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (editing) inputRef.current?.focus(); }, [editing]);
+
+  async function save(name: string, action: TagAction) {
+    setError("");
+    setFeedback("");
+    try {
+      await change(name, action);
+      if (action === "add") {
+        setInput("");
+        setFeedback(`已添加「${name}」。`);
+      } else {
+        (editing ? inputRef.current : addButton.current)?.focus();
+        setFeedback(`已移除「${name}」。`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "暂时无法保存标签，请重试");
+    }
+  }
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const name = input.trim().normalize("NFC");
+    setFeedback("");
+    if (!name) setError("请输入标签名。");
+    else if ([...name].length > 24) setError("标签名最多 24 个字符。");
+    else if (/[\p{Cc}\p{Cs}]/u.test(name)) setError("标签名不能包含控制字符。");
+    else if (names.includes(name)) setError("这个知识点已有该标签。");
+    else void save(name, "add");
+  }
+
+  return <div className="node-tags" aria-label="知识点标签" role="group">
+    <div className="node-tag-actions">
+      {names.map((name) => <span key={name} className="node-tag">
+        <span>{name}</span><button type="button" aria-label={`移除标签 ${name}`} disabled={busy}
+          onClick={() => void save(name, "remove")}>×</button>
+      </span>)}
+      <button className="node-tag-add" ref={addButton} aria-expanded={editing}
+        onClick={() => { setEditing(!editing); setError(""); }}>
+        {editing ? "收起标签输入" : "添加标签"}
+      </button>
+    </div>
+    {editing && <form className="node-tag-form" onSubmit={add}>
+      <label>标签名称<input ref={inputRef} autoComplete="off" value={input} list={namesId} readOnly={busy}
+        placeholder="例如 待复习" onChange={(event) => { setInput(event.target.value); setError(""); }} /></label>
+      <datalist id={namesId}>{groups.filter((group) => !names.includes(group.name)).map((group) =>
+        <option key={group.name} value={group.name} />)}</datalist>
+      <button disabled={busy}>{busy ? "正在保存…" : "保存标签"}</button>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+    {feedback && <p className="hint" role="status">{feedback}</p>}
+  </div>;
+}
+
 type Props = {
   data: Knowledge;
   open: (step: string, project: string, packVersion: string) => void;
@@ -67,6 +138,11 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
   const [type, setType] = useState("");
   const [local, setLocal] = useState(false);
   const [relation, setRelation] = useState("");
+  const [tags, setTags] = useState<Tag[]>();
+  const [tagsError, setTagsError] = useState("");
+  const [tagsRetry, setTagsRetry] = useState(0);
+  const savingTag = useRef(false);
+  const [tagBusy, setTagBusy] = useState(false);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
   const neighbors = new Set([selected, ...edges.flatMap((edge) => [edge.source, edge.target])]);
   const matches = data.nodes.filter((item) =>
@@ -76,6 +152,31 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
   const node = matches.find((item) => item.id === selected);
   const current = node && edges.find((edge) => edge.id === relation);
   const title = (id: string) => data.nodes.find((item) => item.id === id)?.title ?? id;
+  const nodeTags = tags?.filter((tag) => tag.nodes.some((member) =>
+    member.packId === data.packId && member.packVersion === data.version && member.nodeId === node?.id,
+  )).map((tag) => tag.name);
+
+  useEffect(() => {
+    let current = true;
+    setTagsError("");
+    void api(tagsPath).then((result: Tag[]) => { if (current) setTags(result); })
+      .catch(() => { if (current) setTagsError("暂时无法读取标签，请重试。"); });
+    return () => { current = false; };
+  }, [tagsRetry]);
+
+  async function changeTag(nodeId: string, name: string, action: TagAction) {
+    if (savingTag.current) throw new Error("标签正在保存，请稍后重试。");
+    savingTag.current = true;
+    setTagBusy(true);
+    try {
+      const body = { packId: data.packId, packVersion: data.version, nodeId, name, action };
+      const result: Tag[] = await api(tagsPath, body);
+      setTags(result);
+    } finally {
+      savingTag.current = false;
+      setTagBusy(false);
+    }
+  }
 
   useEffect(() => {
     const element = container.current;
@@ -273,6 +374,11 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
         <small>{types[node.type][0]}</small>
         <h2>{node.title}</h2>
         <p>{node.summary}</p>
+        {tags && nodeTags ? <NodeTags key={node.id} groups={tags} names={nodeTags} busy={tagBusy}
+          change={(name, action) => changeTag(node.id, name, action)} /> : tagsError && <div>
+          <p role="alert">{tagsError}</p>
+          <button onClick={() => setTagsRetry((value) => value + 1)}>重新加载标签</button>
+        </div>}
         <div className="actions graph-lessons">
           {data.lessons[node.id]?.map((lesson) =>
             <button key={lesson.project + "/" + lesson.id}

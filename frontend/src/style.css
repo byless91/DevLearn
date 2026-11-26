@@ -294,6 +294,51 @@ summary { color: var(--muted); cursor: pointer; }
 .graph-detail h2 {
   margin-block: 4px;
 }
+.node-tags {
+  margin-block: 12px;
+}
+.node-tag-actions,
+.node-tag-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.node-tag,
+.node-tag-add {
+  font-size: .88rem;
+}
+.node-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding-inline-start: 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--pane);
+}
+.node-tag button {
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+}
+.node-tag-form {
+  align-items: end;
+  margin-block: 8px;
+}
+.node-tag-form label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.node-tag-form input {
+  min-width: 0;
+  width: min(220px, 100%);
+}
+.node-tags p {
+  margin: 6px 0 0;
+}
 .graph-detail details {
   margin-top: 12px;
 }

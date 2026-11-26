@@ -413,6 +413,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge Tags */
+        get: operations["knowledge_tags_api_knowledge_tags_get"];
+        put?: never;
+        /** Update Knowledge Tag */
+        post: operations["update_knowledge_tag_api_knowledge_tags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -1126,6 +1144,42 @@ export interface components {
             proposal?: string | null;
             checkResult?: components["schemas"]["CheckResult"] | null;
             execution?: components["schemas"]["Execution"] | null;
+        };
+        /** TagChange */
+        TagChange: {
+            /** Packid */
+            packId: string;
+            /** Packversion */
+            packVersion: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Name */
+            name: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "remove";
+        };
+        /** TagGroup */
+        TagGroup: {
+            /** Name */
+            name: string;
+            /** Nodes */
+            nodes: components["schemas"]["TaggedNode"][];
+        };
+        /** TaggedNode */
+        TaggedNode: {
+            /** Packid */
+            packId: string;
+            /** Packversion */
+            packVersion: string;
+            /** Packtitle */
+            packTitle: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Nodetitle */
+            nodeTitle: string;
         };
         /** TutorSettings */
         TutorSettings: {
@@ -2091,6 +2145,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_tags_api_knowledge_tags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagGroup"][];
+                };
+            };
+        };
+    };
+    update_knowledge_tag_api_knowledge_tags_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagGroup"][];
                 };
             };
             /** @description Validation Error */

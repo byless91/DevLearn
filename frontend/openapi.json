@@ -953,6 +953,68 @@
         }
       }
     },
+    "/api/knowledge/tags": {
+      "get": {
+        "summary": "Knowledge Tags",
+        "operationId": "knowledge_tags_api_knowledge_tags_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagGroup"
+                  },
+                  "type": "array",
+                  "title": "Response Knowledge Tags Api Knowledge Tags Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Update Knowledge Tag",
+        "operationId": "update_knowledge_tag_api_knowledge_tags_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagGroup"
+                  },
+                  "type": "array",
+                  "title": "Response Update Knowledge Tag Api Knowledge Tags Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/history": {
       "get": {
         "summary": "History",
@@ -3022,6 +3084,104 @@
           "reason"
         ],
         "title": "State"
+      },
+      "TagChange": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Packid"
+          },
+          "packVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d+\\.\\d+\\.\\d+$",
+            "title": "Packversion"
+          },
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Nodeid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "packId",
+          "packVersion",
+          "nodeId",
+          "name",
+          "action"
+        ],
+        "title": "TagChange"
+      },
+      "TagGroup": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TaggedNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "nodes"
+        ],
+        "title": "TagGroup"
+      },
+      "TaggedNode": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "title": "Packid"
+          },
+          "packVersion": {
+            "type": "string",
+            "title": "Packversion"
+          },
+          "packTitle": {
+            "type": "string",
+            "title": "Packtitle"
+          },
+          "nodeId": {
+            "type": "string",
+            "title": "Nodeid"
+          },
+          "nodeTitle": {
+            "type": "string",
+            "title": "Nodetitle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "packId",
+          "packVersion",
+          "packTitle",
+          "nodeId",
+          "nodeTitle"
+        ],
+        "title": "TaggedNode"
       },
       "TutorSettings": {
         "properties": {

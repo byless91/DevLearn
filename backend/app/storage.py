@@ -20,7 +20,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5):
+        if version not in (0, 1, 2, 3, 4, 5, 6):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         interrupted = []
@@ -42,7 +42,10 @@ class History:
                 digest TEXT NOT NULL, info TEXT NOT NULL, snapshot TEXT NOT NULL)""")
             self.db.execute("""CREATE TABLE IF NOT EXISTS tutor_preferences (
                 id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=5")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS knowledge_tags (
+                name TEXT NOT NULL, pack_id TEXT NOT NULL, pack_version TEXT NOT NULL,
+                node_id TEXT NOT NULL, PRIMARY KEY(name, pack_id, pack_version, node_id))""")
+            self.db.execute("PRAGMA user_version=6")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -59,6 +62,18 @@ class History:
                 interrupted.append(view)
         for view in interrupted:
             self.log_terminal(view)
+
+    def knowledge_tags(self):
+        return self.db.execute("""SELECT name,pack_id,pack_version,node_id FROM knowledge_tags
+            ORDER BY name,pack_id,pack_version,node_id""")
+
+    def change_knowledge_tag(self, name, pack_id, pack_version, node_id, *, add):
+        values = (name, pack_id, pack_version, node_id)
+        if add:
+            self.db.execute("INSERT INTO knowledge_tags VALUES(?,?,?,?) ON CONFLICT DO NOTHING", values)
+        else:
+            self.db.execute("""DELETE FROM knowledge_tags
+                WHERE name=? AND pack_id=? AND pack_version=? AND node_id=?""", values)
 
     def create(self, run, signature):
         with self.db:

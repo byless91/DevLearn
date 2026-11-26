@@ -240,6 +240,50 @@ try {
   });
   await page.mouse.click(nodePoint.x, nodePoint.y);
   await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  const tagRequests = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/knowledge/tags")) {
+      tagRequests.push(request.postDataJSON());
+    }
+  });
+  const beforeTags = submissions.length;
+  const tagEditor = graphDetails.getByRole("group", { name: "知识点标签" });
+  const tagInput = tagEditor.getByLabel("标签名称");
+  const longTag = "这是一条在窄屏侧栏也应当完整显示的中文学习标签";
+  const addTag = async (name) => {
+    await tagInput.fill(name);
+    await tagInput.press("Enter");
+  };
+  await tagEditor.getByRole("button", { name: "添加标签" }).press("Enter");
+  assert.ok(await tagInput.evaluate((el) => el === document.activeElement));
+  await addTag("");
+  await tagEditor.getByRole("alert").getByText("请输入标签名。").waitFor();
+  await addTag("长".repeat(25));
+  await tagEditor.getByRole("alert").getByText("标签名最多 24 个字符。").waitFor();
+  assert.equal(tagRequests.length, 0);
+  await page.route("**/api/knowledge/tags", (route) => route.fulfill({
+    status: 503, json: { detail: "暂时无法保存标签，请重试" },
+  }), { times: 1 });
+  await addTag("　待复习  ");
+  await tagEditor.getByRole("alert").getByText("暂时无法保存标签，请重试").waitFor();
+  assert.equal(await tagInput.inputValue(), "　待复习  ");
+  assert.equal(await tagEditor.getByRole("button", { name: "移除标签 待复习" }).count(), 0);
+  await page.screenshot({ path: join(dir, "p7-tag-save-error.png") });
+  await tagInput.press("Enter");
+  await tagEditor.getByRole("button", { name: "移除标签 待复习" }).waitFor();
+  assert.equal(await tagInput.inputValue(), "");
+  await addTag("待复习");
+  await tagEditor.getByRole("alert").getByText("这个知识点已有该标签。").waitFor();
+  assert.equal(tagRequests.length, 2);
+  assert.deepEqual(tagRequests[1], {
+    packId: "agent-development", packVersion: "1.0.0", nodeId: "tools", name: "待复习", action: "add",
+  });
+  await addTag("项目会用");
+  await tagEditor.getByRole("button", { name: "移除标签 项目会用" }).waitFor();
+  await addTag(longTag);
+  await tagEditor.getByRole("button", { name: "移除标签 " + longTag }).waitFor();
+  assert.equal(submissions.length, beforeTags);
+  await tagEditor.getByRole("button", { name: "收起标签输入" }).press("Enter");
   const local = page.getByRole("button", { name: "局部探索" });
   await local.click();
   const directRelations = page.locator("summary").filter({ hasText: /^直接关系/ });
