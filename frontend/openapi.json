@@ -860,6 +860,132 @@
         }
       }
     },
+    "/api/author/drafts": {
+      "get": {
+        "summary": "List Drafts",
+        "operationId": "list_drafts_api_author_drafts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DraftView"
+                  },
+                  "type": "array",
+                  "title": "Response List Drafts Api Author Drafts Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Draft",
+        "operationId": "create_draft_api_author_drafts_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/author/drafts/{draft_id}": {
+      "get": {
+        "summary": "Get Draft",
+        "operationId": "get_draft_api_author_drafts__draft_id__get",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save Draft",
+        "operationId": "save_draft_api_author_drafts__draft_id__post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -1941,6 +2067,200 @@
           "revision"
         ],
         "title": "DiskInput"
+      },
+      "DraftChapter": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Objective",
+            "default": ""
+          },
+          "markdown": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Markdown",
+            "default": ""
+          },
+          "knowledgeIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Knowledgeids"
+          },
+          "exercise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "DraftChapter"
+      },
+      "DraftDocument": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Objective",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Source",
+            "default": ""
+          },
+          "rights": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Rights",
+            "default": ""
+          },
+          "material": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Material",
+            "default": ""
+          },
+          "knowledgePack": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Knowledgepack",
+            "default": "agent-development"
+          },
+          "knowledgeVersion": {
+            "type": "string",
+            "pattern": "^\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}$",
+            "title": "Knowledgeversion",
+            "default": "1.0.0"
+          },
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/DraftChapter"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Chapters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chapters"
+        ],
+        "title": "DraftDocument"
+      },
+      "DraftQuestion": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "maxLength": 1200,
+            "title": "Prompt",
+            "default": ""
+          },
+          "answer": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Answer",
+            "default": ""
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Rationale",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DraftQuestion"
+      },
+      "DraftSave": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/DraftDocument"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "document"
+        ],
+        "title": "DraftSave"
+      },
+      "DraftView": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "document": {
+            "$ref": "#/components/schemas/DraftDocument"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "publishedId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishedid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "document",
+          "id"
+        ],
+        "title": "DraftView"
       },
       "Edge": {
         "properties": {

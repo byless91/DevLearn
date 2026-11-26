@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
+import type { Draft } from "./Author";
 
 export type Pack = components["schemas"]["PackInfo"];
 type Preview = components["schemas"]["PackPreview"];
@@ -8,11 +9,13 @@ type TutorSettings = components["schemas"]["TutorSettings"];
 type Preferences = components["schemas"]["Preferences"];
 const traceCourse = "agent-trace";
 
-export function LocalContent({ packs, update, openProject, openGraph }: {
+export function LocalContent({ packs, update, openProject, openGraph, openDraft, draftReload }: {
   packs: Pack[];
   update: () => Promise<void>;
   openProject: (id: string) => void;
   openGraph: (id: string) => void;
+  openDraft: (draft: Draft) => void;
+  draftReload: number;
 }) {
   const [root, setRoot] = useState("");
   const [kind, setKind] = useState<Pack["kind"]>("project");
@@ -26,6 +29,26 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState("");
   const [settingsNotice, setSettingsNotice] = useState("");
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [draftError, setDraftError] = useState("");
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftRetry, setDraftRetry] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    void api("/author/drafts").then((loaded: Draft[]) => {
+      if (current) { setDrafts(loaded); setDraftError(""); }
+    }).catch((cause: Error) => { if (current) setDraftError(cause.message); });
+    return () => { current = false; };
+  }, [draftReload, draftRetry]);
+
+  async function editDraft(id?: string) {
+    setDraftBusy(true);
+    setDraftError("");
+    try { openDraft(await (id ? api("/author/drafts/" + id) : api("/author/drafts", {}))); }
+    catch (cause) { setDraftError(cause instanceof Error ? cause.message : "无法打开草稿"); }
+    finally { setDraftBusy(false); }
+  }
 
   async function tutorSettings(save = false) {
     setSettingsBusy(true);
@@ -79,6 +102,17 @@ export function LocalContent({ packs, update, openProject, openGraph }: {
   const courses = packs.filter((item) => item.kind === "project");
   return <section className="local-content" aria-label="课程与内容">
     <h1>课程与内容</h1>
+    <div className="author-launch actions">
+      <button className="primary" id="new-reading-course" disabled={draftBusy} onClick={() => void editDraft()}>新建阅读课</button>
+    </div>
+    {drafts.length > 0 && <section aria-label="阅读课草稿">
+      <h2>阅读课草稿</h2>
+      <ul className="pack-list">{drafts.map((draft) => <li key={draft.id} className="course-row">
+        <div><strong>{draft.document.title || "未命名阅读课"}</strong><small>修订 {draft.revision}</small></div>
+        <button disabled={draftBusy} onClick={() => void editDraft(draft.id)}>继续编课</button>
+      </li>)}</ul>
+    </section>}
+    {draftError && <p role="alert">{draftError} <button onClick={() => setDraftRetry(draftRetry + 1)}>重试读取草稿</button></p>}
     <ul className="pack-list">
       {courses.map((item) =>
         <li className="course-row" key={item.id}>

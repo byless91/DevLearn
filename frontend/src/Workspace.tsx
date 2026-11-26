@@ -5,6 +5,7 @@ import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type Knowledge } from "./Graph";
 import { ExercisePanel } from "./ExercisePanel";
 import { LocalContent, type Pack } from "./LocalContent";
+import { Author, type Draft as AuthorDraft } from "./Author";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
@@ -39,6 +40,8 @@ export function Workspace() {
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [contentVisible, setContentVisible] = useState(false);
+  const [author, setAuthor] = useState<AuthorDraft>();
+  const [draftReload, setDraftReload] = useState(0);
   const [contentError, setContentError] = useState("");
   const contentBack = useRef<HTMLButtonElement>(null);
   const contentTrigger = useRef<HTMLButtonElement>(null);
@@ -397,8 +400,8 @@ export function Workspace() {
     }
   }
 
-  return (
-    <div className="shell" style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
+  return (<>
+    <div className="shell" hidden={Boolean(author)} style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <div className="mobilebar">
         {["章节", "学习", "导师"].map((p) => (
           <button key={p} aria-pressed={panel === p} onClick={() => setPanel(p)}>{p}</button>
@@ -491,7 +494,7 @@ export function Workspace() {
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
           <LocalContent packs={packs} update={refreshPacks} openProject={openProject}
-            openGraph={(id) => showGraph(undefined, id)} />
+            openGraph={(id) => showGraph(undefined, id)} openDraft={setAuthor} draftReload={draftReload} />
         </div>
         <div hidden={contentVisible}>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}
@@ -629,5 +632,10 @@ export function Workspace() {
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")} />
       </div>
     </div>
-  );
+    {author && <Author key={author.id} initial={author} packs={packs} close={() => {
+      setAuthor(undefined);
+      setDraftReload((value) => value + 1);
+      requestAnimationFrame(() => document.getElementById("new-reading-course")?.focus());
+    }} />}
+  </>);
 }
