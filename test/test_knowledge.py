@@ -128,10 +128,8 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
 
     root = shutil.copytree(FIXTURES / "p4-knowledge", tmp_path / "knowledge")
     path = root / "knowledge.json"
-    raw = json.loads(path.read_bytes())
-    raw["nodes"][1].update(id="tools", title="工具调用")
-    raw["edges"][0].update(id="reading.contains.tools", target="tools")
-    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    original_pack = path.read_bytes()
+    raw = json.loads(original_pack)
     imported = {**TAG, "packId": raw["id"]}
     with TestClient(app, base_url=BASE) as c:
         pair(c)
@@ -153,7 +151,7 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
             "待复习": tags["待复习"][1:], "项目会用": tags["项目会用"]}
         last = c.post(TAG_PATH, json={**imported, "action": "remove"})
         assert [group["name"] for group in last.json()] == ["项目会用"]
-        assert path.read_text(encoding="utf-8") == json.dumps(raw, ensure_ascii=False)
+        assert path.read_bytes() == original_pack
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("PRAGMA user_version").fetchone() == (6,)
         assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)

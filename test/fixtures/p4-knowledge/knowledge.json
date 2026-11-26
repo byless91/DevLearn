@@ -9,7 +9,8 @@
   },
   "nodes":[
     {"id":"reading","title":"轨迹阅读","type":"domain","summary":"从消息中读取执行顺序。","evidence":["p1"]},
-    {"id":"matching","title":"调用匹配","type":"concept","summary":"匹配工具调用和返回。","evidence":["p1"]}
+    {"id":"matching","title":"调用匹配","type":"concept","summary":"匹配工具调用和返回。","evidence":["p1"]},
+    {"id":"tools","title":"工具调用","type":"concept","summary":"测试跨图谱同名节点的个人标签。","evidence":["p1"]}
   ],
   "edges":[{"id":"reading.contains.matching","source":"reading","target":"matching","kind":"contains","reason":"轨迹阅读包括匹配调用与返回。","evidence":["p1"]}]
 }

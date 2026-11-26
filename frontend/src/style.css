@@ -232,6 +232,86 @@ summary { color: var(--muted); cursor: pointer; }
 .graph-dragging {
   cursor: grabbing !important;
 }
+.graph-tagbar {
+  display: flex;
+  justify-content: end;
+  margin-block: 8px;
+}
+.graph-tagbar button[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.graph-stage {
+  position: relative;
+  container-type: inline-size;
+  overflow: clip;
+}
+.graph-stage[data-tags-open="true"] {
+  min-height: clamp(285px, 49vh, 590px);
+}
+.graph-tag-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  inline-size: min(330px, 100%);
+  padding: 12px 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--pane);
+}
+.graph-tag-panel > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block-end: 8px;
+}
+.graph-tag-panel h2 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+.graph-tag-panel details {
+  border-top: 1px solid var(--line);
+}
+.graph-tag-panel summary {
+  padding: 9px 4px;
+  line-height: 1.5;
+}
+.graph-tag-panel small {
+  font-size: .82rem;
+  color: var(--muted);
+}
+.graph-tag-panel summary small {
+  margin-inline-start: 8px;
+  white-space: nowrap;
+}
+.graph-tag-panel ul {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+.graph-tag-panel li button {
+  display: grid;
+  width: 100%;
+  text-align: start;
+  border-color: transparent;
+  background: transparent;
+}
+.graph-tag-panel li button:hover,
+.graph-tag-panel li button:focus-visible {
+  background: #2b4056;
+}
+@container (max-width: 440px) {
+  .graph-tag-panel { inline-size: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .graph-tag-panel:not([hidden]) { animation: graph-tags-in .16s ease-out; }
+  @keyframes graph-tags-in { from { transform: translateX(100%); } }
+}
 .graph-heading,
 .graph-controls,
 .graph-legend {

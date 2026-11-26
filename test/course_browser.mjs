@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,7 +11,7 @@ assert.ok(process.argv[2], "Pass a separately built static frontend.");
 const bundle = resolve(process.argv[2]);
 await access(join(bundle, "index.html"));
 const data = await mkdtemp(join(tmpdir(), "devlearn-courses-"));
-const artifacts = resolve("test-results/p6/courses");
+const artifacts = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? "test-results/p6/courses");
 await mkdir(artifacts, { recursive: true });
 const traceTitle = "读懂一次 Agent 调用轨迹";
 const browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--disable-background-networking"] });
@@ -71,6 +71,17 @@ async function history(page, service, project) {
   const response = await page.request.get(service.base + "/api/history?workspace=practice-a&step=tools&project=" + project);
   assert.equal(response.status(), 200);
   return response.json();
+}
+
+async function addToolTag(page, name) {
+  await page.getByLabel("搜索知识").fill("工具调用");
+  await button(page, "工具调用").press("Enter");
+  const editor = page.getByRole("group", { name: "知识点标签" });
+  await button(page, "添加标签").press("Enter");
+  await editor.getByLabel("标签名称").fill(name);
+  await editor.getByLabel("标签名称").press("Enter");
+  await button(page, "移除标签 " + name).waitFor();
+  await button(page, "收起标签输入").press("Enter");
 }
 
 let service;
@@ -164,6 +175,24 @@ try {
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();
   await button(page, "已完成").waitFor();
 
+  await button(page, "知识关系图谱").press("Enter");
+  await addToolTag(page, "待复习");
+  await addToolTag(page, "项目会用");
+  const tagGraph = join(data, "图谱标签重启夹具");
+  await cp(resolve("test/fixtures/p4-knowledge"), tagGraph, { recursive: true });
+  await button(page, "课程与内容").press("Enter");
+  const content = page.getByRole("region", { name: "课程与内容" });
+  await content.locator("summary").filter({ hasText: /^导入本机目录$/ }).press("Enter");
+  await page.getByLabel("内容类型").selectOption("knowledge");
+  await page.getByLabel("内容包绝对路径").fill(tagGraph);
+  await button(page, "预览导入").press("Enter");
+  await button(page, "确认导入").press("Enter");
+  await content.getByText("已安装 响应轨迹图", { exact: true }).waitFor();
+  await content.locator("summary").filter({ hasText: /^知识包$/ }).press("Enter");
+  await content.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
+    .getByRole("button", { name: "打开知识包" }).press("Enter");
+  await addToolTag(page, "待复习");
+
   await service.stop();
   service = await launch();
   const reopened = await pair(service);
@@ -176,9 +205,24 @@ try {
   await reopened.locator(".tutor").getByText(/第二个请求的结果先返回/).waitFor();
   assert.deepEqual(await history(reopened, service, "agent-trace"), trace);
   await reopened.screenshot({ path: join(artifacts, "after-restart.png") });
+  await button(reopened, "知识关系图谱").press("Enter");
+  await button(reopened, "我的标签").press("Enter");
+  const sidebar = reopened.getByRole("complementary", { name: "我的标签" });
+  const review = sidebar.locator("summary").filter({ hasText: /^待复习/ });
+  const project = sidebar.locator("summary").filter({ hasText: /^项目会用/ });
+  await review.press("Enter");
+  assert.equal(await review.textContent(), "待复习2 个知识点");
+  assert.equal(await project.textContent(), "项目会用1 个知识点");
+  await sidebar.getByRole("button", { name: "工具调用 Agent 开发" }).waitFor();
+  await sidebar.getByRole("button", { name: "工具调用 响应轨迹图" }).waitFor();
+  await reopened.screenshot({ path: join(artifacts, "p7-tags-after-restart.png") });
+  await sidebar.getByRole("button", { name: "工具调用 响应轨迹图" }).press("Enter");
+  await reopened.locator(".graph-heading").getByText("响应轨迹图 · 1.0.0").waitFor();
+  await button(reopened, "移除标签 待复习").waitFor();
   const proof = { firstPort, restartPort: service.port, edge: browser.version(),
     miniRun: mini.last.runId, traceRun: trace.last.runId, restoredProgress: "completed",
-    guidedOnly: true, retainedDraftOnSwitch: true, lateReplyKeptOriginalScope: true };
+    guidedOnly: true, retainedDraftOnSwitch: true, lateReplyKeptOriginalScope: true,
+    tagsAfterRestart: { 待复习: 2, 项目会用: 1 } };
   await service.stop();
   await writeFile(join(artifacts, "proof.json"), JSON.stringify(proof, null, 2) + "\n");
   console.log("Formal courses, isolated Edge and service restart passed", JSON.stringify(proof));

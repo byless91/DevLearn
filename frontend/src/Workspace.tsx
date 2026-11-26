@@ -69,7 +69,7 @@ export function Workspace() {
   const [graphPack, setGraphPack] = useState("agent-development");
   const [graphError, setGraphError] = useState("");
   const [graphRetry, setGraphRetry] = useState(0);
-  const [graphTarget, setGraphTarget] = useState<{ id: string }>();
+  const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean }>();
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const tutor = useRef<TutorControls>(null);
@@ -283,10 +283,12 @@ export function Workspace() {
     return () => { current = false; };
   }, [graphPack, graphRetry]);
 
-  function showGraph(id?: string, pack?: string) {
-    const focused = document.activeElement;
-    graphTrigger.current = focused instanceof HTMLElement ? focused : null;
-    if (id) setGraphTarget({ id });
+  function showGraph(id?: string, pack?: string, fromTag = false) {
+    if (!fromTag) {
+      const focused = document.activeElement;
+      graphTrigger.current = focused instanceof HTMLElement ? focused : null;
+    }
+    if (id) setGraphTarget({ id, fromTag });
     if (pack && pack !== graphPack) {
       setGraphPack(pack);
       setKnowledge(undefined);
@@ -507,6 +509,7 @@ export function Workspace() {
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
           {graphOpened && knowledge && <Graph key={knowledge.packId} data={knowledge}
             open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
+            openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
             explaining={tutorBusy || !course} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);

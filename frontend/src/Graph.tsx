@@ -7,6 +7,7 @@ export type Knowledge = components["schemas"]["GraphView"];
 type Edge = Knowledge["edges"][number];
 type Node = Knowledge["nodes"][number];
 type Tag = components["schemas"]["TagGroup"];
+type TaggedNode = Tag["nodes"][number];
 type TagAction = components["schemas"]["TagChange"]["action"];
 const tagsPath = "/knowledge/tags";
 
@@ -122,12 +123,13 @@ function NodeTags({ groups, names, busy, change }: {
 type Props = {
   data: Knowledge;
   open: (step: string, project: string, packVersion: string) => void;
-  target?: { id: string };
+  target?: { id: string; fromTag?: boolean };
+  openTaggedGraph: (pack: string, id: string) => void;
   explaining: boolean;
   explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
 };
 
-export function Graph({ data, open, target, explaining, explain }: Props) {
+export function Graph({ data, open, target, openTaggedGraph, explaining, explain }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
   const restoreLayout = useRef<() => void>(null);
@@ -141,6 +143,11 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
   const [tags, setTags] = useState<Tag[]>();
   const [tagsError, setTagsError] = useState("");
   const [tagsRetry, setTagsRetry] = useState(0);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [locateNotice, setLocateNotice] = useState("");
+  const tagsButton = useRef<HTMLButtonElement>(null);
+  const tagsHeading = useRef<HTMLHeadingElement>(null);
+  const detailsHeading = useRef<HTMLHeadingElement>(null);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
@@ -163,6 +170,10 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
       .catch(() => { if (current) setTagsError("暂时无法读取标签，请重试。"); });
     return () => { current = false; };
   }, [tagsRetry]);
+
+  useEffect(() => {
+    if (tagsOpen) tagsHeading.current?.focus({ preventScroll: true });
+  }, [tagsOpen]);
 
   async function changeTag(nodeId: string, name: string, action: TagAction) {
     if (savingTag.current) throw new Error("标签正在保存，请稍后重试。");
@@ -257,6 +268,7 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
       setType((value) => item.type === value ? value : "");
       select(item.id);
       setRelation("");
+      setLocateNotice("");
     });
     cy.on("tap", "edge", (event) => {
       const source = event.target.source().id();
@@ -269,7 +281,11 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     const observer = new ResizeObserver(() => {
       if (!element.clientWidth || !element.clientHeight) return;
       cy.resize();
-      if (firstFit) { cy.fit(undefined, 26); firstFit = false; }
+      if (firstFit) {
+        cy.fit(undefined, 26);
+        if (target) cy.center(cy.getElementById(target.id));
+        firstFit = false;
+      }
     });
     observer.observe(element);
     return () => {
@@ -288,9 +304,11 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     setType((value) => item.type === value ? value : "");
     select(target.id);
     setRelation("");
+    setLocateNotice("");
     const center = requestAnimationFrame(() => {
       const cy = graph.current;
       if (cy) { cy.resize(); cy.center(cy.getElementById(target.id)); }
+      if (target.fromTag) detailsHeading.current?.focus();
     });
     return () => cancelAnimationFrame(center);
   }, [data, target]);
@@ -320,6 +338,7 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
   function focus(id: string) {
     select(id);
     setRelation("");
+    setLocateNotice("");
     const cy = graph.current;
     if (cy) cy.center(cy.getElementById(id));
   }
@@ -330,6 +349,38 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     select("");
     setRelation("");
     setLocal(false);
+    setLocateNotice("");
+  }
+
+  function closeTags() {
+    setTagsOpen(false);
+    tagsButton.current?.focus({ preventScroll: true });
+  }
+
+  function locateTag(member: TaggedNode) {
+    if (member.packId !== data.packId) {
+      setTagsOpen(false);
+      openTaggedGraph(member.packId, member.nodeId);
+      return;
+    }
+    const item = data.nodes.find((entry) => entry.id === member.nodeId);
+    if (!item || member.packVersion !== data.version) {
+      closeTags();
+      setLocateNotice("该标签对应的知识点已变更，请重新加载图谱。");
+      return;
+    }
+    const blocked = !matches.some((entry) => entry.id === item.id);
+    if (!matchesTitle(item, query)) setQuery("");
+    if (type && type !== item.type) setType("");
+    if (local && selected && !neighbors.has(item.id)) setLocal(false);
+    setTagsOpen(false);
+    focus(item.id);
+    if (blocked) setLocateNotice("已清除挡住该知识点的筛选。");
+    requestAnimationFrame(() => {
+      const cy = graph.current;
+      if (cy) { cy.resize(); cy.center(cy.getElementById(item.id)); }
+      detailsHeading.current?.focus();
+    });
   }
 
   function evidence(refs: string[]) {
@@ -342,10 +393,17 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     })}</ul>;
   }
 
-  return <>
+  return <div onKeyDown={(event) => {
+    if (event.key === "Escape" && tagsOpen) {
+      event.preventDefault();
+      closeTags();
+    }
+  }}>
     <div className="graph-controls">
-      <label>搜索知识<input type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-      <label>节点类型<select value={type} onChange={(e) => setType(e.target.value)}>
+      <label>搜索知识<input type="search" value={query} onChange={(e) => {
+        setQuery(e.target.value); setLocateNotice("");
+      }} /></label>
+      <label>节点类型<select value={type} onChange={(e) => { setType(e.target.value); setLocateNotice(""); }}>
         <option value="">全部类型</option>
         {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label]]) =>
           <option key={id} value={id}>{label}</option>)}
@@ -361,8 +419,38 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
       </div>
     </div>
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
-    {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
-    <div hidden={matches.length === 0} className="graph" ref={container} role="img" aria-label="知识关系画布，节点也可在下方列表选择" />
+    {locateNotice && <p className="hint" role="status">{locateNotice}</p>}
+    <div className="graph-tagbar">
+      <button ref={tagsButton} aria-expanded={tagsOpen} aria-controls="graph-tags-panel"
+        onClick={() => tagsOpen ? closeTags() : setTagsOpen(true)}>我的标签</button>
+    </div>
+    <div className="graph-stage" data-tags-open={tagsOpen}>
+      {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
+      <div hidden={matches.length === 0} className="graph" ref={container} role="img"
+        aria-label="知识关系画布，节点也可在下方列表选择" />
+      <aside className="graph-tag-panel" id="graph-tags-panel" aria-labelledby="graph-tags-heading" hidden={!tagsOpen}>
+        <header>
+          <h2 id="graph-tags-heading" ref={tagsHeading} tabIndex={-1}>我的标签</h2>
+          <button onClick={closeTags}>关闭标签</button>
+        </header>
+        {tagsError ? <>
+          <p role="alert">{tagsError}</p>
+          <button onClick={() => {
+            tagsHeading.current?.focus({ preventScroll: true });
+            setTagsRetry((value) => value + 1);
+          }}>重新加载标签</button>
+        </> : !tags ? <p role="status">正在读取标签…</p> : tags.length === 0 ?
+          <p className="hint">选中一个知识点，即可添加标签。</p> : tags.map((tag) => <details key={tag.name}>
+            <summary>{tag.name}<small>{tag.nodes.length} 个知识点</small></summary>
+            <ul>{tag.nodes.map((member) =>
+              <li key={`${member.packId}/${member.packVersion}/${member.nodeId}`}>
+                <button disabled={tagBusy} onClick={() => locateTag(member)}>
+                  {member.nodeTitle}<small>{member.packTitle}</small>
+                </button>
+              </li>)}</ul>
+          </details>)}
+      </aside>
+    </div>
     <div className="graph-legend" aria-label="节点图例" hidden={matches.length === 0}>
       {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label, color]]) =>
         <span key={id}><i style={{ background: color }} />{label}</span>)}
@@ -372,7 +460,7 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
     <section aria-label="图谱详情" className="graph-detail" hidden={matches.length === 0}>
       {node ? <>
         <small>{types[node.type][0]}</small>
-        <h2>{node.title}</h2>
+        <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
         <p>{node.summary}</p>
         {tags && nodeTags ? <NodeTags key={node.id} groups={tags} names={nodeTags} busy={tagBusy}
           change={(name, action) => changeTag(node.id, name, action)} /> : tagsError && <div>
@@ -414,5 +502,5 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
           <button key={item.id} aria-pressed={selected === item.id} onClick={() => focus(item.id)}>{item.title}</button>)}
       </div>
     </details>}
-  </>;
+  </div>;
 }

@@ -147,11 +147,16 @@ try {
   const graphHeading = page.getByRole("heading", { name: "知识关系图谱" });
   const search = page.getByLabel("搜索知识");
   const graphDetails = page.getByRole("region", { name: "图谱详情" });
+  const tagsButton = page.getByRole("button", { name: "我的标签", exact: true });
+  const tagsPanel = page.getByRole("complementary", { name: "我的标签" });
+  const tagGroup = (name) => tagsPanel.locator("summary").filter({ hasText: new RegExp("^" + name) });
+  const tagNode = (packTitle) => tagsPanel.getByRole("button", { name: "工具调用 " + packTitle });
   const graphRoute = "**/api/knowledge/graph";
   await page.route(graphRoute, async (route) => {
     await sleep(700);
     await route.fulfill({ status: 503, json: { detail: "知识图谱暂不可用" } });
   }, { times: 1 });
+  await page.route("**/api/knowledge/tags", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await page.reload();
   await graphButton.click();
   await page.getByText("正在加载知识图谱…", { exact: true }).waitFor();
@@ -163,6 +168,12 @@ try {
   assert.ok(await graphHeading.evaluate((el) => el === document.activeElement));
   await page.getByRole("button", { name: "重新加载图谱" }).click();
   await page.locator(".graph canvas").first().waitFor();
+  await tagsButton.press("Enter");
+  await tagsPanel.getByRole("alert").getByText("暂时无法读取标签，请重试。").waitFor();
+  await tagsPanel.getByRole("button", { name: "重新加载标签" }).press("Enter");
+  await tagsPanel.getByText("选中一个知识点，即可添加标签。").waitFor();
+  await page.keyboard.press("Escape");
+  assert.ok(await tagsButton.evaluate((el) => el === document.activeElement));
   const canvas = page.locator(".graph");
   const placement = () => canvas.evaluate((element) => Object.fromEntries(
     element._cyreg.cy.nodes().map((node) => [node.id(), { ...node.position() }]),
@@ -223,6 +234,24 @@ try {
   await page.getByText("已恢复默认布局。").waitFor();
   assert.deepEqual(await placement(), initialPlacement);
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), layoutKey), null);
+  await page.evaluate((key) => localStorage.setItem(key, "损坏坐标"), layoutKey);
+  await page.reload();
+  await graphButton.click();
+  await canvas.locator("canvas").first().waitFor();
+  assert.deepEqual(await placement(), initialPlacement);
+  assert.equal(await resetLayout.isEnabled(), false);
+  await canvas.scrollIntoViewIfNeeded();
+  const blank = await canvas.boundingBox();
+  const startingCamera = await canvas.evaluate((element) => {
+    const cy = element._cyreg.cy;
+    return { pan: { ...cy.pan() }, zoom: cy.zoom() };
+  });
+  await drag({ x: blank.x + 8, y: blank.y + 8 }, { x: blank.x + 30, y: blank.y + 22 });
+  assert.notDeepEqual(await canvas.evaluate((element) => element._cyreg.cy.pan()), startingCamera.pan);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction((zoom) => document.querySelector(".graph")._cyreg.cy.zoom() > zoom,
+    startingCamera.zoom);
+  assert.deepEqual(await placement(), initialPlacement);
   await search.fill("不存在的节点");
   await page.getByText("无匹配知识点，请调整筛选。").waitFor();
   assert.equal(await graphDetails.getByRole("heading").count(), 0);
@@ -630,6 +659,25 @@ try {
     const capture = await zoomContext.newCDPSession(zoomPage);
     const { data } = await capture.send("Page.captureScreenshot", { format: "png" });
     await writeFile(join(dir, "p6-edge-native-125.png"), Buffer.from(data, "base64"));
+    await zoomPage.getByRole("button", { name: "知识关系图谱" }).press("Enter");
+    const zoomTags = zoomPage.getByRole("button", { name: "我的标签", exact: true });
+    await zoomTags.press("Enter");
+    const zoomPanel = zoomPage.getByRole("complementary", { name: "我的标签" });
+    await zoomPanel.evaluate((panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)));
+    await zoomPanel.locator("summary").filter({ hasText: longTag }).press("Enter");
+    await zoomPanel.evaluate((panel) => panel.scrollIntoView({ block: "center" }));
+    await zoomPage.waitForFunction(() => {
+      const panel = document.querySelector(".graph-tag-panel");
+      const frame = panel.parentElement.getBoundingClientRect();
+      const view = panel.getBoundingClientRect();
+      return Math.abs(view.right - frame.right) < 1 && view.top >= 0 && view.bottom <= innerHeight;
+    });
+    assert.ok(await zoomPanel.evaluate((panel) => panel.scrollWidth <= panel.clientWidth + 1));
+    assert.equal(await zoomPage.evaluate(() => devicePixelRatio), 1.25);
+    const nativeTags = await capture.send("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(dir, "p7-tags-edge-native-125.png"), Buffer.from(nativeTags.data, "base64"));
+    await zoomPage.keyboard.press("Escape");
+    assert.ok(await zoomTags.evaluate((el) => el === document.activeElement));
   } finally {
     await zoomContext.close();
   }
@@ -792,6 +840,83 @@ try {
   await page.getByRole("button", { name: "轨迹阅读 · 包含 → 调用匹配" }).click();
   await page.getByRole("region", { name: "关系依据" }).getByText("轨迹阅读包括匹配调用与返回。").waitFor();
   await page.screenshot({ path: join(dir, "p4-imported-graph.png") });
+  const beforeTagNavigation = submissions.length;
+  await page.locator(".graph-results summary").press("Enter");
+  await page.getByRole("button", { name: "工具调用", exact: true }).press("Enter");
+  await tagEditor.getByRole("button", { name: "添加标签" }).press("Enter");
+  assert.equal(await tagInput.evaluate((input) => input.list.querySelector("option[value='待复习']")?.value), "待复习");
+  await addTag("待复习");
+  await tagEditor.getByRole("button", { name: "移除标签 待复习" }).waitFor();
+  const beforePanel = await viewport();
+  await tagsButton.press("Enter");
+  await tagGroup("待复习").press("Enter");
+  assert.equal(await tagGroup("待复习").textContent(), "待复习2 个知识点");
+  assert.equal(await tagGroup("项目会用").textContent(), "项目会用1 个知识点");
+  await page.keyboard.press("Escape");
+  assert.ok(await tagsButton.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await viewport(), beforePanel);
+
+  await page.getByRole("button", { name: "轨迹阅读", exact: true }).press("Enter");
+  await local.press("Enter");
+  await page.getByLabel("节点类型").selectOption("domain");
+  await search.fill("没有匹配的知识点");
+  await page.getByText("无匹配知识点，请调整筛选。").waitFor();
+  await tagsButton.press("Enter");
+  await tagNode("响应轨迹图").press("Enter");
+  await page.getByText("已清除挡住该知识点的筛选。").waitFor();
+  const toolHeading = graphDetails.getByRole("heading", { name: "工具调用", exact: true });
+  await page.waitForFunction(() => document.activeElement?.textContent === "工具调用");
+  assert.ok(await toolHeading.evaluate((el) => el === document.activeElement));
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await page.getByLabel("节点类型").inputValue(), "");
+  assert.equal(await local.getAttribute("aria-pressed"), "false");
+  await tagsButton.press("Enter");
+  await tagNode("Agent 开发").press("Enter");
+  await page.locator(".graph-heading").getByText("Agent 开发 · 1.0.0").waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".graph-detail h2") &&
+    document.activeElement.textContent === "工具调用");
+  assert.equal(await canvas.evaluate((el) => el._cyreg.cy.$("node.focus").id()), "tools");
+  await tagEditor.getByRole("button", { name: "移除标签 项目会用" }).waitFor();
+  await page.screenshot({ path: join(dir, "p7-tag-located.png") });
+
+  await tagsButton.press("Enter");
+  await tagGroup("待复习").press("Enter");
+  await tagGroup(longTag).press("Enter");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await tagsPanel.scrollIntoViewIfNeeded();
+  assert.ok(await tagsPanel.evaluate((panel) => panel.scrollWidth <= panel.clientWidth + 1));
+  await page.screenshot({ path: join(dir, "p7-tags-desktop-1280.png") });
+  await page.setViewportSize({ width: 430, height: 840 });
+  await tagsPanel.scrollIntoViewIfNeeded();
+  assert.ok(await tagsPanel.evaluate((panel) => Math.abs(panel.clientWidth - panel.parentElement.clientWidth) <= 2 &&
+    panel.scrollWidth <= panel.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(dir, "p7-tags-narrow.png") });
+  await tagsPanel.getByRole("button", { name: "关闭标签" }).press("Enter");
+  assert.ok(await tagsButton.evaluate((el) => el === document.activeElement));
+  assert.ok(await canvas.isVisible());
+  await page.getByRole("button", { name: "导师", exact: true }).press("Enter");
+  assert.ok(await tutor.getByRole("heading", { name: "AI 学习导师" }).isVisible());
+  assert.ok(await tutor.getByText("图谱提问 · 离线模拟").isVisible());
+  await page.getByRole("button", { name: "学习", exact: true }).press("Enter");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "适应视图" }).click();
+  await canvas.scrollIntoViewIfNeeded();
+  const taggedPosition = await pointOnGraph("tools");
+  await drag(taggedPosition, { x: taggedPosition.x + 36, y: taggedPosition.y - 28 });
+  await resetLayout.press("Enter");
+  await tagEditor.getByRole("button", { name: "移除标签 项目会用" }).waitFor();
+  await tagEditor.getByRole("button", { name: "移除标签 待复习" }).press("Enter");
+  await tagEditor.getByText("已移除「待复习」。").waitFor();
+  await tagsButton.press("Enter");
+  assert.equal(await tagGroup("待复习").textContent(), "待复习1 个知识点");
+  const reviewGroup = tagsPanel.locator("details").filter({
+    has: page.locator("summary").filter({ hasText: /^待复习/ }),
+  });
+  assert.equal(await reviewGroup.getByRole("button", { name: "工具调用 Agent 开发" }).count(), 0);
+  await reviewGroup.getByRole("button", { name: "工具调用 响应轨迹图" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回课程" }).press("Enter");
+  assert.equal(submissions.length, beforeTagNavigation);
   await page.reload();
   await page.getByLabel("当前项目").selectOption("trace-basics");
   await page.getByRole("button", { name: /追踪工具结果/ }).click();
