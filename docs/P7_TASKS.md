@@ -44,3 +44,5 @@
 **规划者复核。** 独立运行 `.\backend\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider test/test_knowledge.py`，8 项通过；前端目录下 `.\node_modules\.bin\tsc.cmd --noEmit` 退出码为 0。核对整理前后与侧栏截图，以及 `test-results/p7/release/restart/proof.json` 中的重启计数。前端用 `TagChange` 提交标签变动，FastAPI 校验后写入，前端用返回的 `TagGroup[]` 更新清单，跨图谱定位复用工作台的切换入口。[图谱组件](../frontend/src/Graph.tsx) · [图谱测试](../test/test_knowledge.py)
 
 **签核建议。** 已批准范围的技术项均通过。建议用户在新版图谱拖开“工具调用”，给它加“待复习”，再从“我的标签”找回；拖动手感由用户试用后决定。浏览器回归使用自动化指针操作，尚未收到本版本的真人手感反馈。
+
+**日常入口复核（2026-11-26）。** 用户在 8765 看到旧版“本地内容与设置”和“Diff”。独立验收用的新版已通过，但正式启动器读取的本机 `frontend/dist` 仍是 11 月 25 日的 `index-D-UpKS47.js`。执行者用已安装依赖更新了日常构建；规划者用临时数据启动正式入口，实际请求首页及其引用的 `/assets/index-CNhrYW07.js`，均返回 HTTP 200，响应字节与更新后的磁盘文件一致，并含“课程与内容”“本章目标”“我的标签”“恢复默认布局”。验证后正常关闭临时实例。再次交付界面改动时，须注明用户日常入口实际提供的构建与试用方式。
