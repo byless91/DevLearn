@@ -111,6 +111,7 @@ class LessonLink(BaseModel):
     id: StepId
     title: str
     project: str
+    projectTitle: str
     packVersion: str
 
 
@@ -131,7 +132,8 @@ def graph_view(pack_id: str, pack: KnowledgePack, courses: list[Course]):
         project = course.manifest.id
         bound_nodes = {node.id for node in pack.nodes if node.projectId == project}
         for lesson in course.lessons:
-            link = LessonLink(id=lesson.id, title=lesson.title, project=project, packVersion=course.manifest.version)
+            link = LessonLink(id=lesson.id, title=lesson.title, project=project,
+                              projectTitle=course.manifest.title, packVersion=course.manifest.version)
             local = course.manifest.knowledgePack == pack_id and course.manifest.knowledgeVersion == pack.version
             node_ids = set(lesson.knowledgeIds) if local else set()
             if node_ids - links.keys():

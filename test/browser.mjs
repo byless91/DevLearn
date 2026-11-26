@@ -493,6 +493,8 @@ try {
   const changedLine = reviewedDiff.locator(".view-line").filter({ hasText: /return\s+await\s+tool/ }).first();
   const position = await changedLine.boundingBox();
   assert.ok(position && position.y >= 0 && position.y + position.height <= 720, JSON.stringify(position));
+  await lesson.locator(".chapter-objective").filter({ hasText: /本章目标.*等待已登记的异步工具返回/ }).waitFor();
+  assert.equal(await lesson.locator(".primary:visible").count(), 1);
   assert.notEqual(await send.evaluate((button) => getComputedStyle(button).backgroundColor),
     await appliedNotice.getByRole("button", { name: "打开本步测试" }).evaluate((button) => getComputedStyle(button).backgroundColor));
   await page.screenshot({ path: join(dir, "p6-workbench-1280.png"), mask: [diskPicker], maskColor: "#242a36" });
@@ -555,6 +557,23 @@ try {
   assert.equal(await page.getByRole("button", { name: "应用修改", exact: true }).count(), 0);
   assert.equal(await appliedNotice.count(), 0);
   await page.getByRole("button", { name: "关闭差异" }).click();
+  const originalBinding = await diskPicker.inputValue();
+  const oldProposal = page.getByRole("button", { name: "查看修改提案", exact: true });
+  await oldProposal.waitFor();
+  await page.getByRole("button", { name: "课程与内容", exact: true }).click();
+  await page.getByRole("button", { name: "预览轨迹课", exact: true }).click();
+  await page.getByRole("button", { name: "确认导入", exact: true }).click();
+  await page.getByRole("heading", { name: "找到首次响应", exact: true }).waitFor();
+  assert.equal(await oldProposal.count(), 0);
+  assert.equal(await page.getByRole("button", { name: "应用修改", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "测试", exact: true }).count(), 0);
+  const rereadOnReturn = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/workspaces/" + originalBinding + "/file");
+  await page.getByLabel("当前项目").selectOption("mini-agent");
+  assert.equal((await rereadOnReturn).status(), 200);
+  await oldProposal.waitFor();
+  assert.equal(await diskPicker.inputValue(), originalBinding);
+  assert.deepEqual(await readFile(practiceFile), restoredBytes);
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const proof = {
     entry: base, step: "tools",
@@ -569,6 +588,7 @@ try {
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("# 浏览器草稿\n");
   await diskEditor.locator(".view-lines").getByText(/浏览器草稿/).waitFor();
+  await page.getByText(/有未保存草稿/).waitFor();
   await graphButton.click();
   await page.getByRole("button", { name: "返回课程" }).click();
   await diskEditor.locator(".view-lines").getByText(/浏览器草稿/).waitFor();

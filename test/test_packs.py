@@ -6,6 +6,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
+from backend.app.packs import BUNDLED_TRACE
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
@@ -102,3 +103,71 @@ def test_bad_import_has_no_registration_and_can_retry(tmp_path, monkeypatch):
         assert client.get("/api/projects/mini-agent?workspace=practice-a").status_code == 200
         client.portal.call(lambda: db.execute("PRAGMA query_only=off").close())
         assert confirm(client, candidate).status_code == 200
+
+
+def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    mini = {"workspace": "practice-a", "step": "tools", "packVersion": "1.0.0"}
+    trace = {**mini, "project": "agent-trace"}
+    mini_history = "/api/history?workspace=practice-a&step=tools"
+    trace_history = mini_history + "&project=agent-trace"
+    with TestClient(app, base_url=BASE) as client:
+        preview_url = "/api/packs/preview"
+        request = {"bundled": "agent-trace"}
+        assert client.post(preview_url, json=request).status_code == 403
+        pair(client)
+        mini_run = client.post("/api/runs", json={**mini, "key": str(uuid.uuid4())}).json()
+        mini_state, _ = outcome(client, mini_run["runId"])
+        assert client.post("/api/progress", json=mini).status_code == 200
+
+        assert client.post(preview_url, json={"bundled": "../other"}).status_code == 422
+        assert client.post(preview_url, json={**request, "root": str(tmp_path)}).status_code == 422
+        candidate = client.post(preview_url, json=request)
+        assert client.get("/api/projects/agent-trace?workspace=practice-a").status_code == 404
+        assert confirm(client, candidate).status_code == 200
+        course = client.get("/api/projects/agent-trace?workspace=practice-a").json()
+        assert course["title"] == "读懂一次 Agent 调用轨迹"
+        assert [step["id"] for step in course["lessons"]] == ["first-response", "tools"]
+        assert not course["builtIn"] and course["file"] == "trace.txt"
+        lines = course["starter"].splitlines()
+        assert next(line for line in lines if "assistant.delta" in line).startswith("03  +095ms")
+        assert "call_id=c-18  count=6" in lines[5] and "call_id=c-17  count=5" in lines[6]
+        graph = client.get("/api/knowledge/graph").json()
+        entries = {(link["projectTitle"], link["id"]) for link in graph["lessons"]["tools"]}
+        assert ("Mini Agent", "tools") in entries and (course["title"], "tools") in entries
+        assert client.get(trace_history).json() == {"last": None, "progress": "new"}
+
+        for unavailable in (
+            {"mode": "real"}, {"exercise": True}, {"testToken": str(uuid.uuid4())},
+            {"disk": {"revision": "0" * 64, "tutorMode": "assist"}},
+        ):
+            denied = client.post("/api/runs", json={**trace, "key": str(uuid.uuid4()), **unavailable})
+            assert denied.status_code == 422
+        assert client.get(trace_history).json() == {"last": None, "progress": "new"}
+        response = client.post("/api/runs", json={**trace, "key": str(uuid.uuid4())})
+        assert response.status_code == 200
+        trace_state, _ = outcome(client, response.json()["runId"])
+        assert trace_state["context"]["project"] == "agent-trace"
+        assert trace_state["context"]["step"] == "tools"
+        assert "第二个请求的结果先返回" in trace_state["text"]
+        assert client.post("/api/progress", json=trace).status_code == 200
+
+        root = shutil.copytree(BUNDLED_TRACE, tmp_path / "changed")
+        manifest = root / "manifest.json"
+        original = manifest.read_text(encoding="utf8")
+        for invalid, detail in (
+            (original.replace('"knowledgeVersion": "1.0.0"', '"knowledgeVersion": "2.0.0"'), "课程需要 2.0.0"),
+            (original.replace('"tool-result"', '"missing-node"'), "未知知识 missing-node"),
+        ):
+            manifest.write_text(invalid, encoding="utf8")
+            rejected = preview(client, root)
+            assert rejected.status_code == 422 and detail in rejected.json()["detail"]
+        manifest.write_text(original.replace("找到首次响应", "变更后的标题"), encoding="utf8")
+        conflict = preview(client, root)
+        assert conflict.status_code == 409 and "继续使用已安装版本" in conflict.json()["detail"]
+        assert client.get("/api/projects/mini-agent?workspace=practice-a").status_code == 200
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.get(mini_history).json() == {"last": mini_state, "progress": "completed"}
+        assert client.get(trace_history).json() == {"last": trace_state, "progress": "completed"}

@@ -81,6 +81,7 @@ export function Workspace() {
   const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
   const buffers = useRef(new Map<string, Draft>());
+  const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
   const [rail, setRail] = useState(216);
   const [right, setRight] = useState(300);
@@ -96,16 +97,21 @@ export function Workspace() {
   const bufferKey = binding ? "disk/" + workspace : scope;
   const draft = buffers.current.get(bufferKey);
   const dirty = Boolean(binding && draft && draft.text !== draft.baseText);
+  const hasDraft = Boolean(course?.builtIn && draft && (binding ? dirty : draft.text !== course.starter));
   const stale = Boolean(dirty && diskFile && draft?.baseRevision !== diskFile.revision);
   const lessonKey = scope + "/" + step;
   const lessonRef = useRef(lessonKey);
   lessonRef.current = lessonKey;
   const pending = change?.lesson === lessonKey && tab === "Diff" ? change : undefined;
   const review = pending?.view.reviewStatus;
-  const appliedHere = applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
+  const appliedHere = !dirty && applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
-  const lessonTabs: LessonTab[] = binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"];
+  const lessonTabs: LessonTab[] = !course?.builtIn ? ["指导", "编辑"] :
+    binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"];
+  const availableCourses = packs.filter((item) => item.kind === "project");
+  const domain = packs.find((item) => item.kind === "knowledge" && item.id === course?.knowledgePack)?.title
+    ?? (knowledge?.packId === course?.knowledgePack ? knowledge?.title : course?.knowledgePack);
 
   useEffect(() => { if (appliedHere) appliedStatus.current?.focus(); }, [appliedHere]);
   useEffect(() => { if (pending) diffHeading.current?.focus(); }, [pending]);
@@ -149,7 +155,8 @@ export function Workspace() {
   function installFile(id: string, value: DiskFile, replaceDraft = false) {
     const key = "disk/" + id;
     const existing = buffers.current.get(key);
-    if (replaceDraft || !existing || existing.text === existing.baseText) {
+    // Monaco keeps this buffer while the disk revision stays the same.
+    if (replaceDraft || !existing || (existing.baseRevision !== value.revision && existing.text === existing.baseText)) {
       buffers.current.set(key, { text: value.text, baseText: value.text, baseRevision: value.revision,
         version: (existing?.version ?? 0) + 1 });
     }
@@ -326,12 +333,21 @@ export function Workspace() {
   }, [project, workspace, viewKey, linkVersion, retry]);
 
   function openProject(id: string, target?: string, version?: string) {
-    if (id !== project) chooseWorkspace("practice-a");
-    setProject(id);
+    if (id !== project) {
+      positions.current.set(project, { step, workspace, tab });
+      const saved = positions.current.get(id);
+      chooseWorkspace(saved?.workspace ?? "practice-a");
+      setProject(id);
+      setStep(target ?? saved?.step ?? "messages");
+      setTab(target ? "指导" : saved?.tab ?? "指导");
+    } else if (target) {
+      setChange(undefined);
+      setChangeError(undefined);
+      setStep(target);
+      setTab("指导");
+    }
     setLinkVersion(version);
-    if (target) setStep(target);
     setSelected({ key: "", selection: "", version: 1 });
-    setTab("指导");
     setGraphVisible(false);
     setContentVisible(false);
     setPanel("学习");
@@ -390,6 +406,14 @@ export function Workspace() {
         <div className="brand">DevLearn</div>
         {course && <section className="chapter-list" aria-label="课程章节">
           <h2>{course.title}</h2>
+          {availableCourses.length > 1 && <label>
+            当前项目<select value={project} aria-describedby={hasDraft ? "course-draft" : undefined}
+              onChange={(e) => openProject(e.target.value)}>
+              {availableCourses.map((item) =>
+                <option key={item.id} value={item.id}>{item.title} · {item.builtIn ? "代码练习" : "阅读课"}</option>)}
+            </select>
+            {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
+          </label>}
           {course.lessons.map((lesson, index) => {
             const state = course.progress[lesson.id] ?? "new";
             const number = String(index + 1).padStart(2, "0");
@@ -404,12 +428,6 @@ export function Workspace() {
             </button>;
           })}
         </section>}
-        {packs.some((item) => item.kind === "project" && !item.builtIn) && <label>
-          当前项目<select value={project} onChange={(e) => openProject(e.target.value)}>
-            {packs.filter((item) => item.kind === "project").map((item) =>
-              <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-        </label>}
         <details ref={directoryPanel} className="rail-disclosure">
         <summary>练习目录</summary>
         <label>
@@ -462,7 +480,7 @@ export function Workspace() {
         </details>
       </nav>
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
-        <small>Agent 开发{course && "　/　" + course.title}</small>
+        {course && <small>{domain}　/　{course.title}</small>}
         <div hidden={!contentVisible}>
           <button ref={contentBack} onClick={() => {
             setContentVisible(false);
@@ -499,7 +517,7 @@ export function Workspace() {
           <header className="chapter-heading">
             <small>第 {(chapterNumber ?? 0) + 1} 章</small>
             <h1>{chapter.title}</h1>
-            <p className="chapter-objective">{chapter.objective}</p>
+            <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
           </header>
           <div className="actions knowledge-links" aria-label="本章知识">
             {chapter.knowledgeIds.map((id) =>
@@ -510,12 +528,14 @@ export function Workspace() {
           </div>
           <div className="lesson-tabs" role="group" aria-label="章节视图">
             {lessonTabs.map((t) => (
-              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>{tabLabels[t]}</button>
+              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>
+                {t === "编辑" && !course.builtIn ? "原稿" : tabLabels[t]}
+              </button>
             ))}
           </div>
           {appliedHere && <div className="file-change-notice" ref={appliedStatus} tabIndex={-1} role="status">
             <strong>已将修改应用到 {appliedHere.file}。</strong>
-            {tab !== "测试" && <button className="primary" onClick={() => { setChange(undefined); setTab("测试"); }}>打开本步测试</button>}
+            {tab !== "测试" && (!pending || review) && <button className="primary" onClick={() => { setChange(undefined); setTab("测试"); }}>打开本步测试</button>}
           </div>}
           {changeError && <div className="operation-alert" role="alert">
             <p>{changeError.text}</p>

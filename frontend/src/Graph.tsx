@@ -213,7 +213,9 @@ export function Graph({ data, open, target, explaining, explain }: Props) {
         <div className="actions graph-lessons">
           {data.lessons[node.id]?.map((lesson) =>
             <button key={lesson.project + "/" + lesson.id}
-              onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>学习：{lesson.title}</button>)}
+              onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>
+              {lesson.projectTitle}／学习：{lesson.title}
+            </button>)}
         </div>
         <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
         {edges.length > 0 && <details>

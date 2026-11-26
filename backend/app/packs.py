@@ -24,6 +24,7 @@ PackKind = Literal["project", "knowledge"]
 MAX_FILE = 65_536
 MAX_TOTAL = 262_144
 MAX_PACKS = 16
+BUNDLED_TRACE = Path(__file__).resolve().parents[2] / "content" / "project-packs" / "agent-trace"
 
 
 class PackInput(BaseModel):
@@ -31,6 +32,12 @@ class PackInput(BaseModel):
 
     kind: PackKind
     root: str = Field(min_length=3, max_length=240)
+
+
+class BundledCourseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bundled: Literal["agent-trace"]
 
 
 class PackInfo(BaseModel):
@@ -174,12 +181,12 @@ class Packs:
                 course = Course(snapshot=files)
                 graph = graph_for(self.manager, item.knowledgePack)
                 if graph.version != item.knowledgeVersion:
-                    raise ValueError("知识包版本不匹配")
+                    raise ValueError(f"知识包版本不匹配。课程需要 {item.knowledgeVersion}，请选用匹配的课程包或知识包。")
                 known = {node.id for node in graph.nodes}
                 for step in course.lessons:
                     if set(step.knowledgeIds) - known:
                         missing = sorted(set(step.knowledgeIds) - known)[0]
-                        raise ValueError(f"步骤 {step.id} 引用了未知知识 {missing}")
+                        raise ValueError(f"步骤 {step.id} 引用了未知知识 {missing}。请核对清单和知识包后重试。")
             else:
                 item = ImportedKnowledge.model_validate_json(read("knowledge.json"))
                 if item.id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
@@ -205,7 +212,7 @@ class Packs:
             "SELECT kind, version, digest FROM installed_packs WHERE id=?", (item.info.id,),
         ).fetchone()
         if row and row != (item.info.kind, item.info.version, item.digest):
-            raise HTTPException(409, "同名包已安装，内容或版本不匹配")
+            raise HTTPException(409, "同名包已安装，内容或版本不匹配。可继续使用已安装版本。")
         return row is not None
 
     def preview(self, body, owner):
@@ -260,8 +267,10 @@ async def packages(request: Request):
 
 
 @router.post("/preview", response_model=PackPreview)
-async def preview_package(body: PackInput, request: Request):
+async def preview_package(body: PackInput | BundledCourseInput, request: Request):
     with file_errors():
+        if isinstance(body, BundledCourseInput):
+            body = PackInput(kind="project", root=str(BUNDLED_TRACE))
         return request.app.state.manager.packs.preview(body, request.cookies["devlearn"])
 
 

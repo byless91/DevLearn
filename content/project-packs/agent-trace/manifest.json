@@ -1,0 +1,29 @@
+{
+  "id": "agent-trace",
+  "title": "读懂一次 Agent 调用轨迹",
+  "version": "1.0.0",
+  "source": "DevLearn 原创合成教学轨迹。事件名称为本课约定。",
+  "rights": "随 DevLearn 源码仓库提供。样本不含真实日志、用户数据或第三方素材。",
+  "knowledgePack": "agent-development",
+  "knowledgeVersion": "1.0.0",
+  "starter": "starter/trace.txt",
+  "question": "我应该从轨迹里的哪一条记录开始核对？",
+  "lessons": [
+    {
+      "id": "first-response",
+      "title": "找到首次响应",
+      "objective": "从启动事件中找出学习者最早看到的助手文本。",
+      "document": "lessons/first-response.md",
+      "knowledgeIds": ["messages", "stream"],
+      "feedback": "先找第一条含有可显示文本的 assistant.delta。run.start 只表明任务开始，再对照第 03 行的文本。"
+    },
+    {
+      "id": "tools",
+      "title": "定位工具结果",
+      "objective": "用调用 ID 匹配交错返回的请求和结果。",
+      "document": "lessons/tools.md",
+      "knowledgeIds": ["tools", "tool-result"],
+      "feedback": "把请求和返回各自的 call_id 抄在一起。核对 c-18 与 c-17：第二个请求的结果先返回，结果顺序不能代替调用 ID。"
+    }
+  ]
+}

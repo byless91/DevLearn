@@ -1,0 +1,9 @@
+01  +000ms  user.message    text="分别统计 agent 和 Pi SDK 的字符数，空格也计入。"
+02  +012ms  run.start
+03  +095ms  assistant.delta text="我先分别统计这两段文字。"
+04  +130ms  tool.request    call_id=c-17  tool=count_chars  text="agent"
+05  +134ms  tool.request    call_id=c-18  tool=count_chars  text="Pi SDK"
+06  +181ms  tool.result     call_id=c-18  count=6
+07  +215ms  tool.result     call_id=c-17  count=5
+08  +258ms  assistant.delta text="agent 有 5 个字符，Pi SDK 有 6 个字符。"
+09  +267ms  run.end         status=completed

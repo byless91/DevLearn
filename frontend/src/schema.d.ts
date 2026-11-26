@@ -533,6 +533,14 @@ export interface components {
              */
             action: "read" | "initialize";
         };
+        /** BundledCourseInput */
+        BundledCourseInput: {
+            /**
+             * Bundled
+             * @constant
+             */
+            bundled: "agent-trace";
+        };
         /** ChangeConfirmation */
         ChangeConfirmation: {
             /** Revision */
@@ -826,6 +834,8 @@ export interface components {
             title: string;
             /** Project */
             project: string;
+            /** Projecttitle */
+            projectTitle: string;
             /** Packversion */
             packVersion: string;
         };
@@ -1867,7 +1877,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PackInput"];
+                "application/json": components["schemas"]["PackInput"] | components["schemas"]["BundledCourseInput"];
             };
         };
         responses: {

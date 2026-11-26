@@ -1,6 +1,6 @@
 # DevLearn · 本机学习工作台
 
-在 Windows 浏览器中学习 Mini Agent 1.0.0 的三个章节，可使用内存原稿或绑定本机练习目录，并在右栏向当前步骤的导师提问。默认使用离线模拟。
+在 Windows 浏览器中学习 Mini Agent 的三章代码练习和《读懂一次 Agent 调用轨迹》的两章阅读练习。导师默认使用离线模拟。
 
 ## 第一次安装与构建
 
@@ -36,7 +36,7 @@ pnpm.cmd build
 
 ## 首次练习 · 实现工具调用
 
-1. 打开「知识关系图谱」，搜索并选中「工具调用」，阅读详情和「局部探索」中的关系，再点「学习：实现工具调用」，进入 Mini Agent 第三章。
+1. 打开「知识关系图谱」，搜索并选中「工具调用」。可展开「直接关系」查看节点之间的联系。点「Mini Agent／学习：实现工具调用」进入第三章。
 2. 在本机 NTFS 磁盘创建空目录。点「配置练习目录」，或展开左栏「练习目录」后点「绑定本机目录」。点「选择文件夹」或填入绝对路径，选「在空目录初始化练习」，依次预览、确认。工作台会切换到该目录，并在磁盘创建 `loop.py`。已有目录可以只读接入。
 3. 打开「测试」，依次点「预览本步测试」和「确认运行测试」。原稿缺少第三章实现，应显示「检查未通过」。检查将已保存文件的副本放到临时目录，由当前 Windows 用户权限运行真实 Python。只确认运行你信任的代码。
 4. 回到「指导」，点「打开 loop.py」，选中 `# TODO 03` 注释下一行的整条 `raise NotImplementedError("练习 03：等待工具")`。在导师栏用 Guided 提问，阅读分级提示。切换到 Assist 再提问，点「查看修改提案」看「修改对比」，核对后点「应用修改」。两种导师模式都使用本机模拟，确认应用后才会保存到磁盘。也可在「编辑」中手写代码，经修改对比确认保存。
@@ -44,6 +44,10 @@ pnpm.cmd build
 6. 在服务终端按 Ctrl+C，重启并重新配对，展开「练习目录」，从「当前练习目录」选回原目录，再打开第三章。应能找回已保存代码、导师回复、测试和完成状态。若要撤销应用，在「编辑」中点「预览撤销」再「确认撤销」。撤销后测试页会标出「旧版本结果」，手动完成仍保留。
 
 如果先用演示练习 A/B，编辑只在当前页面保留，刷新会清除。两个演示目录的进度和导师会话各自保存。窄屏可以通过「章节 / 学习 / 导师」切换面板。
+
+### 开始阅读课 · 读懂一次 Agent 调用轨迹
+
+打开左栏「课程与内容」，点「预览轨迹课」并确认导入，即可开始第一章。课程随源码提供。打开 `trace.txt` 找到首次响应，再按调用 ID 匹配两条交错返回的工具结果。原稿只读，可向离线导师提问，核对后手动标记完成。之后可在左栏课程选择器、课程列表或图谱中的「工具调用」节点进入对应章节。
 
 ### 导入内容与设置导师
 
@@ -65,10 +69,11 @@ node test/browser.mjs --dev
 node test/browser.mjs
 node test/launcher_browser.mjs
 node test/launcher_browser.mjs --mini-agent
+node test/course_browser.mjs frontend/dist
 ```
 
-浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
+浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。双课程用例使用独立回环端口，记录写入 `test-results/p6/courses/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
 
 ## 阶段记录
 
-[P0 技术验证](docs/P0_ACCEPTANCE.md) · [P1 最小学习闭环](docs/P1_TASKS.md) · [P2 知识图谱](docs/P2_TASKS.md) · [P3 代码工作区](docs/P3_TASKS.md) · [P4 扩展与本机启停](docs/P4_TASKS.md) · [P5 Windows 候选版](docs/P5_TASKS.md)
+[P0 技术验证](docs/P0_ACCEPTANCE.md) · [P1 最小学习闭环](docs/P1_TASKS.md) · [P2 知识图谱](docs/P2_TASKS.md) · [P3 代码工作区](docs/P3_TASKS.md) · [P4 扩展与本机启停](docs/P4_TASKS.md) · [P5 Windows 候选版](docs/P5_TASKS.md) · [P6 学习工作台与多课程](docs/P6_TASKS.md)

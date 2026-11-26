@@ -694,7 +694,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PackInput"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PackInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BundledCourseInput"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -1295,6 +1303,21 @@
           "action"
         ],
         "title": "BindingInput"
+      },
+      "BundledCourseInput": {
+        "properties": {
+          "bundled": {
+            "type": "string",
+            "const": "agent-trace",
+            "title": "Bundled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bundled"
+        ],
+        "title": "BundledCourseInput"
       },
       "ChangeConfirmation": {
         "properties": {
@@ -2167,6 +2190,10 @@
             "type": "string",
             "title": "Project"
           },
+          "projectTitle": {
+            "type": "string",
+            "title": "Projecttitle"
+          },
           "packVersion": {
             "type": "string",
             "title": "Packversion"
@@ -2177,6 +2204,7 @@
           "id",
           "title",
           "project",
+          "projectTitle",
           "packVersion"
         ],
         "title": "LessonLink"

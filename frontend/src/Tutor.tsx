@@ -49,14 +49,18 @@ export function Tutor(props: TutorProps) {
   const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
-  const [draft, setDraft] = useState<string>();
-  const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
-  const prompt = (actualMode === "real" ? props.courseQuestion : draft ?? props.courseQuestion) ?? "";
-  const [error, fail] = useState("");
+  const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
+  const [failure, setFailure] = useState<{ group: string; message: string }>();
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const group = props.project + "/" + props.workspace;
   const selected = group + "/" + props.step;
+  const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
+  const prompt = (actualMode === "real" ? props.courseQuestion : drafts[group] ?? props.courseQuestion) ?? "";
+  const error = failure?.group === group ? failure.message : "";
+  function fail(message: string) {
+    setFailure(message ? { group, message } : undefined);
+  }
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
   useEffect(() => {
@@ -287,7 +291,9 @@ export function Tutor(props: TutorProps) {
             </details>}
           </>
         ) : (
-          <p>{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。" : "选择练习代码，向导师询问当前步骤。"}</p>
+          <p>{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。"
+            : props.offlineOnly ? "可以选中原稿中的一条记录，向导师核对当前章节。"
+              : "选择练习代码，向导师询问当前步骤。"}</p>
         )}
       </section>
       <form
@@ -303,7 +309,7 @@ export function Tutor(props: TutorProps) {
             <option value="guided">Guided · 分级提示</option>
             <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
           </select>
-        </label> : props.offlineOnly ? <small>导入课程 · 离线指导</small> : <><label>
+        </label> : props.offlineOnly ? <small>阅读课 · 离线指导</small> : <><label>
           <span>调用方式</span>
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
             <option value="simulated">离线模拟</option>
@@ -323,7 +329,10 @@ export function Tutor(props: TutorProps) {
           aria-label="导师问题"
           value={prompt}
           readOnly={actualMode === "real"}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            const text = e.target.value;
+            setDrafts((previous) => ({ ...previous, [group]: text }));
+          }}
         />
         <button className="tutor-send" disabled={busy || !props.packVersion || !prompt.trim() ||
           Boolean(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist")))}>发送提问</button>

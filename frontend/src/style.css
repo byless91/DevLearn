@@ -181,6 +181,7 @@ summary { color: var(--muted); cursor: pointer; }
 .chapter-heading { margin-top: 15px; }
 .chapter-heading h1 { margin: 2px 0 0; letter-spacing: -.018em; }
 .chapter-objective { max-width: 39ic; margin: 7px 0 0; }
+.chapter-objective strong { margin-inline-end: 8px; color: var(--accent); font-size: .875rem; }
 .lesson-tabs {
   display: flex;
   flex-wrap: wrap;
