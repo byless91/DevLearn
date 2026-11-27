@@ -1,0 +1,74 @@
+{
+  "desktop": {
+    "opening": {
+      "wallMs": 202,
+      "frames": 34,
+      "p95GapMs": 6.2,
+      "largestGapMs": 6.2,
+      "durationMs": 200,
+      "from": "translateX(16px)"
+    },
+    "closing": {
+      "wallMs": 157,
+      "frames": 26,
+      "p95GapMs": 6.1,
+      "largestGapMs": 6.2,
+      "durationMs": 200,
+      "from": "translateX(16px)"
+    },
+    "reversedSameAnimation": true,
+    "continuouslyVisible": true,
+    "longTasksMs": [],
+    "settledOpen": true
+  },
+  "mobile": {
+    "opening": {
+      "wallMs": 205,
+      "frames": 35,
+      "p95GapMs": 6.2,
+      "largestGapMs": 6.2,
+      "durationMs": 200,
+      "from": "translateY(8px)"
+    },
+    "closing": {
+      "wallMs": 157,
+      "frames": 26,
+      "p95GapMs": 6.2,
+      "largestGapMs": 6.2,
+      "durationMs": 200,
+      "from": "translateY(8px)"
+    },
+    "reversedSameAnimation": true,
+    "continuouslyVisible": true,
+    "longTasksMs": [],
+    "settledOpen": true
+  },
+  "marker": {
+    "durationMs": 190,
+    "wallMs": 196,
+    "before": "matrix(1, 0, 0, 1, 0, 50)",
+    "after": "matrix(1, 0, 0, 1, 0, 2)",
+    "topErrorPx": 0,
+    "heightErrorPx": 0
+  },
+  "learningDirectory": {
+    "mouse": {
+      "durationMs": 190,
+      "topErrorPx": 0.390625,
+      "heightErrorPx": 0.390625
+    },
+    "keyboard": {
+      "durationMs": 190,
+      "topErrorPx": 0.21875,
+      "heightErrorPx": 0.390625
+    },
+    "reduced": {
+      "durationMs": 0,
+      "topErrorPx": 0.390625,
+      "heightErrorPx": 0.390625
+    }
+  },
+  "reducedMotion": true,
+  "browser": "158.0.4370.33",
+  "method": "Edge headless. performance.now from click to settled DOM, requestAnimationFrame gaps during traversal, PerformanceObserver longtask. Mobile is 390×844 viewport emulation."
+}
