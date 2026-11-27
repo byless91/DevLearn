@@ -18,6 +18,11 @@
 @container page (max-width:850px){.workspace.chatting{grid-template-columns:minmax(0,1fr) minmax(245px,37cqw)}.chatting .rail{display:none}.sheet{padding-inline:26px}.rail{padding-inline:15px}.workspace{grid-template-columns:180px minmax(0,1fr)}}
 @container page (max-width:620px){.top{height:58px;padding-inline:16px;gap:10px}.wordmark{font-size:21px}.top .crumb,.top .divider{display:none}.top-actions{gap:6px}.status{font-size:12px}.agent-btn{font-size:14px;padding:7px 11px}.workspace,.workspace.chatting{display:block}.rail{display:none}.workspace.menu .rail{display:block;padding:16px 18px}.rail-title{margin:0 0 10px}.rail-top{margin-bottom:4px}.sheet{padding:18px 19px 40px}.modes{gap:18px;margin-bottom:23px}.modes .mobile-menu{display:block;margin-left:auto}.objective{font-size:15px}.tags{margin:9px 0 19px}.trace{padding:12px 13px 15px;margin-bottom:19px}.trace-grid{grid-template-columns:auto minmax(16px,1fr) auto}.lane{font-size:13px;grid-template-rows:repeat(2,30px)}.lane span{gap:5px}.wires{height:60px;margin:0 6px}.lane-title{font-size:12px}.trace figcaption{margin-bottom:9px}.prose h2{font-size:20px}.prose p{font-size:15px}.workspace.chatting .sheet,.workspace.chatting .rail{display:none}.chat{padding:24px 19px;min-height:75vh}.tip{margin-block:16px}}
 @media(max-width:520px){.previewbar{gap:3px;padding-inline:10px;font-size:12px}.previewbar button{padding:6px}.previewbar>div{gap:1px}}
+.workspace { overflow-x: clip; }
+.chat { --enter-x: 16px; --enter-y: 0px; }
+@container page (max-width:620px) {
+  .chat { --enter-x: 0px; --enter-y: 8px; }
+}
 </style>
 </head>
 <body>
@@ -33,9 +38,9 @@
 </figure>
 <article class="prose"><h2 id="material"></h2><p class="edit-zone" id="bodyText" contenteditable="plaintext-only" aria-label="本章正文"></p><aside class="tip"><strong>提示</strong><p id="tipText"></p></aside><details id="answer"><summary>自查与参考答案</summary><p id="reference"></p></details></article>
 <div class="actions"><button class="primary" id="mainAction">试学本章</button><button id="save" hidden>保存草稿</button></div>
-<p class="notes" hidden>Animated List 位于试学的章节目录；Shiny Text 位于“问 Agent”发送后的等待文字。两处均为轻量演示。</p>
+<p class="notes" hidden>试学时切章可看 Animated List；打开“问 Agent”可看 Animated Content；发送问题后可看 Shiny Text。</p>
 </div></main>
-<aside class="chat" id="chat" hidden aria-label="问 Agent"><header><h2>问 Agent</h2><button id="closeChat">返回正文</button></header><p class="hint">离线模拟 · 以下为固定的示例问答。</p><p class="notes" hidden>Shiny Text · 发送后查看等待文字。<a href="https://reactbits.dev/text-animations/shiny-text" target="_blank" rel="noreferrer">官方演示 ↗</a></p>
+<aside class="chat" id="chat" hidden aria-label="问 Agent"><header><h2>问 Agent</h2><button id="closeChat">返回正文</button></header><p class="hint">离线模拟 · 以下为固定的示例问答。</p><p class="notes" hidden>打开与返回时面板短距离滑动；发送后文字扫光。<a href="https://reactbits.dev/animations/animated-content" target="_blank" rel="noreferrer">Animated Content ↗</a><a href="https://reactbits.dev/text-animations/shiny-text" target="_blank" rel="noreferrer">Shiny Text ↗</a></p>
 <form id="chatForm"><label for="question">编课问题</label><textarea id="question" readonly>我应该从轨迹里的哪一条记录开始核对？</textarea><div class="actions"><button class="primary" type="submit" id="send">发送编课问题</button><button type="button" id="cancel" hidden>取消</button></div></form>
 <div class="chat-log" aria-live="polite"><p class="waiting" id="waiting" hidden>正在回答…</p><article id="response" hidden><p class="asked">我应该从轨迹里的哪一条记录开始核对？</p><p class="reply" id="reply">先找第一条含有可显示文本的 assistant.delta。run.start 只表明任务开始，再对照第 03 行的文本。</p><button class="copy" id="copy">复制回答</button></article></div></aside>
 </div></div>
@@ -78,8 +83,47 @@ byId("save").onclick=()=>{dirty=false;byId("save").hidden=true;byId("status").te
 function viewport(phone){byId("frame").classList.toggle("phone",phone);pressed("desktop",!phone);pressed("phone",phone)}
 byId("desktop").onclick=()=>viewport(false);byId("phone").onclick=()=>viewport(true);
 byId("annotate").onclick=()=>{annotated=!annotated;pressed("annotate",annotated);document.querySelectorAll(".notes").forEach(node=>node.hidden=!annotated)};
-function chat(open){setMenu(false);workspace.classList.toggle("chatting",open);byId("chat").hidden=!open;byId("ask").setAttribute("aria-expanded",String(open));if(open){lastFocus=document.activeElement;byId("send").focus({preventScroll:true})}else{(lastFocus||byId("ask")).focus({preventScroll:true})}}
-byId("ask").onclick=()=>chat(byId("chat").hidden);byId("closeChat").onclick=()=>chat(false);
+const panel = byId("chat");
+const ask = byId("ask");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let panelMotion;
+function settlePanel() {
+  if (panelMotion) panelMotion.cancel();
+  panelMotion = undefined;
+  const open = ask.getAttribute("aria-expanded") === "true";
+  panel.hidden = !open;
+  workspace.classList.toggle("chatting",open);
+}
+function chat(open) {
+  if (open === (ask.getAttribute("aria-expanded") === "true")) return;
+  ask.setAttribute("aria-expanded",String(open));
+  panel.inert = !open;
+  if (open) {
+    setMenu(false);
+    if (panel.hidden) lastFocus = document.activeElement;
+    workspace.classList.add("chatting");
+    panel.hidden = false;
+    (byId("send").disabled ? byId("closeChat") : byId("send")).focus({preventScroll:true});
+  } else {
+    (lastFocus || ask).focus({preventScroll:true});
+  }
+  if (reducedMotion.matches || !panel.animate) {
+    settlePanel();
+    return;
+  }
+  if (!panelMotion) {
+    panelMotion = panel.animate([
+      {transform:"translate(var(--enter-x), var(--enter-y))", opacity:0},
+      {transform:"translate(0, 0)", opacity:1}
+    ], {duration:200, easing:"cubic-bezier(.2,.75,.25,1)", fill:"both"});
+    panelMotion.currentTime = open ? 0 : 200;
+    panelMotion.onfinish = settlePanel;
+  }
+  panelMotion.updatePlaybackRate(open ? 1 : -1.35);
+  panelMotion.play();
+}
+reducedMotion.addEventListener("change",settlePanel);
+ask.onclick=()=>chat(ask.getAttribute("aria-expanded")!=="true");byId("closeChat").onclick=()=>chat(false);
 function finish(show){clearTimeout(timer);byId("waiting").hidden=true;byId("cancel").hidden=true;byId("send").disabled=false;byId("response").hidden=!show}
 byId("chatForm").onsubmit=event=>{event.preventDefault();byId("send").disabled=true;byId("response").hidden=true;byId("waiting").hidden=false;byId("cancel").hidden=false;byId("copy").textContent="复制回答";timer=setTimeout(()=>finish(true),2000)};
 byId("cancel").onclick=()=>finish(false);
