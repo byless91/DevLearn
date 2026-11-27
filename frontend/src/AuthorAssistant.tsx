@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
@@ -8,6 +8,17 @@ export type ReviewInput = components["schemas"]["ReviewInput"];
 export type ChatTurn = components["schemas"]["AuthorTurn"];
 type ChatRequest = components["schemas"]["AuthorChat"];
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
+
+// ShinyText by David Haz, Copyright (c) 2026. MIT + Commons Clause v1.0.
+// Integrated in DevLearn under https://github.com/DavidHDev/react-bits/blob/a30a9da9b40a91c5672fc8cd77785719e8e5b1e6/LICENSE.md
+// https://github.com/DavidHDev/react-bits/blob/a30a9da9b40a91c5672fc8cd77785719e8e5b1e6/src/ts-default/TextAnimations/ShinyText/ShinyText.tsx
+// Directly reuse the TS source's falloff samples and smoothstep expression for one band.
+const FALLOFF = [0, 0.2, 0.4, 0.6, 0.8, 1];
+const sheenStops = [...FALLOFF, ...FALLOFF.slice(0, -1).reverse()].map((f, index) => {
+  const amount = f * f * (3 - 2 * f);
+  return `color-mix(in srgb, #574991, #a598d1 ${Math.round(amount * 100)}%) ${30 + index * 3}%`;
+});
+const sheenStyle = { "--author-sheen": `linear-gradient(105deg, #574991, ${sheenStops.join(", ")}, #574991)` } as CSSProperties;
 
 export function useAuthorTask(draftId: string) {
   const [pending, setPending] = useState<"chat" | "review">();
@@ -96,16 +107,6 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
   return <aside className="author-chat" aria-label="问 Agent">
     <header><h2>问 Agent</h2><button onClick={close}>返回正文</button></header>
     <p className="hint">离线模拟 · 只使用你输入的问题和本课用于追问的对话。</p>
-    <div className="author-chat-log">
-      {turns.map((turn, index) => <section key={index}>
-        <p>{turn.question}</p>
-        <div className="self-test-text author-answer">{turn.answer}</div>
-        <button onClick={() => void copy(turn.answer)}>复制回答</button>
-      </section>)}
-      {answer && <div className="self-test-text author-answer" role="status">{answer}</div>}
-    </div>
-    {copied && <p role="status">{copied}</p>}
-    {error && <p role="alert">{error}</p>}
     <form onSubmit={(event) => { event.preventDefault(); send(); }}>
       <label>编课问题<textarea ref={input} maxLength={2000} rows={3} value={prompt} readOnly={pending}
         onChange={(event) => setPrompt(event.target.value)} /></label>
@@ -114,5 +115,16 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
         {pending && <button type="button" onClick={cancel}>取消编课问答</button>}
       </div>
     </form>
+    <div className="author-chat-log">
+      {turns.map((turn, index) => <section key={index}>
+        <p>{turn.question}</p>
+        <div className="self-test-text author-answer">{turn.answer}</div>
+        <button onClick={() => void copy(turn.answer)}>复制回答</button>
+      </section>)}
+      {pending && !answer && <p role="status"><span className="author-waiting" style={sheenStyle}>正在回答…</span></p>}
+      {answer && <div className="self-test-text author-answer" role="status">{answer}</div>}
+    </div>
+    {copied && <p role="status">{copied}</p>}
+    {error && <p role="alert">{error}</p>}
   </aside>;
 }

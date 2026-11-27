@@ -5,6 +5,8 @@ import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
 import { AuthorChatPanel, taskError, useAuthorTask, type AuthorReply, type ChatTurn, type ReviewInput, type ReviewRequest } from "./AuthorAssistant";
+import { ReadingMaterial, useAuthorPanel, useChapterMarker } from "./AuthorPresentation";
+import "./author.css";
 
 export type Draft = components["schemas"]["DraftView"];
 type Document = Draft["document"];
@@ -46,6 +48,13 @@ export function Author({ initial, packs, close, learn }: {
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
   const [reviewPending, setReviewPending] = useState<string>();
   const chatInput = useRef<HTMLTextAreaElement>(null);
+  const chatPanel = useRef<HTMLDivElement>(null);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const restoreCaret = useRef(false);
+  const outline = useRef<HTMLOListElement>(null);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const chatPresent = useAuthorPanel(chatOpen, chatPanel, !trial);
+  useChapterMarker(outline, active, document.chapters.map((chapter) => chapter.id).join("/"));
   const materialInput = useRef<HTMLTextAreaElement>(null);
   const carets = useRef<Record<string, [number, number]>>({});
   const assistant = useAuthorTask(initial.id);
@@ -54,7 +63,7 @@ export function Author({ initial, packs, close, learn }: {
   const editScroll = useRef(0);
   const settings = useRef<HTMLDetailsElement>(null);
   const fields = useRef<Record<string, HTMLElement | null>>({});
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLSpanElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -66,6 +75,13 @@ export function Author({ initial, packs, close, learn }: {
 
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => { if (trial) trialBack.current?.focus(); }, [trial]);
+  useEffect(() => {
+    if (chatPresent || !restoreCaret.current) return;
+    restoreCaret.current = false;
+    const caret = carets.current[active];
+    materialInput.current?.focus({ preventScroll: true });
+    if (caret) materialInput.current?.setSelectionRange(...caret);
+  }, [chatPresent, active]);
 
   useEffect(() => {
     let current = true;
@@ -101,6 +117,7 @@ export function Author({ initial, packs, close, learn }: {
     setActive(id);
     setPicking(undefined);
     setShowOutline(false);
+    if (showOutline) outlineButton.current?.focus();
   }
 
   function reorder(id: string, position: number) {
@@ -165,16 +182,13 @@ export function Author({ initial, packs, close, learn }: {
     finally { setChatPartial(""); }
   }
 
-  function toggleChat(open: boolean) {
+  function toggleChat(open: boolean, returnToBody = false) {
+    restoreCaret.current = !open && returnToBody;
     setChatOpen(open);
-    requestAnimationFrame(() => {
-      if (open) chatInput.current?.focus();
-      else {
-        const caret = carets.current[active];
-        materialInput.current?.focus({ preventScroll: true });
-        if (caret) materialInput.current?.setSelectionRange(...caret);
-      }
-    });
+    if (open) {
+      setShowOutline(false);
+      requestAnimationFrame(() => chatInput.current?.focus());
+    } else askButton.current?.focus({ preventScroll: true });
   }
 
   async function prepareReview(kind: ReviewRequest["kind"]) {
@@ -273,31 +287,37 @@ export function Author({ initial, packs, close, learn }: {
 
   const changeExercise = (key: keyof Question, value: string) => edit({ exercise: { ...(chapter.exercise ?? emptyQuestion), [key]: value } });
 
-  if (trial) return <main className="author author-trial">
-    <header className="author-header">
-      <button ref={trialBack} onClick={() => {
-        setTrial(false);
-        requestAnimationFrame(() => { window.scrollTo(0, editScroll.current); trialTrigger.current?.focus({ preventScroll: true }); });
-      }}>返回编辑</button>
-      <h1>正在试学 · 第 {index + 1} 章 {chapter.title}</h1>
-    </header>
-    {chapter.objective && <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>}
-    <article className="lesson-guide">
-      <LessonReading exercise={chapter.exercise?.prompt.trim() ? chapter.exercise : null}>{chapter.markdown}</LessonReading>
-    </article>
-  </main>;
+  function switchTrial(next: boolean) {
+    if (next === trial) return;
+    if (next) {
+      editScroll.current = window.scrollY;
+      if (chatOpen) toggleChat(false);
+      window.scrollTo(0, 0);
+    }
+    setTrial(next);
+    if (!next) requestAnimationFrame(() => {
+      window.scrollTo(0, editScroll.current);
+      trialTrigger.current?.focus({ preventScroll: true });
+    });
+  }
 
-  return <main className={chatOpen ? "author author-chat-open" : "author"}>
+  return <main className={"author" + (chatPresent ? " author-chat-open" : "") + (trial ? " author-trial" : "")}
+    onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      if (chatOpen) { event.preventDefault(); toggleChat(false); }
+      else if (showOutline) { setShowOutline(false); outlineButton.current?.focus(); }
+    }}>
     <header className="author-header">
-      <button disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>返回课程与内容</button>
-      <h1 tabIndex={-1} ref={heading}>{document.title || "新建阅读课"}</h1>
-      <div className="actions">
-        <span role="status">{notice || (dirty ? "有未保存编辑" : `已保存 · 修订 ${saved.revision}`)}</span>
-        {!saved.publishedId && <button aria-expanded={chatOpen} onClick={() => toggleChat(!chatOpen)}>问 Agent</button>}
-        {saved.publishedId ? <button className="primary" onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button> : <>
+      <span className="author-brand" tabIndex={-1} ref={heading}><i aria-hidden="true"><b /><b /><b /></i>DevLearn</span>
+      <button className="author-back" disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>返回课程与内容</button>
+      <div className="author-top-actions">
+        <span className="author-status" role="status" data-dirty={dirty}>{trial ? "正在试学" : notice || (dirty ? "有未保存编辑" : "草稿已保存。")}</span>
+        {!trial && !saved.publishedId && <button className="author-ask" ref={askButton} aria-expanded={chatOpen}
+          onClick={() => toggleChat(!chatOpen)}><span aria-hidden="true">✧</span> 问 Agent</button>}
+        {!trial && <div className="author-save-actions">{saved.publishedId ? <button className="primary" onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button> : <>
           <button className="primary" disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
           <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>发布到本机</button>
-        </>}
+        </>}</div>}
       </div>
     </header>
     {leaving && <section className="author-alert" aria-label="处理未保存编辑">
@@ -333,31 +353,17 @@ export function Author({ initial, packs, close, learn }: {
       </>}
       <button disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
     </section>}
-    <details className="author-settings" ref={settings} open={!saved.document.title || undefined}>
-      <summary>课程设置</summary>
-      <fieldset disabled={busy || Boolean(saved.publishedId)}>
-        <label>课程名称<input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
-        <label>课程目标<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
-        <label>内容来源<input ref={field("course", "source")} maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
-        <label>使用说明<input ref={field("course", "rights")} maxLength={300} value={document.rights} onChange={(e) => patch({ rights: e.target.value })} /></label>
-        <label>共享阅读材料（可选）<textarea maxLength={16000} rows={3} value={document.material}
-          onChange={(e) => patch({ material: e.target.value })} /></label>
-        <label>知识包<select value={document.knowledgePack} onChange={(e) => {
-          const pack = packs.find((item) => item.kind === "knowledge" && item.id === e.target.value);
-          if (!pack) return;
-          if (document.chapters.some((item) => item.knowledgeIds?.length) &&
-              !window.confirm("切换知识包会清除各章原有关联。继续切换？")) return;
-          setPicking(undefined);
-          patch({ knowledgePack: pack.id, knowledgeVersion: pack.version,
-            chapters: document.chapters.map((item) => ({ ...item, knowledgeIds: [] })) });
-        }}>{packs.filter((entry) => entry.kind === "knowledge").map((entry) =>
-          <option key={entry.id} value={entry.id}>{entry.title} · {entry.version}</option>)}</select></label>
-      </fieldset>
-    </details>
-    <button className="author-outline-toggle" onClick={() => setShowOutline(!showOutline)} aria-expanded={showOutline}>章节目录</button>
-    <div className={"author-body" + (chatOpen ? " chatting" : "")}>
+    <div className="author-body" data-chatting={chatPresent}>
       <nav className={"author-outline" + (showOutline ? " open" : "")} aria-label="编课章节">
-        <ol onDragOver={(event) => { if (dragging) event.preventDefault(); }}>
+        <div className="author-course-title">{document.title || "新建阅读课"}</div>
+        <div className="author-contents-label">章节目录<small>{String(document.chapters.length).padStart(2, "0")}</small></div>
+        <ol ref={outline} onKeyDown={(event) => {
+          if (!["ArrowUp", "ArrowDown"].includes(event.key) || !(event.target instanceof HTMLElement) ||
+            !event.target.matches(".author-outline-row button")) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".author-outline-row button"));
+          const next = buttons.indexOf(event.target as HTMLButtonElement) + (event.key === "ArrowUp" ? -1 : 1);
+          if (buttons[next]) { event.preventDefault(); buttons[next].focus(); }
+        }} onDragOver={(event) => { if (dragging) event.preventDefault(); }}>
           {document.chapters.map((entry, position) => <li key={entry.id}
             data-drop={dropAt === position ? "before" : dropAt === position + 1 && position === document.chapters.length - 1 ? "after" : undefined}
             onDragOver={(event) => {
@@ -376,41 +382,76 @@ export function Author({ initial, packs, close, learn }: {
               setDragging(undefined); setDropAt(undefined);
             }}>
             <div className="author-outline-row">
-              <span draggable={!busy && !saved.publishedId} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
+              <span hidden={trial} draggable={!trial && !busy && !saved.publishedId} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("text/plain", entry.id); setDragging(entry.id);
               }} onDragEnd={() => { setDragging(undefined); setDropAt(undefined); }}>⠿</span>
-              <button aria-current={active === entry.id ? "step" : undefined} onClick={() => select(entry.id)}>
+              <button data-chapter-active={active === entry.id} aria-current={active === entry.id ? "step" : undefined} onClick={() => select(entry.id)}>
                 <span>{String(position + 1).padStart(2, "0")}　{name(entry, position)}</span>
                 {!entry.markdown?.trim() && <small>缺正文</small>}
               </button>
             </div>
-            {active === entry.id && !saved.publishedId && <div className="author-move">
+            {!trial && active === entry.id && !saved.publishedId && <div className="author-move">
               <button disabled={!position || busy} onClick={() => reorder(entry.id, position - 1)}>上移</button>
               <button disabled={position === document.chapters.length - 1 || busy} onClick={() => reorder(entry.id, position + 1)}>下移</button>
             </div>}
           </li>)}</ol>
-        <button disabled={busy || Boolean(saved.publishedId) || document.chapters.length >= 12} onClick={() => {
+        <button hidden={trial} disabled={busy || Boolean(saved.publishedId) || document.chapters.length >= 12} onClick={() => {
           const id = "chapter-" + crypto.randomUUID().replaceAll("-", "");
           patch({ chapters: [...document.chapters, { id, title: "", objective: "", markdown: "" }] });
           select(id);
           requestAnimationFrame(() => titleInput.current?.focus());
         }}>添加章节</button>
       </nav>
-      <section className="author-chapter" aria-label="编辑本章">
-        <h2>第 {index + 1} 章{chapter.title && ` · ${chapter.title}`}</h2>
-        <fieldset disabled={busy || Boolean(saved.publishedId)}>
-          <label>章节名称<input ref={(element) => { titleInput.current = element; field(active, "title")(element); }} maxLength={80} value={chapter.title ?? ""} onChange={(e) => edit({ title: e.target.value })} /></label>
-          <label>本章目标<textarea ref={field(active, "objective")} rows={2} maxLength={200} value={chapter.objective ?? ""} onChange={(e) => edit({ objective: e.target.value })} /></label>
-          <label>本章正文<textarea ref={(element) => { materialInput.current = element; field(active, "markdown")(element); }}
-            className="author-material" rows={9} maxLength={16000} value={chapter.markdown ?? ""}
+      <section className="author-chapter" aria-label={trial ? "试学章节" : "编辑本章"}>
+        <div className="author-measure">
+        <div className="author-modes">
+          <button ref={trialBack} aria-pressed={!trial} onClick={() => switchTrial(false)}>{trial ? "返回编辑" : "编辑本章"}</button>
+          <button ref={trialTrigger} aria-pressed={trial} onClick={() => switchTrial(true)}>试学本章</button>
+          <button className="author-outline-toggle" ref={outlineButton} onClick={() => setShowOutline(!showOutline)}
+            aria-expanded={showOutline}>章节目录 <span aria-hidden="true">☰</span></button>
+        </div>
+        <div className="author-chapter-number">第 {index + 1} 章</div>
+        <div className="author-inline author-title">
+          <h1 aria-label={`第 ${index + 1} 章${chapter.title ? ` · ${chapter.title}` : ""}`}>{chapter.title || "未命名章节"}</h1>
+          {!trial && <input aria-label="章节名称" ref={(element) => { titleInput.current = element; field(active, "title")(element); }}
+            disabled={busy || Boolean(saved.publishedId)} maxLength={80} value={chapter.title} placeholder="章节名称"
+            onChange={(event) => edit({ title: event.target.value })} />}
+        </div>
+        <div className="author-inline author-objective">
+          <p>{chapter.objective || "填写本章目标"}</p>
+          {!trial && <textarea aria-label="本章目标" ref={field(active, "objective")} rows={2}
+            disabled={busy || Boolean(saved.publishedId)} maxLength={200} value={chapter.objective} placeholder="本章目标"
+            onChange={(event) => edit({ objective: event.target.value })} />}
+        </div>
+        <section className="author-tags" aria-label="本章知识点">
+          <p>{(chapter.knowledgeIds ?? []).map((id) => <span key={id}>{knowledge?.nodes.find((node) => node.id === id)?.title ?? id}</span>)}</p>
+          {!trial && <button ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }}
+            disabled={!knowledge || busy || Boolean(saved.publishedId)}
+            onClick={() => { setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>编辑关联</button>}
+          {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
+        </section>
+        <ReadingMaterial key={active} material={document.material} markdown={chapter.markdown} />
+        {trial ? <article className="author-prose">
+          <LessonReading editorial key={active} exercise={chapter.exercise?.prompt.trim() ? chapter.exercise : null}>{chapter.markdown}</LessonReading>
+        </article> : <>
+        <div className="author-writing author-prose" onClick={(event) => {
+          if (event.target instanceof Element && !event.target.closest("a, button, details")) materialInput.current?.focus();
+        }}>
+          <div className="author-prose-display">
+            {chapter.markdown.trim() ? <LessonReading key={active} editorial>{chapter.markdown}</LessonReading> : <p>填写本章正文</p>}
+          </div>
+          <textarea aria-label="本章正文" ref={(element) => { materialInput.current = element; field(active, "markdown")(element); }}
+            className="author-material" rows={7} maxLength={16000} value={chapter.markdown} placeholder="本章正文（Markdown）"
+            disabled={busy || Boolean(saved.publishedId)}
             onSelect={(event) => { carets.current[active] = [event.currentTarget.selectionStart, event.currentTarget.selectionEnd]; }}
-            onChange={(event) => edit({ markdown: event.target.value })} /></label>
-          <section aria-label="本章知识点">
-            <p>{(chapter.knowledgeIds ?? []).map((id) => knowledge?.nodes.find((node) => node.id === id)?.title ?? id).join("、") || "尚未关联知识点"}</p>
-            <button ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }} disabled={!knowledge} onClick={() => { setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>编辑关联</button>
-            {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
-          </section>
+            onChange={(event) => edit({ markdown: event.target.value })} />
+        </div>
+        {chapter.exercise && <details key={active} className="author-reference author-review-answer">
+          <summary>自查与参考答案</summary><p>{chapter.exercise.prompt}</p><p>{chapter.exercise.answer}</p><p>{chapter.exercise.rationale}</p>
+        </details>}
+        <button className="primary author-trial-action" aria-label="开始试学本章" onClick={() => switchTrial(true)}>试学本章</button>
+        <fieldset disabled={busy || Boolean(saved.publishedId)}>
           <section aria-label="编辑本章自测" className="author-question">
             <h3>本章自测</h3>
             {chapter.exercise ? <>
@@ -460,7 +501,29 @@ export function Author({ initial, packs, close, learn }: {
             </div>}
           </section>
         </fieldset>
-        <button ref={trialTrigger} className="author-trial-action" onClick={() => { editScroll.current = window.scrollY; setTrial(true); }}>试学本章</button>
+      {!trial && <details className="author-settings" ref={settings} open={!saved.document.title || undefined}>
+      <summary>课程设置</summary>
+      <fieldset disabled={busy || Boolean(saved.publishedId)}>
+        <label>课程名称<input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
+        <label>课程目标<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
+        <label>内容来源<input ref={field("course", "source")} maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
+        <label>使用说明<input ref={field("course", "rights")} maxLength={300} value={document.rights} onChange={(e) => patch({ rights: e.target.value })} /></label>
+        <label>共享阅读材料（可选）<textarea maxLength={16000} rows={3} value={document.material}
+          onChange={(e) => patch({ material: e.target.value })} /></label>
+        <label>知识包<select value={document.knowledgePack} onChange={(e) => {
+          const pack = packs.find((item) => item.kind === "knowledge" && item.id === e.target.value);
+          if (!pack) return;
+          if (document.chapters.some((item) => item.knowledgeIds?.length) &&
+              !window.confirm("切换知识包会清除各章原有关联。继续切换？")) return;
+          setPicking(undefined);
+          patch({ knowledgePack: pack.id, knowledgeVersion: pack.version,
+            chapters: document.chapters.map((item) => ({ ...item, knowledgeIds: [] })) });
+        }}>{packs.filter((entry) => entry.kind === "knowledge").map((entry) =>
+          <option key={entry.id} value={entry.id}>{entry.title} · {entry.version}</option>)}</select></label>
+      </fieldset>
+      </details>}
+        </>}
+        </div>
       </section>
       {picking && <aside className="author-picker" aria-label="选择知识点" onKeyDown={(event) => {
         if (event.key === "Escape") endPicker();
@@ -478,9 +541,11 @@ export function Author({ initial, packs, close, learn }: {
           <button onClick={endPicker}>取消关联编辑</button>
         </div>
       </aside>}
-      {chatOpen && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
+      <div className="author-chat-shell" data-visible={chatPresent} ref={chatPanel} hidden={!chatPresent} inert={!chatOpen}>
+      {!trial && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
         pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
-        cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false)} />}
+        cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)} />}
+      </div>
     </div>
   </main>;
 }

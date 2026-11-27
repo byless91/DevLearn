@@ -6,6 +6,7 @@ import { ExercisePanel } from "./ExercisePanel";
 import { LocalContent, type Pack } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { LessonReading } from "./LessonReading";
+import { useChapterMarker } from "./AuthorPresentation";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
@@ -95,6 +96,9 @@ export function Workspace() {
   const diskFile = disk[workspace];
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const chapterNumber = course?.lessons.findIndex((lesson) => lesson.id === step);
+  const chapterTrack = useRef<HTMLDivElement>(null);
+  const activeChapter = !graphVisible && !contentVisible ? step : "";
+  useChapterMarker(chapterTrack, activeChapter, course?.lessons.map((lesson) => lesson.id).join("/") ?? "");
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
   const draft = buffers.current.get(bufferKey);
@@ -418,19 +422,19 @@ export function Workspace() {
             </select>
             {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
           </label>}
-          {course.lessons.map((lesson, index) => {
+          <div ref={chapterTrack} className="chapter-track">{course.lessons.map((lesson, index) => {
             const state = course.progress[lesson.id] ?? "new";
             const number = String(index + 1).padStart(2, "0");
             return <button className="chapter-link" key={lesson.id}
               aria-label={number + "　" + lesson.title} aria-description={progressLabels[state]}
-              aria-pressed={!graphVisible && !contentVisible && step === lesson.id} onClick={() => go(lesson.id)}>
+              aria-pressed={activeChapter === lesson.id} data-chapter-active={activeChapter === lesson.id} onClick={() => go(lesson.id)}>
               <span className="chapter-number">{number}</span>
               <span>{lesson.title}</span>
               <small aria-hidden="true" data-progress={state}>
                 {state === "completed" ? "✓" : state === "learning" ? "◔" : "○"} {progressLabels[state]}
               </small>
             </button>;
-          })}
+          })}</div>
         </section>}
         <details ref={directoryPanel} className="rail-disclosure">
         <summary>练习目录</summary>

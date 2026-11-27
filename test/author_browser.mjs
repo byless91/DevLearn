@@ -10,6 +10,7 @@ import { chromium } from "playwright-core";
 assert.ok(process.argv[2], "Pass the isolated production bundle.");
 const formal = process.argv.includes("--formal");
 const withAssistant = process.argv.includes("--assistant");
+const visual = process.argv.includes("--visual");
 const data = await mkdtemp(join(tmpdir(), "devlearn-author-"));
 const screenshots = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? "test-results/p8/author");
 await mkdir(screenshots, { recursive: true });
@@ -246,9 +247,233 @@ async function verifyNativeZoom(page, service) {
   }
 }
 
+async function panelTiming(page) {
+  return page.evaluate(async () => {
+    const button = document.querySelector(".author-ask");
+    const panel = document.querySelector(".author-chat-shell");
+    const nextFrame = () => new Promise(requestAnimationFrame);
+    const longTasks = [];
+    const observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((entry) => entry.duration)));
+    observer.observe({ type: "longtask" });
+    async function travel(open) {
+      const start = performance.now();
+      const times = [start];
+      button.click();
+      let motion;
+      for (let i = 0; i < 120; i++) {
+        times.push(await nextFrame());
+        motion ??= panel.getAnimations()[0];
+        if (motion && (open ? !panel.getAnimations().length : panel.hidden)) break;
+      }
+      if (!motion || (open ? panel.hidden : !panel.hidden)) throw new Error("Panel did not settle");
+      const gaps = times.slice(1).map((time, index) => time - times[index]).sort((a, b) => a - b);
+      return { wallMs: Math.round(times.at(-1) - start), frames: gaps.length,
+        p95GapMs: Math.round(gaps[Math.ceil(gaps.length * .95) - 1] * 10) / 10,
+        largestGapMs: Math.round(gaps.at(-1) * 10) / 10,
+        durationMs: motion.effect.getTiming().duration, from: motion.effect.getKeyframes()[0].transform };
+    }
+    const opening = await travel(true);
+    const closing = await travel(false);
+    button.click();
+    for (let i = 0; i < 5; i++) await nextFrame();
+    const original = panel.getAnimations()[0];
+    button.click();
+    await nextFrame(); await nextFrame();
+    const reverse = panel.getAnimations()[0];
+    const continuouslyVisible = !panel.hidden;
+    button.click();
+    await nextFrame(); await nextFrame();
+    const forwardAgain = panel.getAnimations()[0];
+    for (let i = 0; i < 30 && panel.getAnimations().length; i++) await nextFrame();
+    const result = { opening, closing, reversedSameAnimation: Boolean(original && original === reverse && reverse === forwardAgain),
+      continuouslyVisible, longTasksMs: longTasks, settledOpen: !panel.hidden && !panel.inert };
+    observer.disconnect();
+    return result;
+  });
+}
+
+async function verifyVisual(service) {
+  const page = await pair(service);
+  await button(page, "返回学习位置").press("Enter");
+  const workbench = page.locator(".chapter-track");
+  const markerPosition = (track) => track.evaluate(async (list) => {
+    const motion = list.getAnimations({ subtree: true }).find((animation) => animation.transitionProperty === "transform");
+    const durationMs = motion?.effect.getTiming().duration ?? 0;
+    await motion?.finished;
+    const style = getComputedStyle(list, "::before");
+    const selection = list.querySelector("[data-chapter-active=true]").getBoundingClientRect();
+    return { durationMs, topErrorPx: Math.abs(list.getBoundingClientRect().top + new DOMMatrixReadOnly(style.transform).m42 - selection.top),
+      heightErrorPx: Math.abs(parseFloat(style.height) - selection.height) };
+  });
+  const loop = button(page, "02　Agent Loop");
+  function assertMarker(metric, durationMs) {
+    assert.equal(metric.durationMs, durationMs);
+    assert.ok(metric.topErrorPx <= 1 && metric.heightErrorPx <= 1, JSON.stringify(metric));
+  }
+  await loop.click();
+  const workbenchMouse = await markerPosition(workbench);
+  assertMarker(workbenchMouse, 190);
+  assert.equal(await loop.getAttribute("aria-pressed"), "true");
+  const tools = button(page, "03　实现工具调用");
+  await tools.press("Enter");
+  const workbenchKeyboard = await markerPosition(workbench);
+  assertMarker(workbenchKeyboard, 190);
+  assert.equal(await tools.getAttribute("aria-pressed"), "true");
+  await page.screenshot({ path: join(screenshots, "learning-directory.png") });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await loop.press("Enter");
+  const workbenchReduced = await markerPosition(workbench);
+  assertMarker(workbenchReduced, 0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await button(page, "课程与内容").press("Enter");
+  const root = resolve("content/project-packs/agent-trace");
+  const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+  const material = await readFile(join(root, manifest.starter), "utf8");
+  const health = await page.request.get(service.base + "/api/health");
+  const headers = { Origin: service.base, "X-CSRF-Token": (await health.json()).csrf };
+  const draftPath = service.base + "/api/author/drafts";
+  const createdResponse = await page.request.post(draftPath, { headers, data: {} });
+  assert.equal(createdResponse.status(), 200);
+  const created = await createdResponse.json();
+  const chapters = await Promise.all(manifest.lessons.map(async (lesson) => ({ id: lesson.id, title: lesson.title,
+    objective: lesson.objective, knowledgeIds: lesson.knowledgeIds, markdown: await readFile(join(root, lesson.document), "utf8") })));
+  const doc = { ...created.document, title: manifest.title, objective: "读懂一次 Agent 调用", material,
+    source: manifest.source, rights: manifest.rights, chapters };
+  const saved = await page.request.post(draftPath + "/" + created.id, { headers, data: { revision: 1, document: doc } });
+  assert.equal(saved.status(), 200, await saved.text());
+  await page.reload();
+  await button(page, "课程与内容").press("Enter");
+  await button(page, "继续编课").press("Enter");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const second = button(page, "02　定位工具结果");
+  await second.press("Enter");
+  await page.getByText("工具结果", { exact: true }).waitFor();
+  const authorMode = page.locator(".author-modes button[aria-pressed=true]");
+  await authorMode.hover();
+  assert.equal(await authorMode.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  assert.equal(await authorMode.evaluate((node) => getComputedStyle(node).borderBottomColor), "rgb(96, 80, 189)");
+  assert.equal(await authorMode.evaluate((node) => getComputedStyle(node).borderTopColor), "rgba(0, 0, 0, 0)");
+  await authorMode.press("Tab");
+  const trace = page.locator(".author-trace");
+  assert.deepEqual(await trace.locator("line").evaluateAll((lines) => lines.map((line) => [line.getAttribute("y1"), line.getAttribute("y2")])),
+    [["17.5", "52.5"], ["52.5", "17.5"]]);
+  await page.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
+  await page.screenshot({ path: join(screenshots, "desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await authorMode.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: join(screenshots, "mobile.png") });
+  const mobile = await panelTiming(page);
+  await button(page, "返回正文").press("Enter");
+  await page.locator(".author-chat-shell").waitFor({ state: "hidden" });
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const desktop = await panelTiming(page);
+  for (const [timing, offset] of [[mobile, "translateY(8px)"], [desktop, "translateX(16px)"]]) {
+    assert.equal(timing.opening.from, offset);
+    assert.equal(timing.opening.durationMs, 200);
+    assert.ok(timing.opening.wallMs >= 175 && timing.opening.wallMs < 550);
+    assert.ok(timing.closing.wallMs >= 115 && timing.closing.wallMs < 500);
+    assert.ok(timing.reversedSameAnimation && timing.continuouslyVisible && timing.settledOpen, JSON.stringify(timing));
+  }
+  const chat = page.getByRole("complementary", { name: "问 Agent" });
+  const startQuestion = "我应该从轨迹里的哪一条记录开始核对？";
+  await chat.getByLabel("编课问题").fill(startQuestion);
+  let begin;
+  const gate = new Promise((resume) => { begin = resume; });
+  await page.route("**/api/author/drafts/*/tasks", async (route) => { await gate; await route.continue(); }, { times: 1 });
+  await button(chat, "发送编课问题").press("Enter");
+  const waiting = chat.getByText("正在回答…", { exact: true });
+  try {
+    await waiting.waitFor();
+    assert.equal(await waiting.evaluate((node) => getComputedStyle(node).animationName), "author-sheen");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(screenshots, "agent-waiting.png") });
+    await button(chat, "取消编课问答").press("Enter");
+  } finally { begin(); }
+  await waiting.waitFor({ state: "hidden" });
+  await chat.getByRole("alert").getByText(/已取消/).waitFor();
+
+  await chat.getByLabel("编课问题").press("Escape");
+  await page.locator(".author-chat-shell").waitFor({ state: "hidden" });
+  assert.ok(await button(page, "问 Agent").evaluate((node) => node === document.activeElement));
+  await button(page, "试学本章").press("Enter");
+  await page.locator(".author-trial").waitFor();
+  const first = button(page, "01　找到首次响应");
+  const marker = await page.locator(".author-outline ol").evaluate(async (list) => {
+    const first = list.querySelector("button");
+    const before = getComputedStyle(list, "::before").transform;
+    const start = performance.now();
+    first.click();
+    await new Promise(requestAnimationFrame);
+    const motion = list.getAnimations({ subtree: true }).find((animation) => animation.transitionProperty === "transform");
+    await motion?.finished;
+    const style = getComputedStyle(list, "::before");
+    const selected = list.querySelector("[aria-current=step]").getBoundingClientRect();
+    const top = list.getBoundingClientRect().top + new DOMMatrixReadOnly(style.transform).m42;
+    return { durationMs: motion?.effect.getTiming().duration, wallMs: Math.round(performance.now() - start),
+      before, after: style.transform, topErrorPx: Math.abs(top - selected.top),
+      heightErrorPx: Math.abs(parseFloat(style.height) - selected.height) };
+  });
+  assert.equal(marker.durationMs, 190);
+  assert.notEqual(marker.before, marker.after);
+  assert.ok(marker.topErrorPx <= 1 && marker.heightErrorPx <= 1, JSON.stringify(marker));
+  assert.equal(await first.getAttribute("aria-current"), "step");
+  await page.keyboard.press("ArrowDown");
+  await first.focus();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await second.evaluate((node) => node === document.activeElement));
+  await page.keyboard.press("Enter");
+  await button(page, "trace.txt，查看完整原稿").press("Enter");
+  await trace.getByLabel("完整原稿").getByText(/09.*run.end/).waitFor();
+  await button(page, "trace.txt，查看完整原稿").press("Enter");
+  await page.screenshot({ path: join(screenshots, "trial.png") });
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const reduced = await page.locator(".author-outline ol").evaluate((node) => getComputedStyle(node, "::before").transitionProperty);
+  assert.equal(reduced, "none");
+  await button(page, "返回编辑").press("Enter");
+  await button(page, "问 Agent").press("Enter");
+  assert.equal(await page.locator(".author-chat-shell").evaluate((node) => node.getAnimations().length), 0);
+  let resume;
+  const paused = new Promise((resolve) => { resume = resolve; });
+  await page.route("**/api/author/drafts/*/tasks", async (route) => { await paused; await route.continue(); }, { times: 1 });
+  await button(chat, "发送编课问题").press("Enter");
+  try {
+    await waiting.waitFor();
+    assert.equal(await waiting.evaluate((node) => getComputedStyle(node).animationName), "none");
+  } finally { resume(); }
+  await waiting.waitFor({ state: "hidden" });
+  await button(chat, "复制回答").waitFor();
+  await chat.getByLabel("编课问题").fill("私有问答离场前的未发送内容");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await button(page, "试学本章").press("Enter");
+  assert.equal(await page.getByText("私有问答离场前的未发送内容", { exact: true }).count(), 0);
+  assert.equal(await page.locator(".author-chat").count(), 0);
+  await button(page, "返回编辑").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.textContent === "试学本章");
+  await button(page, "问 Agent").press("Enter");
+  assert.equal(await chat.getByLabel("编课问题").inputValue(), "私有问答离场前的未发送内容");
+  await button(chat, "返回正文").press("Enter");
+  const body = page.getByLabel("本章正文");
+  await body.fill("```md\n### 提示\n```\n\n### 自查与参考答案\n\n参考文本\n\n### 后续小节\n\n保留在折叠外。");
+  await button(page, "试学本章").press("Enter");
+  const reading = page.getByRole("region", { name: "试学章节" });
+  await reading.locator("pre code").getByText("### 提示", { exact: true }).waitFor();
+  await reading.getByText("保留在折叠外。", { exact: true }).waitFor();
+  assert.equal(await reading.getByText("参考文本", { exact: true }).isVisible(), false);
+  const timings = { desktop, mobile, marker, learningDirectory: { mouse: workbenchMouse, keyboard: workbenchKeyboard, reduced: workbenchReduced },
+    reducedMotion: true, browser: browser.version(),
+    method: "Edge headless. performance.now from click to settled DOM, requestAnimationFrame gaps during traversal, PerformanceObserver longtask. Mobile is 390×844 viewport emulation." };
+  await writeFile(join(screenshots, "motion.json"), JSON.stringify(timings, null, 2) + "\n");
+  console.log("Author visual and motion passed", JSON.stringify(timings));
+}
+
 let service;
 try {
   service = await launch();
+  if (visual) await verifyVisual(service);
+  else {
   const page = await pair(service);
   await button(page, "新建阅读课").press("Enter");
   await page.getByLabel("课程名称").fill("工具调用阅读课");
@@ -274,7 +499,7 @@ try {
   await body.fill("检查停止条件。");
   const outline = page.getByRole("navigation", { name: "编课章节" });
   const rows = outline.locator("li");
-  await outline.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await rows.nth(2).locator(".author-handle").dragTo(rows.first(), { targetPosition: { x: 25, y: 5 } });
   await page.getByRole("heading", { name: "第 1 章 · 解释失败" }).waitFor();
   await button(page, "下移").press("Enter");
@@ -284,7 +509,9 @@ try {
   await picker.getByLabel("搜索知识点").fill("工具结果");
   await picker.getByRole("checkbox", { name: "工具调用", exact: true }).press("Space");
   await button(page, "取消关联编辑").press("Enter");
-  await page.getByText("工具调用、工具结果", { exact: true }).waitFor();
+  const chapterKnowledge = page.getByRole("region", { name: "本章知识点" });
+  await chapterKnowledge.getByText("工具调用", { exact: true }).waitFor();
+  await chapterKnowledge.getByText("工具结果", { exact: true }).waitFor();
   await button(page, "编辑关联").press("Enter");
   await picker.getByRole("checkbox", { name: "工具调用", exact: true }).uncheck();
   await button(page, "应用到本章（1）").press("Enter");
@@ -384,6 +611,7 @@ try {
     await verifyAssistant(learner, service);
   }
   if (formal) await verifyNativeZoom(learner, service);
+  }
 } finally {
   await browser.close();
   await service?.stop();
