@@ -88,7 +88,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
   }, [scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly, buffers]);
   return (
     <div
-      className="editor"
+      className="editor code-editor"
       aria-label={diff ? "代码差异" : file.endsWith(".py") ? "Python 代码编辑器" : "课程原稿"}
       ref={host}
     />

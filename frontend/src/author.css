@@ -1,14 +1,6 @@
 .author {
-  --canvas: #f9f9fb;
-  --pane: #f4f3f8;
-  --text: #262934;
-  --muted: #646676;
-  --accent: #6050bd;
-  --line: #dfdfe6;
-  color-scheme: light;
   color: var(--text);
   background: var(--canvas);
-  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   max-width: 1640px;
   min-height: 100vh;
   margin-inline: auto;

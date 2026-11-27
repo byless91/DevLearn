@@ -8,6 +8,7 @@ import { Author, type Draft as AuthorDraft } from "./Author";
 import { LessonReading } from "./LessonReading";
 import { useChapterMarker } from "./AuthorPresentation";
 import type { components } from "./schema";
+import "./workbench.css";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
 const builtin = "mini-agent";
@@ -404,14 +405,15 @@ export function Workspace() {
   }
 
   return (<>
-    <div className="shell" hidden={Boolean(author)} style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
-      <div className="mobilebar">
+    <div className="shell" data-surface={graphVisible || contentVisible ? undefined : "lesson"}
+      hidden={Boolean(author)} style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
+      <div className="mobilebar" role="group" aria-label="学习工作台面板">
         {["章节", "学习", "导师"].map((p) => (
           <button key={p} aria-pressed={panel === p} onClick={() => setPanel(p)}>{p}</button>
         ))}
       </div>
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
-        <div className="brand">DevLearn</div>
+        <div className="brand"><span className="workbench-brand-mark" aria-hidden="true" />DevLearn</div>
         {course && <section className="chapter-list" aria-label="课程章节">
           <h2>{course.title}</h2>
           {availableCourses.length > 1 && <label>
@@ -521,7 +523,7 @@ export function Workspace() {
               tutor.current?.explain(relation);
             }} />}
         </div>
-        <div hidden={graphVisible}>
+        <div className="workbench-chapter" hidden={graphVisible} data-tab={tab}>
         {course && chapter && <>
           <header className="chapter-heading">
             <small>第 {(chapterNumber ?? 0) + 1} 章</small>

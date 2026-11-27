@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +12,8 @@ assert.ok(process.argv[2], "Pass the isolated production bundle.");
 const formal = process.argv.includes("--formal");
 const withAssistant = process.argv.includes("--assistant");
 const visual = process.argv.includes("--visual");
+const workbenchBaseline = process.argv.includes("--workbench-baseline");
+const workbenchVisual = process.argv.includes("--workbench-visual");
 const data = await mkdtemp(join(tmpdir(), "devlearn-author-"));
 const screenshots = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? "test-results/p8/author");
 await mkdir(screenshots, { recursive: true });
@@ -74,13 +77,13 @@ async function launchFormal() {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-async function pair(service) {
+async function pair(service, content = true) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
   await page.goto(service.base);
   await page.getByLabel("一次性配对码").fill(service.code);
   await button(page, "连接").press("Enter");
-  await button(page, "课程与内容").press("Enter");
+  if (content) await button(page, "课程与内容").press("Enter");
   return page;
 }
 
@@ -469,10 +472,154 @@ async function verifyVisual(service) {
   console.log("Author visual and motion passed", JSON.stringify(timings));
 }
 
+async function verifyWorkbench(service) {
+  const page = await pair(service, false);
+  const assets = [];
+  const html = await (await page.request.get(service.base)).text();
+  for (const [, asset] of html.matchAll(/(?:src|href)="\/(assets\/index-[^"/]+\.(?:js|css))"/g)) {
+    const response = await page.request.get(`${service.base}/${asset}`);
+    assert.equal(response.status(), 200);
+    const served = await response.body();
+    assert.deepEqual(served, await readFile(join(resolve(process.argv[2]), asset)));
+    assets.push({ asset, sha256: createHash("sha256").update(served).digest("hex") });
+  }
+  assert.equal(assets.length, 2);
+  const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    [...document.querySelectorAll(".shell .pane")].filter((panel) => panel.clientWidth)
+      .every((panel) => panel.scrollWidth <= panel.clientWidth + 1));
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await page.locator(".tutor").getByText("已关联 · 消息与单次调用", { exact: true }).waitFor();
+  const theme = await page.evaluate(() => Object.fromEntries([".shell", ".rail", ".lesson", ".mentor"].map((key) => {
+    const style = getComputedStyle(document.querySelector(key));
+    return [key, { background: style.backgroundColor, color: style.color, scheme: style.colorScheme }];
+  })));
+  assert.ok(await viewportFits());
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.waitForFunction(() => {
+    const chapterTrack = document.querySelector(".chapter-track");
+    const active = chapterTrack?.querySelector("[data-chapter-active=true]");
+    return active && Math.abs(parseFloat(getComputedStyle(chapterTrack, "::before").height) - active.offsetHeight) <= 1;
+  });
+  await page.screenshot({ path: join(screenshots, "desktop-first-lesson.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: join(screenshots, "mobile-first-lesson.png") });
+  assert.ok(await viewportFits());
+  if (workbenchBaseline) {
+    await writeFile(join(screenshots, "proof.json"), JSON.stringify({ assets, theme, entry: service.base }, null, 2));
+    console.log("Baseline Mini Agent default first lesson captured", service.base, browser.version());
+    return;
+  }
+  assert.deepEqual(theme[".shell"], { background: "rgb(249, 249, 251)", color: "rgb(38, 41, 52)", scheme: "light" });
+  assert.equal(theme[".rail"].background, "rgb(244, 244, 247)");
+  assert.equal(theme[".mentor"].background, "rgb(243, 241, 249)");
+  const mobilebar = page.getByRole("group", { name: "学习工作台面板" });
+  for (const [name, target] of [["章节", ".rail"], ["导师", ".mentor"], ["学习", ".lesson"]]) {
+    const item = button(mobilebar, name);
+    await item.press("Enter");
+    await page.locator(`${target}.mobile-active`).waitFor();
+    assert.equal(await item.getAttribute("aria-pressed"), "true");
+    assert.equal(await item.evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(233, 230, 244)");
+    assert.ok(await viewportFits());
+    if (name === "导师") await page.screenshot({ path: join(screenshots, "mobile-tutor.png") });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const first = button(page, "01　消息与单次调用");
+  const second = button(page, "02　Agent Loop");
+  await second.click();
+  await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  const track = page.locator(".chapter-track");
+  assert.equal(await track.evaluate((node) => getComputedStyle(node, "::before").backgroundColor), "rgb(233, 230, 244)");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await first.press("Enter");
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  const marker = await track.evaluate((node) => {
+    const style = getComputedStyle(node, "::before");
+    const active = node.querySelector("[data-chapter-active=true]").getBoundingClientRect();
+    return { transition: style.transitionProperty, errorPx: Math.abs(node.getBoundingClientRect().top +
+      new DOMMatrixReadOnly(style.transform).m42 - active.top) };
+  });
+  assert.equal(marker.transition, "none");
+  assert.ok(marker.errorPx <= 1);
+  assert.ok(await first.evaluate((node) => node === document.activeElement && node.matches(":focus-visible") &&
+    getComputedStyle(node).outlineColor === "rgb(96, 80, 189)"));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await button(page, "打开 loop.py").press("Enter");
+  const editor = page.locator(".editor .monaco-editor").first();
+  await editor.waitFor();
+  const darkBackground = () => page.locator(".editor .monaco-editor-background").first().evaluate((node) => getComputedStyle(node).backgroundColor);
+  const editorPaint = await darkBackground();
+  assert.equal(editorPaint, "rgb(21, 30, 43)");
+  const findControls = {};
+
+  async function verifyFind(filename) {
+    await page.locator(".editor .monaco-editor .view-lines").last().click();
+    await page.keyboard.press("Control+f");
+    const find = page.locator(".editor .find-widget.visible").last();
+    await find.waitFor();
+    const field = find.locator(":is(input, textarea).input").first();
+    await field.fill("message");
+    await page.screenshot({ path: join(screenshots, filename), animations: "disabled" });
+    const paint = await field.evaluate((node) => ({
+      focused: node === document.activeElement,
+      scheme: getComputedStyle(node).colorScheme,
+      background: getComputedStyle(node).backgroundColor,
+      container: getComputedStyle(node.closest(".monaco-inputbox")).backgroundColor,
+    }));
+    const dark = (value) => {
+      const [r, g, b] = value.match(/\d+/g)?.map(Number) ?? [];
+      return [r, g, b].every((channel) => Number.isFinite(channel) && channel < 100);
+    };
+    assert.ok(paint.focused && paint.scheme === "dark" && dark(paint.background) && dark(paint.container));
+    findControls[filename] = paint;
+    await page.keyboard.press("Escape");
+    await find.waitFor({ state: "hidden" });
+  }
+  await verifyFind("dark-editor-find.png");
+  await editor.locator(".view-lines").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("# 工作台视觉验收\n");
+  await editor.locator(".view-lines").getByText(/工作台视觉验收/).waitFor();
+  await button(page, "修改对比").press("Enter");
+  await page.locator(".monaco-diff-editor").waitFor();
+  await page.locator(".monaco-diff-editor .line-insert, .monaco-diff-editor .char-insert").first().waitFor({ state: "attached" });
+  assert.equal(await darkBackground(), editorPaint);
+  assert.equal(await page.getByLabel("代码差异").evaluate((node) => getComputedStyle(node).backgroundColor), editorPaint);
+  await page.screenshot({ path: join(screenshots, "dark-diff.png") });
+  await verifyFind("dark-diff-find.png");
+  await button(page, "指导").press("Enter");
+  await page.getByLabel("调用方式").selectOption("simulated");
+  await page.getByLabel("导师问题").fill("如何把助手回复放回消息列表？");
+  await page.getByLabel("获取本步反馈").check();
+  await button(page, "发送提问").press("Enter");
+  await button(page, "允许一次").press("Enter");
+  const tutor = page.locator(".tutor");
+  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  await page.screenshot({ path: join(screenshots, "desktop-tutor-feedback.png") });
+  const graphButton = button(page, "知识关系图谱");
+  await graphButton.press("Enter");
+  await page.locator(".graph canvas").first().waitFor();
+  assert.equal(await page.locator(".shell").evaluate((node) => getComputedStyle(node).colorScheme), "dark");
+  await page.screenshot({ path: join(screenshots, "graph-dark.png") });
+  await button(page, "返回课程").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.textContent === "知识关系图谱");
+  assert.equal(await page.locator(".shell").getAttribute("data-surface"), "lesson");
+  await button(page, "课程与内容").press("Enter");
+  assert.equal(await page.locator(".shell").evaluate((node) => getComputedStyle(node).colorScheme), "dark");
+  await button(page, "返回学习位置").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.textContent === "课程与内容");
+  assert.equal(await page.locator(".shell").getAttribute("data-surface"), "lesson");
+  await writeFile(join(screenshots, "proof.json"), JSON.stringify({ assets, theme, marker, editorPaint, findControls,
+    entry: service.base, edge: browser.version(), mobile: "390×844 viewport" }, null, 2));
+  console.log("Workbench first lesson, assets, mobile, chapter marker, dark Diff, tutor approval and graph passed", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (visual) await verifyVisual(service);
+  if (workbenchBaseline || workbenchVisual) await verifyWorkbench(service);
+  else if (visual) await verifyVisual(service);
   else {
   const page = await pair(service);
   await button(page, "新建阅读课").press("Enter");

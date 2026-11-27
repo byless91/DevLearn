@@ -12,6 +12,17 @@
   color: var(--text);
   background: var(--canvas);
 }
+.author, .shell[data-surface="lesson"] {
+  color-scheme: light;
+  --canvas: #f9f9fb;
+  --pane: #f4f3f8;
+  --text: #262934;
+  --muted: #646676;
+  --accent: #6050bd;
+  --success: #28704f;
+  --line: #dfdfe6;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
 * {
   box-sizing: border-box;
 }
@@ -28,7 +39,7 @@ button,
 select,
 input,
 textarea {
-  background: #243348;
+  background: var(--control-surface, #243348);
   color: inherit;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -49,17 +60,17 @@ a:focus-visible,
 }
 button[aria-pressed="true"],
 button:hover {
-  background: #2b4056;
-  border-color: #55758e;
+  background: var(--control-hover, #2b4056);
+  border-color: var(--control-hover-line, #55758e);
 }
 .primary,
 .primary:hover {
   background: var(--accent);
   border-color: var(--accent);
-  color: #102737;
+  color: var(--primary-text, #102737);
   font-weight: 650;
 }
-.primary:hover:not(:disabled) { background: #a4def6; }
+.primary:hover:not(:disabled) { background: var(--primary-hover, #a4def6); }
 button:disabled {
   opacity: 0.5;
 }
@@ -236,12 +247,12 @@ summary { color: var(--muted); cursor: pointer; }
   flex-wrap: wrap;
   margin: 18px 0;
 }
-.editor {
+.code-editor {
   height: clamp(280px, 56vh, 720px);
   border: 1px solid #364052;
 }
 @media (max-height: 780px) {
-  .editor { height: clamp(250px, 42vh, 420px); }
+  .code-editor { height: clamp(250px, 42vh, 420px); }
 }
 .graph {
   height: clamp(285px, 49vh, 590px);

@@ -1,0 +1,102 @@
+.workbench-brand-mark { display: none; }
+
+.shell[data-surface="lesson"] {
+  --selection: #e9e6f4;
+  --deep-purple: #504399;
+  --field-line: #b7b3c6;
+  --control-surface: #fcfcfd;
+  --control-hover: #eeecf5;
+  --control-hover-line: #c2b8df;
+  --primary-text: white;
+  --primary-hover: var(--deep-purple);
+  color: var(--text);
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+.shell[data-surface="lesson"] .rail { background: #f4f4f7; }
+.shell[data-surface="lesson"] .mentor { background: #f3f1f9; }
+.shell[data-surface="lesson"] .brand {
+  display: flex; align-items: center; gap: 9px;
+  font-size: 23px; font-weight: 720; letter-spacing: -1.2px;
+}
+.shell[data-surface="lesson"] .workbench-brand-mark {
+  display: inline-flex; align-items: center; justify-content: space-between;
+  width: 21px; height: 24px; transform: skew(-19deg);
+  background: linear-gradient(var(--accent), var(--accent)) center / 5px 24px no-repeat;
+}
+.workbench-brand-mark::before, .workbench-brand-mark::after {
+  content: ""; display: block; width: 5px; height: 16px; background: var(--accent);
+}
+.workbench-brand-mark::after { height: 12px; }
+.shell[data-surface="lesson"] .chapter-list { margin-block: 27px 20px; }
+.shell[data-surface="lesson"] .chapter-list h2 { margin-block-end: 13px; font-weight: 670; }
+.shell[data-surface="lesson"] .rail .chapter-link { gap: 4px; padding-inline: 6px 2px; }
+.shell[data-surface="lesson"] .rail .rail-link { padding-inline-start: 8px; }
+.shell[data-surface="lesson"] .chapter-track::before {
+  border-inline-start-width: 4px; border-radius: 6px; background: var(--selection);
+}
+.shell[data-surface="lesson"] .rail :is(.chapter-link, .rail-link):hover { background: #eeecf5; }
+.shell[data-surface="lesson"] .rail .chapter-link[aria-pressed="true"] { color: var(--deep-purple); background: transparent; }
+.shell[data-surface="lesson"] .rail .rail-link[aria-pressed="true"] { color: var(--deep-purple); background: var(--selection); }
+.shell[data-surface="lesson"] .rail :is(.chapter-link, .rail-link) small { color: var(--muted); }
+.shell[data-surface="lesson"] .chapter-link [data-progress="completed"] { color: var(--success); }
+.shell[data-surface="lesson"] .lesson { padding: 31px clamp(22px, 4vw, 65px) 38px; }
+.shell[data-surface="lesson"] .chapter-heading { margin-top: 23px; }
+.shell[data-surface="lesson"] .chapter-heading > small {
+  display: flex; align-items: center; gap: 10px; color: var(--accent);
+  font-size: 13px; font-weight: 650;
+}
+.shell[data-surface="lesson"] .chapter-heading > small::before {
+  content: ""; display: block; width: 27px; height: 2px; background: var(--accent);
+}
+.shell[data-surface="lesson"] .chapter-heading h1 { margin-top: 8px; line-height: 1.26; letter-spacing: -.045em; }
+.shell[data-surface="lesson"] .workbench-chapter[data-tab="指导"] h1 { font-size: clamp(32px, 3.25vw, 48px); font-weight: 700; }
+.shell[data-surface="lesson"] .workbench-chapter[data-tab="指导"] .chapter-objective {
+  color: #555764; line-height: 1.75; margin-top: 9px;
+}
+.shell[data-surface="lesson"] .knowledge-links button { color: var(--deep-purple); text-decoration-color: #b7addc; }
+.shell[data-surface="lesson"] .knowledge-links button:hover:not(:disabled) { color: var(--accent); background: transparent; }
+.shell[data-surface="lesson"] .lesson-tabs { margin-top: 14px; gap: 4px 23px; }
+.shell[data-surface="lesson"] .lesson-tabs button { color: var(--muted); background: transparent; border-bottom-color: transparent; }
+.shell[data-surface="lesson"] .lesson-tabs button[aria-pressed="true"] { color: var(--deep-purple); border-bottom-color: var(--accent); }
+.shell[data-surface="lesson"] .lesson-tabs button:hover:not(:disabled) { color: var(--deep-purple); background: transparent; }
+.shell[data-surface="lesson"] .lesson-guide { max-width: 42em; line-height: 1.9; }
+.shell[data-surface="lesson"] .lesson-guide h2 { font-size: 22px; letter-spacing: -.02em; }
+.shell[data-surface="lesson"] .lesson-guide code { color: #514887; overflow-wrap: anywhere; }
+.shell[data-surface="lesson"] .code-editor {
+  color-scheme: dark; color: #edf2f5; background: #151e2b; border-color: #364052; border-radius: 6px; overflow: hidden;
+  --control-surface: #243348;
+  --control-hover: #2b4056;
+  --control-hover-line: #55758e;
+  --line: #3b4d62;
+  --muted: #adbdcb;
+  --accent: #82cced;
+}
+.shell[data-surface="lesson"] :is(select, textarea, input:not([type="checkbox"], [type="range"])):not(:where(.code-editor *)) {
+  background: white; border-color: var(--field-line);
+}
+.shell[data-surface="lesson"] :is(.lesson, .mentor) :is(input[type="checkbox"], input[type="range"]),
+.shell[data-surface="lesson"] .rail input[type="range"] { accent-color: var(--accent); }
+.shell[data-surface="lesson"] .binding-info { color: var(--muted); }
+.shell[data-surface="lesson"] :is(.exercise-result, .file-change-notice) { background: #eaf4ef; }
+.shell[data-surface="lesson"] :is(.operation-alert, .exercise-result[data-result="stale"], .exercise-result[data-result="attention"]) {
+  background: #fbf1e6; border-inline-start-color: #a2632b;
+}
+.shell[data-surface="lesson"] .tutor header h2 { font-size: 20px; font-weight: 675; }
+.shell[data-surface="lesson"] .tutor .history { min-height: 96px; }
+.shell[data-surface="lesson"] .tutor .history > p:not(.tutor-response) { color: #555764; }
+.shell[data-surface="lesson"] .tutor form { gap: 10px; }
+.shell[data-surface="lesson"] .tutor textarea { resize: vertical; }
+.shell[data-surface="lesson"] .tutor .tutor-send { color: var(--deep-purple); border-color: #c2b8df; background: transparent; }
+.shell[data-surface="lesson"] .tutor .tutor-send:hover:not(:disabled) { color: var(--deep-purple); background: #e9e6f4; }
+
+@media (max-width: 850px) {
+  .shell[data-surface="lesson"] .mobilebar { background: var(--canvas); border-bottom: 1px solid var(--line); padding: 10px 16px; }
+  .shell[data-surface="lesson"] .mobilebar button { background: transparent; border-color: transparent; }
+  .shell[data-surface="lesson"] .mobilebar button[aria-pressed="true"] { color: var(--deep-purple); background: var(--selection); border-color: transparent; }
+  .shell[data-surface="lesson"] .lesson { padding: 19px 19px 30px; }
+  .shell[data-surface="lesson"] .chapter-heading { margin-top: 17px; }
+  .shell[data-surface="lesson"] .rail, .shell[data-surface="lesson"] .mentor { border-inline-width: 0; padding: 22px 19px; }
+  .shell[data-surface="lesson"] .mentor .tutor-send { color: white; background: var(--accent); border-color: var(--accent); }
+  .shell[data-surface="lesson"] .mentor .tutor-send:hover:not(:disabled) { color: white; background: var(--deep-purple); }
+}
