@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DevLearn · 编课视觉草图</title>
+<style>
+:root{color-scheme:light;--ink:#262934;--muted:#646676;--purple:#6050bd;--soft:#edeaf9;--line:#dfdfe6;--paper:#fcfcfd;--canvas:#f3f4f6;font:16px/1.6 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--canvas)}
+*{box-sizing:border-box}body{margin:0}button,textarea,select{font:inherit;color:inherit}button,a,summary{touch-action:manipulation}button{cursor:pointer;border:0;background:none;padding:6px 10px}a{color:var(--purple)}button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible,[contenteditable]:focus-visible{outline:2px solid var(--purple);outline-offset:3px}button:disabled{cursor:default;opacity:.5}h1,h2,h3,p{margin:0}button,summary{font-weight:560}button:hover:not(:disabled){color:var(--purple)}[hidden]{display:none!important}.mono{font-family:Consolas,monospace;font-variant-numeric:tabular-nums}
+.frame{max-width:1640px;margin:auto;container:page / inline-size;background:var(--paper);min-height:calc(100vh - 46px)}.frame.phone{max-width:400px;box-shadow:0 0 0 1px var(--line),0 14px 55px #37344714}
+.previewbar{min-height:46px;background:#f0eff5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px clamp(12px,3vw,48px);font-size:13px;color:#565366;border-bottom:1px solid var(--line)}.previewbar>div{display:flex;gap:5px;align-items:center}.previewbar button{padding:3px 9px;border-radius:5px}.previewbar button[aria-pressed=true]{background:white;color:var(--purple);box-shadow:0 1px 4px #2d294b17}
+.top{height:72px;display:flex;align-items:center;gap:18px;padding:0 clamp(18px,3cqw,48px);border-bottom:1px solid var(--line)}.wordmark{display:flex;align-items:center;gap:9px;font:720 23px/1 "Segoe UI",sans-serif;letter-spacing:-1.2px}.symbol{display:inline-flex;gap:3px;align-items:center;transform:skew(-19deg)}.symbol i{display:block;background:var(--purple);width:5px;height:16px}.symbol i:nth-child(2){height:24px}.symbol i:nth-child(3){height:12px}.divider{height:18px;border-left:1px solid var(--line)}.crumb{color:var(--muted);font-size:14px}.top-actions{margin-left:auto;display:flex;align-items:center;gap:12px}.status{font-size:13px;color:var(--muted)}.status:before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;margin-right:7px;border-radius:50%;background:#438566}.agent-btn{border-radius:20px;background:var(--soft);color:#5142a4;padding:7px 15px}.star{margin-right:6px}
+.workspace{display:grid;grid-template-columns:clamp(205px,19cqw,270px) minmax(0,1fr);min-height:calc(100vh - 118px)}.rail{background:#f5f5f8;padding:38px 20px 26px clamp(20px,2.6cqw,42px)}.rail-title{font-weight:650;font-size:18px;margin:4px 0 28px}.rail-top{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:12px}.chapters{position:relative;display:grid}.chapters:before{content:"";position:absolute;left:0;top:var(--mark,48px);height:48px;width:100%;border-radius:6px;background:#e9e6f4;border-left:3px solid var(--purple);pointer-events:none}.trial .chapters:before{transition:top .19s cubic-bezier(.2,.75,.25,1)}.chapter{height:48px;position:relative;display:flex;align-items:center;text-align:left;gap:12px;padding:0 12px;color:#565767;font-size:15px}.chapter[aria-current=true]{color:#504399}.chapter .mono{font-size:13px}.notes{margin-top:16px;color:#514887;background:#f0eef9;padding:10px 12px;font-size:13px;border-radius:5px}.notes a{display:block}
+.sheet{padding:38px clamp(28px,5.3cqw,90px) 62px;min-width:0}.measure{max-width:890px;margin:0 auto}.modes{display:flex;align-items:center;gap:22px;margin-bottom:40px}.modes button{padding:2px 0 5px;color:var(--muted);border-bottom:2px solid transparent;font-size:14px}.modes button[aria-pressed=true]{color:var(--purple);border-color:var(--purple)}.modes .mobile-menu{display:none}.chapter-meta{color:var(--purple);display:flex;align-items:center;gap:10px;font-size:13px;font-weight:650}.chapter-meta:before{content:"";width:27px;height:2px;background:var(--purple)}h1{font-size:clamp(34px,3.8cqw,55px);line-height:1.26;letter-spacing:-.055em;margin:10px 0 12px;font-weight:700}.objective{color:#555764;font-size:17px;line-height:1.75}.tags{display:flex;gap:14px;margin:13px 0 27px;color:#6d6591;font-size:13px}.tags span:before{content:"#";margin-right:3px;color:#8d82b8}
+.trace{margin:0 0 29px;background:#242536;color:#e6e6ed;border-radius:10px;overflow:hidden;padding:17px clamp(15px,2.2cqw,30px) 20px}.trace figcaption{display:flex;align-items:center;gap:9px;font:14px Consolas,monospace;color:#efeff5;margin-bottom:14px}.file-icon{display:inline-block;width:11px;height:14px;border:1.5px solid #a6a1bd;border-radius:2px}.trace small{margin-left:auto;color:#b9b5cb;font-size:12px}.trace-grid{display:grid;grid-template-columns:1fr minmax(100px,1fr) 1fr;align-items:center;gap:0}.lane-title{color:#bebccd;font:13px Consolas,monospace;margin-bottom:8px}.lane{display:grid;grid-template-rows:repeat(2,35px);align-items:center;white-space:nowrap;font:15px Consolas,monospace}.lane span{display:flex;align-items:center;gap:9px}.lane b{font-size:12px;font-weight:400;color:#aaa6ba}.lane em{font-style:normal;color:#d9c6ff}.lane .mint{color:#afe6d6}.wires{position:relative;height:70px;margin-right:14px}.wires i{position:absolute;inset:0;background:#b79adf;clip-path:polygon(0 24%,100% 74%,100% 77%,0 27%)}.wires i+i{transform:scaleY(-1);background:#82c7bb}.singlelog{font:14px/1.8 Consolas,monospace;color:#d4cef0;white-space:pre-wrap;overflow-wrap:anywhere}
+.prose{max-width:42em}.prose h2{font-size:22px;letter-spacing:-.02em;margin:5px 0 12px}.prose p{font-size:16px;line-height:1.95}.edit-zone{border-radius:4px}.edit-zone[contenteditable=true]:hover{background:#f6f5fa}.tip{margin:22px 0 20px;padding-left:15px;border-left:2px solid #b7addc}.tip strong{display:block;font-size:13px;color:var(--purple);margin-bottom:3px}.tip p{color:#595968;font-size:15px}details{border-top:1px solid var(--line);padding-top:13px}summary{cursor:pointer}details p{padding-top:10px}.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:22px}.primary{background:var(--purple);color:white;border-radius:6px;padding:8px 16px}.primary:hover:not(:disabled){background:#5041a7;color:white}
+.chat{background:#f4f2fa;padding:24px;min-width:0}.workspace.chatting{grid-template-columns:minmax(180px,16cqw) minmax(0,1fr) minmax(260px,24cqw)}.chatting .sheet{padding-inline:clamp(20px,3cqw,45px)}.chat h2{font-size:20px}.chat header{display:flex;align-items:center;justify-content:space-between;gap:8px}.chat header button,.copy{font-size:13px;color:var(--purple)}.chat .hint{color:var(--muted);font-size:13px;margin:12px 0 23px}.chat label{font-size:14px;font-weight:600}.chat textarea{resize:vertical;width:100%;min-height:80px;padding:12px;border:1px solid #c6c2d4;border-radius:6px;background:#fff}.chat form .actions{margin:9px 0 20px}.chat-log{margin:18px 0}.chat-log article{margin:12px 0}.asked{color:var(--purple);font-weight:600}.reply{white-space:pre-wrap;margin:6px 0}.waiting{font-weight:650;color:var(--purple)}@media (prefers-reduced-motion:no-preference){.waiting{background:linear-gradient(105deg,#574991 30%,#a598d1 46%,#574991 60%);background-size:240% 100%;background-clip:text;color:transparent;animation:sheen 1.6s linear infinite}@keyframes sheen{from{background-position:100% 0}to{background-position:-70% 0}}}@media (prefers-reduced-motion:reduce){.trial .chapters:before{transition:none}}
+@container page (max-width:850px){.workspace.chatting{grid-template-columns:minmax(0,1fr) minmax(245px,37cqw)}.chatting .rail{display:none}.sheet{padding-inline:26px}.rail{padding-inline:15px}.workspace{grid-template-columns:180px minmax(0,1fr)}}
+@container page (max-width:620px){.top{height:58px;padding-inline:16px;gap:10px}.wordmark{font-size:21px}.top .crumb,.top .divider{display:none}.top-actions{gap:6px}.status{font-size:12px}.agent-btn{font-size:14px;padding:7px 11px}.workspace,.workspace.chatting{display:block}.rail{display:none}.workspace.menu .rail{display:block;padding:16px 18px}.rail-title{margin:0 0 10px}.rail-top{margin-bottom:4px}.sheet{padding:18px 19px 40px}.modes{gap:18px;margin-bottom:23px}.modes .mobile-menu{display:block;margin-left:auto}.objective{font-size:15px}.tags{margin:9px 0 19px}.trace{padding:12px 13px 15px;margin-bottom:19px}.trace-grid{grid-template-columns:auto minmax(16px,1fr) auto}.lane{font-size:13px;grid-template-rows:repeat(2,30px)}.lane span{gap:5px}.wires{height:60px;margin:0 6px}.lane-title{font-size:12px}.trace figcaption{margin-bottom:9px}.prose h2{font-size:20px}.prose p{font-size:15px}.workspace.chatting .sheet,.workspace.chatting .rail{display:none}.chat{padding:24px 19px;min-height:75vh}.tip{margin-block:16px}}
+@media(max-width:520px){.previewbar{gap:3px;padding-inline:10px;font-size:12px}.previewbar button{padding:6px}.previewbar>div{gap:1px}}
+</style>
+</head>
+<body>
+<aside class="previewbar" aria-label="草图展示"><strong>DevLearn · 视觉草图</strong><div><button id="desktop" aria-pressed="true">桌面</button><button id="phone" aria-pressed="false">手机</button><button id="annotate" aria-pressed="false">动效标注</button></div></aside>
+<div class="frame" id="frame">
+<header class="top"><div class="wordmark"><span class="symbol" aria-hidden="true"><i></i><i></i><i></i></span>DevLearn</div><span class="divider"></span><span class="crumb">课程与内容</span><div class="top-actions"><span class="status" id="status">草稿已保存</span><button class="agent-btn" id="ask" aria-expanded="false"><span class="star" aria-hidden="true">✧</span>问 Agent</button></div></header>
+<div class="workspace" id="workspace">
+<nav class="rail" aria-label="章节目录"><div class="rail-title">读懂一次 Agent 调用轨迹</div><div class="rail-top">章节目录<span class="mono">02</span></div><div class="chapters" id="chapters"><button class="chapter" aria-current="false"><span class="mono">01</span>找到首次响应</button><button class="chapter" aria-current="true"><span class="mono">02</span>定位工具结果</button></div><p class="notes" hidden>Animated List · 试学时切换章节，观察选中标记。<a href="https://reactbits.dev/components/animated-list" target="_blank" rel="noreferrer">官方演示 ↗</a></p></nav>
+<main class="sheet"><div class="measure"><div class="modes"><button id="edit" aria-pressed="true">编辑本章</button><button id="trial" aria-pressed="false">试学本章</button><button class="mobile-menu" id="menu" aria-expanded="false">章节目录 ☰</button></div>
+<div class="chapter-meta" id="number">第 2 章</div><h1 id="title">定位工具结果</h1><p class="objective" id="objective"></p><div class="tags" id="tags"></div>
+<figure class="trace"><figcaption><i class="file-icon" aria-hidden="true"></i>trace.txt<small id="lines">04—07</small></figcaption>
+<div id="diagram" role="img" aria-label="第 04 行发出的 c-17 对应第 07 行的结果 5，第 05 行发出的 c-18 对应先返回的第 06 行结果 6。"><div class="trace-grid"><span class="lane-title">tool.request</span><span></span><span class="lane-title">tool.result</span><div class="lane"><span><b>04</b><em>c-17</em> agent</span><span><b>05</b><em class="mint">c-18</em> Pi SDK</span></div><div class="wires" aria-hidden="true"><i></i><i></i></div><div class="lane"><span><b>06</b><em class="mint">c-18</em> count=6</span><span><b>07</b><em>c-17</em> count=5</span></div></div></div><div class="singlelog" id="singlelog" hidden></div>
+</figure>
+<article class="prose"><h2 id="material"></h2><p class="edit-zone" id="bodyText" contenteditable="plaintext-only" aria-label="本章正文"></p><aside class="tip"><strong>提示</strong><p id="tipText"></p></aside><details id="answer"><summary>自查与参考答案</summary><p id="reference"></p></details></article>
+<div class="actions"><button class="primary" id="mainAction">试学本章</button><button id="save" hidden>保存草稿</button></div>
+<p class="notes" hidden>Animated List 位于试学的章节目录；Shiny Text 位于“问 Agent”发送后的等待文字。两处均为轻量演示。</p>
+</div></main>
+<aside class="chat" id="chat" hidden aria-label="问 Agent"><header><h2>问 Agent</h2><button id="closeChat">返回正文</button></header><p class="hint">离线模拟 · 以下为固定的示例问答。</p><p class="notes" hidden>Shiny Text · 发送后查看等待文字。<a href="https://reactbits.dev/text-animations/shiny-text" target="_blank" rel="noreferrer">官方演示 ↗</a></p>
+<form id="chatForm"><label for="question">编课问题</label><textarea id="question" readonly>我应该从轨迹里的哪一条记录开始核对？</textarea><div class="actions"><button class="primary" type="submit" id="send">发送编课问题</button><button type="button" id="cancel" hidden>取消</button></div></form>
+<div class="chat-log" aria-live="polite"><p class="waiting" id="waiting" hidden>正在回答…</p><article id="response" hidden><p class="asked">我应该从轨迹里的哪一条记录开始核对？</p><p class="reply" id="reply">先找第一条含有可显示文本的 assistant.delta。run.start 只表明任务开始，再对照第 03 行的文本。</p><button class="copy" id="copy">复制回答</button></article></div></aside>
+</div></div>
+<script>
+const byId = id => document.getElementById(id);
+const chapters = [
+  { title:"找到首次响应", goal:"从启动事件中找出学习者最早看到的助手文本。", tags:["消息","流式输出"], heading:"从用户提问读到助手首次开口", body:"打开 trace.txt。每行包含行号、相对时间和事件。这里的轨迹是教学样本，事件名只用于这门课。", tip:"先标出 user.message，然后向下寻找 assistant.delta。检查那一行有没有可显示的 text。", answer:"首次响应是第 03 行，距样本起点 95 ms。第 02 行只记录运行开始，没有助手文本。" },
+  { title:"定位工具结果", goal:"用调用 ID 匹配交错返回的请求和结果。", tags:["工具调用","工具结果"], heading:"用调用 ID 找到对应的返回", body:"打开 trace.txt，把两条 tool.request 各自的行号、输入和 call_id 写下来。再为每一条请求找出返回行及字符数，指出哪一个结果先返回。", tip:"先按 call_id 对齐 tool.request 和 tool.result，再比较时间。这个样本故意让第二个调用先完成。", answer:"c-17 来自第 04 行，输入是 agent。它在第 07 行返回 5。c-18 来自第 05 行，输入是 Pi SDK。它在第 06 行先返回 6，中间的空格算一个字符。" }
+];
+const workspace = byId("workspace");
+const chapterButtons = Array.from(document.querySelectorAll(".chapter"));
+let current = 1, trial = false, timer, annotated = false, dirty = false, lastFocus;
+function pressed(id, state){byId(id).setAttribute("aria-pressed",String(state))}
+function render(){
+  const chapter = chapters[current];
+  workspace.classList.toggle("trial",trial);
+  pressed("edit",!trial); pressed("trial",trial);
+  chapterButtons.forEach((button,index)=>button.setAttribute("aria-current",String(index===current)));
+  byId("chapters").style.setProperty("--mark",current*48+"px");
+  byId("number").textContent="第 "+(current+1)+" 章"; byId("title").textContent=chapter.title;
+  byId("objective").textContent=chapter.goal; byId("material").textContent=chapter.heading;
+  byId("tags").replaceChildren(...chapter.tags.map(tag=>{const node=document.createElement("span");node.textContent=tag;return node}));
+  byId("bodyText").textContent=chapter.body; byId("bodyText").contentEditable=trial?"false":"plaintext-only";
+  byId("tipText").textContent=chapter.tip; byId("reference").textContent=chapter.answer; byId("answer").open=false;
+  byId("diagram").hidden=current===0; byId("singlelog").hidden=current===1;
+  byId("singlelog").textContent="01  +000ms   user.message\n02  +012ms   run.start\n03  +095ms   assistant.delta";
+  byId("lines").textContent=current===1?"04—07":"01—03";
+  byId("mainAction").textContent=trial?"返回编辑":"试学本章"; byId("status").textContent=trial?"正在试学":dirty?"有未保存编辑":"草稿已保存";byId("save").hidden=trial||!dirty;
+}
+function setMenu(open){workspace.classList.toggle("menu",open);byId("menu").setAttribute("aria-expanded",String(open))}
+chapterButtons.forEach((button,index)=>{
+  button.onclick=()=>{current=index;const mobile=workspace.classList.contains("menu");setMenu(false);render();if(mobile)byId("menu").focus()};
+  button.onkeydown=event=>{if(event.key!=="ArrowDown"&&event.key!=="ArrowUp")return;event.preventDefault();chapterButtons[1-index].focus()};
+});
+byId("menu").onclick=()=>setMenu(!workspace.classList.contains("menu"));
+function setTrial(value){trial=value;render()}
+byId("trial").onclick=()=>setTrial(true);byId("edit").onclick=()=>setTrial(false);byId("mainAction").onclick=()=>setTrial(!trial);
+byId("bodyText").oninput=()=>{chapters[current].body=byId("bodyText").innerText;dirty=true;byId("save").hidden=false;byId("status").textContent="有未保存编辑"};
+byId("save").onclick=()=>{dirty=false;byId("save").hidden=true;byId("status").textContent="草稿已保存"};
+function viewport(phone){byId("frame").classList.toggle("phone",phone);pressed("desktop",!phone);pressed("phone",phone)}
+byId("desktop").onclick=()=>viewport(false);byId("phone").onclick=()=>viewport(true);
+byId("annotate").onclick=()=>{annotated=!annotated;pressed("annotate",annotated);document.querySelectorAll(".notes").forEach(node=>node.hidden=!annotated)};
+function chat(open){setMenu(false);workspace.classList.toggle("chatting",open);byId("chat").hidden=!open;byId("ask").setAttribute("aria-expanded",String(open));if(open){lastFocus=document.activeElement;byId("send").focus({preventScroll:true})}else{(lastFocus||byId("ask")).focus({preventScroll:true})}}
+byId("ask").onclick=()=>chat(byId("chat").hidden);byId("closeChat").onclick=()=>chat(false);
+function finish(show){clearTimeout(timer);byId("waiting").hidden=true;byId("cancel").hidden=true;byId("send").disabled=false;byId("response").hidden=!show}
+byId("chatForm").onsubmit=event=>{event.preventDefault();byId("send").disabled=true;byId("response").hidden=true;byId("waiting").hidden=false;byId("cancel").hidden=false;byId("copy").textContent="复制回答";timer=setTimeout(()=>finish(true),2000)};
+byId("cancel").onclick=()=>finish(false);
+byId("copy").onclick=async()=>{try{await navigator.clipboard.writeText(byId("reply").textContent);byId("copy").textContent="已复制"}catch{const range=document.createRange();range.selectNodeContents(byId("reply"));const selection=getSelection();selection.removeAllRanges();selection.addRange(range);byId("copy").textContent="已选中，可手动复制"}};
+document.addEventListener("keydown",event=>{if(event.key==="Escape"){if(!byId("chat").hidden)chat(false);else if(workspace.classList.contains("menu")){setMenu(false);byId("menu").focus()}}});
+viewport(matchMedia("(max-width:520px)").matches);render();
+</script>
+</body>
+</html>
