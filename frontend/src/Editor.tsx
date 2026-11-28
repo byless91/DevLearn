@@ -8,6 +8,10 @@ monaco.editor.defineTheme("devlearn", {
   base: "vs-dark", inherit: true, rules: [],
   colors: { "editor.background": "#151E2B", "editorLineNumber.foreground": "#9CACBE" },
 });
+monaco.editor.defineTheme("devlearn-reading", {
+  base: "vs", inherit: true, rules: [],
+  colors: { "editor.background": "#FCFCFD", "editor.foreground": "#262934", "editorLineNumber.foreground": "#646676" },
+});
 interface BufferState {
   text: string;
   version: number;
@@ -28,6 +32,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
   const host = useRef<HTMLDivElement>(null);
   const notify = useRef(onSelection);
   notify.current = onSelection;
+  const reading = readOnly && !file.endsWith(".py") && !diff;
   useEffect(() => {
     if (!host.current) return;
     const buffer = buffers.get(scope) ?? { text: starter, version: 1 };
@@ -37,7 +42,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
     const model = monaco.editor.createModel(buffer.text, language, uri);
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
-      theme: "devlearn",
+      theme: reading ? "devlearn-reading" : "devlearn",
       occurrencesHighlight: "off",
       minimap: { enabled: false },
       fontSize: 14,
@@ -85,10 +90,11 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       model.dispose();
       original?.dispose();
     };
-  }, [scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly, buffers]);
+  }, [scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly, reading, buffers]);
   return (
     <div
       className="editor code-editor"
+      data-editor-surface={reading ? "reading" : "code"}
       aria-label={diff ? "代码差异" : file.endsWith(".py") ? "Python 代码编辑器" : "课程原稿"}
       ref={host}
     />

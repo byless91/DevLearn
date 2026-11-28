@@ -473,7 +473,61 @@ async function verifyVisual(service) {
 }
 
 async function verifyWorkbench(service) {
-  const page = await pair(service, false);
+  const page = workbenchBaseline ? await pair(service, false) :
+    await (await browser.newContext({ viewport: { width: 1440, height: 960 } })).newPage();
+  const paints = {};
+  async function capture(name, surface = "html", background = "rgb(249, 249, 251)") {
+    const apply = (selector) => page.locator(selector).evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { background: style.backgroundColor, color: style.color, scheme: style.colorScheme };
+    });
+    assert.deepEqual(await apply("html"), { background: "rgb(249, 249, 251)", color: "rgb(38, 41, 52)", scheme: "light" });
+    const paint = await apply(surface);
+    assert.equal(paint.scheme, "light", name);
+    assert.equal(paint.background, background, name);
+    paints[name] = paint;
+    await page.screenshot({ path: join(screenshots, name + ".png"), animations: "disabled" });
+  }
+  if (!workbenchBaseline) {
+    let finish;
+    const check = new Promise((resolveCheck) => { finish = resolveCheck; });
+    await page.route("**/api/health", async (route) => { await check; await route.abort("failed"); }, { times: 1 });
+    try {
+      await page.goto(service.base);
+      await page.getByRole("status").filter({ hasText: "正在检查本机连接…" }).waitFor();
+      await capture("connection-loading", ".pair", "rgb(255, 255, 255)");
+    } finally { finish(); }
+    await page.getByRole("heading", { name: "无法连接 DevLearn" }).waitFor();
+    await capture("connection-error");
+    await button(page, "重试连接").press("Enter");
+    const code = page.getByLabel("一次性配对码");
+    await code.waitFor();
+    await capture("pairing", ".pair", "rgb(255, 255, 255)");
+    await code.fill("12345");
+    await button(page, "连接").press("Enter");
+    await page.getByRole("status").filter({ hasText: /配对码格式有误/ }).waitFor();
+    assert.equal(await code.getAttribute("aria-invalid"), "true");
+    await capture("pairing-invalid");
+    await code.fill("AAAAAAAAAAAAAAAA");
+    await button(page, "连接").press("Enter");
+    await page.getByRole("status").filter({ hasText: /配对未成功/ }).waitFor();
+    await capture("pairing-rejected");
+    let finishCourse;
+    const waitForCourse = new Promise((resolveCourse) => { finishCourse = resolveCourse; });
+    await page.route("**/api/projects/mini-agent?*", async (route) => {
+      await waitForCourse;
+      await route.fulfill({ status: 503, json: { detail: "验收用课程读取失败" } });
+    }, { times: 1 });
+    try {
+      await code.fill(service.code);
+      await button(page, "连接").press("Enter");
+      await page.getByRole("status").filter({ hasText: "正在加载课程…" }).waitFor();
+      await capture("course-loading");
+    } finally { finishCourse(); }
+    await page.getByRole("alert").getByText("验收用课程读取失败").waitFor();
+    await capture("course-error");
+    await button(page, "重新加载课程").press("Enter");
+  }
   const assets = [];
   const html = await (await page.request.get(service.base)).text();
   for (const [, asset] of html.matchAll(/(?:src|href)="\/(assets\/index-[^"/]+\.(?:js|css))"/g)) {
@@ -592,27 +646,110 @@ async function verifyWorkbench(service) {
   await page.getByLabel("导师问题").fill("如何把助手回复放回消息列表？");
   await page.getByLabel("获取本步反馈").check();
   await button(page, "发送提问").press("Enter");
-  await button(page, "允许一次").press("Enter");
+  const approval = page.getByRole("group", { name: "允许读取本步练习反馈？" });
+  await approval.waitFor();
+  await capture("tutor-approval", ".tutor-approval", "rgb(255, 255, 255)");
+  await button(approval, "允许一次").press("Enter");
   const tutor = page.locator(".tutor");
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await tutor.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
   await page.screenshot({ path: join(screenshots, "desktop-tutor-feedback.png") });
   const graphButton = button(page, "知识关系图谱");
   await graphButton.press("Enter");
-  await page.locator(".graph canvas").first().waitFor();
-  assert.equal(await page.locator(".shell").evaluate((node) => getComputedStyle(node).colorScheme), "dark");
-  await page.screenshot({ path: join(screenshots, "graph-dark.png") });
+  const graph = page.locator(".graph");
+  await graph.waitFor();
+  const canvasTones = [[39, 128, 113], [96, 80, 189], [38, 41, 52]];
+  await page.waitForFunction((tones) => {
+    const matched = new Set();
+    for (const canvas of document.querySelectorAll(".graph canvas")) {
+      if (!canvas.width || !canvas.height) continue;
+      const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!pixels) continue;
+      for (let index = 0; index < pixels.length && matched.size < tones.length; index += 4) {
+        if (pixels[index + 3] !== 255) continue;
+        tones.forEach(([r, g, b], tone) => {
+          if (pixels[index] === r && pixels[index + 1] === g && pixels[index + 2] === b) matched.add(tone);
+        });
+      }
+    }
+    return matched.size === tones.length;
+  }, canvasTones);
+  const swatch = page.locator(".graph-legend span").filter({ hasText: /^领域$/ }).locator("i");
+  assert.equal(await swatch.evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(39, 128, 113)");
+  await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
+  await button(page, "添加标签").press("Enter");
+  await page.getByLabel("标签名称").fill("待复习");
+  await button(page, "保存标签").press("Enter");
+  await page.getByRole("status").filter({ hasText: "已添加「待复习」。" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("heading", { name: "知识关系图谱" }).scrollIntoViewIfNeeded();
+  assert.ok(await viewportFits());
+  await capture("graph-mobile", ".graph", "rgb(255, 255, 255)");
+  const drawerButton = button(page, "我的标签");
+  await drawerButton.press("Enter");
+  const drawer = page.getByRole("complementary", { name: "我的标签" });
+  await drawer.getByRole("heading").waitFor();
+  assert.ok(await drawer.getByRole("heading").evaluate((node) => node === document.activeElement));
+  assert.equal(await drawer.evaluate((node) => getComputedStyle(node).animationName), "none");
+  await drawer.getByText("待复习", { exact: false }).first().press("Enter");
+  await drawer.getByRole("button", { name: /Agent 开发/ }).waitFor();
+  assert.ok(await viewportFits());
+  await capture("graph-mobile-tags", ".graph-tag-panel", "rgb(243, 241, 249)");
+  await page.keyboard.press("Escape");
+  assert.ok(await drawerButton.evaluate((node) => node === document.activeElement));
+  const search = page.getByLabel("搜索知识");
+  await search.fill("没有对应节点的验收搜索");
+  await page.getByRole("status").filter({ hasText: "无匹配知识点，请调整筛选。" }).waitFor();
+  await capture("graph-empty");
+  await search.fill("");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 960 });
   await button(page, "返回课程").press("Enter");
   await page.waitForFunction(() => document.activeElement?.textContent === "知识关系图谱");
-  assert.equal(await page.locator(".shell").getAttribute("data-surface"), "lesson");
   await button(page, "课程与内容").press("Enter");
-  assert.equal(await page.locator(".shell").evaluate((node) => getComputedStyle(node).colorScheme), "dark");
+  const catalog = page.getByRole("region", { name: "课程与内容" });
+  await catalog.getByRole("heading", { name: "课程与内容" }).waitFor();
+  await capture("content");
+  await catalog.locator("summary").filter({ hasText: /^导师设置$/ }).press("Enter");
+  await catalog.getByLabel("DoCode 模型").waitFor();
+  await catalog.getByRole("button", { name: "保存导师设置" }).press("Enter");
+  await catalog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+  await capture("content-tutor-settings", ".shell");
+  await button(catalog, "预览轨迹课").press("Enter");
+  await catalog.locator(".pack-preview").waitFor();
+  await capture("content-import-preview", ".pack-preview", "rgb(243, 241, 249)");
+  await button(catalog, "确认导入").press("Enter");
+  await page.getByRole("heading", { name: "找到首次响应" }).waitFor();
+  await capture("reading-lesson");
+  await button(page, "打开 trace.txt").press("Enter");
+  const readingEditor = page.getByLabel("课程原稿");
+  await readingEditor.locator(".monaco-editor").waitFor();
+  assert.equal(await readingEditor.locator(".monaco-editor-background").evaluate((node) => getComputedStyle(node).backgroundColor),
+    "rgb(252, 252, 253)");
+  await capture("reading-original", ".code-editor", "rgb(252, 252, 253)");
+  await page.getByLabel("当前项目").selectOption("mini-agent");
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await button(page, "编辑").press("Enter");
+  await page.getByLabel("Python 代码编辑器").locator(".monaco-editor").waitFor();
+  assert.equal(await darkBackground(), editorPaint);
+  await button(page, "修改对比").press("Enter");
+  await page.getByLabel("代码差异").locator(".monaco-diff-editor").waitFor();
+  assert.equal(await darkBackground(), editorPaint);
+  await button(page, "课程与内容").press("Enter");
   await button(page, "返回学习位置").press("Enter");
   await page.waitForFunction(() => document.activeElement?.textContent === "课程与内容");
-  assert.equal(await page.locator(".shell").getAttribute("data-surface"), "lesson");
-  await writeFile(join(screenshots, "proof.json"), JSON.stringify({ assets, theme, marker, editorPaint, findControls,
+  await page.context().clearCookies();
+  await button(page, "课程与内容").press("Enter");
+  await catalog.getByRole("button", { name: "检查本地配置" }).press("Enter");
+  await page.getByRole("alert").filter({ hasText: /本机会话已失效/ }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "课程与内容" }).isVisible(), true);
+  await capture("session-expired", ".session-notice", "rgb(251, 241, 230)");
+  await button(page, "重新配对").press("Enter");
+  await page.getByRole("heading", { name: "DevLearn 本机配对" }).waitFor();
+  await writeFile(join(screenshots, "proof.json"), JSON.stringify({ assets, theme, paints, canvasTones, marker, editorPaint, findControls,
     entry: service.base, edge: browser.version(), mobile: "390×844 viewport" }, null, 2));
-  console.log("Workbench first lesson, assets, mobile, chapter marker, dark Diff, tutor approval and graph passed", service.base);
+  console.log("Site visual checks passed: entry, recovery, workbench, dark Diff, graph, tags, settings, import, light reading and session expiry", service.base);
 }
 
 let service;

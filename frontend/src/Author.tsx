@@ -308,7 +308,7 @@ export function Author({ initial, packs, close, learn }: {
       else if (showOutline) { setShowOutline(false); outlineButton.current?.focus(); }
     }}>
     <header className="author-header">
-      <span className="author-brand" tabIndex={-1} ref={heading}><i aria-hidden="true"><b /><b /><b /></i>DevLearn</span>
+      <span className="brand author-brand" tabIndex={-1} ref={heading}><span className="brand-mark" aria-hidden="true" />DevLearn</span>
       <button className="author-back" disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>返回课程与内容</button>
       <div className="author-top-actions">
         <span className="author-status" role="status" data-dirty={dirty}>{trial ? "正在试学" : notice || (dirty ? "有未保存编辑" : "草稿已保存。")}</span>

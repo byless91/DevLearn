@@ -12,14 +12,14 @@ type TagAction = components["schemas"]["TagChange"]["action"];
 const tagsPath = "/knowledge/tags";
 
 const types: Record<Node["type"], [string, string]> = {
-  domain: ["领域", "#51d1bb"],
-  concept: ["概念", "#a99de8"],
-  framework: ["框架", "#80b0d6"],
-  library: ["库", "#80b0d6"],
-  architecture: ["架构", "#8bb7b3"],
-  pattern: ["模式", "#8bb7b3"],
-  tool: ["工具与语言", "#a1afbc"],
-  project: ["项目", "#eab16c"],
+  domain: ["领域", "--graph-domain"],
+  concept: ["概念", "--graph-concept"],
+  framework: ["框架", "--graph-framework"],
+  library: ["库", "--graph-framework"],
+  architecture: ["架构", "--graph-pattern"],
+  pattern: ["模式", "--graph-pattern"],
+  tool: ["工具与语言", "--graph-tool"],
+  project: ["项目", "--graph-project"],
 };
 
 const directions: Record<Edge["kind"], string> = {
@@ -195,6 +195,13 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     const key = `devlearn.graph.positions.${data.packId}.${data.version}`;
     const defaults = defaultPositions(data.nodes);
     const saved = savedPositions(key, data.nodes);
+    const theme = getComputedStyle(element);
+    const color = (token: string) => theme.getPropertyValue(token).trim();
+    const paper = color("--surface");
+    const ink = color("--text");
+    const accent = color("--accent");
+    const emphasis = color("--accent-strong");
+    const edgeColor = color("--graph-edge");
     setHasPositions(saved.size > 0);
     setLayoutStatus("");
     const cy = cytoscape({
@@ -205,29 +212,32 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       maxZoom: 2.5,
       elements: [
         ...data.nodes.map((item) => ({
-          data: { id: item.id, label: item.title, color: types[item.type][1] },
+          data: { id: item.id, label: item.title, color: color(types[item.type][1]) },
           position: { ...(saved.get(item.id) ?? defaults.get(item.id)!) },
         })),
         ...data.edges.map((edge) => ({ data: { ...edge, label: directions[edge.kind] } })),
       ],
       style: [
         { selector: "node", style: {
-          "background-color": "data(color)", label: "data(label)", color: "#e4ebf0",
-          "font-size": 16, width: 23, height: 23, "text-margin-y": 6,
-          "text-valign": "bottom", "text-outline-width": 2, "text-outline-color": "#141b23",
+          "background-color": "data(color)", label: "data(label)", color: ink,
+          "font-family": theme.fontFamily, "font-size": 16, width: 23, height: 23, "text-margin-y": 6,
+          "text-valign": "bottom", "text-outline-width": 2, "text-outline-color": paper,
         } },
         { selector: "edge", style: {
-          width: 1.2, "line-color": "#647087", "target-arrow-color": "#647087",
+          width: 1.2, "line-color": edgeColor, "target-arrow-color": edgeColor,
           "target-arrow-shape": "triangle", "curve-style": "bezier",
         } },
-        { selector: "node.focus", style: { "border-width": 4, "border-color": "#b0ffe9" } },
+        { selector: "node.focus", style: {
+          "border-width": 2.5, "border-color": emphasis, "border-position": "outside", "font-weight": 700,
+        } },
         { selector: "edge.near", style: {
-          label: "data(label)", "line-color": "#51d1bb", "target-arrow-color": "#51d1bb",
-          width: 2.5, color: "#d8fff6", "font-size": 13, "text-background-color": "#141b23",
+          label: "data(label)", "line-color": accent, "target-arrow-color": accent,
+          width: 2, color: emphasis, "font-family": theme.fontFamily, "font-size": 13, "text-background-color": paper,
           "text-background-opacity": 1, "text-background-padding": "2px",
         } },
-        { selector: "edge.chosen", style: { width: 4, "line-color": "#a8ffe8", "target-arrow-color": "#a8ffe8" } },
-        { selector: ".dim", style: { opacity: 0.22 } },
+        { selector: "edge.chosen", style: { width: 3.5, "line-color": emphasis, "target-arrow-color": emphasis, "font-weight": 700 } },
+        { selector: "node.dim", style: { opacity: 0.65 } },
+        { selector: "edge.dim", style: { opacity: 0.46 } },
         { selector: ".filtered", style: { display: "none" } },
       ],
     });
@@ -393,7 +403,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     })}</ul>;
   }
 
-  return <div onKeyDown={(event) => {
+  return <div className="knowledge-graph" onKeyDown={(event) => {
     if (event.key === "Escape" && tagsOpen) {
       event.preventDefault();
       closeTags();
@@ -453,7 +463,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     </div>
     <div className="graph-legend" aria-label="节点图例" hidden={matches.length === 0}>
       {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label, color]]) =>
-        <span key={id}><i style={{ background: color }} />{label}</span>)}
+        <span key={id}><i style={{ background: `var(${color})` }} />{label}</span>)}
       <span>箭头指向关系终点</span>
       {node && (query || type) && <span>画布同时显示所选知识的直接邻居</span>}
     </div>

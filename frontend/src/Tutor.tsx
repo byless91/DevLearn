@@ -263,8 +263,8 @@ export function Tutor(props: TutorProps) {
               </small>
             )}
             {visible.pending && (
-              <div>
-                允许读取本步练习反馈？
+              <div className="tutor-approval" role="group" aria-labelledby="tutor-approval-question">
+                <p id="tutor-approval-question">允许读取本步练习反馈？</p>
                 {[true, false].map((allow) => (
                   <button
                     key={String(allow)}
