@@ -36,6 +36,7 @@ const authorReviewPolicy = [
   "3. 如果仅凭 material 无法推出唯一明确的答案，必须返回 insufficient，绝不推测或编造答案。",
   "4. quote 必须是从 material 中逐字连续复制的原始子串，不可改写任何字符、空格、引号或标点。",
   "5. 题目必须考查 objective 规定的可观察操作（如配对、比较、定位或解释），不得出仅靠背诵定义即可答对的记忆题；knowledge 仅用于定位主题，答案与判断依据必须完全由 material 推出。",
+  "6. 面向学习者的 prompt、answer、rationale 必须使用自然中文课程表达，禁止出现 material、objective、draft、original、intent 等内部 JSON 字段名。",
 ].join("\n");
 export async function learningSession(
   root: string,

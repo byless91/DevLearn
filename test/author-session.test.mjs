@@ -155,6 +155,7 @@ test("author session runs with zero tools, in-memory session, no ambient leakage
   assert.equal(existsSync(join(root, "sessions")), false, "author session must stay in memory without writing disk sessions");
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].tools, []);
+  assert.match(requests[0].system, /禁止出现.*material.*objective.*draft.*original.*intent/);
   const serialized = JSON.stringify(requests[0]);
   assert.doesNotMatch(serialized, /P8_(UNTRUSTED_SKILL|AMBIENT_CONTEXT|FIXTURE_AUTHOR_SECRET)/);
   assert.ok(!serialized.includes(root.replaceAll("\\", "/")));

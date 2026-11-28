@@ -129,7 +129,19 @@
 .author-chat { padding: 24px; }
 .author-chat header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .author-chat h2 { margin: 0; font-size: 20px; }
-.author-chat .hint { margin: 12px 0 23px; color: var(--muted); font-size: 13px; }
+.author-chat .hint { margin: 8px 0 16px; color: var(--muted); font-size: 13px; }
+.author-mode { display: grid; gap: 6px; margin-block: 10px 12px; }
+.author .author-mode-field {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.author .author-mode-field > select { min-width: 0; width: 100%; font-weight: 400; font-size: 14px; }
+.author-mode-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.author-mode-warning {
+  margin: 0; padding: 7px 10px; font-size: 13px; line-height: 1.55;
+  color: var(--warning); background: var(--warning-surface); border-inline-start: 2px solid var(--warning);
+}
+.author-metrics { display: block; margin: 4px 0 6px; color: var(--muted); font-size: 12px; }
 .author .author-chat header button, .author .author-chat-log button { color: var(--accent); font-size: 13px; }
 .author-chat label { font-size: 14px; font-weight: 600; }
 .author-chat textarea { min-height: 80px; width: 100%; padding: 10px; border-width: 2px; border-radius: 6px; font-size: 15px; font-weight: 400; }

@@ -6,6 +6,9 @@ export type AuthorReply = components["schemas"]["AuthorRunView"];
 export type ReviewRequest = components["schemas"]["AuthorReview"];
 export type ReviewInput = components["schemas"]["ReviewInput"];
 export type ChatTurn = components["schemas"]["AuthorTurn"];
+export type AssistantMode = "simulated" | "real";
+export type AuthorTutorConfig = { modelId: string; credentialConfigured: boolean | null };
+export type ChatEntry = ChatTurn & { mode?: AssistantMode; meta?: string };
 type ChatRequest = components["schemas"]["AuthorChat"];
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
 
@@ -88,15 +91,72 @@ export function useAuthorTask(draftId: string) {
   return { run, cancel, pending };
 }
 
+const authorErrorLabels: Record<string, string> = {
+  missing_credential: "服务端未配置 DoCode 凭据，请在「课程与内容 → 导师设置」核对或切回离线模拟。",
+  provider_auth: "DoCode 凭据认证失败，请核对密钥。",
+  rate_limit: "DoCode 请求频率受限，请稍后重试。",
+  provider_network: "无法连接 DoCode 网关，请检查网络后重试。",
+  model_timeout: "模型响应超时，可重试或切回离线模拟。",
+  tool_policy: "本次请求触发了安全策略限制，已中止。",
+  invalid_author_result: "返回的建议格式或原文引文有误，请重试。",
+  cancelled: "任务已取消，可继续编辑或重新发送。",
+};
+
 export function taskError(reply: AuthorReply) {
-  if (reply.status === "cancelled") return "任务已取消，可继续编辑或重新发送。";
-  if (reply.reason === "invalid_author_result") return "返回的建议格式或原文引文有误，请重试。";
+  if (reply.status === "cancelled") return authorErrorLabels.cancelled;
+  if (reply.reason && authorErrorLabels[reply.reason]) return authorErrorLabels[reply.reason];
   return "编课助手暂不可用，请重试。";
 }
 
-export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, error, input, send, cancel, close }: {
-  turns: ChatTurn[]; prompt: string; setPrompt: (value: string) => void; answer: string; pending: boolean;
+export function formatAuthorMetrics(reply: AuthorReply): string | undefined {
+  if (reply.mode !== "real") return undefined;
+  const parts: string[] = [];
+  const model = reply.execution?.model ?? reply.execution?.requestedModel;
+  if (model) parts.push(`模型 ${model}`);
+  if (typeof reply.metrics?.totalMs === "number") {
+    parts.push(reply.metrics.totalMs >= 1000
+      ? `耗时 ${(reply.metrics.totalMs / 1000).toFixed(1)} s`
+      : `耗时 ${reply.metrics.totalMs} ms`);
+  }
+  if (reply.metrics?.usage) {
+    parts.push(`Token 入 ${reply.metrics.usage.input} / 出 ${reply.metrics.usage.output}`);
+  }
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+export function AuthorModeControl({ mode, setMode, disabled, config, showOfflineHint = false }: {
+  mode: AssistantMode;
+  setMode: (next: AssistantMode) => void;
+  disabled: boolean;
+  config: AuthorTutorConfig;
+  showOfflineHint?: boolean;
+}) {
+  return <div className="author-mode">
+    <label className="author-mode-field">
+      <span>调用方式</span>
+      <select value={mode} disabled={disabled}
+        onChange={(event) => setMode(event.target.value === "real" ? "real" : "simulated")}>
+        <option value="simulated">离线模拟</option>
+        <option value="real">真实模型（DoCode · {config.modelId}）</option>
+      </select>
+    </label>
+    {mode === "simulated" ? (showOfflineHint && <p className="hint">离线模拟 · 只使用你输入的问题和本课用于追问的对话。</p>)
+      : config.credentialConfigured === true ? (
+        <p className="author-mode-hint">真实调用（DoCode · {config.modelId}）· 仅发送当前问答或下方可见材料，首字可能需要 10–30 秒，可随时取消。</p>
+      ) : config.credentialConfigured === false ? (
+        <p className="author-mode-warning" role="status">服务端未配置 DoCode 凭据，请在「课程与内容 → 导师设置」核对或切回离线模拟。</p>
+      ) : (
+        <p className="author-mode-warning" role="status">暂时无法确认服务端 DoCode 凭据状态，请在「课程与内容 → 导师设置」核对或切回离线模拟。</p>
+      )}
+  </div>;
+}
+
+export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, error, input, send, cancel, close,
+  mode, setMode, modeDisabled, config, realBlocked }: {
+  turns: ChatEntry[]; prompt: string; setPrompt: (value: string) => void; answer: string; pending: boolean;
   error: string; input: RefObject<HTMLTextAreaElement | null>; send: () => void; cancel: () => void; close: () => void;
+  mode: AssistantMode; setMode: (next: AssistantMode) => void; modeDisabled: boolean;
+  config: AuthorTutorConfig; realBlocked: boolean;
 }) {
   const [copied, setCopied] = useState("");
   async function copy(text: string) {
@@ -106,12 +166,12 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
 
   return <aside className="author-chat" aria-label="问 Agent">
     <header><h2>问 Agent</h2><button onClick={close}>返回正文</button></header>
-    <p className="hint">离线模拟 · 只使用你输入的问题和本课用于追问的对话。</p>
+    <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} showOfflineHint />
     <form onSubmit={(event) => { event.preventDefault(); send(); }}>
       <label>编课问题<textarea ref={input} maxLength={2000} rows={3} value={prompt} readOnly={pending}
         onChange={(event) => setPrompt(event.target.value)} /></label>
       <div className="actions">
-        <button className="primary" disabled={!prompt.trim() || pending}>发送编课问题</button>
+        <button className="primary" disabled={!prompt.trim() || pending || realBlocked}>发送编课问题</button>
         {pending && <button type="button" onClick={cancel}>取消编课问答</button>}
       </div>
     </form>
@@ -119,9 +179,12 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
       {turns.map((turn, index) => <section key={index}>
         <p>{turn.question}</p>
         <div className="self-test-text author-answer">{turn.answer}</div>
+        {turn.meta && <small className="author-metrics">{turn.meta}</small>}
         <button onClick={() => void copy(turn.answer)}>复制回答</button>
       </section>)}
-      {pending && !answer && <p role="status"><span className="author-waiting" style={sheenStyle}>正在回答…</span></p>}
+      {pending && !answer && <p role="status"><span className="author-waiting" style={sheenStyle}>
+        {mode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "正在回答…"}
+      </span></p>}
       {answer && <div className="self-test-text author-answer" role="status">{answer}</div>}
     </div>
     {copied && <p role="status">{copied}</p>}

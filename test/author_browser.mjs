@@ -101,7 +101,8 @@ async function verifyAssistant(page, service) {
   const outgoing = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/tasks"));
   await button(chat, "发送编课问题").press("Enter");
   const followup = (await outgoing).postDataJSON();
-  assert.deepEqual(Object.keys(followup).sort(), ["history", "kind", "question"]);
+  assert.deepEqual(Object.keys(followup).sort(), ["history", "kind", "mode", "question"]);
+  assert.equal(followup.mode, "simulated");
   assert.equal(followup.history[0].question, "什么是 Python？");
   await chat.getByRole("button", { name: "复制回答" }).nth(1).waitFor();
 
@@ -154,10 +155,63 @@ async function verifyAssistant(page, service) {
   await page.getByText("有未保存编辑", { exact: true }).waitFor();
   await button(page, "返回课程与内容").press("Enter");
   await button(page, "舍弃未保存编辑").press("Enter");
+  const settingsRoute = "**/api/settings/tutor";
+  await page.route(settingsRoute, (route) => route.fulfill({
+    status: 200,
+    json: {
+      preferences: { modelId: "deepseek-v4.1-flash", skillEnabled: false },
+      credentialConfigured: true,
+      provider: "do-code",
+      models: [{ id: "deepseek-v4.1-flash", gateway: "untested" }, { id: "glm-5.3-flashx", gateway: "untested" }],
+      skill: { id: "guided-hints", name: "分级提示", version: "1.0.0", purpose: "测试用" },
+    },
+  }), { times: 1 });
   await button(page, "新建阅读课").press("Enter");
   await button(page, "问 Agent").press("Enter");
   assert.equal(await prompt.inputValue(), "");
   assert.equal(await answer.count(), 0);
+  const chatMode = chat.getByLabel("调用方式");
+  const reviewMode = page.locator(".author-review").getByLabel("调用方式");
+  assert.equal(await chatMode.inputValue(), "simulated");
+  assert.equal(await reviewMode.inputValue(), "simulated");
+  await chatMode.selectOption("real");
+  assert.equal(await reviewMode.inputValue(), "real");
+  await chat.getByText(/真实调用（DoCode · deepseek-v4\.1-flash）.*10–30 秒/).waitFor();
+  await page.locator(".author-review").getByText(/真实调用（DoCode · deepseek-v4\.1-flash）.*10–30 秒/).waitFor();
+  let realPayload = null;
+  const mockRealRoute = "**/api/author/drafts/*/tasks";
+  const mockRealHandler = async (route) => {
+    realPayload = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      json: {
+        runId: "00000000000000000000000000000001",
+        sessionId: "author/fixture/chat",
+        mode: "real",
+        context: { project: "fixture", workspace: "practice-a", step: "chat", objective: "", file: "", selection: "", version: 1 },
+        status: "failed",
+        seq: 1,
+        text: "",
+        metrics: { firstTokenMs: null, totalMs: 12, usage: null, cost: null },
+        pending: null,
+        tool: null,
+        piSession: null,
+        reason: "missing_credential",
+        result: null,
+      },
+    });
+  };
+  await page.route(mockRealRoute, mockRealHandler, { times: 1 });
+  try {
+    await prompt.fill("检验真实模式受控拦截");
+    await button(chat, "发送编课问题").press("Enter");
+    await chat.getByRole("alert").getByText(/服务端未配置 DoCode 凭据/).waitFor();
+    assert.equal(realPayload?.mode, "real");
+  } finally {
+    await page.unroute(mockRealRoute, mockRealHandler);
+  }
+  await chatMode.selectOption("simulated");
+  assert.equal(await reviewMode.inputValue(), "simulated");
   let startTask;
   const gate = new Promise((resume) => { startTask = resume; });
   await page.route("**/api/author/drafts/*/tasks", async (route) => { await gate; await route.continue(); }, { times: 1 });

@@ -4,7 +4,10 @@ import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
-import { AuthorChatPanel, taskError, useAuthorTask, type AuthorReply, type ChatTurn, type ReviewInput, type ReviewRequest } from "./AuthorAssistant";
+import {
+  AuthorChatPanel, AuthorModeControl, formatAuthorMetrics, taskError, useAuthorTask,
+  type AssistantMode, type AuthorReply, type AuthorTutorConfig, type ChatEntry, type ReviewInput, type ReviewRequest,
+} from "./AuthorAssistant";
 import { ReadingMaterial, useAuthorPanel, useChapterMarker } from "./AuthorPresentation";
 import "./author.css";
 
@@ -41,9 +44,14 @@ export function Author({ initial, packs, close, learn }: {
   const [publication, setPublication] = useState<Publication>();
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPrompt, setChatPrompt] = useState("");
-  const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
+  const [chatTurns, setChatTurns] = useState<ChatEntry[]>([]);
   const [chatPartial, setChatPartial] = useState("");
   const [chatError, setChatError] = useState("");
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>("simulated");
+  const [tutorConfig, setTutorConfig] = useState<AuthorTutorConfig>({
+    modelId: "deepseek-v4.1-flash",
+    credentialConfigured: null,
+  });
   const [reviewIntent, setReviewIntent] = useState<Record<string, string>>({});
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
   const [reviewPending, setReviewPending] = useState<string>();
@@ -68,12 +76,29 @@ export function Author({ initial, packs, close, learn }: {
   const pickerTrigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const dirty = document !== saved.document;
+  const realBlocked = assistantMode === "real" && tutorConfig.credentialConfigured !== true;
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
   const chapter = document.chapters[index];
   const review = reviews[active];
   const name = (entry: Chapter, position: number) => entry.title || `第 ${position + 1} 章`;
 
   useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    let activeEffect = true;
+    void api("/settings/tutor")
+      .then((loaded: components["schemas"]["TutorSettings"]) => {
+        if (activeEffect) {
+          setTutorConfig({
+            modelId: loaded.preferences.modelId,
+            credentialConfigured: loaded.credentialConfigured,
+          });
+        }
+      })
+      .catch(() => {
+        if (activeEffect) setTutorConfig((prev) => ({ ...prev, credentialConfigured: null }));
+      });
+    return () => { activeEffect = false; };
+  }, []);
   useEffect(() => { if (trial) trialBack.current?.focus(); }, [trial]);
   useEffect(() => {
     if (chatPresent || !restoreCaret.current) return;
@@ -170,13 +195,14 @@ export function Author({ initial, packs, close, learn }: {
 
   async function chat() {
     const question = chatPrompt.trim();
-    if (!question || assistant.pending) return;
+    if (!question || assistant.pending || realBlocked) return;
     setChatPartial("");
     setChatError("");
     try {
-      const reply = await assistant.run({ kind: "chat", question, history: chatTurns.slice(-4) }, setChatPartial);
+      const history = chatTurns.slice(-4).map(({ question: q, answer: a }) => ({ question: q, answer: a }));
+      const reply = await assistant.run({ kind: "chat", mode: assistantMode, question, history }, setChatPartial);
       if (reply.status !== "completed" || !reply.text.trim()) throw new Error(taskError(reply));
-      setChatTurns((turns) => [...turns, { question, answer: reply.text }]);
+      setChatTurns((turns) => [...turns, { question, answer: reply.text, mode: reply.mode, meta: formatAuthorMetrics(reply) }]);
       setChatPrompt("");
     } catch (cause) { setChatError(issueText(cause)); }
     finally { setChatPartial(""); }
@@ -203,7 +229,7 @@ export function Author({ initial, packs, close, learn }: {
       reviewState(id, { ...reviews[id], error: "选区超过 4000 字，请缩短后重试。" });
       return;
     }
-    const request = { kind, chapterId: id, revision: saved.revision, excerpt, intent: reviewIntent[id] ?? "" };
+    const request: ReviewRequest = { kind, mode: assistantMode, chapterId: id, revision: saved.revision, excerpt, intent: reviewIntent[id] ?? "" };
     try {
       const materials: ReviewInput = await api(`${draftsPath}/${saved.id}/prepare-review`, request);
       reviewState(id, { request, materials });
@@ -211,15 +237,16 @@ export function Author({ initial, packs, close, learn }: {
   }
 
   async function requestReview(state: ReviewState) {
-    if (!state.request || assistant.pending) return;
+    if (!state.request || assistant.pending || realBlocked) return;
     const id = state.request.chapterId;
+    const outgoing: ReviewRequest = { ...state.request, mode: assistantMode };
     setReviewPending(id);
-    reviewState(id, { ...state, reply: undefined, error: undefined });
+    reviewState(id, { ...state, request: outgoing, reply: undefined, error: undefined });
     try {
-      const reply = await assistant.run(state.request);
+      const reply = await assistant.run(outgoing);
       if (reply.status !== "completed" || !reply.result) throw new Error(taskError(reply));
-      reviewState(id, { ...state, reply });
-    } catch (cause) { reviewState(id, { ...state, error: issueText(cause) }); }
+      reviewState(id, { ...state, request: outgoing, reply });
+    } catch (cause) { reviewState(id, { ...state, request: outgoing, error: issueText(cause) }); }
     finally { setReviewPending(undefined); }
   }
 
@@ -466,28 +493,35 @@ export function Author({ initial, packs, close, learn }: {
               requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
             }}>添加自测题</button>}
             {!saved.publishedId && <div className="author-review">
+              <AuthorModeControl mode={assistantMode} setMode={setAssistantMode}
+                disabled={Boolean(assistant.pending)} config={tutorConfig} />
               <label>出题意图（可选）<input maxLength={500} value={reviewIntent[active] ?? ""}
                 onChange={(event) => setReviewIntent({ ...reviewIntent, [active]: event.target.value })} /></label>
               <div className="actions">
                 <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按本章目标拟题</button>
                 {chapter.exercise && <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>}
               </div>
-              {reviewPending === active && <div role="status">离线模拟生成中… <button onClick={() => void assistant.cancel().catch((cause) =>
-                reviewState(active, { ...review, error: issueText(cause) }))}>取消拟题</button></div>}
+              {reviewPending === active && <div role="status">
+                {assistantMode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "离线模拟生成中…"}
+                {" "}
+                <button onClick={() => void assistant.cancel().catch((cause) =>
+                  reviewState(active, { ...review, error: issueText(cause) }))}>取消拟题</button>
+              </div>}
               {review?.error && <p role="alert">{review.error}</p>}
               {review?.materials && !review.reply && reviewPending !== active && <section className="author-alert" aria-label="本次发送的材料">
-                <h3>本次发送的材料 · 离线模拟</h3>
+                <h3>本次发送的材料 · {assistantMode === "real" ? "真实模型（DoCode）" : "离线模拟"}</h3>
                 <p>{review.materials.title} · {review.materials.objective}</p>
                 <p>{review.materials.knowledge.join("、")}</p>
                 <div className="self-test-text">{review.materials.material || "本章正文为空。"}</div>
                 {review.materials.original && <div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div>}
                 {review.materials.intent && <p>{review.materials.intent}</p>}
-                <button disabled={dirty || saved.revision !== review.request?.revision || Boolean(assistant.pending)}
+                <button disabled={dirty || saved.revision !== review.request?.revision || Boolean(assistant.pending) || realBlocked}
                   onClick={() => void requestReview(review)}>确认发送本章材料</button>
                 <button onClick={() => reviewState(active, {})}>关闭材料预览</button>
               </section>}
               {review?.reply?.result && <section className="author-alert" aria-label="本章建议">
-                <h3>编课建议 · 离线模拟</h3>
+                <h3>编课建议 · {review.reply.mode === "real" ? "真实模型（DoCode）" : "离线模拟"}</h3>
+                {formatAuthorMetrics(review.reply) && <small className="author-metrics">{formatAuthorMetrics(review.reply)}</small>}
                 <p>{review.reply.result.feedback}</p>
                 {review.reply.result.quote && <blockquote>{review.reply.result.quote}</blockquote>}
                 <button onClick={() => jumpToMaterial(review.reply?.result?.quote ?? undefined)}>回到材料</button>
@@ -544,7 +578,9 @@ export function Author({ initial, packs, close, learn }: {
       <div className="author-chat-shell" data-visible={chatPresent} ref={chatPanel} hidden={!chatPresent} inert={!chatOpen}>
       {!trial && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
         pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
-        cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)} />}
+        cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)}
+        mode={assistantMode} setMode={setAssistantMode} modeDisabled={Boolean(assistant.pending)}
+        config={tutorConfig} realBlocked={realBlocked} />}
       </div>
     </div>
   </main>;
