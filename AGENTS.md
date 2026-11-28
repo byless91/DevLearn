@@ -1,6 +1,6 @@
 # DevLearn 协作指引
 
-1. 进入任务先读本文件，再完整阅读 [V1.2 总指导书](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)、[图谱参考](docs/DevLearn-guide-V1.2/assets/graph.jpg) 和 [工作台参考](docs/DevLearn-guide-V1.2/assets/workspace.jpg)。随后读 [P0 调研](docs/P0_RESEARCH.md)、[阶段任务及验收](docs/P0_TASKS.md) 和涉及的已有实现。资料缺失时说明具体文件并等待补充。
+1. 进入任务先读本文件，再阅读 [架构现状](docs/ARCHITECTURE.md)、[有效决策](docs/DECISIONS.md)，以及 [V1.2 总指导书](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)、[图谱参考](docs/DevLearn-guide-V1.2/assets/graph.jpg) 和 [工作台参考](docs/DevLearn-guide-V1.2/assets/workspace.jpg)（若历史总指导书与 `docs/DECISIONS.md` 或最新已批准阶段任务书存在更新，以最新有效决策为准）。随后读 [P0 调研](docs/P0_RESEARCH.md)、[阶段任务及验收](docs/P0_TASKS.md) 和涉及的已有实现。资料缺失时说明具体文件并等待补充。
 2. 按调研、方案、确认、实现、测试、验收的顺序推进。提交方案时列明范围、依赖、文件、风险及可观察的通过条件。用户确认后才实施该阶段，验收后再进入下一阶段。前置调研期间额外代码实验须先获准。
 3. 保持个人可维护的 Local Web 单仓库。React 只访问 FastAPI。FastAPI 独占 HTTP 业务入口及 SQLite 写入。TypeScript Learning Harness 复用 Pi 的执行循环、会话和扩展。按需建文件，引入重要依赖或变更架构先说明成本，提交确认。
 4. 知识关系、项目步骤和 Learning Context 由 DevLearn 定义。以固定发布版本的官方文档、源码及实际验证为依据，锁定依赖，区分文档核验、模拟结果和真实调用。遇到不兼容时提交最小调整建议。

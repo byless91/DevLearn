@@ -1,6 +1,6 @@
 # DevLearn · 本机学习工作台
 
-在 Windows 浏览器中学习 Mini Agent 的三章代码练习和《读懂一次 Agent 调用轨迹》的两章阅读练习。导师默认使用离线模拟。
+在 Windows 浏览器中学习 Mini Agent 的三章代码练习和《读懂一次 Agent 调用轨迹》的两章阅读练习，同时支持在交互式知识图谱上整理节点与个人标签、在应用内自编排可自测的阅读课。导师与编课助手默认使用离线模拟。
 
 ## 第一次安装与构建
 
@@ -55,6 +55,14 @@ pnpm.cmd build
 
 同页展开「导师设置」可启停分级提示 Skill，或在 DoCode 预设中选择 deepseek-v4.1-flash 与 glm-5.3-flashx。凭据从启动服务的环境或受限的 Pi 配置读取，界面只显示本地配置状态。真实模式使用 Pi SDK 1.6.0，仅接受内置问题与不超过 512 字的原稿选区。真实绑定和导入课程仅使用离线导师。网关连通和成本未经实测时显示未知。
 
+### 交互图谱与个人标签
+
+从左栏打开「知识关系图谱」，可直接拖动节点整理布局（位置按浏览器与知识包版本保存，可随时「恢复默认布局」），也能按关键词、类型或「局部探索」筛选并向离线导师询问关系依据。在节点详情点「添加标签」即可为知识点打上个人标签；点击右上「我的标签」可跨知识包汇总并一键定位回对应节点。
+
+### 自编排阅读课
+
+在「课程与内容」点「新建阅读课」，可按章编写标题、目标、Markdown 正文与简答自测题，支持拖拽或键盘上移/下移排序、关联已安装知识包节点、展开右侧「问 Agent」自由提问或请助手按本章材料拟题/审题（离线模拟默认开启）。点「试学本章」以学习者视角先答后看答案；确认无缺项后点「发布到本机」，即可从课程列表与图谱进入学习。已发布课程需调整时，可从草稿列表点「另存为新课」。
+
 ## 开发与验证
 
 开发模式先在后端终端设置 `$env:DEVLEARN_DEV_PROXY='1'`，用日常启动命令运行后端。另开终端在根目录准备 pnpm 后运行 `pnpm.cmd dev`，访问 [开发工作台](http://127.0.0.1:5173)。生产模式在新终端使用默认环境。开发浏览器验收需要 5173 空闲，生产和正式启动器验收需要 8765 空闲。运行以下离线回归前退出已启动的开发和生产服务。
@@ -70,10 +78,18 @@ node test/browser.mjs
 node test/launcher_browser.mjs
 node test/launcher_browser.mjs --mini-agent
 node test/course_browser.mjs frontend/dist
+# 配对独立回归需传入隔离的静态构建副本（不可直接传 frontend/dist）
+$pairDist = Join-Path ([IO.Path]::GetTempPath()) ("devlearn-pair-" + [guid]::NewGuid().ToString("N"))
+Copy-Item -Recurse -Force frontend/dist $pairDist
+try { node test/pairing_browser.mjs $pairDist } finally { Remove-Item -Recurse -Force $pairDist -ErrorAction SilentlyContinue }
+node test/author_browser.mjs frontend/dist --workbench-visual --formal
+node test/author_browser.mjs frontend/dist --visual --formal
+node test/author_browser.mjs frontend/dist --formal --assistant
 ```
 
-浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。双课程用例使用独立回环端口，记录写入 `test-results/p6/courses/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
+浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。双课程用例使用独立回环端口，记录写入 `test-results/p6/courses/`。全站视觉与编课正式回归记录写入 `test-results/p8/author/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
 
-## 阶段记录
+## 文档与阶段记录
 
-[P0 技术验证](docs/P0_ACCEPTANCE.md) · [P1 最小学习闭环](docs/P1_TASKS.md) · [P2 知识图谱](docs/P2_TASKS.md) · [P3 代码工作区](docs/P3_TASKS.md) · [P4 扩展与本机启停](docs/P4_TASKS.md) · [P5 Windows 候选版](docs/P5_TASKS.md) · [P6 学习工作台与多课程](docs/P6_TASKS.md)
+- **架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策](docs/DECISIONS.md)
+- **阶段记录**：[P0 技术验证](docs/P0_ACCEPTANCE.md) · [P1 最小学习闭环](docs/P1_TASKS.md) · [P2 知识图谱](docs/P2_TASKS.md) · [P3 代码工作区](docs/P3_TASKS.md) · [P4 扩展与本机启停](docs/P4_TASKS.md) · [P5 Windows 候选版](docs/P5_TASKS.md) · [P6 学习工作台与多课程](docs/P6_TASKS.md) · [P7 交互图谱与个人标签](docs/P7_TASKS.md) · [P8 自编排阅读课](docs/P8_TASKS.md)

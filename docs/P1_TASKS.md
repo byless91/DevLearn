@@ -36,7 +36,7 @@ P1 的验证覆盖内置课程与内存练习。完整知识图谱属于 P2，�
 | 错误输入或失败写入有明确结果，恢复后可继续学习 | 过期版本、未知步骤、违规选区被拒绝。写入失败时页面提示重试；恢复后可保存。A/B 进度独立，手动完成后再提问不会降级，重启后旧进度和 P0 归档仍可读。[课程回归](../test/test_course.py) |
 | 可在实际浏览器完成一次学习流程 | 开发入口通过。随后在临时回环端口用 FastAPI 托管生产构建，Edge 完成配对、第三章模拟提问、标记完成与刷新恢复；退出后 SQLite 仍有完成记录，测试进程已回收。 |
 
-离线回归为 Python 21 项通过、2 项付费用例跳过，Node 7 项通过。TypeScript、OpenAPI 一致性检查及生产构建通过。运行命令见 [README 的 P1 离线验收](../README.md#p1-离线验收)。生产补验的本机记录位于 `test-results/p1-production-signoff/p1-production-signoff.json`，同目录有刷新后截图；二者是运行产物，未随提交分发。
+离线回归为 Python 21 项通过、2 项付费用例跳过，Node 7 项通过。TypeScript、OpenAPI 一致性检查及生产构建通过。运行命令见 [README 的开发与验证](../README.md#开发与验证)。生产补验的本机记录位于 `test-results/p1-production-signoff/p1-production-signoff.json`，同目录有刷新后截图；二者是运行产物，未随提交分发。
 
 ## 决策与遗留项
 
