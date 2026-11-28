@@ -627,8 +627,8 @@ try {
   assert.ok(position && position.y >= 0 && position.y + position.height <= 720, JSON.stringify(position));
   await lesson.locator(".chapter-objective").filter({ hasText: /本章目标.*等待已登记的异步工具返回/ }).waitFor();
   assert.equal(await lesson.locator(".primary:visible").count(), 1);
-  assert.notEqual(await send.evaluate((button) => getComputedStyle(button).backgroundColor),
-    await appliedNotice.getByRole("button", { name: "打开本步测试" }).evaluate((button) => getComputedStyle(button).backgroundColor));
+  assert.equal(await send.evaluate((button) => getComputedStyle(button).backgroundColor), "rgb(15, 118, 110)");
+  assert.equal(await appliedNotice.getByRole("button", { name: "打开本步测试" }).evaluate((button) => getComputedStyle(button).backgroundColor), "rgb(15, 118, 110)");
   await page.screenshot({ path: join(dir, "p6-workbench-1280.png"), mask: [diskPicker], maskColor: "#242a36" });
   await page.setViewportSize({ width: 1440, height: 900 });
   const zoomProfile = join(dataDir, "edge-zoom");

@@ -180,9 +180,12 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
           启用{settings.skill.name} Skill
         </label>
         <small>版本 {settings.skill.version} · {settings.skill.purpose}</small>
-        <button disabled={settingsBusy}>保存导师设置</button>
+        <div className="actions">
+          <button className="primary" disabled={settingsBusy}>保存导师设置</button>
+          <button type="button" disabled={settingsBusy} onClick={() => void tutorSettings()}>检查本地配置</button>
+        </div>
       </form>}
-      <button type="button" disabled={settingsBusy} onClick={() => void tutorSettings()}>检查本地配置</button>
+      {!settings && <button type="button" disabled={settingsBusy} onClick={() => void tutorSettings()}>检查本地配置</button>}
       {settingsNotice && <p role="status">{settingsNotice}</p>}
       {settingsError && <p role="alert">{settingsError}</p>}
     </section>

@@ -19,9 +19,9 @@ const terminal = (status: string) => ["completed", "failed", "cancelled"].includ
 const FALLOFF = [0, 0.2, 0.4, 0.6, 0.8, 1];
 const sheenStops = [...FALLOFF, ...FALLOFF.slice(0, -1).reverse()].map((f, index) => {
   const amount = f * f * (3 - 2 * f);
-  return `color-mix(in srgb, #574991, #a598d1 ${Math.round(amount * 100)}%) ${30 + index * 3}%`;
+  return `color-mix(in srgb, #0f766e, #5eead4 ${Math.round(amount * 100)}%) ${30 + index * 3}%`;
 });
-const sheenStyle = { "--author-sheen": `linear-gradient(105deg, #574991, ${sheenStops.join(", ")}, #574991)` } as CSSProperties;
+const sheenStyle = { "--author-sheen": `linear-gradient(105deg, #0f766e, ${sheenStops.join(", ")}, #0f766e)` } as CSSProperties;
 
 export function useAuthorTask(draftId: string) {
   const [pending, setPending] = useState<"chat" | "review">();

@@ -404,7 +404,7 @@ export function Workspace() {
   }
 
   return (<>
-    <div className="shell" hidden={Boolean(author)}
+    <div className="shell" hidden={Boolean(author)} data-view={contentVisible ? "content" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         {["章节", "学习", "导师"].map((p) => (
@@ -574,18 +574,23 @@ export function Workspace() {
             diskError ? <div role="alert"><p>{diskError}</p>
               <button onClick={reloadFile}>重新读取文件</button></div>
               : <p role="status">正在读取练习文件…</p>
-          ) : <>
-            <p className="muted">{binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
+          ) : (() => {
+            const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
+            const statusText = binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
               + diskFile?.revision.slice(0, 12) + (dirty ? " · 有未保存草稿" : " · 已保存")
-              : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读"}</p>
-            {binding && diskFile && <>
-              {stale && <p role="status">磁盘已更新。草稿仍保留，可与最新版本比较后确认。</p>}
-              {diskFile.recoveryRequired && <p role="status">检测到未确认的磁盘变更。请先比较内容。</p>}
-              {pending && <p tabIndex={-1} ref={diffHeading}>
-                目标 {pending.view.file} · 基准 {pending.view.revision.slice(0, 12)}
-                {review && " · " + reviewLabels[review]}
-              </p>}
-              <div className="actions">
+              : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读";
+            const editorNode = <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+              <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
+                starter={pending?.view.after ?? diskFile?.text ?? course.starter}
+                fileRevision={diskFile?.revision}
+                compareTo={pending?.view.before} readOnly={!course.builtIn || Boolean(pending || (binding && !binding.writable))}
+                diff={tab === "Diff"} revealChanges={Boolean(pending)} buffers={pending ? previews.current : buffers.current}
+                onSelection={(selection, version) => {
+                  if (!pending) setSelected({ key: lessonKey, selection, version });
+                }} />
+            </Suspense>;
+            const bindingActions = binding && diskFile ? (
+              <div className={codeSurface ? "code-surface-actions" : "actions"}>
                 {pending ? <>
                   {!review && pending.view.kind !== "recovery" && <button className="primary" disabled={changeBusy} onClick={() => void diskChange("commit")}>
                     {pending.view.kind === "undo" ? "确认撤销" : pending.view.kind === "save" ? "确认保存" : "应用修改"}
@@ -605,19 +610,33 @@ export function Workspace() {
                   {!changeError?.reload && <button disabled={changeBusy} onClick={reloadFile}>重新读取文件</button>}
                 </>}
               </div>
-              {pending?.view.kind === "recovery" && <p>比较操作前的快照和当前磁盘内容。</p>}
-            </>}
-            <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
-              <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
-                starter={pending?.view.after ?? diskFile?.text ?? course.starter}
-                fileRevision={diskFile?.revision}
-                compareTo={pending?.view.before} readOnly={!course.builtIn || Boolean(pending || (binding && !binding.writable))}
-                diff={tab === "Diff"} revealChanges={Boolean(pending)} buffers={pending ? previews.current : buffers.current}
-                onSelection={(selection, version) => {
-                  if (!pending) setSelected({ key: lessonKey, selection, version });
-                }} />
-            </Suspense>
-          </>}
+            ) : null;
+            return <>
+              {binding && diskFile && <>
+                {stale && <p role="status">磁盘已更新。草稿仍保留，可与最新版本比较后确认。</p>}
+                {diskFile.recoveryRequired && <p role="status">检测到未确认的磁盘变更。请先比较内容。</p>}
+                {pending && <p tabIndex={-1} ref={diffHeading}>
+                  目标 {pending.view.file} · 基准 {pending.view.revision.slice(0, 12)}
+                  {review && " · " + reviewLabels[review]}
+                </p>}
+                {pending?.view.kind === "recovery" && <p>比较操作前的快照和当前磁盘内容。</p>}
+              </>}
+              {codeSurface ? <div className="code-surface">
+                <div className="code-surface-bar">
+                  <div className="code-surface-info">
+                    <span className="code-surface-file">{course.file}</span>
+                    <span className="code-surface-status">{statusText}</span>
+                  </div>
+                  {bindingActions}
+                </div>
+                {editorNode}
+              </div> : <>
+                <p className="muted">{statusText}</p>
+                {bindingActions}
+                {editorNode}
+              </>}
+            </>;
+          })()}
         </>}
         </div>
         </div>
