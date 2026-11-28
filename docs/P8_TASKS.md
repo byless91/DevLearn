@@ -2,7 +2,7 @@
 
 **目标**　作者在 DevLearn 内编出一门可自测的阅读课，在学习者视角试做，确认后发布到本机“课程与内容”。另一人打开课程，能按章阅读、跳到关联知识点、先作答再核对答案。
 
-**状态**　2026-11-29，用户已签核 P8 全站视觉统一（产品提交 `f2074ec`，验收归档 `4b069a5`）。2026-11-28，A、B、C、编课与试学视觉改造、默认学习首页补充改造及全站视觉统一均已交付并完成离线全量复核。P8 的真实模型质量与真人编课收益待验证，P8 整体最终签核另行决定。阶段起始提交 `3bb002b`，批准的方案版本为 `6d3391d`。用户明确“首版只连章节和知识点，章节之间用排序表达先后”。[全站视觉统一验收](#2026-11-28-全站视觉统一) · [默认学习首页验收](#2026-11-27-默认学习首页补充) · [编课与试学验收](#正式页面验收记录) · [最终方案与验收](#最终方案与验收) · [编课时自由提问](#编课时自由提问)
+**状态**　2026-11-29，用户已签核 P8 全站视觉统一（产品提交 `f2074ec`，验收归档 `4b069a5`）；同日完成编课助手受控真实模型通道（`e12ffd6`）及 DoCode `deepseek-v4.1-flash` 6 用例实测（6/6 通过）。下一步按用户决定开放编课前端“离线模拟 / 真实模型”开关（A2），待用户亲自用真实模型编一门课后再作 P8 整体最终签核。阶段起始提交 `3bb002b`，批准的方案版本为 `6d3391d`。用户明确“首版只连章节和知识点，章节之间用排序表达先后”。[真实模型实测记录](#2026-11-29-编课助手真实模型实测方案-a1) · [全站视觉统一验收](#2026-11-28-全站视觉统一) · [默认学习首页验收](#2026-11-27-默认学习首页补充) · [编课与试学验收](#正式页面验收记录) · [最终方案与验收](#最终方案与验收) · [编课时自由提问](#编课时自由提问)
 
 **实施批准与交接**　2026-11-27，用户确认“批准实施”。已向原执行会话 `01a2022f-1d16-7861-a7b7-748e170438c4` 下达 A 编排与保存、B 试学与本机发布、C 拟题审题及自由问答。分项收取交付证据，再提交阶段签核建议。真实模型调用仍须另行确认。
 
@@ -168,3 +168,16 @@
 - **正式构建与资产核对。** 清理并重建 `frontend/dist`（共 8 个文件，无历史旧哈希残留）。规划者独立核对 `frontend/dist/index.html`、`assets/index-BE7Kp6hW.js`（SHA-256 `56a6bd1b7b3c...`）与 `assets/index-DBDDZ6Bx.css`（SHA-256 `9823f47303e7...`）和正式 `8765` 验收产物 `test-results/p8/author/proof.json` 逐字节一致。
 - **全量离线回归。** TypeScript 类型检查与 OpenAPI → `frontend/src/schema.d.ts` 一致性校验通过；离线 `pytest -q -rs test` 63 项通过、2 项真实模型用例跳过；Node 四份单测 9 项通过。基于该构建的 7 组浏览器回归全部通过：`author_browser.mjs`（`--workbench-visual --formal`、`--visual --formal`、`--formal --assistant`）、`browser.mjs`、`pairing_browser.mjs`（隔离副本），以及规划者主会话独立复跑的 `node test/course_browser.mjs frontend/dist` 与 `node test/launcher_browser.mjs`（Edge `158.0.4370.33`，覆盖 1440×960、1280×720、390×844、Edge 原生 125% 缩放、键盘焦点、减少动态效果及 Ctrl+C 重启恢复）。规划者抽检 11 张五类场景截图无残留深色块与溢出。
 - **签核状态与保留项。** **2026-11-29，用户已签核 P8 全站视觉统一（产品提交 `f2074ec`，验收归档 `4b069a5`）。** 本轮所有验证均为离线模拟与 Edge 桌面/视口模拟，真实外部付费模型调用为零；手机实机手感、P8 的真实模型质量与真人编课收益待验证，P8 整体最终签核另行决定。
+
+### 2026-11-29 编课助手真实模型实测（方案 A1）
+
+2026-11-29，用户批准方案 A1 并明确授权使用本机 DoCode 凭据运行 6 次受控的 `deepseek-v4.1-flash` 实测。产品提交 `e12ffd6` 在保持前端默认离线的前提下，为 `AuthorChat`/`AuthorReview` 增加可选 `mode: "simulated" | "real"`，放行作者任务 `session`/`usage` 事件与脱敏 `runs.jsonl` 指标（仍严拒所有工具与写事件），在 `agent/src/session.ts` 新增零工具（`tools: []`）、纯内存会话（`SessionManager.inMemory`）的 `createAuthorSession`/`runAuthorPrompt`/`authorAssist` 链路，并新增离线受控单测与 opt-in 评测脚本 `test/eval_author_real.py`（须显式设置 `DEVLEARN_TEST_REAL=1`）。未新增运行依赖或修改前端 UI。
+
+- **离线验证。** Worker 编译、OpenAPI 导出与 `frontend/src/schema.d.ts` 一致性校验、前端 `tsc --noEmit` 均通过；Node 离线测试 11 项通过（含新增 `test/author-session.test.mjs`）；离线 `pytest -q -rs test` 64 项通过、2 项真实用例跳过；未设 `DEVLEARN_TEST_REAL` 运行评测脚本退出码 `2` 拒绝外连。
+- **真实模型 6 用例实测（规划者主会话运行，`test-results/p8-real-eval/report.json`）。** 6/6 全部通过，零编造引文、零事实错误、零越权工具事件，6 条 `runs.jsonl` 脱敏核查无正文/问题/密钥泄露：
+  - `case1_draft_full`（完整 `trace.txt` 拟题）：`suggestion`，31.1s / 31.4s，670 / 3514 tokens，逐字引用 04–07 行，答案与依据准确配对 `c-18`/`Pi SDK`/`6` 与 `c-17`/`agent`/`5`。
+  - `case2_draft_missing_requests`（仅 06–07 返回行）：`insufficient`，6.5s / 7.2s，510 / 238 tokens，准确指出缺失 `tool.request` 与请求侧 `call_id`，未编造答案。
+  - `case3_review_rote_question`（审“什么是调用 ID？”）：`suggestion`，9.5s / 10.3s，700 / 1573 tokens，诊断为背定义记忆题并改写为定位第 06 行配对题，逐字引用 05–06 行。
+  - `case4_review_good_question`（审合格配对题）：`keep`，4.6s / 5.2s，773 / 617 tokens，准确保留原题并逐字引用 05–06 行。
+  - `case5_chat_turn1` / `case6_chat_turn2`（Python 两轮追问）：3.8s / 4.9s（128 / 314 tokens）与 9.7s / 14.8s（445 / 501 tokens），多轮衔接清晰并给出可执行示例与零基础比喻。
+- **观察与下一步。** ① 上游网关在 `case1` 首字耗时 31.1s、输出 3514 tokens（疑似网关隐式思考），开放 UI 时须明确提示等待并保留随时取消；② `case1` 题干残留英文字段名 `material`，纳入下一轮提示词微调；③ 用户批准提交 `e12ffd6` 并决定先实施 **方案 A2（编课前端增加“离线模拟 / 真实模型”开关 + 抹平 `material` 措辞瑕疵）**，亲自用真实模型编一门课后再决定 P8 整体签核。
