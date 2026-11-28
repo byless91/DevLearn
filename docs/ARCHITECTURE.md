@@ -88,9 +88,9 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
   - 课程与内容管理：[frontend/src/LocalContent.tsx](../frontend/src/LocalContent.tsx)（课程与草稿列表、知识包、本机目录导入预览、导师设置）。
   - 自编排阅读课与试学：[frontend/src/Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[AuthorPresentation.tsx](../frontend/src/AuthorPresentation.tsx)。
 - **全站视觉边界**（[style.css](../frontend/src/style.css)、[author.css](../frontend/src/author.css)、[Editor.tsx](../frontend/src/Editor.tsx)、[Graph.tsx](../frontend/src/Graph.tsx)）：
-  - 全站统一为浅色主题（`color-scheme: light`，画布 `#f9f9fb`、表面 `#fff`、侧栏 `#f4f4f7`、辅助底 `#f3f1f9`、正文 `#262934`、紫色主操作/选中 `#6050bd` / `#504399`），遵守 `prefers-reduced-motion` 与清晰焦点环。
-  - **唯一深色保留区**：仅 Monaco 代码编辑与 Diff 工具区（`data-editor-surface="code"`、`devlearn` `vs-dark` 主题 `#151E2B` 及内部 Ctrl+F 查找条）维持深色；全局表单控件样式通过 `:not(:where(.code-editor *))` 隔离。
-  - 阅读课只读非 Python 原稿使用浅色 Monaco 主题 `devlearn-reading`（`#FCFCFD`）；Cytoscape 通过 `getComputedStyle` 读取主题变量与图例色保持同源。
+  - 全站统一为浅色暖纸白 + 工程深青绿主题（`color-scheme: light`，画布 `#faf9f7`、表面 `#ffffff`、侧栏与辅栏统一石板浅灰 `#f3f2ee`、正文 `#18181b`、工程深青绿主操作/选中 `#0f766e` / `#115e59` / `#e6f4f1`），统一圆角体系（`6px` 控件 / `10px` 面板 / `1px` 边线），遵守 `prefers-reduced-motion` 与清晰焦点环；浏览「课程与内容」时桌面端切换为两栏隐藏无关的右侧学习导师栏。
+  - **唯一深色保留区**：仅 Monaco 代码编辑与 Diff 工具区（外层 `.code-surface` 含 `#1c2331` 文件顶栏与 `#141923` `devlearn` `vs-dark` 编辑器及深色 Ctrl+F 查找条）维持深色；全局表单控件样式通过 `:not(:where(.code-editor *))` 隔离。
+  - 阅读课只读非 Python 原稿使用浅色 Monaco 主题 `devlearn-reading`（`#ffffff`）；Cytoscape 通过 `getComputedStyle` 读取主题变量与图例色保持同源。
 
 ## 6. 模块演进护栏
 
