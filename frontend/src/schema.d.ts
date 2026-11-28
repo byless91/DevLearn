@@ -701,6 +701,11 @@ export interface components {
              * @enum {string}
              */
             kind: "chat";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode?: "simulated" | "real";
             /** Question */
             question: string;
             /** History */
@@ -715,6 +720,11 @@ export interface components {
              * @enum {string}
              */
             kind: "draft" | "review";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode?: "simulated" | "real";
             /** Chapterid */
             chapterId: string;
             /**

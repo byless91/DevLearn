@@ -8,7 +8,7 @@ LOG_REASONS = {
     "rate_limit", "provider_network", "missing_credential", "model_unavailable",
     "tool_policy", "service_interrupted", "check_timeout", "check_process_failed",
     "check_bad_result", "check_output_limit", "check_unavailable",
-    "skill_unavailable",
+    "skill_unavailable", "invalid_author_result",
 }
 
 
@@ -117,12 +117,18 @@ class History:
         context = view["context"]
         metrics = view["metrics"]
         reason = view.get("reason")
+        session_id = view.get("sessionId") or ""
         record = {
             "runId": view["runId"],
             "project": context["project"],
             "step": context["step"],
             "mode": view["mode"],
-            "kind": "check" if context.get("check") else "relation" if context.get("relation") else "tutor",
+            "kind": (
+                "author" if session_id.startswith("author/")
+                else "check" if context.get("check")
+                else "relation" if context.get("relation")
+                else "tutor"
+            ),
             "status": view["status"],
             "provider": execution.get("provider"),
             "requestedModel": execution.get("requestedModel"),

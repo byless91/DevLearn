@@ -1828,6 +1828,14 @@
             "const": "chat",
             "title": "Kind"
           },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
           "question": {
             "type": "string",
             "maxLength": 2000,
@@ -1865,6 +1873,14 @@
               "review"
             ],
             "title": "Kind"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
           },
           "chapterId": {
             "type": "string",

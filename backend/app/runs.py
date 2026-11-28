@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import sqlite3
 import time
 import uuid
@@ -102,6 +103,7 @@ class Run:
         self.author_kind = None
         self.author_validate = None
         self.author_result = None
+        self.author_context_bytes = None
 
     def record(self, kind, data):
         if self.status in TERMINAL:
@@ -198,7 +200,7 @@ class Manager:
         run = self.runs.get(event.get("runId"))
         if run and run.id == self.active and event["type"] in EVENTS:
             if run.author_kind:
-                if event["type"] not in {"started", "delta", *TERMINAL}:
+                if event["type"] not in {"started", "delta", "session", "usage", *TERMINAL}:
                     event = {"type": "failed", "payload": {"reason": "tool_policy"}}
                 if event["type"] in TERMINAL and run.status == "cancelling":
                     event = {"type": "cancelled", "payload": {"reason": "cancelled"}}
@@ -239,6 +241,7 @@ class Manager:
                 if self.deadline:
                     self.deadline.cancel()
                 if run.author_kind:
+                    self.history.log_terminal(run.view(), context_size=run.author_context_bytes)
                     return
                 try:
                     self.history.finish(run)
@@ -316,7 +319,7 @@ class Manager:
         except (OSError, RuntimeError, TimeoutError, ValueError):
             self.exited()
 
-    async def start_author(self, owner, draft_id, chapter_id, revision, prepare):
+    async def start_author(self, owner, draft_id, chapter_id, revision, prepare, mode="simulated"):
         async with self.lock:
             if self.active:
                 raise HTTPException(409, "当前已有执行中的任务，请等它完成或取消")
@@ -326,17 +329,30 @@ class Manager:
             except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
                 raise HTTPException(503, "编课助手暂不可用，请重试") from exc
             self.prune_finished()
-            run = Run(Start(key=uuid.uuid4()), owner, self.course)
+            run = Run(Start(key=uuid.uuid4(), mode=mode), owner, self.course)
             run.author_kind, run.author_validate = payload["kind"], validate
+            run.author_context_bytes = len(json.dumps(payload, ensure_ascii=False).encode())
             run.scope = f"author/{draft_id}/{run.author_kind}"
             run.context = dict(project=draft_id, workspace="practice-a", step=chapter_id,
                                objective="", file="", selection="", version=revision)
             selected = preferences(self.history.db)
-            run.execution = {"provider": None, "requestedModel": selected.modelId, "model": None, "skillVersion": None}
+            run.execution = {
+                "provider": "do-code" if mode == "real" else None,
+                "requestedModel": selected.modelId,
+                "model": None,
+                "skillVersion": None,
+            }
             self.runs[run.id] = run
             self.active = run.id
-            await self.dispatch_worker(run, mode="simulated", context=run.context,
-                                       question="", exercise=False, author=payload)
+            await self.dispatch_worker(
+                run,
+                mode=mode,
+                context=run.context,
+                question="",
+                exercise=False,
+                author=payload,
+                **({"modelId": selected.modelId} if mode == "real" else {}),
+            )
             return run
 
     async def start(self, body, owner):

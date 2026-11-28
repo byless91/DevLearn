@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -90,12 +91,14 @@ class AuthorTurn(AuthorModel):
 
 class AuthorChat(AuthorModel):
     kind: Literal["chat"]
+    mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
     question: str = Field(min_length=1, max_length=2000)
     history: list[AuthorTurn] = Field(default_factory=list, max_length=4)
 
 
 class AuthorReview(DraftRevision):
     kind: Literal["draft", "review"]
+    mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
     chapterId: StepId
     excerpt: str = Field(default="", max_length=4000)
     intent: str = Field(default="", max_length=500)
@@ -250,8 +253,15 @@ def review_input(manager, draft_id, body):
                        original=chapter.exercise, intent=body.intent)
 
 
+FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```", re.IGNORECASE)
+
+
 def checked_review(text, data):
-    result = ReviewResult.model_validate_json(text)
+    raw = text.strip()
+    fenced = FENCE.fullmatch(raw)
+    if fenced:
+        raw = fenced.group(1).strip()
+    result = ReviewResult.model_validate_json(raw)
     if result.quote and result.quote not in data.material:
         raise ValueError("出题依据不存在于所选原文")
     if result.kind == "keep" and (data.kind != "review" or not data.original):
@@ -371,14 +381,16 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
         require_unpublished(read_draft(manager.history.db, draft_id))
         if not body.question.strip():
             raise HTTPException(422, "请输入你想问的问题")
+        payload = body.model_dump(exclude={"mode"})
         run = await manager.start_author(request.cookies["devlearn"], draft_id, "chat", 1,
-                                         lambda: (body.model_dump(), None))
+                                         lambda: (payload, None), mode=body.mode)
     else:
         def prepare():
             data = review_input(manager, draft_id, body)
             return data.model_dump(), lambda text: checked_review(text, data)
 
-        run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision, prepare)
+        run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision,
+                                         prepare, mode=body.mode)
     return AuthorRunView(**run.view(), result=run.author_result)
 
 

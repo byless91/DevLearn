@@ -127,7 +127,7 @@ def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, m
         path = DRAFTS + "/" + first["id"]
         tasks = path + "/tasks"
         question = {"kind": "chat", "question": "什么是 Python？", "history": []}
-        assert client.post(tasks, json={**question, "mode": "real"}).status_code == 422
+        assert client.post(tasks, json={**question, "mode": "other"}).status_code == 422
         chat = client.post(tasks, json=question).json()
         assert chat["context"]["project"] == first["id"]
         assert calls[0][1]["author"] == question
@@ -176,3 +176,125 @@ def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, m
         assert result["document"]["chapters"][1]["exercise"] is None
         assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM runs").fetchone()[0]) == 0
         assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM progress").fetchone()[0]) == 0
+
+
+def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, monkeypatch):
+    from backend.app.author import ReviewInput, checked_review
+    import pytest
+
+    material = '05  +134ms  tool.request    call_id=c-18  tool=count_chars  text="Pi SDK"'
+    draft_data = ReviewInput(
+        kind="draft",
+        title="核对返回",
+        objective="配对调用 ID",
+        material=material,
+        knowledge=["工具调用"],
+        original=None,
+        intent="核对 ID",
+    )
+    exercise = {"prompt": "c-18 对应哪个输入？", "answer": "Pi SDK", "rationale": "第 05 行记录了 c-18"}
+    suggestion = {"kind": "suggestion", "feedback": "请核对原行。", "quote": material, "exercise": exercise}
+
+    fenced_json = f"  ```json\n{json.dumps(suggestion, ensure_ascii=False)}\n```  "
+    fenced_plain = f"```\n{json.dumps(suggestion, ensure_ascii=False)}\n```"
+    assert checked_review(fenced_json, draft_data).model_dump() == suggestion
+    assert checked_review(fenced_plain, draft_data).model_dump() == suggestion
+
+    with pytest.raises(ValueError):
+        checked_review(json.dumps({**suggestion, "quote": "编造的引文"}), draft_data)
+    with pytest.raises(ValueError):
+        checked_review(json.dumps({"kind": "keep", "feedback": "保留", "quote": material, "exercise": None}), draft_data)
+    with pytest.raises(ValueError):
+        checked_review(f"```json\n```json\n{json.dumps(suggestion, ensure_ascii=False)}\n```\n```", draft_data)
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.post(
+            "/api/settings/tutor", json={"modelId": "glm-5.3-flashx", "skillEnabled": False}
+        ).status_code == 200
+        manager = app.state.manager
+        calls = []
+
+        async def fake_send(kind, **extra):
+            calls.append((kind, extra))
+
+        monkeypatch.setattr(manager.worker, "send", fake_send)
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        path = DRAFTS + "/" + draft_id
+        tasks = path + "/tasks"
+        document = created["document"]
+        chapter = document["chapters"][0]
+        secret_body = "SECRET_AUTHOR_MATERIAL_9911: " + material
+        chapter.update(title="工具", objective="匹配 ID", markdown=secret_body, knowledgeIds=["tools"])
+        assert client.post(path, json={"document": document, "revision": 1}).status_code == 200
+
+        started = client.post(
+            tasks,
+            json={"kind": "draft", "mode": "real", "chapterId": chapter["id"], "revision": 2, "intent": "SECRET_INTENT_77"},
+        )
+        assert started.status_code == 200, started.text
+        run_view = started.json()
+        assert run_view["mode"] == "real"
+        assert run_view["execution"] == {
+            "provider": "do-code",
+            "requestedModel": "glm-5.3-flashx",
+            "model": None,
+            "skillVersion": None,
+        }
+        assert calls[-1][0] == "start"
+        assert calls[-1][1]["mode"] == "real"
+        assert calls[-1][1]["modelId"] == "glm-5.3-flashx"
+
+        rid = run_view["runId"]
+        usage_payload = {
+            "usage": {"input": 42, "output": 18, "cacheRead": 0, "cacheWrite": 0},
+            "cost": None,
+            "usageSource": "pi",
+        }
+
+        def finish_real():
+            manager.receive({"runId": rid, "type": "started", "payload": {}})
+            manager.receive({"runId": rid, "type": "session", "payload": {"piSession": "mem-1", "model": "glm-5.3-flashx"}})
+            manager.receive({"runId": rid, "type": "delta", "payload": {"text": fenced_json}})
+            manager.receive({"runId": rid, "type": "usage", "payload": usage_payload})
+            manager.receive({"runId": rid, "type": "completed", "payload": {}})
+
+        client.portal.call(finish_real)
+        done = client.get(f"{tasks}/{rid}").json()
+        assert done["status"] == "completed"
+        assert done["mode"] == "real"
+        assert done["execution"]["model"] == "glm-5.3-flashx"
+        assert done["metrics"]["usage"] == usage_payload["usage"]
+        assert done["result"] == suggestion
+
+        # Intercept forbidden tool / approval events as tool_policy
+        for forbidden in (
+            {"type": "tool", "payload": {"name": "write", "stage": "tool_execution_start"}},
+            {"type": "approval", "payload": {"callId": "00000000-0000-0000-0000-000000000001", "action": "exercise_feedback"}},
+        ):
+            chat_run = client.post(
+                tasks,
+                json={"kind": "chat", "mode": "real", "question": "SECRET_QUESTION_88", "history": []},
+            ).json()["runId"]
+            client.portal.call(lambda f=forbidden, r=chat_run: manager.receive({"runId": r, **f}))
+            blocked = client.get(f"{tasks}/{chat_run}").json()
+            assert (blocked["status"], blocked["reason"]) == ("failed", "tool_policy")
+
+        assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM runs").fetchone()[0]) == 0
+        assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM progress").fetchone()[0]) == 0
+
+    raw_log = (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
+    assert "SECRET_AUTHOR_MATERIAL_9911" not in raw_log
+    assert "SECRET_INTENT_77" not in raw_log
+    assert "SECRET_QUESTION_88" not in raw_log
+    entries = [json.loads(line) for line in raw_log.splitlines() if line.strip()]
+    assert len(entries) == 3
+    assert entries[0]["kind"] == "author"
+    assert entries[0]["mode"] == "real"
+    assert entries[0]["status"] == "completed"
+    assert entries[0]["model"] == "glm-5.3-flashx"
+    assert entries[0]["usage"] == usage_payload["usage"]
+    assert entries[0]["contextBytes"] > 0
+    assert [e["reason"] for e in entries[1:]] == ["tool_policy", "tool_policy"]

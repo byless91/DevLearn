@@ -49,7 +49,8 @@ export interface Start {
   author?: AuthorPrompt;
 }
 
-type AuthorPrompt = { kind: "chat"; question: string; history: { question: string; answer: string }[] }
+export type AuthorPrompt =
+  | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
   | { kind: "draft" | "review"; title: string; objective: string; material: string; knowledge: string[];
       original?: { prompt: string; answer: string; rationale: string } | null; intent: string };
 
@@ -122,9 +123,14 @@ async function execute(cmd: Start, signal: AbortSignal) {
   try {
     await emit("started");
     if (cmd.author) {
-      if (cmd.mode !== "simulated" || cmd.exercise || cmd.context.disk || cmd.context.relation)
+      if (cmd.exercise || cmd.context.disk || cmd.context.relation)
         throw new Error("tool_policy");
-      await simulateAuthor(cmd.author, signal, emit);
+      if (cmd.mode === "real") {
+        const { authorAssist } = await import("./session.js");
+        await authorAssist(cmd, signal, emit);
+      } else {
+        await simulateAuthor(cmd.author, signal, emit);
+      }
       await emit("completed");
       return;
     }

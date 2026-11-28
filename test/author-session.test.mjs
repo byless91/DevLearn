@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+process.env.PI_OFFLINE = "1";
+const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+const { createAuthorSession, runAuthorPrompt } = await import("../agent/dist/session.js");
+
+function offlineStream(message) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { type: "start", partial: { ...message, content: [] } };
+      for (const part of message.content) {
+        if (part.type === "text") {
+          yield {
+            type: "text_delta",
+            contentIndex: 0,
+            delta: part.text,
+            partial: { ...message, content: [{ type: "text", text: part.text }] },
+          };
+        }
+      }
+      yield { type: "done", reason: "stop", message };
+    },
+    async result() {
+      return message;
+    },
+  };
+}
+
+function makeRuntime(requests, replyFor) {
+  return sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => assert.fail("writes disabled"),
+      delete: async () => assert.fail("delete disabled"),
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  }).then(async (runtime) => {
+    runtime.registerProvider("do-code", {
+      baseUrl: "http://127.0.0.1:1",
+      api: "p8-author-fixture",
+      models: ["deepseek-v4.1-flash", "glm-5.3-flashx"].map((id) => ({
+        id,
+        name: id,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 32768,
+        maxTokens: 2048,
+      })),
+      streamSimple(model, context) {
+        const system = context.messages.filter((m) => m.role === "system");
+        requests.push({
+          id: model.id,
+          system: JSON.stringify(system),
+          messages: context.messages,
+          tools: system.flatMap((m) => m.toolsAdded ?? []).map((t) => t.name),
+        });
+        const text = replyFor(model, context);
+        return offlineStream({
+          role: "assistant",
+          content: [{ type: "text", text }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          stopReason: "stop",
+          timestamp: Date.now(),
+          usage: {
+            input: 21,
+            output: 9,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 30,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+        });
+      },
+    });
+    await runtime.setRuntimeApiKey("do-code", "P8_FIXTURE_AUTHOR_SECRET");
+    return runtime;
+  });
+}
+
+test("author session runs with zero tools, in-memory session, no ambient leakage, and emits session/delta/usage", async () => {
+  const root = await mkdtemp(join(tmpdir(), "devlearn-author-session-"));
+  const ambient = join(root, ".agents", "skills", "ambient");
+  await mkdir(ambient, { recursive: true });
+  await writeFile(join(ambient, "SKILL.md"), "---\nname: ambient\ndescription: ambient\n---\nP8_UNTRUSTED_SKILL");
+  await writeFile(join(root, "AGENTS.md"), "P8_AMBIENT_CONTEXT");
+
+  const requests = [];
+  const runtime = await makeRuntime(requests, () =>
+    JSON.stringify({
+      kind: "insufficient",
+      feedback: "缺少请求行",
+      quote: null,
+      exercise: null,
+    }),
+  );
+  const model = runtime.getModel("do-code", "deepseek-v4.1-flash");
+  assert.ok(model);
+
+  const reviewCmd = {
+    v: 1,
+    type: "start",
+    runId: "run-review",
+    requestId: "req-1",
+    mode: "real",
+    modelId: "deepseek-v4.1-flash",
+    question: "",
+    exercise: false,
+    context: {
+      project: "course-1",
+      workspace: "practice-a",
+      step: "chapter-1",
+      objective: "",
+      file: "",
+      selection: "",
+      version: 1,
+    },
+    author: {
+      kind: "draft",
+      title: "核对返回",
+      objective: "按调用 ID 配对请求和返回",
+      material: "06  +181ms  tool.result     call_id=c-18  count=6",
+      knowledge: ["工具调用"],
+      original: null,
+      intent: "检查材料是否充分",
+    },
+  };
+
+  const frames = [];
+  const { session } = await createAuthorSession(reviewCmd, root, runtime, model);
+  try {
+    assert.deepEqual(session.getActiveToolNames(), []);
+    await runAuthorPrompt(
+      session,
+      reviewCmd,
+      new AbortController().signal,
+      async (type, payload) => {
+        frames.push([type, payload]);
+      },
+    );
+  } finally {
+    session.dispose();
+  }
+
+  assert.equal(existsSync(join(root, "sessions")), false, "author session must stay in memory without writing disk sessions");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].tools, []);
+  const serialized = JSON.stringify(requests[0]);
+  assert.doesNotMatch(serialized, /P8_(UNTRUSTED_SKILL|AMBIENT_CONTEXT|FIXTURE_AUTHOR_SECRET)/);
+  assert.ok(!serialized.includes(root.replaceAll("\\", "/")));
+  assert.equal(frames.find(([t]) => t === "session")?.[1]?.model, "deepseek-v4.1-flash");
+  assert.ok(frames.some(([t, p]) => t === "delta" && p.text.includes("insufficient")));
+  assert.deepEqual(frames.find(([t]) => t === "usage")?.[1], {
+    usage: { input: 21, output: 9, cacheRead: 0, cacheWrite: 0 },
+    cost: null,
+    usageSource: "pi",
+  });
+});
+
+test("runAuthorPrompt rejects any active tool and handles cancellation cleanly", async () => {
+  const baseCmd = {
+    v: 1,
+    type: "start",
+    runId: "run-guard",
+    requestId: "req-2",
+    mode: "real",
+    modelId: "deepseek-v4.1-flash",
+    question: "",
+    exercise: false,
+    context: {
+      project: "course-1",
+      workspace: "practice-a",
+      step: "chat",
+      objective: "",
+      file: "",
+      selection: "",
+      version: 1,
+    },
+    author: {
+      kind: "chat",
+      question: "什么是 Python？",
+      history: [],
+    },
+  };
+
+  const dirtyToolSession = {
+    getActiveToolNames: () => ["read"],
+    sessionId: "dirty",
+    subscribe: () => () => {},
+    prompt: async () => assert.fail("must not prompt when tools exist"),
+    waitForIdle: async () => {},
+    abort: async () => {},
+  };
+  await assert.rejects(
+    runAuthorPrompt(dirtyToolSession, baseCmd, new AbortController().signal, async () => {}),
+    /tool_policy/,
+  );
+
+  let listener;
+  const controller = new AbortController();
+  const emitted = [];
+  const cancellableSession = {
+    getActiveToolNames: () => [],
+    sessionId: "author-mem",
+    subscribe(fn) {
+      listener = fn;
+      return () => {
+        listener = undefined;
+      };
+    },
+    abort() {
+      return Promise.resolve();
+    },
+    async prompt() {
+      await listener({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: "部分回答" },
+      });
+      controller.abort();
+      await listener({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "aborted",
+          usage: { totalTokens: 7, input: 5, output: 2, cacheRead: 0, cacheWrite: 0 },
+        },
+      });
+      await listener({ type: "agent_settled", aborted: true });
+    },
+    waitForIdle: async () => {},
+  };
+
+  await assert.rejects(
+    runAuthorPrompt(cancellableSession, baseCmd, controller.signal, async (type, payload) => {
+      emitted.push([type, payload]);
+    }),
+    /cancelled/,
+  );
+  assert.equal(emitted.filter(([t]) => t === "usage").length, 1);
+  assert.deepEqual(emitted.find(([t]) => t === "usage")?.[1], {
+    usage: { input: 5, output: 2, cacheRead: 0, cacheWrite: 0 },
+    cost: null,
+    usageSource: "pi",
+  });
+});
