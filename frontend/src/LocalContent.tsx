@@ -9,13 +9,17 @@ type TutorSettings = components["schemas"]["TutorSettings"];
 type Preferences = components["schemas"]["Preferences"];
 const traceCourse = "agent-trace";
 
-export function LocalContent({ packs, update, openProject, openGraph, openDraft, draftReload }: {
+export function LocalContent({
+  packs, update, openProject, openGraph, openDraft, draftReload, onRemovedProject, onRemovedGraph,
+}: {
   packs: Pack[];
   update: () => Promise<void>;
   openProject: (id: string) => void;
   openGraph: (id: string) => void;
   openDraft: (draft: Draft) => void;
   draftReload: number;
+  onRemovedProject?: (id: string) => void;
+  onRemovedGraph?: (id: string) => void;
 }) {
   const [root, setRoot] = useState("");
   const [kind, setKind] = useState<Pack["kind"]>("project");
@@ -31,8 +35,11 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
   const [settingsNotice, setSettingsNotice] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [draftError, setDraftError] = useState("");
+  const [draftNotice, setDraftNotice] = useState("");
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftRetry, setDraftRetry] = useState(0);
+  const [confirmDraftId, setConfirmDraftId] = useState<string>();
+  const [confirmPackId, setConfirmPackId] = useState<string>();
 
   useEffect(() => {
     let current = true;
@@ -45,12 +52,54 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
   async function editDraft(id?: string, copy = false) {
     setDraftBusy(true);
     setDraftError("");
+    setDraftNotice("");
+    setConfirmDraftId(undefined);
     try {
       const url = id ? `/author/drafts/${id}${copy ? "/copy" : ""}` : "/author/drafts";
       openDraft(await (id && !copy ? api(url) : api(url, {})));
     }
     catch (cause) { setDraftError(cause instanceof Error ? cause.message : "无法打开草稿"); }
     finally { setDraftBusy(false); }
+  }
+
+  async function deleteDraft(draft: Draft) {
+    if (draftBusy) return;
+    setDraftBusy(true);
+    setDraftError("");
+    setDraftNotice("");
+    try {
+      await api(`/author/drafts/${draft.id}/delete`, { revision: draft.revision });
+      setConfirmDraftId(undefined);
+      setDraftNotice("草稿已删除。");
+      setDraftRetry((value) => value + 1);
+    } catch (cause) {
+      setDraftError(cause instanceof Error ? cause.message : "无法删除草稿");
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  async function removePack(item: Pack) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api(`/packs/${item.id}/remove`, { kind: item.kind, version: item.version });
+      setConfirmPackId(undefined);
+      if (item.kind === "project") {
+        onRemovedProject?.(item.id);
+        setDraftRetry((value) => value + 1);
+      } else {
+        onRemovedGraph?.(item.id);
+      }
+      await update();
+      setNotice(item.kind === "project" ? `已移除课程「${item.title}」。` : `已移除知识包「${item.title}」。`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法移除内容包");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function tutorSettings(save = false) {
@@ -110,22 +159,57 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
     </div>
     {drafts.length > 0 && <section aria-label="阅读课草稿">
       <h2>阅读课草稿</h2>
-      <ul className="pack-list">{drafts.map((draft) => <li key={draft.id} className="course-row">
-        <div><strong>{draft.document.title || "未命名阅读课"}</strong>
-          <small>{draft.publishedId ? "已发布到本机" : `修订 ${draft.revision}`}</small></div>
-        <button disabled={draftBusy} onClick={() => void editDraft(draft.id, Boolean(draft.publishedId))}>
-          {draft.publishedId ? "另存为新课" : "继续编课"}
-        </button>
-      </li>)}</ul>
+      <ul className="pack-list">{drafts.map((draft) => {
+        const title = draft.document.title || "未命名阅读课";
+        const confirming = confirmDraftId === draft.id;
+        return <li key={draft.id} className="course-row">
+          <div><strong>{title}</strong>
+            <small>{draft.publishedId ? "已发布到本机" : `修订 ${draft.revision}`}</small></div>
+          <div className="course-row-actions">
+            <button disabled={draftBusy} onClick={() => void editDraft(draft.id, Boolean(draft.publishedId))}>
+              {draft.publishedId ? "另存为新课" : "继续编课"}
+            </button>
+            <button type="button" className="danger-ghost" disabled={draftBusy} aria-expanded={confirming}
+              onClick={() => { setDraftError(""); setConfirmDraftId(confirming ? undefined : draft.id); }}>
+              删除草稿
+            </button>
+          </div>
+          {confirming && <div className="inline-confirm" role="group" aria-label="确认删除草稿">
+            <p>{draft.publishedId
+              ? `确认删除「${title}」的草稿记录？已发布到本机的课程会保留。`
+              : `确认删除草稿「${title}」？删除后无法恢复。`}</p>
+            <div className="actions">
+              <button type="button" className="danger" disabled={draftBusy} onClick={() => void deleteDraft(draft)}>确认删除草稿</button>
+              <button type="button" disabled={draftBusy} onClick={() => setConfirmDraftId(undefined)}>取消删除</button>
+            </div>
+          </div>}
+        </li>;
+      })}</ul>
     </section>}
+    {draftNotice && <p role="status">{draftNotice}</p>}
     {draftError && <p role="alert">{draftError} <button onClick={() => setDraftRetry(draftRetry + 1)}>重试读取草稿</button></p>}
     <ul className="pack-list">
-      {courses.map((item) =>
-        <li className="course-row" key={item.id}>
+      {courses.map((item) => {
+        const confirming = confirmPackId === item.id;
+        return <li className="course-row" key={item.id}>
           <div><strong>{item.title}</strong>
             <small>{item.builtIn ? "代码练习" : "阅读课"} · {item.version}</small></div>
-          <button onClick={() => openProject(item.id)}>继续学习</button>
-        </li>)}
+          <div className="course-row-actions">
+            <button onClick={() => openProject(item.id)}>继续学习</button>
+            {!item.builtIn && <button type="button" className="danger-ghost" disabled={busy} aria-expanded={confirming}
+              onClick={() => { setError(""); setConfirmPackId(confirming ? undefined : item.id); }}>
+              移除课程
+            </button>}
+          </div>
+          {!item.builtIn && confirming && <div className="inline-confirm" role="group" aria-label="确认移除课程">
+            <p>确认移除课程「{item.title}」？移除后将从本机课程列表清除，无法恢复。</p>
+            <div className="actions">
+              <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>确认移除课程</button>
+              <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>取消移除</button>
+            </div>
+          </div>}
+        </li>;
+      })}
       {!courses.some((course) => course.id === traceCourse) && <li className="course-row">
         <div><strong>读懂一次 Agent 调用轨迹</strong><small>阅读课 · 2 章</small></div>
         <button disabled={busy || Boolean(preview)} onClick={() => void act("bundled")}>预览轨迹课</button>
@@ -133,11 +217,26 @@ export function LocalContent({ packs, update, openProject, openGraph, openDraft,
     </ul>
     <details className="content-disclosure">
       <summary>知识包</summary>
-      <ul className="pack-list">{packs.filter((item) => item.kind === "knowledge").map((item) =>
-        <li className="course-row" key={item.id}>
+      <ul className="pack-list">{packs.filter((item) => item.kind === "knowledge").map((item) => {
+        const confirming = confirmPackId === item.id;
+        return <li className="course-row" key={item.id}>
           <div><strong>{item.title}</strong><small>{item.version} · {item.builtIn ? "内置" : "已导入"}</small></div>
-          <button onClick={() => openGraph(item.id)}>打开知识包</button>
-        </li>)}</ul>
+          <div className="course-row-actions">
+            <button onClick={() => openGraph(item.id)}>打开知识包</button>
+            {!item.builtIn && <button type="button" className="danger-ghost" disabled={busy} aria-expanded={confirming}
+              onClick={() => { setError(""); setConfirmPackId(confirming ? undefined : item.id); }}>
+              移除知识包
+            </button>}
+          </div>
+          {!item.builtIn && confirming && <div className="inline-confirm" role="group" aria-label="确认移除知识包">
+            <p>确认移除知识包「{item.title}」？移除后将从本机知识包列表清除。</p>
+            <div className="actions">
+              <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>确认移除知识包</button>
+              <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>取消移除</button>
+            </div>
+          </div>}
+        </li>;
+      })}</ul>
     </details>
     <details className="content-disclosure">
     <summary>导入本机目录</summary>

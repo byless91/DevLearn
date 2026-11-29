@@ -868,6 +868,32 @@ try {
   else if (visual) await verifyVisual(service);
   else {
   const page = await pair(service);
+  // Controlled chapter & draft deletion flow before main authoring checks
+  await button(page, "新建阅读课").press("Enter");
+  const tempOutline = page.getByRole("navigation", { name: "编课章节" });
+  await button(page, "添加章节").press("Enter");
+  assert.equal(await tempOutline.locator("li").count(), 2);
+  await button(page, "删除本章").press("Enter");
+  assert.equal(await tempOutline.locator("li").count(), 1);
+  await button(page, "添加章节").press("Enter");
+  await page.getByLabel("章节名称").fill("待删章节");
+  await button(page, "删除本章").press("Enter");
+  await page.getByRole("group", { name: "确认删除本章" }).waitFor();
+  await button(page, "确认删除本章").press("Enter");
+  assert.equal(await tempOutline.locator("li").count(), 1);
+  await page.getByText("已删除章节，保存草稿后生效。", { exact: true }).waitFor();
+  await button(page, "返回课程与内容").press("Enter");
+  await button(page, "舍弃未保存编辑").press("Enter");
+  const draftSection = page.getByRole("region", { name: "阅读课草稿" });
+  const tempDraftRow = draftSection.locator(".course-row").filter({ hasText: "未命名阅读课" });
+  await button(tempDraftRow, "删除草稿").press("Enter");
+  await button(tempDraftRow, "取消删除").press("Enter");
+  assert.equal(await tempDraftRow.count(), 1);
+  await button(tempDraftRow, "删除草稿").press("Enter");
+  await button(tempDraftRow, "确认删除草稿").press("Enter");
+  await page.getByText("草稿已删除。", { exact: true }).waitFor();
+  assert.equal(await draftSection.count(), 0);
+
   await button(page, "新建阅读课").press("Enter");
   await button(page, "课程设置").press("Enter");
   const settingsDrawer = page.getByRole("complementary", { name: "课程设置" });
@@ -1014,11 +1040,29 @@ try {
   assert.equal(await learner.getByText("返回 B 属于第二次请求", { exact: true }).count(), 0);
   await learner.screenshot({ path: join(screenshots, "published-after-restart.png") });
   console.log("P8 trial, publication, graph and progress restart passed", service.base);
+
+  // Remove the published reading course while actively studying it, verify safe fallback to Mini Agent & restart persistence
+  await button(learner, "课程与内容").press("Enter");
+  const publishedRow = learner.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(learner, "移除课程") });
+  await button(publishedRow, "移除课程").press("Enter");
+  await button(publishedRow, "取消移除").press("Enter");
+  assert.equal(await publishedRow.count(), 1);
+  await button(publishedRow, "移除课程").press("Enter");
+  await button(publishedRow, "确认移除课程").press("Enter");
+  await learner.getByText("已移除课程「工具调用阅读课」。", { exact: true }).waitFor();
+  assert.equal(await publishedRow.count(), 0);
+  await button(learner, "返回学习位置").press("Enter");
+  await learner.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await service.stop();
+  service = await launch();
+  const afterRemove = await pair(service);
+  assert.equal(await afterRemove.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(afterRemove, "继续学习") }).count(), 0);
+  console.log("P8 controlled draft, chapter and course removal passed", service.base);
+
   if (withAssistant) {
-    await button(learner, "课程与内容").press("Enter");
-    await verifyAssistant(learner, service);
+    await verifyAssistant(afterRemove, service);
   }
-  if (formal) await verifyNativeZoom(learner, service);
+  if (formal) await verifyNativeZoom(afterRemove, service);
   }
 } finally {
   await browser.close();

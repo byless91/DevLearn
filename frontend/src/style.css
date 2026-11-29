@@ -909,6 +909,52 @@ summary { color: var(--muted); cursor: pointer; }
   align-items: center;
   gap: 10px 18px;
 }
+.course-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.danger-ghost {
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--line);
+}
+.danger-ghost:hover:not(:disabled),
+.danger-ghost[aria-expanded="true"] {
+  background: var(--danger-surface);
+  border-color: rgba(190, 18, 60, 0.35);
+  color: var(--danger);
+}
+.danger,
+.danger:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+  font-weight: 600;
+}
+.danger:hover:not(:disabled) {
+  background: #9f1239;
+  border-color: #9f1239;
+  color: #ffffff;
+}
+.inline-confirm {
+  flex: 1 0 100%;
+  padding: 10px 12px;
+  background: var(--danger-surface);
+  border: 1px solid rgba(190, 18, 60, 0.24);
+  border-inline-start: 3px solid var(--danger);
+  border-radius: var(--radius-control);
+}
+.inline-confirm > p {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.inline-confirm > .actions {
+  margin: 0;
+}
 .content-disclosure { padding: 12px 0; border-top: 1px solid var(--line); }
 .content-disclosure > summary { margin-bottom: 6px; }
 .content-disclosure form { margin: 10px 0; }

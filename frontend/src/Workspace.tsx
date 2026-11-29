@@ -351,6 +351,37 @@ export function Workspace() {
     return () => { current = false; };
   }, [project, workspace, viewKey, linkVersion, retry]);
 
+  function handleRemovedProject(removedId: string) {
+    positions.current.delete(removedId);
+    setViews((previous) => {
+      const next = { ...previous };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith(removedId + "/")) delete next[key];
+      }
+      return next;
+    });
+    if (project === removedId) {
+      setProject(builtin);
+      setWorkspace("practice-a");
+      setStep("messages");
+      setTab("指导");
+      setLinkVersion(undefined);
+      setSelected({ key: "", selection: "", version: 1 });
+      setChange(undefined);
+      setChangeError(undefined);
+      setDiskError("");
+    }
+  }
+
+  function handleRemovedGraph(removedId: string) {
+    if (graphPack === removedId) {
+      setGraphPack("agent-development");
+      setKnowledge(undefined);
+      setGraphTarget(undefined);
+      setGraphContext(undefined);
+    }
+  }
+
   function openProject(id: string, target?: string, version?: string) {
     if (id !== project) {
       positions.current.set(project, { step, workspace, tab });
@@ -562,7 +593,8 @@ export function Workspace() {
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
           <LocalContent packs={packs} update={refreshPacks} openProject={openProject}
-            openGraph={(id) => showGraph(undefined, id)} openDraft={setAuthor} draftReload={draftReload} />
+            openGraph={(id) => showGraph(undefined, id)} openDraft={setAuthor} draftReload={draftReload}
+            onRemovedProject={handleRemovedProject} onRemovedGraph={handleRemovedGraph} />
         </div>
         <div hidden={contentVisible}>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}

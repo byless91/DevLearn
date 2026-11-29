@@ -171,3 +171,111 @@ def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, 
         pair(client)
         assert client.get(mini_history).json() == {"last": mini_state, "progress": "completed"}
         assert client.get(trace_history).json() == {"last": trace_state, "progress": "completed"}
+
+
+def test_remove_installed_project_and_knowledge_packs(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    graph_root = shutil.copytree(FIXTURES / "p4-knowledge", tmp_path / "graph")
+    with TestClient(app, base_url=BASE) as client:
+        assert client.post(
+            "/api/packs/agent-trace/remove",
+            json={"kind": "project", "version": "1.0.0"},
+            headers={"Origin": BASE},
+        ).status_code == 403
+        pair(client)
+
+        assert client.post(
+            "/api/packs/agent-trace/remove",
+            json={"kind": "project", "version": "1.0.0"},
+            headers={"X-CSRF-Token": "bad"},
+        ).status_code == 403
+        assert client.post(
+            "/api/packs/mini-agent/remove",
+            json={"kind": "project", "version": "1.0.0"},
+        ).status_code == 409
+        assert client.post(
+            "/api/packs/agent-development/remove",
+            json={"kind": "knowledge", "version": "1.0.0"},
+        ).status_code == 409
+        assert client.post(
+            "/api/packs/nonexistent-pack/remove",
+            json={"kind": "project", "version": "1.0.0"},
+        ).status_code == 404
+
+        # Install imported knowledge pack and publish a draft referencing it.
+        assert confirm(client, preview(client, graph_root, "knowledge")).status_code == 200
+        created = client.post("/api/author/drafts", json={}).json()
+        draft_id = created["id"]
+        doc = created["document"]
+        doc.update(
+            title="自定义知识包阅读课",
+            objective="测试移除与引用拦截",
+            source="自编测试",
+            rights="本机学习",
+            knowledgePack="trace-graph",
+            knowledgeVersion="1.0.0",
+        )
+        doc["chapters"][0].update(
+            title="第一章",
+            objective="验证移除行为",
+            markdown="引用 trace-graph 的节点。",
+            knowledgeIds=["reading"],
+            exercise={"prompt": "移除课程后草稿会怎样？", "answer": "可重新编辑", "rationale": "publishedId 被清空"},
+        )
+        assert client.post(f"/api/author/drafts/{draft_id}", json={"revision": 1, "document": doc}).status_code == 200
+        pub = client.post(f"/api/author/drafts/{draft_id}/publication", json={"revision": 2}).json()
+        assert pub["issues"] == []
+        assert client.post(
+            f"/api/author/drafts/{draft_id}/publish",
+            json={"revision": 2, "token": pub["token"]},
+        ).status_code == 200
+
+        # Mismatched version or kind rejected with 409.
+        assert client.post(
+            f"/api/packs/{draft_id}/remove",
+            json={"kind": "project", "version": "2.0.0"},
+        ).status_code == 409
+        assert client.post(
+            f"/api/packs/{draft_id}/remove",
+            json={"kind": "knowledge", "version": "1.0.0"},
+        ).status_code == 409
+
+        # Knowledge pack referenced by both installed course and draft cannot be removed.
+        blocked_by_course = client.post(
+            "/api/packs/trace-graph/remove",
+            json={"kind": "knowledge", "version": "1.0.0"},
+        )
+        assert blocked_by_course.status_code == 409 and "知识包" in blocked_by_course.json()["detail"]
+
+        # Remove the published course; draft publishedId resets to None.
+        removed_course = client.post(
+            f"/api/packs/{draft_id}/remove",
+            json={"kind": "project", "version": "1.0.0"},
+        )
+        assert removed_course.status_code == 200, removed_course.text
+        assert removed_course.json() == {"removed": True, "id": draft_id, "kind": "project"}
+        assert client.get(f"/api/projects/{draft_id}?workspace=practice-a").status_code == 404
+        assert client.get(f"/api/author/drafts/{draft_id}").json()["publishedId"] is None
+
+        # Still referenced by the draft -> knowledge pack removal still rejected.
+        blocked_by_draft = client.post(
+            "/api/packs/trace-graph/remove",
+            json={"kind": "knowledge", "version": "1.0.0"},
+        )
+        assert blocked_by_draft.status_code == 409
+
+        # Delete the draft -> now knowledge pack can be removed cleanly.
+        assert client.post(f"/api/author/drafts/{draft_id}/delete", json={"revision": 2}).status_code == 200
+        removed_graph = client.post(
+            "/api/packs/trace-graph/remove",
+            json={"kind": "knowledge", "version": "1.0.0"},
+        )
+        assert removed_graph.status_code == 200, removed_graph.text
+        assert removed_graph.json() == {"removed": True, "id": "trace-graph", "kind": "knowledge"}
+        assert {pack["id"] for pack in client.get("/api/packs").json()} == {"mini-agent", "agent-development"}
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert {pack["id"] for pack in client.get("/api/packs").json()} == {"mini-agent", "agent-development"}
+        assert client.get(f"/api/projects/{draft_id}?workspace=practice-a").status_code == 404
+        assert client.get("/api/knowledge/graph?pack=trace-graph").status_code == 404

@@ -15,7 +15,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .course import BUILTIN_GRAPH, BUILTIN_PROJECT, Course, Manifest
+from .course import BUILTIN_GRAPH, BUILTIN_PROJECT, ContentId, Course, Manifest
 from .knowledge import ImportedKnowledge, graph_for
 from .workspaces import file_errors, identity, local_directory, metadata, pinned_root
 
@@ -59,6 +59,19 @@ class PackConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: uuid.UUID
+
+
+class PackRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: PackKind
+    version: str = Field(pattern=r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
+
+
+class PackRemoved(BaseModel):
+    removed: Literal[True] = True
+    id: ContentId
+    kind: PackKind
 
 
 @dataclass(frozen=True)
@@ -268,6 +281,47 @@ class Packs:
             raise HTTPException(409, "导入预览已失效")
         self.previews.pop(token)
 
+    def remove(self, pack_id: str, body: PackRemove) -> PackRemoved:
+        if pack_id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
+            raise HTTPException(409, "内置内容不可移除")
+        try:
+            with self.db:
+                row = self.db.execute(
+                    "SELECT kind, version FROM installed_packs WHERE id=?", (pack_id,),
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(404, "内容包未安装")
+                if row != (body.kind, body.version):
+                    raise HTTPException(409, "内容包版本或类型已变化，请刷新后重试")
+                if body.kind == "knowledge":
+                    for (snapshot,) in self.db.execute(
+                        "SELECT snapshot FROM installed_packs WHERE kind='project'",
+                    ):
+                        manifest = json.loads(json.loads(snapshot)["manifest.json"])
+                        if manifest.get("knowledgePack") == pack_id:
+                            raise HTTPException(409, "仍有课程或草稿正在使用该知识包，请先移除相关课程或切换知识包")
+                    for (document,) in self.db.execute("SELECT document FROM course_drafts"):
+                        if json.loads(document).get("knowledgePack") == pack_id:
+                            raise HTTPException(409, "仍有课程或草稿正在使用该知识包，请先移除相关课程或切换知识包")
+                removed = self.db.execute(
+                    "DELETE FROM installed_packs WHERE id=? AND kind=? AND version=?",
+                    (pack_id, body.kind, body.version),
+                )
+                if removed.rowcount != 1:
+                    raise HTTPException(409, "内容包版本或类型已变化，请刷新后重试")
+                if body.kind == "project":
+                    self.db.execute(
+                        "UPDATE course_drafts SET published_id=NULL WHERE published_id=?",
+                        (pack_id,),
+                    )
+        except sqlite3.Error as exc:
+            raise HTTPException(503, "内容包移除失败，请重试") from exc
+        self.confirmed = {
+            key: entry for key, entry in self.confirmed.items()
+            if not (entry[0].id == pack_id and entry[0].kind == body.kind)
+        }
+        return PackRemoved(id=pack_id, kind=body.kind)
+
 
 @router.get("", response_model=list[PackInfo])
 async def packages(request: Request):
@@ -292,3 +346,8 @@ async def confirm_package(body: PackConfirmation, request: Request):
 async def cancel_package(body: PackConfirmation, request: Request):
     request.app.state.manager.packs.cancel(body.token, request.cookies["devlearn"])
     return {"status": "cancelled"}
+
+
+@router.post("/{pack_id}/remove", response_model=PackRemoved)
+async def remove_package(pack_id: ContentId, body: PackRemove, request: Request):
+    return request.app.state.manager.packs.remove(pack_id, body)

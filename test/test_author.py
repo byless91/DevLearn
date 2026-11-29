@@ -298,3 +298,64 @@ def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, 
     assert entries[0]["usage"] == usage_payload["usage"]
     assert entries[0]["contextBytes"] > 0
     assert [e["reason"] for e in entries[1:]] == ["tool_policy", "tool_policy"]
+
+
+def test_author_draft_delete_security_conflict_active_task_and_published_retention(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        assert client.post(f"{DRAFTS}/course-1/delete", json={"revision": 1}, headers={"Origin": BASE}).status_code == 403
+        pair(client)
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        path = f"{DRAFTS}/{draft_id}"
+
+        assert client.post(f"{path}/delete", json={"revision": 1}, headers={"X-CSRF-Token": "bad"}).status_code == 403
+        assert client.post(f"{path}/delete", json={"revision": 1}, headers={"Origin": "http://evil.example"}).status_code == 403
+        assert client.post(f"{DRAFTS}/missing-draft/delete", json={"revision": 1}).status_code == 404
+        assert client.post(f"{path}/delete", json={"revision": 2}).status_code == 409
+
+        manager = app.state.manager
+
+        async def fake_send(kind, **extra):
+            if kind == "cancel":
+                manager.receive({"runId": extra["runId"], "type": "cancelled", "payload": {"reason": "cancelled"}})
+
+        monkeypatch.setattr(manager.worker, "send", fake_send)
+        run = client.post(f"{path}/tasks", json={"kind": "chat", "question": "先检查运行中任务", "history": []}).json()
+        busy_delete = client.post(f"{path}/delete", json={"revision": 1})
+        assert busy_delete.status_code == 409 and "编课任务" in busy_delete.json()["detail"]
+        assert client.post(f"/api/runs/{run['runId']}/cancel", json={}).status_code == 200
+
+        deleted = client.post(f"{path}/delete", json={"revision": 1})
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json() == {"deleted": True, "id": draft_id}
+        assert client.get(path).status_code == 404
+        assert client.post(f"{path}/delete", json={"revision": 1}).status_code == 404
+
+        # Published draft deletion removes only the draft record and preserves the installed course.
+        second = client.post(DRAFTS, json={}).json()
+        second_id = second["id"]
+        second_path = f"{DRAFTS}/{second_id}"
+        doc = second["document"]
+        doc.update(title="发布后删草稿测试课", objective="保留已安装课程", source="自编测试", rights="本机学习")
+        doc["chapters"][0].update(
+            title="第一章",
+            objective="核对课程保留",
+            markdown="发布后删除草稿不影响已安装课程。",
+            knowledgeIds=["tools"],
+            exercise={"prompt": "删除草稿会影响已发布课程吗？", "answer": "不会", "rationale": "两者分开存储"},
+        )
+        assert client.post(second_path, json={"revision": 1, "document": doc}).status_code == 200
+        preview = client.post(f"{second_path}/publication", json={"revision": 2}).json()
+        assert preview["issues"] == []
+        assert client.post(f"{second_path}/publish", json={"revision": 2, "token": preview["token"]}).status_code == 200
+        assert client.post(f"{second_path}/delete", json={"revision": 2}).status_code == 200
+        assert client.get(second_path).status_code == 404
+        assert client.get(f"/api/projects/{second_id}?workspace=practice-a").status_code == 200
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.get(path).status_code == 404
+        assert client.get(second_path).status_code == 404
+        assert client.get(DRAFTS).json() == []
+        assert client.get(f"/api/projects/{second_id}?workspace=practice-a").status_code == 200

@@ -68,6 +68,11 @@ class DraftRevision(AuthorModel):
     revision: int = Field(ge=1)
 
 
+class DraftDeleted(AuthorModel):
+    deleted: Literal[True] = True
+    id: ContentId
+
+
 class PublicationIssue(AuthorModel):
     field: Literal["title", "objective", "source", "rights", "markdown", "knowledgeIds", "prompt", "answer", "rationale", "exercise"]
     chapterId: StepId | None = None
@@ -325,6 +330,31 @@ async def copy_published(draft_id: ContentId, request: Request):
     if not current.publishedId:
         raise HTTPException(409, "课程尚未发布，请继续编辑当前草稿")
     return insert_draft(db, current.document)
+
+
+@router.post("/{draft_id}/delete", response_model=DraftDeleted)
+async def delete_draft(draft_id: ContentId, body: DraftRevision, request: Request):
+    manager = request.app.state.manager
+    db = manager.history.db
+    current_revision(db, draft_id, body.revision)
+    if any(
+        run.author_kind
+        and run.context.get("project") == draft_id
+        and run.status not in ("completed", "failed", "cancelled")
+        for run in manager.runs.values()
+    ):
+        raise HTTPException(409, "草稿有正在进行的编课任务，请先取消后再删除")
+    try:
+        with db:
+            removed = db.execute(
+                "DELETE FROM course_drafts WHERE id=? AND revision=?",
+                (draft_id, body.revision),
+            )
+            if removed.rowcount != 1:
+                raise HTTPException(409, "草稿修订已变更，请重新读取并确认")
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "草稿删除失败，请重试") from exc
+    return DraftDeleted(id=draft_id)
 
 
 @router.post("/{draft_id}/publication", response_model=PublicationPreview)

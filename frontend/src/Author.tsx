@@ -57,6 +57,8 @@ export function Author({ initial, packs, close, learn }: {
   const [reviewPending, setReviewPending] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectionLen, setSelectionLen] = useState(0);
+  const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
+  const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
   const askButton = useRef<HTMLButtonElement>(null);
@@ -146,8 +148,43 @@ export function Author({ initial, packs, close, learn }: {
     setActive(id);
     setPicking(undefined);
     setSelectionLen(0);
+    setConfirmDeleteChapter(false);
     setShowOutline(false);
     if (showOutline) outlineButton.current?.focus();
+  }
+
+  function isChapterEmpty(entry: Chapter) {
+    return !entry.title.trim() && !entry.objective.trim() && !entry.markdown.trim()
+      && !(entry.knowledgeIds?.length) && !entry.exercise;
+  }
+
+  function removeChapter(id: string) {
+    if (document.chapters.length <= 1 || busy || Boolean(saved.publishedId)) return;
+    const pos = document.chapters.findIndex((entry) => entry.id === id);
+    if (pos < 0) return;
+    const remaining = document.chapters.filter((entry) => entry.id !== id);
+    const nextActive = remaining[Math.min(pos, remaining.length - 1)].id;
+    patch({ chapters: remaining });
+    setActive(nextActive);
+    setPicking(undefined);
+    setSelectionLen(0);
+    setConfirmDeleteChapter(false);
+    setNotice("已删除章节，保存草稿后生效。");
+  }
+
+  async function deleteCurrentDraft() {
+    if (busy || Boolean(saved.publishedId)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`${draftsPath}/${saved.id}/delete`, { revision: saved.revision });
+      close();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "草稿删除失败，请重试");
+      setConfirmDeleteDraft(false);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function trackSelection(element: HTMLTextAreaElement) {
@@ -329,11 +366,13 @@ export function Author({ initial, packs, close, learn }: {
 
   function closeSettings() {
     setSettingsOpen(false);
+    setConfirmDeleteDraft(false);
     settingsButton.current?.focus({ preventScroll: true });
   }
 
   function openSettings() {
     setPicking(undefined);
+    setConfirmDeleteDraft(false);
     setSettingsOpen(true);
     requestAnimationFrame(() => settingsHeading.current?.focus({ preventScroll: true }));
   }
@@ -367,6 +406,8 @@ export function Author({ initial, packs, close, learn }: {
       editScroll.current = { pane: chapterPane.current?.scrollTop ?? 0, win: window.scrollY };
       if (chatOpen) toggleChat(false);
       if (settingsOpen) setSettingsOpen(false);
+      setConfirmDeleteChapter(false);
+      setConfirmDeleteDraft(false);
       setPicking(undefined);
       if (chapterPane.current) chapterPane.current.scrollTop = 0;
       window.scrollTo(0, 0);
@@ -494,7 +535,21 @@ export function Author({ initial, packs, close, learn }: {
             {!trial && active === entry.id && !saved.publishedId && <div className="author-move">
               <button disabled={!position || busy} onClick={() => reorder(entry.id, position - 1)}><span aria-hidden="true">↑</span> 上移</button>
               <button disabled={position === document.chapters.length - 1 || busy} onClick={() => reorder(entry.id, position + 1)}><span aria-hidden="true">↓</span> 下移</button>
+              {document.chapters.length > 1 && <button type="button" className="author-delete-chapter" disabled={busy}
+                aria-expanded={confirmDeleteChapter}
+                onClick={() => isChapterEmpty(entry) ? removeChapter(entry.id) : setConfirmDeleteChapter((value) => !value)}>
+                删除本章
+              </button>}
             </div>}
+            {!trial && active === entry.id && !saved.publishedId && confirmDeleteChapter && document.chapters.length > 1 && (
+              <div className="author-inline-confirm" role="group" aria-label="确认删除本章">
+                <p>删除「{name(entry, position)}」？保存草稿后生效。</p>
+                <div className="actions">
+                  <button type="button" className="danger" disabled={busy} onClick={() => removeChapter(entry.id)}>确认删除本章</button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmDeleteChapter(false)}>取消</button>
+                </div>
+              </div>
+            )}
           </li>)}</ol>
         <button className="author-add-chapter" hidden={trial} disabled={busy || Boolean(saved.publishedId) || document.chapters.length >= 12} onClick={() => {
           const id = "chapter-" + crypto.randomUUID().replaceAll("-", "");
@@ -669,6 +724,18 @@ export function Author({ initial, packs, close, learn }: {
           }}>{packs.filter((entry) => entry.kind === "knowledge").map((entry) =>
             <option key={entry.id} value={entry.id}>{entry.title} · {entry.version}</option>)}</select></label>
         </fieldset>
+        {!saved.publishedId && <div className="author-danger-zone">
+          <h3>删除草稿</h3>
+          {confirmDeleteDraft ? <div className="inline-confirm" role="group" aria-label="确认删除当前草稿">
+            <p>确认删除当前草稿？删除后无法恢复。{dirty ? "未保存的编辑也会一并丢失。" : ""}</p>
+            <div className="actions">
+              <button type="button" className="danger" disabled={busy} onClick={() => void deleteCurrentDraft()}>确认删除草稿</button>
+              <button type="button" disabled={busy} onClick={() => setConfirmDeleteDraft(false)}>取消删除</button>
+            </div>
+          </div> : <button type="button" className="danger-ghost" disabled={busy} onClick={() => setConfirmDeleteDraft(true)}>
+            删除这份草稿
+          </button>}
+        </div>}
       </aside>}
       {picking && <aside className="author-picker" aria-label="选择知识点" onKeyDown={(event) => {
         if (event.key === "Escape") endPicker();

@@ -344,6 +344,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/packs/{pack_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Package */
+        post: operations["remove_package_api_packs__pack_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/tutor": {
         parameters: {
             query?: never;
@@ -409,6 +426,23 @@ export interface paths {
         put?: never;
         /** Copy Published */
         post: operations["copy_published_api_author_drafts__draft_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/author/drafts/{draft_id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Draft */
+        post: operations["delete_draft_api_author_drafts__draft_id__delete_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1031,6 +1065,17 @@ export interface components {
             knowledgeIds?: string[];
             exercise?: components["schemas"]["DraftQuestion"] | null;
         };
+        /** DraftDeleted */
+        DraftDeleted: {
+            /**
+             * Deleted
+             * @default true
+             * @constant
+             */
+            deleted: true;
+            /** Id */
+            id: string;
+        };
         /** DraftDocument */
         DraftDocument: {
             /**
@@ -1306,6 +1351,32 @@ export interface components {
             pack: components["schemas"]["PackInfo"];
             /** Token */
             token: string;
+        };
+        /** PackRemove */
+        PackRemove: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "project" | "knowledge";
+            /** Version */
+            version: string;
+        };
+        /** PackRemoved */
+        PackRemoved: {
+            /**
+             * Removed
+             * @default true
+             * @constant
+             */
+            removed: true;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "project" | "knowledge";
         };
         /** PairCode */
         PairCode: {
@@ -2445,6 +2516,41 @@ export interface operations {
             };
         };
     };
+    remove_package_api_packs__pack_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_api_settings_tutor_get: {
         parameters: {
             query?: never;
@@ -2622,6 +2728,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_api_author_drafts__draft_id__delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftRevision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDeleted"];
                 };
             };
             /** @description Validation Error */
