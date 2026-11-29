@@ -131,7 +131,7 @@ try {
   }
 
   await button(page, "打开 trace.txt").press("Enter");
-  await page.getByText("导入原稿 · 只读", { exact: true }).waitFor();
+  await page.getByText("只读原稿", { exact: true }).waitFor();
   await page.locator(".view-lines").getByText(/run.start/).first().waitFor();
   for (const label of ["测试", "编辑", "修改对比", "绑定本机目录", "查看修改提案"]) {
     assert.equal(await button(page, label).count(), 0, label);

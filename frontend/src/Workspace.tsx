@@ -41,6 +41,7 @@ const RIGHT_DEFAULT = 300;
 const RIGHT_MIN = 265;
 const RIGHT_MAX = 440;
 const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
+const trimPeriod = (value: string) => value.trim().replace(/[。.]+$/u, "");
 
 export function Workspace() {
   const [project, setProject] = useState(builtin);
@@ -85,7 +86,10 @@ export function Workspace() {
   const graphTrigger = useRef<HTMLElement | null>(null);
   const tutor = useRef<TutorControls>(null);
   const [tutorBusy, setTutorBusy] = useState(false);
+  const [tutorUnread, setTutorUnread] = useState(false);
   const [panel, setPanel] = useState("学习");
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
   const [views, setViews] = useState<Partial<Record<WorkspaceId, Course>>>({});
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -96,6 +100,7 @@ export function Workspace() {
   const previews = useRef(new Map<string, Draft>());
   const [rail, setRail] = useState(RAIL_DEFAULT);
   const [right, setRight] = useState(RIGHT_DEFAULT);
+  const [layoutResetNotice, setLayoutResetNotice] = useState("");
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
   const viewKey = project + "/" + workspace;
@@ -131,6 +136,10 @@ export function Workspace() {
 
   useEffect(() => { if (appliedHere) appliedStatus.current?.focus(); }, [appliedHere]);
   useEffect(() => { if (pending) diffHeading.current?.focus(); }, [pending]);
+  useEffect(() => { if (panel === "导师") setTutorUnread(false); }, [panel]);
+  useEffect(() => {
+    if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
+  }, [rail, right]);
 
   async function refreshPacks() {
     setPacks(await api("/packs"));
@@ -492,9 +501,15 @@ export function Workspace() {
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
-        {["章节", "学习", "导师"].map((p) => (
-          <button key={p} aria-pressed={panel === p} onClick={() => setPanel(p)}>{p}</button>
-        ))}
+        <div className="mobilebar-tabs">
+          {["章节", "学习", "导师"].map((p) => (
+            <button key={p} aria-pressed={panel === p} onClick={() => setPanel(p)}>
+              {p}
+              {p === "导师" && tutorUnread && <span className="mobilebar-unread" aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+        {course && <span className="mobilebar-course" title={course.title}>{course.title}</span>}
       </div>
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="brand"><span className="brand-mark" aria-hidden="true" />DevLearn</div>
@@ -567,11 +582,18 @@ export function Workspace() {
         <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
         <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
           onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
-        <details className="rail-disclosure layout-width">
-          <summary>布局</summary>
-          <label className="width">导航宽度<input type="range" min={RAIL_MIN} max={RAIL_MAX} value={rail} onChange={(e) => setRail(+e.target.value)} /></label>
-          <label className="width">导师栏宽度<input type="range" min={RIGHT_MIN} max={RIGHT_MAX} value={right} onChange={(e) => setRight(+e.target.value)} /></label>
-        </details>
+        <div className="rail-layout-footer">
+          <button type="button" className="rail-reset-layout"
+            disabled={rail === RAIL_DEFAULT && right === RIGHT_DEFAULT}
+            onClick={() => {
+              setRail(RAIL_DEFAULT);
+              setRight(RIGHT_DEFAULT);
+              setLayoutResetNotice("已恢复默认栏宽。");
+            }}>
+            重置布局
+          </button>
+          {layoutResetNotice && <small className="rail-reset-status" role="status">{layoutResetNotice}</small>}
+        </div>
       </nav>
       <div className="pane-splitter pane-splitter-left" role="separator" tabIndex={0}
         aria-orientation="vertical" aria-label="调整导航栏宽度"
@@ -584,12 +606,14 @@ export function Workspace() {
         onDoubleClick={() => setRail(RAIL_DEFAULT)}
         onKeyDown={(event) => keyResize("left", event)} />
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
-        {course && <small>{domain}　/　{course.title}</small>}
-        <div hidden={!contentVisible}>
-          <button ref={contentBack} onClick={() => {
+        {(course || contentVisible) && <div className="lesson-crumb-bar">
+          {course && <small className="lesson-crumb">{domain}　/　{course.title}</small>}
+          {contentVisible && <button className="lesson-back-btn" ref={contentBack} onClick={() => {
             setContentVisible(false);
             requestAnimationFrame(() => contentTrigger.current?.focus());
-          }}>返回学习位置</button>
+          }}>返回学习位置</button>}
+        </div>}
+        <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
           <LocalContent packs={packs} update={refreshPacks} openProject={openProject}
@@ -658,14 +682,22 @@ export function Workspace() {
                 <button className="primary" onClick={() => setTab("编辑")}>打开 {course.file}</button>
                 {course.builtIn && !binding && <button onClick={openPracticeDirectory}>配置练习目录</button>}
               </div>
-              <LessonReading key={lessonKey} exercise={chapter.exercise}>{chapter.markdown}</LessonReading>
+              <LessonReading key={lessonKey} chapterKey={lessonKey} exercise={chapter.exercise}>{chapter.markdown}</LessonReading>
               <div className="actions">
                 <button disabled={progress === "completed" || completion?.busy} onClick={() => void complete()}>
                   {status?.busy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
                 </button>
               </div>
               {status?.error && <p role="alert">{status.error}</p>}
-              <small>{course.source}。版本 {course.version}。{course.rights}</small>
+              <footer className="lesson-footer-meta">
+                <span>来源：{trimPeriod(course.source)}</span>
+                <span aria-hidden="true">·</span>
+                <span>版本 {course.version}</span>
+                {trimPeriod(course.rights) && <>
+                  <span aria-hidden="true">·</span>
+                  <span>{trimPeriod(course.rights)}</span>
+                </>}
+              </footer>
           </article>
           ) : binding && (diskError || !diskFile) ? (
             diskError ? <div role="alert"><p>{diskError}</p>
@@ -673,8 +705,13 @@ export function Workspace() {
               : <p role="status">正在读取练习文件…</p>
           ) : (() => {
             const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
-            const statusText = binding ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ")
-              + diskFile?.revision.slice(0, 12) + (dirty ? " · 有未保存草稿" : " · 已保存")
+            const rev8 = diskFile?.revision.slice(0, 8) ?? "";
+            const rev12 = diskFile?.revision.slice(0, 12) ?? "";
+            const statusBadge = binding
+              ? (!binding.writable ? `只读 · ${rev8}` : dirty ? `未保存 · ${rev8}` : `已保存 · ${rev8}`)
+              : course.builtIn ? (hasDraft ? "页面暂存 · 已修改" : "页面暂存") : "只读原稿";
+            const statusDetail = binding
+              ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ") + rev12 + (dirty ? " · 有未保存草稿" : " · 已保存")
               : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读";
             const editorNode = <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
               <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
@@ -722,13 +759,14 @@ export function Workspace() {
                 <div className="code-surface-bar">
                   <div className="code-surface-info">
                     <span className="code-surface-file">{course.file}</span>
-                    <span className="code-surface-status">{statusText}</span>
+                    <span className="code-surface-status" data-dirty={dirty || (!binding && hasDraft) || undefined}
+                      title={statusDetail} aria-label={statusDetail}>{statusBadge}</span>
                   </div>
                   {bindingActions}
                 </div>
                 {editorNode}
               </div> : <>
-                <p className="muted">{statusText}</p>
+                <p className="muted" title={statusDetail}>{statusBadge}</p>
                 {bindingActions}
                 {editorNode}
               </>}
@@ -758,7 +796,8 @@ export function Workspace() {
           onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
-          onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")} />
+          onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
+          onReplyArrived={() => { if (panelRef.current !== "导师") setTutorUnread(true); }} />
       </div>
     </div>
     {author && <Author key={author.id} initial={author} packs={packs} learn={async (id) => {

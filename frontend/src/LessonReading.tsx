@@ -7,6 +7,68 @@ type Question = components["schemas"]["SelfTest"];
 
 type MarkdownNode = { type: string; depth?: number; value?: string; children?: MarkdownNode[]; data?: { hName: string; hProperties?: { className: string } } };
 
+type ParsedHints = {
+  before: string;
+  hints: string[];
+  after: string;
+};
+
+const viewedHintsByLesson = new Map<string, number>();
+
+export function extractProgressiveHints(markdown: string): ParsedHints | null {
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  let headingIndex = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && /^###\s+分级提示\s*$/.test(trimmed)) {
+      headingIndex = i;
+      break;
+    }
+  }
+  if (headingIndex < 0) return null;
+
+  let cursor = headingIndex + 1;
+  while (cursor < lines.length && !lines[cursor].trim()) cursor++;
+
+  const hints: string[] = [];
+  while (cursor < lines.length) {
+    const line = lines[cursor];
+    const match = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (match) {
+      hints.push(match[1]);
+      cursor++;
+      continue;
+    }
+    if (!line.trim()) {
+      let next = cursor + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (next < lines.length && /^\s*\d+\.\s+/.test(lines[next])) {
+        cursor = next;
+        continue;
+      }
+      break;
+    }
+    if (hints.length > 0 && /^\s+\S/.test(line) && !/^#{1,6}\s/.test(line.trim())) {
+      hints[hints.length - 1] += "\n" + line.trim();
+      cursor++;
+      continue;
+    }
+    break;
+  }
+
+  if (hints.length === 0) return null;
+  return {
+    before: lines.slice(0, headingIndex).join("\n").trimEnd(),
+    hints,
+    after: lines.slice(cursor).join("\n").trimStart(),
+  };
+}
+
 function readingSections() {
   return (root: MarkdownNode) => {
     const nodes = root.children ?? [];
@@ -31,15 +93,59 @@ function readingSections() {
   };
 }
 
-export function LessonReading({ children, exercise, editorial = false }: {
-  children: string; exercise?: Question | null; editorial?: boolean;
+export function LessonReading({ children, exercise, editorial = false, chapterKey }: {
+  children: string; exercise?: Question | null; editorial?: boolean; chapterKey?: string;
 }) {
+  const parsed = editorial ? null : extractProgressiveHints(children);
   return <>
-    <Markdown skipHtml remarkPlugins={editorial ? [readingSections] : undefined}
+    {parsed ? <>
+      {parsed.before && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.before}</Markdown>}
+      <ProgressiveHints hints={parsed.hints} chapterKey={chapterKey} />
+      {parsed.after && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.after}</Markdown>}
+    </> : <Markdown skipHtml remarkPlugins={editorial ? [readingSections] : undefined}
       allowedElements={editorial ? [...markdownElements, "aside", "details", "summary", "h4", "h5", "h6"] : markdownElements}
-      unwrapDisallowed>{children}</Markdown>
+      unwrapDisallowed>{children}</Markdown>}
     {exercise && <SelfTest exercise={exercise} />}
   </>;
+}
+
+function ProgressiveHints({ hints, chapterKey }: { hints: string[]; chapterKey?: string }) {
+  const [revealed, setRevealed] = useState(0);
+  const [viewed, setViewed] = useState(() => (chapterKey ? viewedHintsByLesson.get(chapterKey) ?? 0 : 0));
+
+  function revealNext() {
+    const next = Math.min(hints.length, revealed + 1);
+    setRevealed(next);
+    setViewed((prev) => {
+      const updated = Math.max(prev, next);
+      if (chapterKey) viewedHintsByLesson.set(chapterKey, updated);
+      return updated;
+    });
+  }
+
+  return <section className="progressive-hints" aria-label="分级提示">
+    <div className="progressive-hints-head">
+      <h3>分级提示</h3>
+      <small className="progressive-hints-count">已查看 {viewed} / {hints.length} 级</small>
+    </div>
+    {revealed > 0 && <ol className="progressive-hints-list">
+      {hints.slice(0, revealed).map((item, idx) => (
+        <li key={idx}>
+          <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{item}</Markdown>
+        </li>
+      ))}
+    </ol>}
+    <div className="progressive-hints-actions">
+      {revealed < hints.length ? (
+        <button type="button" onClick={revealNext}>显示提示 {revealed + 1} / {hints.length}</button>
+      ) : (
+        <span className="progressive-hints-done" role="status">已查看全部 {hints.length} 级提示</span>
+      )}
+      {revealed > 0 && (
+        <button type="button" className="progressive-hints-collapse" onClick={() => setRevealed(0)}>收起提示</button>
+      )}
+    </div>
+  </section>;
 }
 
 function SelfTest({ exercise }: { exercise: Question }) {

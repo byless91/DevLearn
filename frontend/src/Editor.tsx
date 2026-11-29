@@ -6,7 +6,16 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker.js?worker";
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 monaco.editor.defineTheme("devlearn", {
   base: "vs-dark", inherit: true, rules: [],
-  colors: { "editor.background": "#141923", "editorLineNumber.foreground": "#94A3B8" },
+  colors: {
+    "editor.background": "#141923",
+    "editorLineNumber.foreground": "#94A3B8",
+    "diffEditor.insertedLineBackground": "#0f766e26",
+    "diffEditor.insertedTextBackground": "#14b8a638",
+    "diffEditor.removedLineBackground": "#be123c24",
+    "diffEditor.removedTextBackground": "#f43f5e36",
+    "diffEditorGutter.insertedLineBackground": "#0f766e40",
+    "diffEditorGutter.removedLineBackground": "#be123c40",
+  },
 });
 monaco.editor.defineTheme("devlearn-reading", {
   base: "vs", inherit: true, rules: [],

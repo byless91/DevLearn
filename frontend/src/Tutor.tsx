@@ -25,6 +25,7 @@ export interface TutorProps {
   disk?: { revision?: string; writable: boolean; dirty: boolean };
   onProposal: (id: string) => void;
   onCompleted: (context: Reply["context"]) => void;
+  onReplyArrived?: (runId: string) => void;
 }
 type RelationRef = components["schemas"]["RelationRef"];
 export interface TutorControls {
@@ -60,6 +61,7 @@ export function Tutor(props: TutorProps) {
   const [failure, setFailure] = useState<{ group: string; message: string }>();
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
+  const notifiedRuns = useRef(new Set<string>());
   const group = props.project + "/" + props.workspace;
   const selected = group + "/" + props.step;
   const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
@@ -97,10 +99,16 @@ export function Tutor(props: TutorProps) {
     }));
     if (!relation && run.status === "completed") props.onCompleted(run.context);
   }
-  async function attach(run: Reply) {
+  async function attach(run: Reply, live = false) {
+    const notifyArrival = (finalRun: Reply) => {
+      if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
+      notifiedRuns.current.add(finalRun.runId);
+      props.onReplyArrived?.(finalRun.runId);
+    };
     remember(run);
     sessionStorage.setItem("devlearn.last", run.runId);
     if (terminal(run.status)) {
+      notifyArrival(run);
       setBusy(false);
       return;
     }
@@ -114,7 +122,9 @@ export function Tutor(props: TutorProps) {
     const finish = async () => {
       source.close();
       try {
-        remember(await api(base));
+        const latest: Reply = await api(base);
+        remember(latest);
+        notifyArrival(latest);
       } catch (e) {
         fail(String(e));
       }
@@ -136,7 +146,7 @@ export function Tutor(props: TutorProps) {
             event.seq > seq + 1) throw new Error("事件需要重新同步");
       } catch {
         source.close();
-        void api(base).then(attach).catch(err => {fail(String(err));setBusy(false);});
+        void api(base).then((r) => attach(r, live)).catch(err => {fail(String(err));setBusy(false);});
         return;
       }
       if (
@@ -173,6 +183,7 @@ export function Tutor(props: TutorProps) {
           if (stream.current === source && terminal(latest.status)) {
             source.close();
             remember(latest);
+            notifyArrival(latest);
             setBusy(false);
             fail("");
           }
@@ -219,6 +230,7 @@ export function Tutor(props: TutorProps) {
             ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
           }),
         }),
+        true,
       );
     } catch (e) {
       fail(String(e));

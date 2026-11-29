@@ -153,7 +153,7 @@ async function prepareDiskExercise(page) {
   await button(page, "确认绑定").waitFor();
   await assert.rejects(readFile(path), { code: "ENOENT" });
   await button(page, "确认绑定").click();
-  await page.getByText(/^磁盘版本 [a-f0-9]{12} · 已保存$/).waitFor();
+  await page.getByText(/^已保存 · [a-f0-9]{8}$/).waitFor();
   const workspace = await page.getByLabel("当前练习目录").inputValue();
   assert.match(workspace, /^[a-f0-9]{32}$/);
   return { workspace, path, original: await readFile(path) };

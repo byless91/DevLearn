@@ -92,15 +92,17 @@ try {
   await messages.waitFor();
   await page.getByRole("heading", { name: "分级提示" }).waitFor();
   await page.screenshot({ path: join(dir, "p1-messages.png") });
-  const layout = page.locator("summary").filter({ hasText: /^布局$/ });
-  await layout.press("Enter");
-  const railWidth = page.getByRole("slider", { name: "导航宽度" });
-  const originalWidth = await railWidth.inputValue();
-  await railWidth.press("ArrowRight");
-  assert.ok(Number(await railWidth.inputValue()) > Number(originalWidth));
-  await railWidth.press("ArrowLeft");
-  await layout.press("Enter");
-  assert.ok(await layout.evaluate((element) => element === document.activeElement));
+  assert.equal(await page.getByRole("slider").count(), 0);
+  const railSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
+  const resetLayoutBtn = page.getByRole("button", { name: "重置布局", exact: true });
+  const originalWidth = Number(await railSplitter.getAttribute("aria-valuenow"));
+  assert.equal(await resetLayoutBtn.isDisabled(), true);
+  await railSplitter.focus();
+  await railSplitter.press("ArrowRight");
+  assert.ok(Number(await railSplitter.getAttribute("aria-valuenow")) > originalWidth);
+  assert.equal(await resetLayoutBtn.isEnabled(), true);
+  await resetLayoutBtn.press("Enter");
+  assert.equal(Number(await railSplitter.getAttribute("aria-valuenow")), originalWidth);
   const practiceDirectory = page.locator("summary").filter({ hasText: /^练习目录$/ });
 
   const submissions = [];
@@ -387,7 +389,9 @@ try {
   const graphViewport = await viewport();
   await page.getByRole("button", { name: "学习：实现工具调用" }).click();
   await page.getByRole("button", { name: "打开 loop.py" }).click();
-  await page.getByText("代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。", { exact: true }).waitFor();
+  const codeStatus = page.locator(".code-surface-status");
+  await codeStatus.waitFor();
+  assert.equal(await codeStatus.getAttribute("title"), "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。");
   const editor = page.locator(".monaco-editor").first();
   await editor.waitFor();
   await editor.click();
@@ -552,14 +556,14 @@ try {
   await confirmBinding.waitFor();
   await assert.rejects(readFile(practiceFile), { code: "ENOENT" });
   await confirmBinding.click();
-  await page.getByText(/^磁盘版本 [a-f0-9]{12} · 已保存$/).waitFor();
+  await page.getByText(/^已保存 · [a-f0-9]{8}$/).waitFor();
   const originalBytes = await readFile(practiceFile);
   async function applyDisk(label) {
     const response = page.waitForResponse((item) =>
       item.request().method() === "POST" && item.url().endsWith("/commit"));
     await page.getByRole("button", { name: label, exact: true }).click();
     assert.equal((await response).status(), 200);
-    await page.getByText(/磁盘版本 [a-f0-9]{12} · 已保存/).waitFor();
+    await page.getByText(/^已保存 · [a-f0-9]{8}$/).waitFor();
   }
   await tools.click();
   async function runDiskCheck(expected) {

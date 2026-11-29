@@ -585,6 +585,7 @@ async function verifyWorkbench(service) {
     await button(page, "重试连接").press("Enter");
     const code = page.getByLabel("一次性配对码");
     await code.waitFor();
+    assert.equal(await page.locator(".pair-count").textContent(), "0 / 16");
     await capture("pairing", ".pair", "rgb(255, 255, 255)");
     await code.fill("12345");
     await button(page, "连接").press("Enter");
@@ -602,7 +603,9 @@ async function verifyWorkbench(service) {
       await route.fulfill({ status: 503, json: { detail: "验收用课程读取失败" } });
     }, { times: 1 });
     try {
-      await code.fill(service.code);
+      await code.fill(` ${service.code.slice(0, 8)}  ${service.code.slice(8)} `);
+      assert.equal(await code.inputValue(), service.code);
+      assert.equal(await page.locator(".pair-count").textContent(), "16 / 16");
       await button(page, "连接").press("Enter");
       await page.getByRole("status").filter({ hasText: "正在加载课程…" }).waitFor();
       await capture("course-loading");
@@ -681,6 +684,19 @@ async function verifyWorkbench(service) {
   assert.ok(await first.evaluate((node) => node === document.activeElement && node.matches(":focus-visible") &&
     getComputedStyle(node).outlineColor === "rgb(15, 118, 110)"));
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  const hintsRegion = page.getByRole("region", { name: "分级提示" });
+  await hintsRegion.waitFor();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
+  await button(hintsRegion, "显示提示 1 / 2").click();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 1);
+  await hintsRegion.getByText("已查看 1 / 2 级", { exact: true }).waitFor();
+  await button(hintsRegion, "显示提示 2 / 2").click();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 2);
+  await hintsRegion.getByText("已查看全部 2 级提示", { exact: true }).waitFor();
+  await button(hintsRegion, "收起提示").click();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
+  await hintsRegion.getByText("已查看 2 / 2 级", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("slider").count(), 0);
   const leftSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
   const rightSplitter = page.getByRole("separator", { name: "调整导师栏宽度" });
   assert.ok(await leftSplitter.isVisible() && await rightSplitter.isVisible());
@@ -689,6 +705,10 @@ async function verifyWorkbench(service) {
   await page.keyboard.press("ArrowRight");
   assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail + 12);
   assert.equal(await page.locator(".rail").evaluate((node) => Math.round(node.getBoundingClientRect().width)), beforeRail + 12);
+  await button(page, "重置布局").click();
+  assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail);
+  await leftSplitter.focus();
+  await page.keyboard.press("ArrowRight");
   await leftSplitter.dblclick();
   assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail);
   await button(page, "打开 loop.py").press("Enter");
@@ -819,6 +839,12 @@ async function verifyWorkbench(service) {
   const catalog = page.getByRole("region", { name: "课程与内容" });
   await catalog.getByRole("heading", { name: "课程与内容" }).waitFor();
   assert.equal(await page.locator(".mentor").isVisible(), false);
+  const crumbNoOverlap = await page.evaluate(() => {
+    const crumb = document.querySelector(".lesson-crumb")?.getBoundingClientRect();
+    const back = document.querySelector(".lesson-back-btn")?.getBoundingClientRect();
+    return Boolean(crumb && back && (back.left >= crumb.right - 1 || back.top >= crumb.bottom - 1));
+  });
+  assert.ok(crumbNoOverlap);
   await capture("content");
   await catalog.locator("summary").filter({ hasText: /^导师设置$/ }).press("Enter");
   await catalog.getByLabel("DoCode 模型").waitFor();
@@ -830,6 +856,7 @@ async function verifyWorkbench(service) {
   await capture("content-import-preview", ".pack-preview", "rgb(243, 242, 238)");
   await button(catalog, "确认导入").press("Enter");
   await page.getByRole("heading", { name: "找到首次响应" }).waitFor();
+  assert.equal((await page.locator(".lesson-footer-meta").textContent())?.includes("。。"), false);
   await capture("reading-lesson");
   await button(page, "打开 trace.txt").press("Enter");
   const readingEditor = page.getByLabel("课程原稿");
@@ -984,10 +1011,14 @@ try {
   await button(reopened, "发布到本机").press("Enter");
   await button(reopened, "第 1 章 · 填写学习目标").press("Enter");
   const chapterObjective = reopened.getByLabel("本章目标", { exact: true });
-  assert.ok(await chapterObjective.evaluate((field) => field === document.activeElement));
+  await chapterObjective.waitFor();
+  const chapterObjectiveEl = await chapterObjective.elementHandle();
+  await reopened.waitForFunction((el) => el === document.activeElement, chapterObjectiveEl);
   await button(reopened, "填写内容来源").press("Enter");
   const sourceField = reopened.getByLabel("内容来源");
-  assert.ok(await sourceField.evaluate((field) => field === document.activeElement));
+  await sourceField.waitFor();
+  const sourceEl = await sourceField.elementHandle();
+  await reopened.waitForFunction((el) => el === document.activeElement, sourceEl);
   await sourceField.fill("自编的合成调用轨迹");
   await reopened.getByLabel("使用说明").fill("供本机学习使用");
   await button(reopened, "关闭设置").press("Enter");

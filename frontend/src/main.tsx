@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, authorizationRejected, pair } from "./api";
 import { Workspace } from "./Workspace";
 import "./style.css";
@@ -12,6 +12,8 @@ function App() {
   const [expired, setExpired] = useState(false);
   const [message, setMessage] = useState("");
   const [pairing, setPairing] = useState(false);
+  const [codeValue, setCodeValue] = useState("");
+  const codeInput = useRef<HTMLInputElement>(null);
   async function checkConnection() {
     setScreen("checking");
     try {
@@ -63,12 +65,10 @@ function App() {
         onSubmit={async (e) => {
           e.preventDefault();
           if (pairing) return;
-          const input = e.currentTarget.elements.namedItem("code");
-          if (!(input instanceof HTMLInputElement)) return;
-          const code = input.value.trim();
+          const code = codeValue.replace(/\s+/g, "");
           if (!PAIR_CODE.test(code)) {
             setMessage("配对码格式有误。请从启动窗口重新复制完整的 16 个字符。");
-            input.focus();
+            codeInput.current?.focus();
             return;
           }
           setPairing(true);
@@ -82,12 +82,19 @@ function App() {
           } finally { setPairing(false); }
         }}
       >
-        <label>
-          一次性配对码
-          <input name="code" required autoComplete="off" autoCapitalize="none" spellCheck={false}
+        <div className="pair-field">
+          <div className="pair-label-row">
+            <label htmlFor="pair-code-input">一次性配对码</label>
+            <span className="pair-count" data-ready={codeValue.length === 16 || undefined}>{codeValue.length} / 16</span>
+          </div>
+          <input id="pair-code-input" ref={codeInput} className="pair-code-input" name="code" required
+            autoComplete="off" autoCapitalize="none" spellCheck={false} value={codeValue}
             aria-describedby="pair-help pair-status" aria-invalid={message ? true : undefined}
-            readOnly={pairing} onChange={() => setMessage("")} />
-        </label>
+            readOnly={pairing} onChange={(event) => {
+              setCodeValue(event.target.value.replace(/\s+/g, ""));
+              setMessage("");
+            }} />
+        </div>
         <button className="primary" type="submit" disabled={pairing}>{pairing ? "正在配对…" : "连接"}</button>
       </form>
       <p id="pair-status" className="form-error" role="status">{message}</p>
