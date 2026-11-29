@@ -4,6 +4,19 @@ import { api } from "./api";
 import type { components } from "./schema";
 
 export type Knowledge = components["schemas"]["GraphView"];
+export type GraphMentorRelation = {
+  id: string;
+  label: string;
+  sourceTitle: string;
+  targetTitle: string;
+  graphVersion: string;
+  graphId?: string;
+};
+export type GraphMentorContext = {
+  nodeTitle: string;
+  nodeTypeLabel: string;
+  relations: GraphMentorRelation[];
+};
 type Edge = Knowledge["edges"][number];
 type Node = Knowledge["nodes"][number];
 type Tag = components["schemas"]["TagGroup"];
@@ -31,11 +44,15 @@ const matchesTitle = (item: Node, value: string) =>
   item.title.toLowerCase().includes(value.trim().toLowerCase());
 
 function defaultPositions(nodes: Node[]) {
+  const outerCount = Math.max(1, nodes.length - 9);
   return new Map(nodes.map((item, index) => {
+    if (index === 0) return [item.id, { x: 0, y: 0 }];
     const inner = index < 9;
-    const angle = (index - (inner ? 1 : 9)) * Math.PI * 2 / (inner ? 8 : nodes.length - 9);
-    const radius = index === 0 ? 0 : inner ? 154 : 300;
-    return [item.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.75 }];
+    const angle = inner
+      ? ((index - 1) * Math.PI * 2) / 8 - Math.PI / 2
+      : ((index - 9) * Math.PI * 2) / outerCount - Math.PI / 2 + (Math.PI / outerCount) * 1.45;
+    const radius = inner ? 176 : 345;
+    return [item.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.72 }];
   }));
 }
 
@@ -127,12 +144,14 @@ type Props = {
   openTaggedGraph: (pack: string, id: string) => void;
   explaining: boolean;
   explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
+  onContextChange?: (context: GraphMentorContext | undefined) => void;
 };
 
-export function Graph({ data, open, target, openTaggedGraph, explaining, explain }: Props) {
+export function Graph({ data, open, target, openTaggedGraph, explaining, explain, onContextChange }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
   const restoreLayout = useRef<() => void>(null);
+  const fitViewport = useRef<() => void>(null);
   const [hasPositions, setHasPositions] = useState(false);
   const [layoutStatus, setLayoutStatus] = useState("");
   const [selected, select] = useState(data.nodes.find((item) => item.id === "agent")?.id ?? data.nodes[0].id);
@@ -212,7 +231,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       maxZoom: 2.5,
       elements: [
         ...data.nodes.map((item) => ({
-          data: { id: item.id, label: item.title, color: color(types[item.type][1]) },
+          data: { id: item.id, label: item.title, nodeType: item.type, color: color(types[item.type][1]) },
           position: { ...(saved.get(item.id) ?? defaults.get(item.id)!) },
         })),
         ...data.edges.map((edge) => ({ data: { ...edge, label: directions[edge.kind] } })),
@@ -220,28 +239,70 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       style: [
         { selector: "node", style: {
           "background-color": "data(color)", label: "data(label)", color: ink,
-          "font-family": theme.fontFamily, "font-size": 16, width: 23, height: 23, "text-margin-y": 6,
-          "text-valign": "bottom", "text-outline-width": 2, "text-outline-color": paper,
+          "font-family": theme.fontFamily, "font-size": 14, width: 22, height: 22, "text-margin-y": 7,
+          "text-valign": "bottom", "text-outline-width": 2.5, "text-outline-color": paper,
+          "border-width": 1.5, "border-color": paper, "overlay-opacity": 0,
+        } },
+        { selector: 'node[nodeType = "domain"]', style: {
+          width: 34, height: 34, "font-size": 16, "font-weight": 700,
+          "underlay-color": accent, "underlay-padding": 8, "underlay-opacity": 0.14, "underlay-shape": "ellipse",
+        } },
+        { selector: 'node[nodeType = "project"]', style: {
+          width: 28, height: 28, shape: "round-rectangle", "font-weight": 600,
+        } },
+        { selector: "node.tagged", style: {
+          "border-width": 2.5, "border-color": accent, "border-opacity": 0.68, "border-position": "outside",
         } },
         { selector: "edge", style: {
-          width: 1.2, "line-color": edgeColor, "target-arrow-color": edgeColor,
-          "target-arrow-shape": "triangle", "curve-style": "bezier",
+          width: 1.25, "line-color": edgeColor, "target-arrow-color": edgeColor,
+          "target-arrow-shape": "triangle", "arrow-scale": 0.85, "curve-style": "bezier",
         } },
         { selector: "node.focus", style: {
-          "border-width": 2.5, "border-color": emphasis, "border-position": "outside", "font-weight": 700,
+          "border-width": 2.5, "border-color": emphasis, "border-opacity": 1, "border-position": "outside",
+          "font-weight": 700,
+          "underlay-color": accent, "underlay-padding": 9, "underlay-opacity": 0.18, "underlay-shape": "ellipse",
         } },
         { selector: "edge.near", style: {
           label: "data(label)", "line-color": accent, "target-arrow-color": accent,
-          width: 2, color: emphasis, "font-family": theme.fontFamily, "font-size": 13, "text-background-color": paper,
-          "text-background-opacity": 1, "text-background-padding": "2px",
+          width: 2.2, color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5,
+          "text-background-color": "#e6f4f1", "text-background-opacity": 0.96,
+          "text-background-shape": "roundrectangle", "text-background-padding": "3px",
+          "text-border-width": 1, "text-border-color": "#99d5cc", "text-border-opacity": 0.75,
+          "z-index": 5,
         } },
-        { selector: "edge.chosen", style: { width: 3.5, "line-color": emphasis, "target-arrow-color": emphasis, "font-weight": 700 } },
-        { selector: "node.dim", style: { opacity: 0.65 } },
-        { selector: "edge.dim", style: { opacity: 0.46 } },
+        { selector: "edge.chosen", style: {
+          width: 3.5, "line-color": emphasis, "target-arrow-color": emphasis,
+          "font-weight": 700, "text-border-color": emphasis, "z-index": 10,
+        } },
+        { selector: "node.dim", style: {
+          "background-opacity": 0.45,
+          "border-opacity": 0.45,
+          "text-opacity": 0.78,
+          color: "#4b5563",
+        } },
+        { selector: "edge.dim", style: { opacity: 0.22 } },
         { selector: ".filtered", style: { display: "none" } },
       ],
     });
     graph.current = cy;
+    let userViewport = false;
+    let autoFitting = false;
+    let lastWidth = 0;
+    const autoFit = (elements?: cytoscape.CollectionReturnValue) => {
+      autoFitting = true;
+      try {
+        cy.fit(elements, 28);
+      } finally {
+        autoFitting = false;
+      }
+    };
+    fitViewport.current = () => {
+      userViewport = false;
+      autoFit(cy.elements(":visible"));
+    };
+    cy.on("pan zoom", () => {
+      if (!autoFitting) userViewport = true;
+    });
     cy.on("mouseover", "node", () => { element.style.cursor = "grab"; });
     cy.on("mouseout", "node", () => { element.style.cursor = ""; });
     cy.on("grabon", "node", () => { element.classList.add("graph-dragging"); });
@@ -292,9 +353,17 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       if (!element.clientWidth || !element.clientHeight) return;
       cy.resize();
       if (firstFit) {
-        cy.fit(undefined, 26);
-        if (target) cy.center(cy.getElementById(target.id));
+        autoFit();
+        if (target) {
+          autoFitting = true;
+          try { cy.center(cy.getElementById(target.id)); }
+          finally { autoFitting = false; }
+        }
         firstFit = false;
+        lastWidth = element.clientWidth;
+      } else if (!userViewport && Math.abs(element.clientWidth - lastWidth) > 40) {
+        autoFit(cy.elements(":visible"));
+        lastWidth = element.clientWidth;
       }
     });
     observer.observe(element);
@@ -303,6 +372,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       cy.destroy();
       graph.current = null;
       restoreLayout.current = null;
+      fitViewport.current = null;
     };
   }, [data.packId, data.version]);
 
@@ -330,8 +400,21 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     if (node) {
       for (const id of neighbors) visible.add(id);
     }
+    const taggedIds = new Set<string>();
+    if (tags) {
+      for (const tag of tags) {
+        for (const member of tag.nodes) {
+          if (member.packId === data.packId && member.packVersion === data.version) {
+            taggedIds.add(member.nodeId);
+          }
+        }
+      }
+    }
     cy.batch(() => {
-      cy.elements().removeClass("focus near chosen dim filtered");
+      cy.elements().removeClass("focus near chosen dim filtered tagged");
+      if (taggedIds.size > 0) {
+        cy.nodes().filter((item) => taggedIds.has(item.id())).addClass("tagged");
+      }
       if (node) {
         cy.nodes().filter((item) => !neighbors.has(item.id())).addClass("dim");
         cy.edges().filter((edge) => !edges.some((item) => item.id === edge.id())).addClass("dim");
@@ -344,6 +427,33 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       cy.edges().filter((edge) => !visible.has(edge.source().id()) || !visible.has(edge.target().id())).addClass("filtered");
     });
   });
+
+  useEffect(() => {
+    if (!onContextChange) return;
+    if (!node) {
+      onContextChange(undefined);
+      return;
+    }
+    onContextChange({
+      nodeTitle: node.title,
+      nodeTypeLabel: types[node.type][0],
+      relations: edges.slice(0, 3).map((edge) => ({
+        id: edge.id,
+        label: directions[edge.kind],
+        sourceTitle: title(edge.source),
+        targetTitle: title(edge.target),
+        graphVersion: data.version,
+        ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),
+      })),
+    });
+  }, [data, node?.id, onContextChange]);
+
+  function zoomBy(factor: number) {
+    const cy = graph.current;
+    if (!cy) return;
+    const next = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
+    cy.zoom({ level: next, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  }
 
   function focus(id: string) {
     select(id);
@@ -418,26 +528,28 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
         {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label]]) =>
           <option key={id} value={id}>{label}</option>)}
       </select></label>
-      <div className="actions">
+      <div className="actions graph-control-actions">
         <button disabled={!selected && !local} aria-pressed={local} onClick={() => setLocal(!local)}>局部探索</button>
         <button onClick={clear}>清除筛选与选择</button>
-        <button onClick={() => {
-          const cy = graph.current;
-          if (cy) cy.fit(cy.elements(":visible"), 26);
-        }}>适应视图</button>
-        <button disabled={!hasPositions} onClick={() => restoreLayout.current?.()}>恢复默认布局</button>
       </div>
+      <button className="graph-tags-toggle" ref={tagsButton} aria-expanded={tagsOpen} aria-controls="graph-tags-panel"
+        onClick={() => tagsOpen ? closeTags() : setTagsOpen(true)}>
+        我的标签{tags && <span className="graph-tag-count" aria-hidden="true">{tags.length}</span>}
+      </button>
     </div>
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
     {locateNotice && <p className="hint" role="status">{locateNotice}</p>}
-    <div className="graph-tagbar">
-      <button ref={tagsButton} aria-expanded={tagsOpen} aria-controls="graph-tags-panel"
-        onClick={() => tagsOpen ? closeTags() : setTagsOpen(true)}>我的标签</button>
-    </div>
     <div className="graph-stage" data-tags-open={tagsOpen}>
       {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
       <div hidden={matches.length === 0} className="graph" ref={container} role="img"
         aria-label="知识关系画布，节点也可在下方列表选择" />
+      <div className="graph-canvas-dock" role="toolbar" aria-label="画布视图控制" hidden={matches.length === 0}>
+        <button type="button" className="graph-dock-icon" aria-label="缩小图谱" title="缩小图谱" onClick={() => zoomBy(1 / 1.25)}>−</button>
+        <button type="button" className="graph-dock-icon" aria-label="放大图谱" title="放大图谱" onClick={() => zoomBy(1.25)}>+</button>
+        <span className="graph-dock-sep" aria-hidden="true" />
+        <button type="button" onClick={() => fitViewport.current?.()}>适应视图</button>
+        <button type="button" disabled={!hasPositions} onClick={() => restoreLayout.current?.()}>恢复默认布局</button>
+      </div>
       <aside className="graph-tag-panel" id="graph-tags-panel" aria-labelledby="graph-tags-heading" hidden={!tagsOpen}>
         <header>
           <h2 id="graph-tags-heading" ref={tagsHeading} tabIndex={-1}>我的标签</h2>
@@ -462,10 +574,16 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       </aside>
     </div>
     <div className="graph-legend" aria-label="节点图例" hidden={matches.length === 0}>
-      {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label, color]]) =>
-        <span key={id}><i style={{ background: `var(${color})` }} />{label}</span>)}
-      <span>箭头指向关系终点</span>
-      {node && (query || type) && <span>画布同时显示所选知识的直接邻居</span>}
+      {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label, color]]) => {
+        const count = data.nodes.filter((item) => item.type === id).length;
+        return <button key={id} type="button" className="graph-legend-chip" aria-pressed={type === id}
+          onClick={() => { setType(type === id ? "" : id); setLocateNotice(""); }}>
+          <span><i style={{ background: `var(${color})` }} />{label}</span>
+          <small aria-hidden="true">{count}</small>
+        </button>;
+      })}
+      <span className="graph-legend-note">箭头指向关系终点</span>
+      {node && (query || type) && <span className="graph-legend-note">画布同时显示所选知识的直接邻居</span>}
     </div>
     <section aria-label="图谱详情" className="graph-detail" hidden={matches.length === 0}>
       {node ? <>
@@ -492,17 +610,20 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
               {title(edge.source)} · {directions[edge.kind]} → {title(edge.target)}
             </button>
           </li>)}</ul>
+        </details>}
         {current && <section className="graph-edge" aria-label="关系依据">
+          <div className="graph-edge-head">
+            <strong>{title(current.source)} · {directions[current.kind]} → {title(current.target)}</strong>
+          </div>
           <p>{current.reason}</p>
           {evidence(current.evidence)}
-          <button disabled={explaining} onClick={() => explain({
+          <button className="primary" disabled={explaining} onClick={() => explain({
             id: current.id, graphVersion: data.version,
             ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),
           })}>
             解释这条关系
           </button>
         </section>}
-        </details>}
       </> : matches.length > 0 && <p>选择一个知识点以浏览关系、依据及关联课程。</p>}
     </section>
     {matches.length > 0 && <details className="graph-results" open={Boolean(query || type || local)}>

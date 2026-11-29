@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Tutor, type TutorControls } from "./Tutor";
-import { Graph, type Knowledge } from "./Graph";
+import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { ExercisePanel } from "./ExercisePanel";
 import { LocalContent, type Pack } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
@@ -34,6 +34,13 @@ const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
 type ChangeError = { text: string; retryProposal?: string; reload?: boolean };
 const tabLabels = { 指导: "指导", 编辑: "编辑", Diff: "修改对比", 测试: "测试" } as const;
 type LessonTab = keyof typeof tabLabels;
+const RAIL_DEFAULT = 216;
+const RAIL_MIN = 180;
+const RAIL_MAX = 280;
+const RIGHT_DEFAULT = 300;
+const RIGHT_MIN = 265;
+const RIGHT_MAX = 440;
+const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
 
 export function Workspace() {
   const [project, setProject] = useState(builtin);
@@ -73,6 +80,7 @@ export function Workspace() {
   const [graphError, setGraphError] = useState("");
   const [graphRetry, setGraphRetry] = useState(0);
   const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean }>();
+  const [graphContext, setGraphContext] = useState<GraphMentorContext>();
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const tutor = useRef<TutorControls>(null);
@@ -86,8 +94,10 @@ export function Workspace() {
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
-  const [rail, setRail] = useState(216);
-  const [right, setRight] = useState(300);
+  const [rail, setRail] = useState(RAIL_DEFAULT);
+  const [right, setRight] = useState(RIGHT_DEFAULT);
+  const [resizing, setResizing] = useState<"left" | "right" | null>(null);
+  const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
   const viewKey = project + "/" + workspace;
   const course = views[viewKey];
   const binding = project === builtin ? bindings.find((item) => item.id === workspace) : undefined;
@@ -298,6 +308,7 @@ export function Workspace() {
     if (pack && pack !== graphPack) {
       setGraphPack(pack);
       setKnowledge(undefined);
+      setGraphContext(undefined);
       if (!id) setGraphTarget(undefined);
     }
     setContentVisible(false);
@@ -403,8 +414,51 @@ export function Workspace() {
     }
   }
 
+  function startResize(side: "left" | "right", event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizeOrigin.current = { side, startX: event.clientX, startWidth: side === "left" ? rail : right };
+    setResizing(side);
+    try { event.currentTarget.setPointerCapture(event.pointerId); }
+    catch { /* synthetic pointer events without active pointer id */ }
+  }
+
+  function moveResize(event: React.PointerEvent<HTMLDivElement>) {
+    const origin = resizeOrigin.current;
+    if (!origin) return;
+    const delta = event.clientX - origin.startX;
+    if (origin.side === "left") {
+      setRail(clampWidth(origin.startWidth + delta, RAIL_MIN, RAIL_MAX));
+    } else {
+      setRight(clampWidth(origin.startWidth - delta, RIGHT_MIN, RIGHT_MAX));
+    }
+  }
+
+  function endResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (!resizeOrigin.current) return;
+    resizeOrigin.current = null;
+    setResizing(null);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch { /* ignore */ }
+  }
+
+  function keyResize(side: "left" | "right", event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const stepPx = event.key === "ArrowRight" ? 12 : -12;
+    if (side === "left") {
+      setRail((value) => clampWidth(value + stepPx, RAIL_MIN, RAIL_MAX));
+    } else {
+      setRight((value) => clampWidth(value - stepPx, RIGHT_MIN, RIGHT_MAX));
+    }
+  }
+
   return (<>
     <div className="shell" hidden={Boolean(author)} data-view={contentVisible ? "content" : undefined}
+      data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         {["章节", "学习", "导师"].map((p) => (
@@ -484,10 +538,20 @@ export function Workspace() {
           onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
         <details className="rail-disclosure layout-width">
           <summary>布局</summary>
-          <label className="width">导航宽度<input type="range" min="180" max="250" value={rail} onChange={(e) => setRail(+e.target.value)} /></label>
-          <label className="width">导师栏宽度<input type="range" min="265" max="400" value={right} onChange={(e) => setRight(+e.target.value)} /></label>
+          <label className="width">导航宽度<input type="range" min={RAIL_MIN} max={RAIL_MAX} value={rail} onChange={(e) => setRail(+e.target.value)} /></label>
+          <label className="width">导师栏宽度<input type="range" min={RIGHT_MIN} max={RIGHT_MAX} value={right} onChange={(e) => setRight(+e.target.value)} /></label>
         </details>
       </nav>
+      <div className="pane-splitter pane-splitter-left" role="separator" tabIndex={0}
+        aria-orientation="vertical" aria-label="调整导航栏宽度"
+        aria-valuemin={RAIL_MIN} aria-valuemax={RAIL_MAX} aria-valuenow={rail}
+        data-dragging={resizing === "left" || undefined}
+        onPointerDown={(event) => startResize("left", event)}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={() => setRail(RAIL_DEFAULT)}
+        onKeyDown={(event) => keyResize("left", event)} />
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         {course && <small>{domain}　/　{course.title}</small>}
         <div hidden={!contentVisible}>
@@ -517,6 +581,7 @@ export function Workspace() {
           {graphOpened && knowledge && <Graph key={knowledge.packId} data={knowledge}
             open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
             openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
+            onContextChange={setGraphContext}
             explaining={tutorBusy || !course} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);
@@ -641,8 +706,19 @@ export function Workspace() {
         </div>
         </div>
       </main>
+      <div className="pane-splitter pane-splitter-right" role="separator" tabIndex={0}
+        aria-orientation="vertical" aria-label="调整导师栏宽度"
+        aria-valuemin={RIGHT_MIN} aria-valuemax={RIGHT_MAX} aria-valuenow={right}
+        data-dragging={resizing === "right" || undefined}
+        onPointerDown={(event) => startResize("right", event)}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={() => setRight(RIGHT_DEFAULT)}
+        onKeyDown={(event) => keyResize("right", event)} />
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
-        <Tutor ref={tutor} showingGraph={graphVisible} onBusy={setTutorBusy}
+        <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
+          onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
           step={step} title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}

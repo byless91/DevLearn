@@ -1,10 +1,17 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import Markdown from "react-markdown";
 import { api } from "./api";
+import type { GraphMentorContext } from "./Graph";
 import type { components } from "./schema";
+
+const tutorMarkdownElements = [
+  "p", "strong", "em", "code", "pre", "ul", "ol", "li", "blockquote", "h3", "h4", "br", "hr",
+];
 
 export interface TutorProps {
   ref?: Ref<TutorControls>;
   showingGraph: boolean;
+  graphContext?: GraphMentorContext;
   onBusy: (busy: boolean) => void;
   workspace: string;
   project: string;
@@ -232,36 +239,49 @@ export function Tutor(props: TutorProps) {
       <section className="history" aria-live="polite">
         {visible ? (
           <>
-            {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
-            <small>
-              {visible.mode === "real" ? "DoCode" : "模拟"} ·{" "}
-              {labels[visible.status]}
-            </small>
-          <p className="tutor-response">{visible.text}</p>
-            {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
-            {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
-            {visible.mode === "real" && <small>
-              成本 {visible.metrics.cost ?? "未知"}{!visible.metrics.usage && " · 用量未知"}
-            </small>}
-            {visible.proposal && visible.status === "completed" &&
-              <button type="button" onClick={() => props.onProposal(visible.proposal!)}>查看修改提案</button>}
-            {relation && <ul className="graph-sources">
-              {relation.citations.map((source) => <li key={source.url}>
-                <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-                <small>{source.version}</small>
-              </li>)}
-            </ul>}
-            {visible.reason && <p>{failures[visible.reason] ?? visible.reason}</p>}
-            {visible.tool && (
-              <small>
-                工具 · {String(visible.tool.name)} ·{" "}
-                {visible.tool.stage === "tool_execution_end"
-                  ? "已结束"
-                  : visible.status === "failed" || visible.status === "cancelled"
-                    ? "已中断"
-                    : "执行中"}
+            <div className="tutor-card">
+              {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
+              <small className="tutor-status-meta">
+                {visible.mode === "real" ? "DoCode" : "模拟"} ·{" "}
+                {labels[visible.status]}
               </small>
-            )}
+              {visible.text && <div className="tutor-response">
+                <Markdown skipHtml unwrapDisallowed allowedElements={tutorMarkdownElements}>{visible.text}</Markdown>
+              </div>}
+              {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
+              {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
+              {visible.mode === "real" && <small>
+                成本 {visible.metrics.cost ?? "未知"}{!visible.metrics.usage && " · 用量未知"}
+              </small>}
+              {visible.proposal && visible.status === "completed" &&
+                <button type="button" onClick={() => props.onProposal(visible.proposal!)}>查看修改提案</button>}
+              {relation && <ul className="graph-sources">
+                {relation.citations.map((source) => <li key={source.url}>
+                  <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+                  <small>{source.version}</small>
+                </li>)}
+              </ul>}
+              {visible.reason && <p className="tutor-reason">{failures[visible.reason] ?? visible.reason}</p>}
+              {visible.tool && (
+                <small>
+                  工具 · {String(visible.tool.name)} ·{" "}
+                  {visible.tool.stage === "tool_execution_end"
+                    ? "已结束"
+                    : visible.status === "failed" || visible.status === "cancelled"
+                      ? "已中断"
+                      : "执行中"}
+                </small>
+              )}
+              {(visible.metrics.totalMs !== null || visible.metrics.usage) && <details className="run-details">
+                <summary>调用详情</summary>
+                {visible.metrics.totalMs !== null && <small>
+                  总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
+                </small>}
+                {visible.metrics.usage && <small>
+                  输入 {visible.metrics.usage.input} · 输出 {visible.metrics.usage.output} tokens
+                </small>}
+              </details>}
+            </div>
             {visible.pending && (
               <div className="tutor-approval" role="group" aria-labelledby="tutor-approval-question">
                 <p id="tutor-approval-question">允许读取本步练习反馈？</p>
@@ -280,18 +300,28 @@ export function Tutor(props: TutorProps) {
                 ))}
               </div>
             )}
-            {(visible.metrics.totalMs !== null || visible.metrics.usage) && <details className="run-details">
-              <summary>调用详情</summary>
-              {visible.metrics.totalMs !== null && <small>
-                总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
-              </small>}
-              {visible.metrics.usage && <small>
-                输入 {visible.metrics.usage.input} · 输出 {visible.metrics.usage.output} tokens
-              </small>}
-            </details>}
           </>
+        ) : props.showingGraph && props.graphContext && props.graphContext.relations.length > 0 ? (
+          <section className="tutor-graph-prompts" aria-label="当前节点推荐关系提问">
+            <small className="tutor-graph-eyebrow">当前节点 · {props.graphContext.nodeTypeLabel}</small>
+            <h3>{props.graphContext.nodeTitle}</h3>
+            <p className="tutor-graph-hint">点击一条直接关系，由导师结合证据说明方向与依据：</p>
+            <div className="tutor-graph-actions">
+              {props.graphContext.relations.map((item) => (
+                <button key={item.id} type="button" className="tutor-graph-prompt"
+                  disabled={busy || !props.packVersion}
+                  onClick={() => void send({
+                    id: item.id,
+                    graphVersion: item.graphVersion,
+                    ...(item.graphId ? { graphId: item.graphId } : {}),
+                  })}>
+                  向导师询问：{item.sourceTitle} · {item.label} → {item.targetTitle}
+                </button>
+              ))}
+            </div>
+          </section>
         ) : (
-          <p>{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。"
+          <p className="tutor-empty">{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。"
             : props.offlineOnly ? "可以选中原稿中的一条记录，向导师核对当前章节。"
               : "选择练习代码，向导师询问当前步骤。"}</p>
         )}

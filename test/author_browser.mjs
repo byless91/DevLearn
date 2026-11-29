@@ -681,6 +681,16 @@ async function verifyWorkbench(service) {
   assert.ok(await first.evaluate((node) => node === document.activeElement && node.matches(":focus-visible") &&
     getComputedStyle(node).outlineColor === "rgb(15, 118, 110)"));
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  const leftSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
+  const rightSplitter = page.getByRole("separator", { name: "调整导师栏宽度" });
+  assert.ok(await leftSplitter.isVisible() && await rightSplitter.isVisible());
+  const beforeRail = Number(await leftSplitter.getAttribute("aria-valuenow"));
+  await leftSplitter.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail + 12);
+  assert.equal(await page.locator(".rail").evaluate((node) => Math.round(node.getBoundingClientRect().width)), beforeRail + 12);
+  await leftSplitter.dblclick();
+  assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail);
   await button(page, "打开 loop.py").press("Enter");
   const editor = page.locator(".editor .monaco-editor").first();
   await editor.waitFor();
@@ -760,7 +770,21 @@ async function verifyWorkbench(service) {
   }, canvasTones);
   const swatch = page.locator(".graph-legend span").filter({ hasText: /^领域$/ }).locator("i");
   assert.equal(await swatch.evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(15, 118, 110)");
+  const dock = page.getByRole("toolbar", { name: "画布视图控制" });
+  assert.ok(await dock.isVisible());
+  assert.ok(await dock.getByRole("button", { name: "放大图谱" }).isVisible());
+  assert.ok(await dock.getByRole("button", { name: "缩小图谱" }).isVisible());
+  const graphPrompts = tutor.getByRole("region", { name: "当前节点推荐关系提问" });
+  await graphPrompts.waitFor();
+  assert.ok(await graphPrompts.getByRole("button", { name: /^向导师询问：/ }).count() > 0);
   await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
+  const conceptChip = page.locator(".graph-legend-chip").filter({ hasText: "概念" });
+  await conceptChip.click();
+  assert.equal(await conceptChip.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByLabel("节点类型").inputValue(), "concept");
+  await conceptChip.click();
+  assert.equal(await conceptChip.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.getByLabel("节点类型").inputValue(), "");
   await button(page, "添加标签").press("Enter");
   await page.getByLabel("标签名称").fill("待复习");
   await button(page, "保存标签").press("Enter");
