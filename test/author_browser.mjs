@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -624,6 +624,12 @@ async function verifyWorkbench(service) {
     assets.push({ asset, sha256: createHash("sha256").update(served).digest("hex") });
   }
   assert.equal(assets.length, 2);
+  const assetDir = join(resolve(process.argv[2]), "assets");
+  const fontFiles = (await readdir(assetDir)).filter((name) => name.endsWith(".woff2"));
+  assert.ok(fontFiles.length >= 1, `Expected bundled .woff2 fonts, found: ${fontFiles.join(", ")}`);
+  let fontBytes = 0;
+  for (const name of fontFiles) fontBytes += (await stat(join(assetDir, name))).size;
+  assert.ok(fontBytes > 0 && fontBytes <= 120 * 1024, `Unexpected font bundle size: ${fontBytes} bytes`);
   const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
     [...document.querySelectorAll(".shell .pane")].filter((panel) => panel.clientWidth)
       .every((panel) => panel.scrollWidth <= panel.clientWidth + 1));
@@ -664,6 +670,20 @@ async function verifyWorkbench(service) {
     if (name === "导师") await page.screenshot({ path: join(screenshots, "mobile-tutor.png") });
   }
   await page.setViewportSize({ width: 1440, height: 960 });
+  const typographyCheck = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const heading = document.querySelector(".workbench-chapter h1");
+    return {
+      fsXl: root.getPropertyValue("--fs-xl").trim(),
+      fontMono: root.getPropertyValue("--font-mono").trim(),
+      h1Size: heading ? getComputedStyle(heading).fontSize : "",
+      pillDots: document.querySelectorAll(".knowledge-links .knowledge-pill .knowledge-pill-dot").length,
+    };
+  });
+  assert.equal(typographyCheck.fsXl, "28px", JSON.stringify(typographyCheck));
+  assert.match(typographyCheck.fontMono, /JetBrains Mono/, JSON.stringify(typographyCheck));
+  assert.equal(typographyCheck.h1Size, "28px", JSON.stringify(typographyCheck));
+  assert.ok(typographyCheck.pillDots >= 1, JSON.stringify(typographyCheck));
   const first = button(page, "01　消息与单次调用");
   const second = button(page, "02　Agent Loop");
   await second.click();
@@ -843,6 +863,15 @@ async function verifyWorkbench(service) {
   assert.ok(await dock.isVisible());
   assert.ok(await dock.getByRole("button", { name: "放大图谱" }).isVisible());
   assert.ok(await dock.getByRole("button", { name: "缩小图谱" }).isVisible());
+  assert.equal(await page.getByLabel("节点类型").count(), 0);
+  assert.ok(await page.locator('.graph-stage input[aria-label="搜索知识"]').isVisible());
+  assert.ok(await page.locator(".graph-stage .graph-detail").isVisible());
+  const fullscreenBtn = dock.getByRole("button", { name: "全屏查看" });
+  await fullscreenBtn.click();
+  await page.locator('.graph-stage[data-fullscreen="true"]').waitFor();
+  assert.ok(await viewportFits());
+  await page.keyboard.press("Escape");
+  await page.locator('.graph-stage[data-fullscreen="false"]').waitFor();
   const graphPrompts = tutor.getByRole("region", { name: "当前节点推荐关系提问" });
   await graphPrompts.waitFor();
   assert.ok(await graphPrompts.getByRole("button", { name: /^向导师询问：/ }).count() > 0);
@@ -850,10 +879,8 @@ async function verifyWorkbench(service) {
   const conceptChip = page.locator(".graph-legend-chip").filter({ hasText: "概念" });
   await conceptChip.click();
   assert.equal(await conceptChip.getAttribute("aria-pressed"), "true");
-  assert.equal(await page.getByLabel("节点类型").inputValue(), "concept");
   await conceptChip.click();
   assert.equal(await conceptChip.getAttribute("aria-pressed"), "false");
-  assert.equal(await page.getByLabel("节点类型").inputValue(), "");
   await button(page, "添加标签").press("Enter");
   await page.getByLabel("标签名称").fill("待复习");
   await button(page, "保存标签").press("Enter");

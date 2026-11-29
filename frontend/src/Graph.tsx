@@ -163,10 +163,16 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
   const [tagsError, setTagsError] = useState("");
   const [tagsRetry, setTagsRetry] = useState(0);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
   const [locateNotice, setLocateNotice] = useState("");
   const tagsButton = useRef<HTMLButtonElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
   const tagsHeading = useRef<HTMLHeadingElement>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
+  const tagsOpenRef = useRef(false);
+  tagsOpenRef.current = tagsOpen;
+  const mountedFullscreen = useRef(false);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
@@ -177,6 +183,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
   );
   const node = matches.find((item) => item.id === selected);
   const current = node && edges.find((edge) => edge.id === relation);
+  const detailVisible = Boolean(matches.length > 0 && !tagsOpen && detailOpen && node);
   const title = (id: string) => data.nodes.find((item) => item.id === id)?.title ?? id;
   const nodeTags = tags?.filter((tag) => tag.nodes.some((member) =>
     member.packId === data.packId && member.packVersion === data.version && member.nodeId === node?.id,
@@ -244,7 +251,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
           "border-width": 1.5, "border-color": paper, "overlay-opacity": 0,
         } },
         { selector: 'node[nodeType = "domain"]', style: {
-          width: 34, height: 34, "font-size": 16, "font-weight": 700,
+          width: 34, height: 34, "font-size": 15.5, "font-weight": 700,
           "underlay-color": accent, "underlay-padding": 8, "underlay-opacity": 0.14, "underlay-shape": "ellipse",
         } },
         { selector: 'node[nodeType = "project"]', style: {
@@ -263,22 +270,30 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
           "underlay-color": accent, "underlay-padding": 9, "underlay-opacity": 0.18, "underlay-shape": "ellipse",
         } },
         { selector: "edge.near", style: {
+          "line-color": accent, "target-arrow-color": accent,
+          width: 2.2, "z-index": 5,
+        } },
+        { selector: "edge.hovered", style: {
           label: "data(label)", "line-color": accent, "target-arrow-color": accent,
-          width: 2.2, color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5,
+          width: 2.5, color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5,
           "text-background-color": "#e6f4f1", "text-background-opacity": 0.96,
           "text-background-shape": "roundrectangle", "text-background-padding": "3px",
-          "text-border-width": 1, "text-border-color": "#99d5cc", "text-border-opacity": 0.75,
-          "z-index": 5,
+          "text-border-width": 1, "text-border-color": "#99d5cc", "text-border-opacity": 0.85,
+          "z-index": 8,
         } },
         { selector: "edge.chosen", style: {
-          width: 3.5, "line-color": emphasis, "target-arrow-color": emphasis,
-          "font-weight": 700, "text-border-color": emphasis, "z-index": 10,
+          label: "data(label)", width: 3.2, "line-color": emphasis, "target-arrow-color": emphasis,
+          color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5, "font-weight": 700,
+          "text-background-color": "#e6f4f1", "text-background-opacity": 0.98,
+          "text-background-shape": "roundrectangle", "text-background-padding": "3px",
+          "text-border-width": 1, "text-border-color": emphasis, "text-border-opacity": 0.9,
+          "z-index": 10,
         } },
         { selector: "node.dim", style: {
-          "background-opacity": 0.45,
-          "border-opacity": 0.45,
-          "text-opacity": 0.78,
-          color: "#4b5563",
+          "background-opacity": 0.48,
+          "border-opacity": 0.48,
+          "text-opacity": 0.85,
+          color: "#3f3f46",
         } },
         { selector: "edge.dim", style: { opacity: 0.22 } },
         { selector: ".filtered", style: { display: "none" } },
@@ -291,7 +306,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     const autoFit = (elements?: cytoscape.CollectionReturnValue) => {
       autoFitting = true;
       try {
-        cy.fit(elements, 28);
+        cy.fit(elements, element.clientWidth < 620 ? 14 : 28);
       } finally {
         autoFitting = false;
       }
@@ -303,8 +318,22 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     cy.on("pan zoom", () => {
       if (!autoFitting) userViewport = true;
     });
-    cy.on("mouseover", "node", () => { element.style.cursor = "grab"; });
-    cy.on("mouseout", "node", () => { element.style.cursor = ""; });
+    cy.on("mouseover", "node", (event) => {
+      element.style.cursor = "grab";
+      event.target.connectedEdges().not(".filtered").addClass("hovered");
+    });
+    cy.on("mouseout", "node", (event) => {
+      element.style.cursor = "";
+      event.target.connectedEdges().removeClass("hovered");
+    });
+    cy.on("mouseover", "edge", (event) => {
+      element.style.cursor = "pointer";
+      event.target.addClass("hovered");
+    });
+    cy.on("mouseout", "edge", (event) => {
+      element.style.cursor = "";
+      event.target.removeClass("hovered");
+    });
     cy.on("grabon", "node", () => { element.classList.add("graph-dragging"); });
     cy.on("freeon", "node", () => { element.classList.remove("graph-dragging"); });
     cy.on("dragfreeon", "node", (event) => {
@@ -340,14 +369,22 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       select(item.id);
       setRelation("");
       setLocateNotice("");
+      setDetailOpen(true);
     });
     cy.on("tap", "edge", (event) => {
       const source = event.target.source().id();
       const endpoint = event.target.target().id();
       select((value) => value === endpoint ? value : source);
       setRelation(event.target.id());
+      setDetailOpen(true);
     });
-    cy.on("tap", (event) => { if (event.target === cy) { select(""); setRelation(""); } });
+    cy.on("tap", (event) => {
+      if (event.target === cy) {
+        select("");
+        setRelation("");
+        setDetailOpen(false);
+      }
+    });
     let firstFit = true;
     const observer = new ResizeObserver(() => {
       if (!element.clientWidth || !element.clientHeight) return;
@@ -361,7 +398,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
         }
         firstFit = false;
         lastWidth = element.clientWidth;
-      } else if (!userViewport && Math.abs(element.clientWidth - lastWidth) > 40) {
+      } else if (!userViewport && !tagsOpenRef.current && Math.abs(element.clientWidth - lastWidth) > 40) {
         autoFit(cy.elements(":visible"));
         lastWidth = element.clientWidth;
       }
@@ -385,6 +422,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     select(target.id);
     setRelation("");
     setLocateNotice("");
+    setDetailOpen(true);
     const center = requestAnimationFrame(() => {
       const cy = graph.current;
       if (cy) { cy.resize(); cy.center(cy.getElementById(target.id)); }
@@ -392,6 +430,37 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     });
     return () => cancelAnimationFrame(center);
   }, [data, target]);
+
+  useEffect(() => {
+    if (!mountedFullscreen.current) {
+      mountedFullscreen.current = true;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const cy = graph.current;
+      if (!cy) return;
+      cy.resize();
+      fitViewport.current?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!tagsOpen && !fullscreen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (tagsOpen) {
+        setTagsOpen(false);
+        tagsButton.current?.focus({ preventScroll: true });
+      } else if (fullscreen) {
+        setFullscreen(false);
+        requestAnimationFrame(() => fullscreenButton.current?.focus({ preventScroll: true }));
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [tagsOpen, fullscreen]);
 
   useEffect(() => {
     const cy = graph.current;
@@ -459,6 +528,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     select(id);
     setRelation("");
     setLocateNotice("");
+    setDetailOpen(true);
     const cy = graph.current;
     if (cy) cy.center(cy.getElementById(id));
   }
@@ -469,6 +539,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     select("");
     setRelation("");
     setLocal(false);
+    setDetailOpen(false);
     setLocateNotice("");
   }
 
@@ -513,43 +584,107 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     })}</ul>;
   }
 
-  return <div className="knowledge-graph" onKeyDown={(event) => {
-    if (event.key === "Escape" && tagsOpen) {
-      event.preventDefault();
-      closeTags();
-    }
-  }}>
-    <div className="graph-controls">
-      <label>搜索知识<input type="search" value={query} onChange={(e) => {
-        setQuery(e.target.value); setLocateNotice("");
-      }} /></label>
-      <label>节点类型<select value={type} onChange={(e) => { setType(e.target.value); setLocateNotice(""); }}>
-        <option value="">全部类型</option>
-        {Object.entries(types).filter(([id]) => data.nodes.some((item) => item.type === id)).map(([id, [label]]) =>
-          <option key={id} value={id}>{label}</option>)}
-      </select></label>
-      <div className="actions graph-control-actions">
-        <button disabled={!selected && !local} aria-pressed={local} onClick={() => setLocal(!local)}>局部探索</button>
-        <button onClick={clear}>清除筛选与选择</button>
-      </div>
-      <button className="graph-tags-toggle" ref={tagsButton} aria-expanded={tagsOpen} aria-controls="graph-tags-panel"
-        onClick={() => tagsOpen ? closeTags() : setTagsOpen(true)}>
-        我的标签{tags && <span className="graph-tag-count" aria-hidden="true">{tags.length}</span>}
-      </button>
-    </div>
+  return <div className="knowledge-graph">
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
     {locateNotice && <p className="hint" role="status">{locateNotice}</p>}
-    <div className="graph-stage" data-tags-open={tagsOpen}>
-      {matches.length === 0 && <p role="status">无匹配知识点，请调整筛选。</p>}
-      <div hidden={matches.length === 0} className="graph" ref={container} role="img"
-        aria-label="知识关系画布，节点也可在下方列表选择" />
-      <div className="graph-canvas-dock" role="toolbar" aria-label="画布视图控制" hidden={matches.length === 0}>
-        <button type="button" className="graph-dock-icon" aria-label="缩小图谱" title="缩小图谱" onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <button type="button" className="graph-dock-icon" aria-label="放大图谱" title="放大图谱" onClick={() => zoomBy(1.25)}>+</button>
-        <span className="graph-dock-sep" aria-hidden="true" />
-        <button type="button" onClick={() => fitViewport.current?.()}>适应视图</button>
-        <button type="button" disabled={!hasPositions} onClick={() => restoreLayout.current?.()}>恢复默认布局</button>
+    <div
+      className="graph-stage"
+      data-tags-open={tagsOpen}
+      data-detail-open={detailVisible}
+      data-empty={matches.length === 0}
+      data-fullscreen={fullscreen}
+    >
+      <div className="graph-canvas-wrap">
+        <div className="graph-canvas-top" role="toolbar" aria-label="图谱筛选与操作">
+          <input
+            className="graph-search-input"
+            type="search"
+            aria-label="搜索知识"
+            placeholder="搜索知识…"
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setLocateNotice(""); }}
+          />
+          <button type="button" disabled={!selected && !local} aria-pressed={local} onClick={() => setLocal(!local)}>
+            局部探索
+          </button>
+          <button type="button" onClick={clear}>清除筛选与选择</button>
+          <button
+            type="button"
+            className="graph-tags-toggle"
+            ref={tagsButton}
+            aria-expanded={tagsOpen}
+            aria-controls="graph-tags-panel"
+            onClick={() => tagsOpen ? closeTags() : setTagsOpen(true)}
+          >
+            我的标签{tags && <span className="graph-tag-count" aria-hidden="true">{tags.length}</span>}
+          </button>
+        </div>
+        {matches.length === 0 && <p className="graph-empty-notice" role="status">无匹配知识点，请调整筛选。</p>}
+        <div hidden={matches.length === 0} className="graph" ref={container} role="img"
+          aria-label="知识关系画布，节点也可在下方列表选择" />
+        <div className="graph-canvas-dock" role="toolbar" aria-label="画布视图控制" hidden={matches.length === 0}>
+          <button type="button" className="graph-dock-icon" aria-label="缩小图谱" title="缩小图谱" onClick={() => zoomBy(1 / 1.25)}>−</button>
+          <button type="button" className="graph-dock-icon" aria-label="放大图谱" title="放大图谱" onClick={() => zoomBy(1.25)}>+</button>
+          <span className="graph-dock-sep" aria-hidden="true" />
+          <button type="button" onClick={() => fitViewport.current?.()}>适应视图</button>
+          <button type="button" disabled={!hasPositions} onClick={() => restoreLayout.current?.()}>恢复默认布局</button>
+          <span className="graph-dock-sep" aria-hidden="true" />
+          <button
+            type="button"
+            ref={fullscreenButton}
+            aria-pressed={fullscreen}
+            onClick={() => setFullscreen((value) => !value)}
+          >
+            {fullscreen ? "退出全屏" : "全屏查看"}
+          </button>
+        </div>
       </div>
+      <section aria-label="图谱详情" className="graph-detail graph-detail-drawer" hidden={!detailVisible}>
+        {node && <>
+          <header className="graph-detail-head">
+            <small>{types[node.type][0]}</small>
+            <button type="button" className="graph-detail-close" onClick={() => setDetailOpen(false)}>
+              收起详情
+            </button>
+          </header>
+          <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
+          <p>{node.summary}</p>
+          {tags && nodeTags ? <NodeTags key={node.id} groups={tags} names={nodeTags} busy={tagBusy}
+            change={(name, action) => changeTag(node.id, name, action)} /> : tagsError && <div>
+            <p role="alert">{tagsError}</p>
+            <button onClick={() => setTagsRetry((value) => value + 1)}>重新加载标签</button>
+          </div>}
+          <div className="actions graph-lessons">
+            {data.lessons[node.id]?.map((lesson) =>
+              <button key={lesson.project + "/" + lesson.id}
+                onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>
+                {lesson.projectTitle}／学习：{lesson.title}
+              </button>)}
+          </div>
+          <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
+          {edges.length > 0 && <details>
+            <summary>直接关系（{edges.length}）</summary>
+            <ul className="graph-relations">{edges.map((edge) => <li key={edge.id}>
+              <button aria-pressed={edge.id === relation} onClick={() => setRelation(edge.id)}>
+                {title(edge.source)} · {directions[edge.kind]} → {title(edge.target)}
+              </button>
+            </li>)}</ul>
+          </details>}
+          {current && <section className="graph-edge" aria-label="关系依据">
+            <div className="graph-edge-head">
+              <strong>{title(current.source)} · {directions[current.kind]} → {title(current.target)}</strong>
+            </div>
+            <p>{current.reason}</p>
+            {evidence(current.evidence)}
+            <button className="primary" disabled={explaining} onClick={() => explain({
+              id: current.id, graphVersion: data.version,
+              ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),
+            })}>
+              解释这条关系
+            </button>
+          </section>}
+        </>}
+      </section>
       <aside className="graph-tag-panel" id="graph-tags-panel" aria-labelledby="graph-tags-heading" hidden={!tagsOpen}>
         <header>
           <h2 id="graph-tags-heading" ref={tagsHeading} tabIndex={-1}>我的标签</h2>
@@ -585,47 +720,6 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       <span className="graph-legend-note">箭头指向关系终点</span>
       {node && (query || type) && <span className="graph-legend-note">画布同时显示所选知识的直接邻居</span>}
     </div>
-    <section aria-label="图谱详情" className="graph-detail" hidden={matches.length === 0}>
-      {node ? <>
-        <small>{types[node.type][0]}</small>
-        <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
-        <p>{node.summary}</p>
-        {tags && nodeTags ? <NodeTags key={node.id} groups={tags} names={nodeTags} busy={tagBusy}
-          change={(name, action) => changeTag(node.id, name, action)} /> : tagsError && <div>
-          <p role="alert">{tagsError}</p>
-          <button onClick={() => setTagsRetry((value) => value + 1)}>重新加载标签</button>
-        </div>}
-        <div className="actions graph-lessons">
-          {data.lessons[node.id]?.map((lesson) =>
-            <button key={lesson.project + "/" + lesson.id}
-              onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>
-              {lesson.projectTitle}／学习：{lesson.title}
-            </button>)}
-        </div>
-        <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
-        {edges.length > 0 && <details>
-          <summary>直接关系（{edges.length}）</summary>
-          <ul className="graph-relations">{edges.map((edge) => <li key={edge.id}>
-            <button aria-pressed={edge.id === relation} onClick={() => setRelation(edge.id)}>
-              {title(edge.source)} · {directions[edge.kind]} → {title(edge.target)}
-            </button>
-          </li>)}</ul>
-        </details>}
-        {current && <section className="graph-edge" aria-label="关系依据">
-          <div className="graph-edge-head">
-            <strong>{title(current.source)} · {directions[current.kind]} → {title(current.target)}</strong>
-          </div>
-          <p>{current.reason}</p>
-          {evidence(current.evidence)}
-          <button className="primary" disabled={explaining} onClick={() => explain({
-            id: current.id, graphVersion: data.version,
-            ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),
-          })}>
-            解释这条关系
-          </button>
-        </section>}
-      </> : matches.length > 0 && <p>选择一个知识点以浏览关系、依据及关联课程。</p>}
-    </section>
     {matches.length > 0 && <details className="graph-results" open={Boolean(query || type || local)}>
       <summary>节点列表（{matches.length}）</summary>
       <div className="actions">

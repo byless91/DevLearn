@@ -24,6 +24,17 @@ const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
   outdated: "当前文件版本已变化 · 只读查看这次修改",
 };
 
+const knowledgeTypeColors: Record<Knowledge["nodes"][number]["type"], string> = {
+  domain: "#0f766e",
+  concept: "#6d28d9",
+  framework: "#2563eb",
+  library: "#2563eb",
+  architecture: "#0284c7",
+  pattern: "#0284c7",
+  tool: "#475569",
+  project: "#c2410c",
+};
+
 const trimPeriod = (value: string) => value.trim().replace(/[。.]+$/u, "");
 
 export interface LessonPaneProps {
@@ -341,13 +352,23 @@ export function LessonPane({
         <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
       </header>
       <div className="actions knowledge-links" aria-label="本章知识">
-        {chapter.knowledgeIds.map((id) => (
-          <button key={id} onClick={() => onShowGraph(id, course.knowledgePack)}>
-            知识：{knowledge?.packId === course.knowledgePack
-              ? knowledge.nodes.find((item) => item.id === id)?.title ?? id
-              : id}
-          </button>
-        ))}
+        {chapter.knowledgeIds.map((id) => {
+          const item = knowledge?.packId === course.knowledgePack
+            ? knowledge.nodes.find((entry) => entry.id === id)
+            : undefined;
+          const dotColor = item ? knowledgeTypeColors[item.type] : "#0f766e";
+          return (
+            <button
+              key={id}
+              type="button"
+              className="knowledge-pill"
+              onClick={() => onShowGraph(id, course.knowledgePack)}
+            >
+              <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
+              知识：{item?.title ?? id}
+            </button>
+          );
+        })}
       </div>
 
       {!sameScreen && viewTabs(false)}

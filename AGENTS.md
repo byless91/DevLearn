@@ -24,6 +24,6 @@
 | P6 学习工作台与多课程 | [已批准任务与验收](docs/P6_TASKS.md) |
 | P7 交互图谱与个人标签 | [实施任务与验收](docs/P7_TASKS.md) |
 | P8 自编排阅读课 | [已批准实施的任务与验收](docs/P8_TASKS.md) |
-| P9 前端工程学习工作台重塑 | [P9-A/B/C 已验收，P9-D 已批准实施](docs/P9_TASKS.md) |
+| P9 前端工程学习工作台重塑 | [P9-A/B/C/D 已验收提交](docs/P9_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。

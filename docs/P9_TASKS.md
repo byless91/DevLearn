@@ -2,7 +2,7 @@
 
 **目标**　将 DevLearn 从“排版整齐的文档站”升级为连贯、高密度、统一的**工程学习工作台**：打通“读任务 → 写代码/看差异 → 问导师 → 进下一章”的同屏学习闭环，理顺左栏全局导航与外壳结构，收敛全站字号字重与操作层级，并进一步深化知识图谱的画布内交互。
 
-**状态**　**2026-11-29：P9-A（`aa3d3ea`）、P9-B（`384bbb8`）与 P9-C 已独立验收并批准提交；用户已批准实施 P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）**。基于 2026-11-29 审阅报告 `frontend_design_review.md`、总指导书两张参考图（[工作台参考](DevLearn-guide-V1.2/assets/workspace.jpg)、[图谱参考](DevLearn-guide-V1.2/assets/graph.jpg)）、`frontend-design` 技能（`~/.gemini/config/skills/frontend-design/SKILL.md`）与 [有效决策](DECISIONS.md)（D-06、D-08）完成方案编制。阶段起始提交 `1482e42`。
+**状态**　**2026-11-29：P9-A（`aa3d3ea`）、P9-B（`384bbb8`）、P9-C（`65f817b`）与 P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）已全部完成独立验收并获用户批准提交推送**（待用户重启本机服务体验后正式签核）。基于 2026-11-29 审阅报告 `frontend_design_review.md`、总指导书两张参考图（[工作台参考](DevLearn-guide-V1.2/assets/workspace.jpg)、[图谱参考](DevLearn-guide-V1.2/assets/graph.jpg)）、`frontend-design` 技能（`~/.gemini/config/skills/frontend-design/SKILL.md`）与 [有效决策](DECISIONS.md)（D-06、D-08）完成方案编制。阶段起始提交 `1482e42`。
 
 > **与 P8 的边界**：本计划聚焦前端信息架构、交互闭环与视觉体系重塑，**不改变后端安全边界、SQLite 表结构或 Agent Harness 协议**，也不替代 P8 自编排阅读课的真人真实模型试用与最终签核。
 
@@ -146,4 +146,8 @@
 - **2026-11-29 · P9-C 实施与独立验收**：
   - 变更范围：按 D-08 新增 `frontend/src/AppHeader.tsx`、`BindingDialog.tsx`、`TutorSettingsDialog.tsx`，改造 `LessonPane.tsx`、`LocalContent.tsx`、`Workspace.tsx`、`author.css`、`style.css` 及全部 4 份浏览器回归脚本（零新依赖、零后端改动）；经 1 轮返工补齐两处模态弹窗全局 `Escape` 监听。
   - 独立验证：`frontend/dist` 干净重建（`index-dtQ5w4Kx.js` / `index-ClAiao6A.css` SHA-256 核对一致）、`tsc --noEmit`、`openapi-typescript --check` 与离线 Node 单测 `10/10` 通过；主会话隔离端口 Edge 回归 `author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；人工审计 9 张新版截图全部达标。
-  - 2026-11-29 用户批准提交 P9-C，并批准实施 **P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）**。
+  - 2026-11-29 用户批准提交 P9-C（提交 `65f817b`），并批准实施 **P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）**。
+- **2026-11-29 · P9-D 实施与独立验收**：
+  - 变更范围：安装 `@fontsource/jetbrains-mono`（`frontend/package.json`、`pnpm-lock.yaml`），在 `main.tsx` 仅按需引入 `latin-400.css` / `latin-600.css`（本地 `.woff2` 总计 `42.02 KB`，零外部 CDN）；同步更新 `Editor.tsx`、`LessonPane.tsx`（带图谱同色系圆点的 `.knowledge-pill-dot`）、`Graph.tsx`（左上画布内悬浮搜索/操作条、去类型下拉框改由图例 chip 筛选、按需悬停/选中边标签、右侧画布内详情抽屉、移动端 `14px` 紧凑 fit 与全屏 + `Esc`）、`style.css` / `author.css`（全量收敛至 6 档字号 / 3 档字重变量与三级操作层级）及 `test/author_browser.mjs`、`test/browser.mjs`。
+  - 独立验证：`frontend/dist` 干净重建（`index-DYvhvMcm.js` / `index-2KBZq9_F.css` 与本地 `.woff2` 哈希核对一致）、CSS token 审计 0 处散落裸字号/裸字重/硬编码 `Consolas`、`tsc --noEmit` 与 `openapi-typescript --check` 退出 `0`、离线 Node 单测 `10/10` 通过；主会话隔离端口 Edge 回归 `author_browser.mjs --workbench-visual`、`--visual`（桌面 211/163 ms、移动 206/163 ms、P95 6.2–6.3 ms、`longTasksMs: []`）、`--assistant`、`course_browser.mjs` 全部退出 `0`；人工审计 8 张新版截图（`desktop-first-lesson.png`、`dark-diff.png`、`graph-desktop.png`、`graph-mobile.png`、`graph-empty.png`、`desktop.png`、`trial.png`、`pairing.png`）全部达标。未实跑占用固定 `8765` 端口的 `browser.mjs` 与 `launcher_browser.mjs`（断言已同步），未触发真实外部模型调用。
+  - 2026-11-29 用户批准提交并推送 P9-D 锁定基线（待用户重启本机服务体验后正式签核 P9）。

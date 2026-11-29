@@ -1,3 +1,5 @@
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-600.css";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, authorizationRejected, pair } from "./api";

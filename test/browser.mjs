@@ -260,7 +260,7 @@ try {
     element._cyreg.cy.elements(":visible").length), 0);
   await page.screenshot({ path: join(dir, "p2-graph-empty.png") });
   await search.fill("工具调用");
-  await page.getByLabel("节点类型").selectOption("concept");
+  await page.locator(".graph-legend-chip").filter({ hasText: "概念" }).click();
   await page.getByRole("button", { name: "适应视图" }).click();
   const nodePoint = await canvas.evaluate((element) => {
     const { x, y } = element._cyreg.cy.getElementById("tools").renderedPosition();
@@ -407,7 +407,7 @@ try {
   await graphButton.click();
   await graphDetails.getByRole("heading", { name: "工具调用", exact: true }).waitFor();
   assert.equal(await search.inputValue(), "工具调用");
-  assert.equal(await page.getByLabel("节点类型").inputValue(), "concept");
+  assert.equal(await page.locator(".graph-legend-chip").filter({ hasText: "概念" }).getAttribute("aria-pressed"), "true");
   assert.equal(await local.getAttribute("aria-pressed"), "true");
   assert.equal(await relation.getAttribute("aria-pressed"), "true");
   assert.deepEqual(await viewport(), graphViewport);
@@ -859,7 +859,7 @@ try {
 
   await page.getByRole("button", { name: "轨迹阅读", exact: true }).press("Enter");
   await local.press("Enter");
-  await page.getByLabel("节点类型").selectOption("domain");
+  await page.locator(".graph-legend-chip").filter({ hasText: "领域" }).click();
   await search.fill("没有匹配的知识点");
   await page.getByText("无匹配知识点，请调整筛选。").waitFor();
   await tagsButton.press("Enter");
@@ -869,7 +869,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "工具调用");
   assert.ok(await toolHeading.evaluate((el) => el === document.activeElement));
   assert.equal(await search.inputValue(), "");
-  assert.equal(await page.getByLabel("节点类型").inputValue(), "");
+  assert.equal(await page.locator(".graph-legend-chip").filter({ hasText: "领域" }).getAttribute("aria-pressed"), "false");
   assert.equal(await local.getAttribute("aria-pressed"), "false");
   await tagsButton.press("Enter");
   await tagNode("Agent 开发").press("Enter");

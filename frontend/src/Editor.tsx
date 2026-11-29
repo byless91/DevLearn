@@ -55,7 +55,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       occurrencesHighlight: "off",
       minimap: { enabled: false },
       fontSize: 14,
-      fontFamily: "Consolas, monospace",
+      fontFamily: '"JetBrains Mono", Consolas, monospace',
       scrollBeyondLastLine: false,
       readOnly,
     };
