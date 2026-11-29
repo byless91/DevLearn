@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { AppHeader } from "./AppHeader";
+import { BindingDialog } from "./BindingDialog";
 import { Tutor, type TutorControls } from "./Tutor";
+import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
@@ -49,8 +52,9 @@ export function Workspace() {
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [bindingForm, showBindingForm] = useState(false);
-  const directoryPanel = useRef<HTMLDetailsElement>(null);
-  const directoryTrigger = useRef<HTMLButtonElement>(null);
+  const bindingTrigger = useRef<HTMLElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
   const [bindingRoot, setBindingRoot] = useState("");
   const [bindingAction, setBindingAction] = useState("read");
   const [bindingPreview, setBindingPreview] = useState<Preview>();
@@ -248,11 +252,23 @@ export function Workspace() {
     setDiskRetry((value) => value + 1);
   }
 
-  function openPracticeDirectory() {
-    if (directoryPanel.current) directoryPanel.current.open = true;
+  function openBindingDialog() {
+    const focused = document.activeElement;
+    bindingTrigger.current = focused instanceof HTMLElement ? focused : null;
+    setBindingError("");
     showBindingForm(true);
-    setPanel("章节");
-    requestAnimationFrame(() => directoryTrigger.current?.focus());
+  }
+
+  function closeBindingDialog() {
+    showBindingForm(false);
+    setBindingPreview(undefined);
+    setBindingError("");
+    requestAnimationFrame(() => bindingTrigger.current?.focus({ preventScroll: true }));
+  }
+
+  function closeSettingsDialog() {
+    setSettingsOpen(false);
+    requestAnimationFrame(() => settingsTrigger.current?.focus({ preventScroll: true }));
   }
 
   async function changeBinding(operation: NonNullable<typeof bindingOperation>) {
@@ -283,6 +299,7 @@ export function Workspace() {
         setBindings((items) => items.filter((item) => item.id !== binding.id));
         buffers.current.delete(bufferKey);
         chooseWorkspace("practice-a");
+        showBindingForm(false);
       }
     } catch (error) {
       setBindingError(error instanceof Error ? error.message : String(error));
@@ -489,10 +506,27 @@ export function Workspace() {
     }
   }
 
+  const headerContext = contentVisible
+    ? "课程与内容"
+    : graphVisible
+      ? (knowledge ? `知识关系图谱 · ${knowledge.title}` : "知识关系图谱")
+      : course
+        ? `${domain}　/　${course.title}`
+        : "工程学习空间";
+
   return (<>
     <div className="shell" hidden={Boolean(author)} data-view={contentVisible ? "content" : undefined}
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
+      <AppHeader
+        contextLabel={headerContext}
+        actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : undefined}
+        actionRef={contentVisible ? contentBack : undefined}
+        onAction={contentVisible ? () => {
+          setContentVisible(false);
+          requestAnimationFrame(() => contentTrigger.current?.focus());
+        } : graphVisible ? returnToCourse : undefined}
+      />
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         <div className="mobilebar-tabs">
           {["章节", "学习", "导师"].map((p) => (
@@ -504,8 +538,20 @@ export function Workspace() {
         </div>
         {course && <span className="mobilebar-course" title={course.title}>{course.title}</span>}
       </div>
+      <div className="shell-body">
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
-        <div className="brand"><span className="brand-mark" aria-hidden="true" />DevLearn</div>
+        <div className="rail-nav" role="navigation" aria-label="主导航">
+          <button
+            className="rail-link"
+            aria-pressed={!graphVisible && !contentVisible}
+            onClick={() => { setContentVisible(false); setGraphVisible(false); setPanel("学习"); }}
+          >
+            学习
+          </button>
+          <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
+          <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
+            onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
+        </div>
         {course && (() => {
           const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
           const totalCount = course.lessons.length;
@@ -545,62 +591,29 @@ export function Workspace() {
             })}</div>
           </section>;
         })()}
-        <details ref={directoryPanel} className="rail-disclosure">
-        <summary>练习目录</summary>
-        <label>
-          当前练习目录
-          <select value={workspace} onChange={(e) => chooseWorkspace(e.target.value)}>
-            <option value="practice-a">练习 A</option>
-            <option value="practice-b">练习 B</option>
-            {project === builtin && bindings.map((item) => <option key={item.id} value={item.id}>{item.root}</option>)}
-          </select>
-        </label>
-        {project === builtin && <button ref={directoryTrigger} aria-expanded={bindingForm}
-          onClick={() => showBindingForm(!bindingForm)}>绑定本机目录</button>}
-        {project === builtin && bindingForm && <form className="binding-form" onSubmit={(event) => {
-          event.preventDefault();
-          void changeBinding("preview");
-        }}>
-          <label>本机绝对路径<input required disabled={pickingFolder} value={bindingRoot} onChange={(event) => {
-            setBindingRoot(event.target.value);
-            setBindingPreview(undefined);
-          }} /></label>
-          <button type="button" disabled={bindingBusy} onClick={() => void changeBinding("choose")}>选择文件夹</button>
-          {pickingFolder && <small role="status">请在 Windows 窗口选择文件夹，或取消后手动输入。</small>}
-          <label>绑定方式<select value={bindingAction} onChange={(event) => {
-            setBindingAction(event.target.value);
-            setBindingPreview(undefined);
-          }}>
-            <option value="read">只读接入已有练习</option>
-            <option value="initialize">在空目录初始化练习</option>
-          </select></label>
-          <button disabled={bindingBusy}>预览绑定</button>
-          {bindingPreview && <div className="binding-info">
-            <p>{bindingPreview.root}</p>
-            <p>{bindingPreview.file} · {bindingPreview.writable ? "初始化可写副本" : "只读接入"}</p>
-            <button type="button" disabled={bindingBusy} onClick={() => void changeBinding("confirm")}>确认绑定</button>
-          </div>}
-        </form>}
-        {bindingError && <p role="alert">{bindingError}</p>}
-        {binding && <div className="binding-info">
-          <p title={binding.root}>{binding.file} · {binding.writable ? "已初始化" : "只读"}</p>
-          <button disabled={bindingBusy} onClick={() => void changeBinding("unbind")}>解除绑定</button>
-        </div>}
-        </details>
-        <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
-        <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
-          onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
-        <div className="rail-layout-footer">
-          <button type="button" className="rail-reset-layout"
-            disabled={rail === RAIL_DEFAULT && right === RIGHT_DEFAULT}
-            onClick={() => {
-              setRail(RAIL_DEFAULT);
-              setRight(RIGHT_DEFAULT);
-              setLayoutResetNotice("已恢复默认栏宽。");
-            }}>
-            重置布局
+        <div className="rail-footer">
+          <button
+            type="button"
+            className="rail-footer-btn"
+            ref={settingsTrigger}
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <span aria-hidden="true">⚙</span> 导师设置
           </button>
-          {layoutResetNotice && <small className="rail-reset-status" role="status">{layoutResetNotice}</small>}
+          <div className="rail-layout-footer">
+            <button type="button" className="rail-reset-layout"
+              disabled={rail === RAIL_DEFAULT && right === RIGHT_DEFAULT}
+              onClick={() => {
+                setRail(RAIL_DEFAULT);
+                setRight(RIGHT_DEFAULT);
+                setLayoutResetNotice("已恢复默认栏宽。");
+              }}>
+              重置布局
+            </button>
+            {layoutResetNotice && <small className="rail-reset-status" role="status">{layoutResetNotice}</small>}
+          </div>
         </div>
       </nav>
       <div className="pane-splitter pane-splitter-left" role="separator" tabIndex={0}
@@ -614,13 +627,6 @@ export function Workspace() {
         onDoubleClick={() => setRail(RAIL_DEFAULT)}
         onKeyDown={(event) => keyResize("left", event)} />
       <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
-        {(course || contentVisible) && <div className="lesson-crumb-bar">
-          {course && <small className="lesson-crumb">{domain}　/　{course.title}</small>}
-          {contentVisible && <button className="lesson-back-btn" ref={contentBack} onClick={() => {
-            setContentVisible(false);
-            requestAnimationFrame(() => contentTrigger.current?.focus());
-          }}>返回学习位置</button>}
-        </div>}
         <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
@@ -636,7 +642,6 @@ export function Workspace() {
             <div><small>{knowledge?.title ?? "知识包"}{knowledge && " · " + knowledge.version}</small>
               <h1 tabIndex={-1} ref={graphHeading}>知识关系图谱</h1>
             </div>
-            <button onClick={returnToCourse}>返回课程</button>
           </header>
           {graphError && <div role="alert">
             <p>{graphError}</p><button onClick={() => setGraphRetry((value) => value + 1)}>重新加载图谱</button>
@@ -666,6 +671,7 @@ export function Workspace() {
             completionBusy={Boolean(status?.busy)}
             completionError={status?.error}
             knowledge={knowledge}
+            bindings={bindings}
             binding={binding}
             diskFile={diskFile}
             diskError={diskError}
@@ -684,7 +690,8 @@ export function Workspace() {
             changeError={changeError}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
-            onOpenPracticeDirectory={openPracticeDirectory}
+            onChooseWorkspace={chooseWorkspace}
+            onOpenBindingDialog={openBindingDialog}
             onComplete={() => void complete()}
             onGoChapter={go}
             onDiskChange={(operation, proposal) => void diskChange(operation, proposal)}
@@ -721,6 +728,25 @@ export function Workspace() {
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
           onReplyArrived={() => { if (panelRef.current !== "导师") setTutorUnread(true); }} />
       </div>
+      </div>
+      <BindingDialog
+        open={bindingForm && project === builtin}
+        binding={binding}
+        root={bindingRoot}
+        action={bindingAction}
+        preview={bindingPreview}
+        error={bindingError}
+        busy={bindingBusy}
+        pickingFolder={pickingFolder}
+        onRootChange={(value) => { setBindingRoot(value); setBindingPreview(undefined); }}
+        onActionChange={(value) => { setBindingAction(value); setBindingPreview(undefined); }}
+        onChooseFolder={() => void changeBinding("choose")}
+        onPreview={() => void changeBinding("preview")}
+        onConfirm={() => void changeBinding("confirm")}
+        onUnbind={() => void changeBinding("unbind")}
+        onClose={closeBindingDialog}
+      />
+      <TutorSettingsDialog open={settingsOpen} onClose={closeSettingsDialog} />
     </div>
     {author && <Author key={author.id} initial={author} packs={packs} learn={async (id) => {
       await refreshPacks();

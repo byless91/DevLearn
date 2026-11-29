@@ -39,6 +39,7 @@ export interface LessonPaneProps {
   completionBusy: boolean;
   completionError?: string;
   knowledge?: Knowledge;
+  bindings: Binding[];
   binding?: Binding;
   diskFile?: DiskFile;
   diskError: string;
@@ -57,7 +58,8 @@ export interface LessonPaneProps {
   changeError?: ChangeError;
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
-  onOpenPracticeDirectory: () => void;
+  onChooseWorkspace: (id: string) => void;
+  onOpenBindingDialog: () => void;
   onComplete: () => void;
   onGoChapter: (id: Step) => void;
   onDiskChange: (operation: "save" | "undo" | "proposal" | "commit" | "recovery", proposal?: string) => void;
@@ -79,6 +81,7 @@ export function LessonPane({
   completionBusy,
   completionError,
   knowledge,
+  bindings,
   binding,
   diskFile,
   diskError,
@@ -97,7 +100,8 @@ export function LessonPane({
   changeError,
   onSelectTab,
   onShowGraph,
-  onOpenPracticeDirectory,
+  onChooseWorkspace,
+  onOpenBindingDialog,
   onComplete,
   onGoChapter,
   onDiskChange,
@@ -177,11 +181,34 @@ export function LessonPane({
     </div>
   );
 
+  const workspaceControls = course.builtIn ? (
+    <div className="code-surface-workspace">
+      <select
+        className="code-workspace-select"
+        aria-label="当前练习目录"
+        value={workspace}
+        onChange={(event) => onChooseWorkspace(event.target.value)}
+      >
+        <option value="practice-a">练习 A</option>
+        <option value="practice-b">练习 B</option>
+        {bindings.map((item) => (
+          <option key={item.id} value={item.id}>{item.root}</option>
+        ))}
+      </select>
+      <button type="button" onClick={onOpenBindingDialog}>绑定本机目录</button>
+    </div>
+  ) : null;
+
   const renderCodeRegion = (includeCompactTabs: boolean) => {
     if (binding && (diskError || !diskFile)) {
       return (
         <>
-          {includeCompactTabs && <div className="lesson-compact-bar">{viewTabs(true)}</div>}
+          {(includeCompactTabs || workspaceControls) && (
+            <div className="lesson-compact-bar">
+              {workspaceControls}
+              {includeCompactTabs && viewTabs(true)}
+            </div>
+          )}
           {diskError ? (
             <div role="alert">
               <p>{diskError}</p>
@@ -286,6 +313,7 @@ export function LessonPane({
                 </span>
               </div>
               <div className="code-surface-right">
+                {workspaceControls}
                 {includeCompactTabs && viewTabs(true)}
                 {bindingActions}
               </div>
@@ -371,7 +399,7 @@ export function LessonPane({
                     {tab === "指导" && (
                       <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
                     )}
-                    {!binding && <button onClick={onOpenPracticeDirectory}>配置练习目录</button>}
+                    {!binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
                   </div>
                   {tab !== "指导" && (
                     <button
@@ -394,7 +422,10 @@ export function LessonPane({
           </section>
 
           {binding?.writable && tab === "测试" && (
-            <div className="lesson-compact-bar">{viewTabs(true)}</div>
+            <div className="lesson-compact-bar">
+              {workspaceControls}
+              {viewTabs(true)}
+            </div>
           )}
           {binding?.writable && (
             <ExercisePanel
@@ -430,7 +461,7 @@ export function LessonPane({
             <article className="lesson-guide">
               <div className="actions lesson-entry">
                 <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                {course.builtIn && !binding && <button onClick={onOpenPracticeDirectory}>配置练习目录</button>}
+                {course.builtIn && !binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
               </div>
               <LessonReading key={lessonKey} chapterKey={lessonKey} exercise={chapter.exercise}>
                 {chapter.markdown}

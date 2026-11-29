@@ -182,13 +182,12 @@ try {
   await cp(resolve("test/fixtures/p4-knowledge"), tagGraph, { recursive: true });
   await button(page, "课程与内容").press("Enter");
   const content = page.getByRole("region", { name: "课程与内容" });
-  await content.locator("summary").filter({ hasText: /^导入本机目录$/ }).press("Enter");
+  await button(content, "导入本机目录").press("Enter");
   await page.getByLabel("内容类型").selectOption("knowledge");
   await page.getByLabel("内容包绝对路径").fill(tagGraph);
   await button(page, "预览导入").press("Enter");
   await button(page, "确认导入").press("Enter");
   await content.getByText("已安装 响应轨迹图", { exact: true }).waitFor();
-  await content.locator("summary").filter({ hasText: /^知识包$/ }).press("Enter");
   await content.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
     .getByRole("button", { name: "打开知识包" }).press("Enter");
   await addToolTag(page, "待复习");

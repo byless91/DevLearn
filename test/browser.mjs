@@ -103,7 +103,6 @@ try {
   assert.equal(await resetLayoutBtn.isEnabled(), true);
   await resetLayoutBtn.press("Enter");
   assert.equal(Number(await railSplitter.getAttribute("aria-valuenow")), originalWidth);
-  const practiceDirectory = page.locator("summary").filter({ hasText: /^练习目录$/ });
 
   const submissions = [];
   const record = (request) => {
@@ -139,7 +138,6 @@ try {
   await page.reload();
   await loop.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
-  await practiceDirectory.press("Enter");
   await page.getByLabel("当前练习目录").selectOption("practice-b");
   await complete.waitFor();
   await page.getByLabel("当前练习目录").selectOption("practice-a");
@@ -520,6 +518,7 @@ try {
   await page.getByRole("button", { name: "预览绑定", exact: true }).click();
   await confirmBinding.click();
   await page.locator(".monaco-editor .view-lines").getByText(/已有只读练习/).waitFor();
+  await bindButton.click();
   await page.getByText("loop.py · 只读", { exact: true }).waitFor();
   await page.getByRole("button", { name: "解除绑定", exact: true }).click();
   assert.equal(await readFile(join(readOnly, "loop.py"), "utf8"), "# 已有只读练习\n");
@@ -785,13 +784,12 @@ try {
   await tools.click();
   const contentButton = page.getByRole("button", { name: "课程与内容", exact: true });
   const localContent = page.getByRole("region", { name: "课程与内容" });
-  const disclosure = (name) => localContent.locator("summary").filter({ hasText: new RegExp("^" + name + "$") });
   const packPath = page.getByLabel("内容包绝对路径");
   let externalAssets = 0;
   await page.route("https://example.invalid/**", (route) => { externalAssets++; return route.abort(); });
   await contentButton.click();
   await page.screenshot({ path: join(dir, "p6-content.png") });
-  await disclosure("导入本机目录").press("Enter");
+  await localContent.getByRole("button", { name: "导入本机目录", exact: true }).press("Enter");
   await packPath.fill(join(dataDir, "未找到的内容"));
   await page.getByRole("button", { name: "预览导入", exact: true }).click();
   await localContent.getByRole("alert").waitFor();
@@ -818,7 +816,7 @@ try {
   await page.getByRole("button", { name: "工具调用", exact: true }).click();
   await page.getByRole("button", { name: "学习：追踪工具结果" }).click();
   await page.getByRole("heading", { name: "追踪工具结果" }).waitFor();
-  assert.equal(await diskPicker.inputValue(), "practice-a");
+  assert.equal(await diskPicker.count(), 0);
   assert.equal(await page.getByLabel("当前项目").inputValue(), "trace-basics");
   await page.getByRole("heading", { name: "工具轨迹阅读" }).waitFor();
   await send.click();
@@ -837,7 +835,6 @@ try {
   assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
   assert.equal(await tutor.getByText(/先找 tool_request/).count(), 0);
   await contentButton.click();
-  await disclosure("知识包").press("Enter");
   await localContent.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
     .getByRole("button", { name: "打开知识包" }).click();
   await directRelations.press("Enter");
@@ -927,9 +924,9 @@ try {
   await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
   await tutor.getByText(/先找 tool_request/).waitFor();
   assert.equal(externalAssets, 0);
-  await contentButton.click();
-  await disclosure("导师设置").press("Enter");
-  const settingsPanel = page.getByRole("region", { name: "导师设置" });
+  const settingsButton = page.getByRole("button", { name: "导师设置", exact: true });
+  await settingsButton.click();
+  const settingsPanel = page.getByRole("dialog", { name: "导师设置" });
   const modelSetting = settingsPanel.getByLabel("DoCode 模型");
   const skillToggle = settingsPanel.getByLabel("启用分级提示 Skill");
   await settingsPanel.getByText("deepseek-v4.1-flash · 网关未实测", { exact: true }).waitFor();
@@ -940,19 +937,20 @@ try {
   await settingsPanel.getByRole("button", { name: "保存导师设置" }).click();
   await settingsPanel.getByText("导师设置已保存。").waitFor();
   await page.screenshot({ path: join(dir, "p4-tutor-settings.png") });
-  await page.getByRole("button", { name: "返回学习位置" }).click();
+  await page.keyboard.press("Escape");
+  await settingsPanel.waitFor({ state: "hidden" });
   await send.click();
   await tutor.getByText(/先验证一个可观察结果/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
-  await contentButton.click();
-  await disclosure("导师设置").press("Enter");
+  await settingsButton.click();
   assert.equal(await modelSetting.inputValue(), "glm-5.3-flashx");
   assert.ok(await skillToggle.isChecked());
   await skillToggle.uncheck();
   await settingsPanel.getByRole("button", { name: "保存导师设置" }).click();
   await settingsPanel.getByText("导师设置已保存。").waitFor();
-  await page.getByRole("button", { name: "返回学习位置" }).click();
+  await page.keyboard.press("Escape");
+  await settingsPanel.waitFor({ state: "hidden" });
   await page.getByLabel("当前项目").selectOption("trace-basics");
   await page.getByRole("button", { name: /追踪工具结果/ }).click();
   const finished = page.waitForResponse((response) =>

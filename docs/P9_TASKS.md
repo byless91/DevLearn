@@ -2,7 +2,7 @@
 
 **目标**　将 DevLearn 从“排版整齐的文档站”升级为连贯、高密度、统一的**工程学习工作台**：打通“读任务 → 写代码/看差异 → 问导师 → 进下一章”的同屏学习闭环，理顺左栏全局导航与外壳结构，收敛全站字号字重与操作层级，并进一步深化知识图谱的画布内交互。
 
-**状态**　**2026-11-29：P9-A（`aa3d3ea`）与 P9-B 已独立验收并批准提交；用户已批准实施 P9-C（信息架构与外壳统一），并已确认 P9-D 纳入可选 V4（本地离线打包 JetBrains Mono 子集）；P9-D 待本批验收后确认实施**。基于 2026-11-29 审阅报告 `frontend_design_review.md`、总指导书两张参考图（[工作台参考](DevLearn-guide-V1.2/assets/workspace.jpg)、[图谱参考](DevLearn-guide-V1.2/assets/graph.jpg)）、`frontend-design` 技能（`~/.gemini/config/skills/frontend-design/SKILL.md`）与 [有效决策](DECISIONS.md)（D-06、D-08）完成方案编制。阶段起始提交 `1482e42`。
+**状态**　**2026-11-29：P9-A（`aa3d3ea`）、P9-B（`384bbb8`）与 P9-C 已独立验收并批准提交；用户已批准实施 P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）**。基于 2026-11-29 审阅报告 `frontend_design_review.md`、总指导书两张参考图（[工作台参考](DevLearn-guide-V1.2/assets/workspace.jpg)、[图谱参考](DevLearn-guide-V1.2/assets/graph.jpg)）、`frontend-design` 技能（`~/.gemini/config/skills/frontend-design/SKILL.md`）与 [有效决策](DECISIONS.md)（D-06、D-08）完成方案编制。阶段起始提交 `1482e42`。
 
 > **与 P8 的边界**：本计划聚焦前端信息架构、交互闭环与视觉体系重塑，**不改变后端安全边界、SQLite 表结构或 Agent Harness 协议**，也不替代 P8 自编排阅读课的真人真实模型试用与最终签核。
 
@@ -142,4 +142,8 @@
 - **2026-11-29 · P9-B 实施与独立验收**：
   - 变更范围：按 D-08 新增 `frontend/src/LessonPane.tsx`、`frontend/src/TutorThread.tsx`，同步改造 `frontend/src/Tutor.tsx`、`Workspace.tsx`、`style.css` 及测试 `test/author_browser.mjs`（零新依赖、零后端改动）。
   - 独立验证：`frontend/dist` 干净重建（`index-DaJmGQ-Y.js` / `index-BukvqfIz.css` SHA-256 核对一致）、`tsc --noEmit` 与 `openapi-typescript --check` 退出 `0`、离线 Node 单测 `10/10` 通过；主会话隔离端口 Edge 回归 `author_browser.mjs --workbench-visual`、`--visual`（滑块误差 `0–0.39 px`，P95 6.2 ms，0 长任务）、`course_browser.mjs` 均退出 `0`；人工审计 6 张新版截图（`desktop-first-lesson.png`、`desktop-tutor-feedback.png`、`dark-editor-find.png`、`dark-diff.png`、`mobile-first-lesson.png`、`mobile-tutor.png`）全部达标。
-  - 2026-11-29 用户批准提交 P9-B，并批准实施 **P9-C（信息架构与外壳统一）**。
+  - 2026-11-29 用户批准提交 P9-B（提交 `384bbb8`），并批准实施 **P9-C（信息架构与外壳统一）**。
+- **2026-11-29 · P9-C 实施与独立验收**：
+  - 变更范围：按 D-08 新增 `frontend/src/AppHeader.tsx`、`BindingDialog.tsx`、`TutorSettingsDialog.tsx`，改造 `LessonPane.tsx`、`LocalContent.tsx`、`Workspace.tsx`、`author.css`、`style.css` 及全部 4 份浏览器回归脚本（零新依赖、零后端改动）；经 1 轮返工补齐两处模态弹窗全局 `Escape` 监听。
+  - 独立验证：`frontend/dist` 干净重建（`index-dtQ5w4Kx.js` / `index-ClAiao6A.css` SHA-256 核对一致）、`tsc --noEmit`、`openapi-typescript --check` 与离线 Node 单测 `10/10` 通过；主会话隔离端口 Edge 回归 `author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；人工审计 9 张新版截图全部达标。
+  - 2026-11-29 用户批准提交 P9-C，并批准实施 **P9-D（视觉体系收敛、图谱画布深化与 V4 本地离线 JetBrains Mono 等宽字体）**。

@@ -145,7 +145,6 @@ async function prepareDiskExercise(page) {
   const practice = join(data, "Mini Agent 练习");
   const path = join(practice, "loop.py");
   await mkdir(practice);
-  await page.locator("summary").filter({ hasText: /^练习目录$/ }).click();
   await button(page, "绑定本机目录").click();
   await page.getByLabel("本机绝对路径").fill(practice);
   await page.getByLabel("绑定方式").selectOption("initialize");
@@ -231,7 +230,6 @@ async function learnTools(page, workspace, path, original) {
 }
 
 async function recoverDiskExercise(page, workspace, path, original, saved) {
-  await page.locator("summary").filter({ hasText: /^练习目录$/ }).click();
   await page.getByLabel("当前练习目录").selectOption(workspace);
   await button(page, "03　实现工具调用").click();
   await button(page, "已完成").waitFor();
@@ -308,7 +306,7 @@ async function runImportedProject(browser) {
     const firstPid = service.pid;
     const page = await open(browser, service.code);
     await page.getByRole("button", { name: "课程与内容" }).click();
-    await page.locator("summary").filter({ hasText: /^导入本机目录$/ }).click();
+    await button(page, "导入本机目录").click();
     await page.getByLabel("内容包绝对路径").fill(pack);
     await page.getByRole("button", { name: "预览导入" }).click();
     await page.getByRole("button", { name: "确认导入" }).click();

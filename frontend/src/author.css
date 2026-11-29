@@ -18,19 +18,27 @@
 .author textarea { resize: vertical; }
 .author-header {
   flex: 0 0 auto;
-  position: sticky; top: 0; z-index: 5; min-height: 64px;
-  display: flex; align-items: center; gap: 12px;
-  padding: 8px clamp(18px, 3cqw, 40px); background: var(--canvas);
+  position: sticky; top: 0; z-index: 5; min-height: 48px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px clamp(16px, 2.6cqw, 32px); background: var(--canvas);
   border-bottom: 1px solid var(--line);
 }
+.brand.author-brand {
+  font-size: 19px; gap: 7px; letter-spacing: -0.9px;
+}
+.author-brand .brand-mark {
+  flex-basis: 17px; width: 17px; height: 20px; background-size: 4px 20px;
+}
+.author-brand .brand-mark::before { width: 4px; height: 13px; }
+.author-brand .brand-mark::after { width: 4px; height: 10px; }
 .author-header-divider {
-  width: 1px; height: 20px; background: var(--line); flex: none;
+  width: 1px; height: 18px; background: var(--line); flex: none;
 }
 .author .author-back {
   white-space: nowrap;
-  color: var(--text); font-weight: 550; font-size: 13.5px;
+  color: var(--text); font-weight: 550; font-size: 13px;
   background: var(--surface); border: 1px solid var(--field-line);
-  border-radius: var(--radius-control); padding: 6px 12px;
+  border-radius: var(--radius-control); padding: 4px 11px;
 }
 .author .author-back:hover:not(:disabled) {
   background: var(--selection); border-color: var(--control-hover-line); color: var(--accent-strong);
