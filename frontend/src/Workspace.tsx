@@ -1,39 +1,33 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Tutor, type TutorControls } from "./Tutor";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
-import { ExercisePanel } from "./ExercisePanel";
 import { LocalContent, type Pack } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
-import { LessonReading } from "./LessonReading";
 import { useChapterMarker } from "./AuthorPresentation";
+import {
+  LessonPane,
+  type Binding,
+  type BufferDraft as Draft,
+  type Change,
+  type ChangeError,
+  type Course,
+  type DiskFile,
+  type LessonTab,
+  type Progress,
+  type Step,
+} from "./LessonPane";
 import type { components } from "./schema";
 
-const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
 const builtin = "mini-agent";
-type Course = components["schemas"]["CourseView"];
-type Step = Course["lessons"][number]["id"];
-type Progress = NonNullable<Course["progress"][Step]>;
 type WorkspaceId = string;
-type Binding = components["schemas"]["Binding"];
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
-type DiskFile = components["schemas"]["FileView"];
-type Change = components["schemas"]["ChangeView"];
-type Draft = { text: string; version: number; baseRevision?: string; baseText?: string };
 const progressLabels: Record<Progress, string> = {
   new: "未开始",
   learning: "学习中",
   completed: "已完成",
 };
-const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
-  applied: "已应用 · 只读查看这次修改",
-  undone: "已撤销 · 只读查看撤销前的差异",
-  outdated: "当前文件版本已变化 · 只读查看这次修改",
-};
-type ChangeError = { text: string; retryProposal?: string; reload?: boolean };
-const tabLabels = { 指导: "指导", 编辑: "编辑", Diff: "修改对比", 测试: "测试" } as const;
-type LessonTab = keyof typeof tabLabels;
 const RAIL_DEFAULT = 216;
 const RAIL_MIN = 180;
 const RAIL_MAX = 280;
@@ -41,7 +35,6 @@ const RIGHT_DEFAULT = 300;
 const RIGHT_MIN = 265;
 const RIGHT_MAX = 440;
 const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
-const trimPeriod = (value: string) => value.trim().replace(/[。.]+$/u, "");
 
 export function Workspace() {
   const [project, setProject] = useState(builtin);
@@ -513,30 +506,45 @@ export function Workspace() {
       </div>
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="brand"><span className="brand-mark" aria-hidden="true" />DevLearn</div>
-        {course && <section className="chapter-list" aria-label="课程章节">
-          <h2>{course.title}</h2>
-          {availableCourses.length > 1 && <label>
-            当前项目<select value={project} aria-describedby={hasDraft ? "course-draft" : undefined}
-              onChange={(e) => openProject(e.target.value)}>
-              {availableCourses.map((item) =>
-                <option key={item.id} value={item.id}>{item.title} · {item.builtIn ? "代码练习" : "阅读课"}</option>)}
-            </select>
-            {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
-          </label>}
-          <div ref={chapterTrack} className="chapter-track">{course.lessons.map((lesson, index) => {
-            const state = course.progress[lesson.id] ?? "new";
-            const number = String(index + 1).padStart(2, "0");
-            return <button className="chapter-link" key={lesson.id}
-              aria-label={number + "　" + lesson.title} aria-description={progressLabels[state]}
-              aria-pressed={activeChapter === lesson.id} data-chapter-active={activeChapter === lesson.id} onClick={() => go(lesson.id)}>
-              <span className="chapter-number">{number}</span>
-              <span>{lesson.title}</span>
-              <small aria-hidden="true" data-progress={state}>
-                {state === "completed" ? "✓" : state === "learning" ? "◔" : "○"} {progressLabels[state]}
-              </small>
-            </button>;
-          })}</div>
-        </section>}
+        {course && (() => {
+          const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
+          const totalCount = course.lessons.length;
+          const pct = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;
+          return <section className="chapter-list" aria-label="课程章节">
+            <h2>{course.title}</h2>
+            <div className="course-progress" aria-label="课程进度">
+              <div className="course-progress-meta">
+                <span>学习进度</span>
+                <small>{completedCount} / {totalCount}</small>
+              </div>
+              <div className="course-progress-bar" role="progressbar" aria-label="课程完成进度"
+                aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                <span style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+            {availableCourses.length > 1 && <label>
+              当前项目<select value={project} aria-describedby={hasDraft ? "course-draft" : undefined}
+                onChange={(e) => openProject(e.target.value)}>
+                {availableCourses.map((item) =>
+                  <option key={item.id} value={item.id}>{item.title} · {item.builtIn ? "代码练习" : "阅读课"}</option>)}
+              </select>
+              {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
+            </label>}
+            <div ref={chapterTrack} className="chapter-track">{course.lessons.map((lesson, index) => {
+              const state = course.progress[lesson.id] ?? "new";
+              const number = String(index + 1).padStart(2, "0");
+              return <button className="chapter-link" key={lesson.id}
+                aria-label={number + "　" + lesson.title} aria-description={progressLabels[state]}
+                aria-pressed={activeChapter === lesson.id} data-chapter-active={activeChapter === lesson.id} onClick={() => go(lesson.id)}>
+                <span className="chapter-number">{number}</span>
+                <span className="chapter-title">{lesson.title}</span>
+                <span className="chapter-state-dot" aria-hidden="true" data-progress={state}>
+                  {state === "completed" ? "✓" : ""}
+                </span>
+              </button>;
+            })}</div>
+          </section>;
+        })()}
         <details ref={directoryPanel} className="rail-disclosure">
         <summary>练习目录</summary>
         <label>
@@ -644,135 +652,47 @@ export function Workspace() {
             }} />}
         </div>
         <div className="workbench-chapter" hidden={graphVisible} data-tab={tab}>
-        {course && chapter && <>
-          <header className="chapter-heading">
-            <small>第 {(chapterNumber ?? 0) + 1} 章</small>
-            <h1>{chapter.title}</h1>
-            <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
-          </header>
-          <div className="actions knowledge-links" aria-label="本章知识">
-            {chapter.knowledgeIds.map((id) =>
-              <button key={id} onClick={() => showGraph(id, course.knowledgePack)}>
-                知识：{knowledge?.packId === course.knowledgePack
-                  ? knowledge.nodes.find((item) => item.id === id)?.title ?? id : id}
-              </button>)}
-          </div>
-          <div className="lesson-tabs" role="group" aria-label="章节视图">
-            {lessonTabs.map((t) => (
-              <button key={t} aria-pressed={t === tab} onClick={() => { setChange(undefined); setTab(t); }}>
-                {t === "编辑" && !course.builtIn ? "原稿" : tabLabels[t]}
-              </button>
-            ))}
-          </div>
-          {appliedHere && <div className="file-change-notice" ref={appliedStatus} tabIndex={-1} role="status">
-            <strong>已将修改应用到 {appliedHere.file}。</strong>
-            {tab !== "测试" && (!pending || review) && <button className="primary" onClick={() => { setChange(undefined); setTab("测试"); }}>打开本步测试</button>}
-          </div>}
-          {changeError && <div className="operation-alert" role="alert">
-            <p>{changeError.text}</p>
-            {changeError.retryProposal && <button onClick={() => void diskChange("proposal", changeError.retryProposal)}>重试读取提案</button>}
-            {changeError.reload && !diskError && <button onClick={reloadFile}>重新读取文件</button>}
-          </div>}
-          {binding?.writable && <ExercisePanel key={lessonKey} workspace={workspace} step={step}
-            packVersion={course.version} file={course.file} revision={diskError ? undefined : diskFile?.revision}
-            dirty={dirty} busyTutor={tutorBusy} hidden={tab !== "测试"} />}
-          {tab === "测试" ? null : tab === "指导" ? (
-            <article className="lesson-guide">
-              <div className="actions lesson-entry">
-                <button className="primary" onClick={() => setTab("编辑")}>打开 {course.file}</button>
-                {course.builtIn && !binding && <button onClick={openPracticeDirectory}>配置练习目录</button>}
-              </div>
-              <LessonReading key={lessonKey} chapterKey={lessonKey} exercise={chapter.exercise}>{chapter.markdown}</LessonReading>
-              <div className="actions">
-                <button disabled={progress === "completed" || completion?.busy} onClick={() => void complete()}>
-                  {status?.busy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
-                </button>
-              </div>
-              {status?.error && <p role="alert">{status.error}</p>}
-              <footer className="lesson-footer-meta">
-                <span>来源：{trimPeriod(course.source)}</span>
-                <span aria-hidden="true">·</span>
-                <span>版本 {course.version}</span>
-                {trimPeriod(course.rights) && <>
-                  <span aria-hidden="true">·</span>
-                  <span>{trimPeriod(course.rights)}</span>
-                </>}
-              </footer>
-          </article>
-          ) : binding && (diskError || !diskFile) ? (
-            diskError ? <div role="alert"><p>{diskError}</p>
-              <button onClick={reloadFile}>重新读取文件</button></div>
-              : <p role="status">正在读取练习文件…</p>
-          ) : (() => {
-            const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
-            const rev8 = diskFile?.revision.slice(0, 8) ?? "";
-            const rev12 = diskFile?.revision.slice(0, 12) ?? "";
-            const statusBadge = binding
-              ? (!binding.writable ? `只读 · ${rev8}` : dirty ? `未保存 · ${rev8}` : `已保存 · ${rev8}`)
-              : course.builtIn ? (hasDraft ? "页面暂存 · 已修改" : "页面暂存") : "只读原稿";
-            const statusDetail = binding
-              ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ") + rev12 + (dirty ? " · 有未保存草稿" : " · 已保存")
-              : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读";
-            const editorNode = <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
-              <Editor scope={pending ? "preview/" + pending.view.id : bufferKey} file={course.file}
-                starter={pending?.view.after ?? diskFile?.text ?? course.starter}
-                fileRevision={diskFile?.revision}
-                compareTo={pending?.view.before} readOnly={!course.builtIn || Boolean(pending || (binding && !binding.writable))}
-                diff={tab === "Diff"} revealChanges={Boolean(pending)} buffers={pending ? previews.current : buffers.current}
-                onSelection={(selection, version) => {
-                  if (!pending) setSelected({ key: lessonKey, selection, version });
-                }} />
-            </Suspense>;
-            const bindingActions = binding && diskFile ? (
-              <div className={codeSurface ? "code-surface-actions" : "actions"}>
-                {pending ? <>
-                  {!review && pending.view.kind !== "recovery" && <button className="primary" disabled={changeBusy} onClick={() => void diskChange("commit")}>
-                    {pending.view.kind === "undo" ? "确认撤销" : pending.view.kind === "save" ? "确认保存" : "应用修改"}
-                  </button>}
-                  <button disabled={changeBusy} onClick={() => { setChange(undefined); setTab("编辑"); }}>
-                    {review ? "关闭差异" : "取消预览"}
-                  </button>
-                </> : <>
-                  {binding.writable && <>
-                    <button className={dirty ? "primary" : undefined} disabled={!dirty || changeBusy || changeError?.reload} onClick={() => void diskChange("save")}>
-                      {stale ? "与最新文件比较草稿" : "预览保存"}
-                    </button>
-                    <button disabled={!diskFile.canUndo || dirty || changeBusy || changeError?.reload} onClick={() => void diskChange("undo")}>预览撤销</button>
-                    {diskFile.recoveryRequired && <button disabled={changeBusy}
-                      onClick={() => void diskChange("recovery")}>比较恢复记录</button>}
-                  </>}
-                  {!changeError?.reload && <button disabled={changeBusy} onClick={reloadFile}>重新读取文件</button>}
-                </>}
-              </div>
-            ) : null;
-            return <>
-              {binding && diskFile && <>
-                {stale && <p role="status">磁盘已更新。草稿仍保留，可与最新版本比较后确认。</p>}
-                {diskFile.recoveryRequired && <p role="status">检测到未确认的磁盘变更。请先比较内容。</p>}
-                {pending && <p tabIndex={-1} ref={diffHeading}>
-                  目标 {pending.view.file} · 基准 {pending.view.revision.slice(0, 12)}
-                  {review && " · " + reviewLabels[review]}
-                </p>}
-                {pending?.view.kind === "recovery" && <p>比较操作前的快照和当前磁盘内容。</p>}
-              </>}
-              {codeSurface ? <div className="code-surface">
-                <div className="code-surface-bar">
-                  <div className="code-surface-info">
-                    <span className="code-surface-file">{course.file}</span>
-                    <span className="code-surface-status" data-dirty={dirty || (!binding && hasDraft) || undefined}
-                      title={statusDetail} aria-label={statusDetail}>{statusBadge}</span>
-                  </div>
-                  {bindingActions}
-                </div>
-                {editorNode}
-              </div> : <>
-                <p className="muted" title={statusDetail}>{statusBadge}</p>
-                {bindingActions}
-                {editorNode}
-              </>}
-            </>;
-          })()}
-        </>}
+        {course && chapter && (
+          <LessonPane
+            course={course}
+            chapter={chapter}
+            chapterNumber={chapterNumber ?? 0}
+            lessonKey={lessonKey}
+            workspace={workspace}
+            step={step}
+            tab={tab}
+            lessonTabs={lessonTabs}
+            progress={progress}
+            completionBusy={Boolean(status?.busy)}
+            completionError={status?.error}
+            knowledge={knowledge}
+            binding={binding}
+            diskFile={diskFile}
+            diskError={diskError}
+            dirty={dirty}
+            hasDraft={hasDraft}
+            stale={stale}
+            tutorBusy={tutorBusy}
+            bufferKey={bufferKey}
+            buffers={buffers.current}
+            previews={previews.current}
+            pending={pending}
+            appliedHere={appliedHere}
+            appliedStatusRef={appliedStatus}
+            diffHeadingRef={diffHeading}
+            changeBusy={changeBusy}
+            changeError={changeError}
+            onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
+            onShowGraph={(id, pack) => showGraph(id, pack)}
+            onOpenPracticeDirectory={openPracticeDirectory}
+            onComplete={() => void complete()}
+            onGoChapter={go}
+            onDiskChange={(operation, proposal) => void diskChange(operation, proposal)}
+            onReloadFile={reloadFile}
+            onCancelPending={() => { setChange(undefined); setTab("编辑"); }}
+            onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version })}
+          />
+        )}
         </div>
         </div>
       </main>
@@ -790,11 +710,13 @@ export function Workspace() {
         <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
-          step={step} title={chapter?.title}
+          step={step} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
+          title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}
           disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
           onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
+          onClearSelection={() => setSelected((prev) => ({ ...prev, selection: "" }))}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
           onReplyArrived={() => { if (panelRef.current !== "导师") setTutorUnread(true); }} />

@@ -1,12 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import Markdown from "react-markdown";
 import { api } from "./api";
 import type { GraphMentorContext } from "./Graph";
 import type { components } from "./schema";
-
-const tutorMarkdownElements = [
-  "p", "strong", "em", "code", "pre", "ul", "ol", "li", "blockquote", "h3", "h4", "br", "hr",
-];
+import { TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
 
 export interface TutorProps {
   ref?: Ref<TutorControls>;
@@ -17,24 +13,28 @@ export interface TutorProps {
   project: string;
   offlineOnly: boolean;
   step: string;
+  file?: string;
+  chapterNumber?: number;
+  chapterObjective?: string;
   selection: string;
+  onClearSelection?: () => void;
   version: number;
   title?: string;
   packVersion?: string;
   courseQuestion?: string;
   disk?: { revision?: string; writable: boolean; dirty: boolean };
   onProposal: (id: string) => void;
-  onCompleted: (context: Reply["context"]) => void;
+  onCompleted: (context: TutorReply["context"]) => void;
   onReplyArrived?: (runId: string) => void;
 }
+
 type RelationRef = components["schemas"]["RelationRef"];
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
 }
-type Reply = components["schemas"]["State"];
-const terminal = (s: string) =>
-  ["completed", "failed", "cancelled"].includes(s);
-const labels: Record<Reply["status"], string> = {
+
+const terminal = (s: string) => ["completed", "failed", "cancelled"].includes(s);
+const labels: Record<TutorReply["status"], string> = {
   starting: "正在启动",
   running: "执行中",
   cancelling: "正在取消",
@@ -51,8 +51,8 @@ const failures: Record<string, string> = {
 };
 
 export function Tutor(props: TutorProps) {
-  const [reply, show] = useState<Reply>();
-  const [records, save] = useState<Record<string, Reply>>({});
+  const [reply, show] = useState<TutorReply>();
+  const [threads, setThreads] = useState<Record<string, TutorTurn[]>>({});
   const [mode, setMode] = useState("simulated");
   const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
@@ -67,21 +67,28 @@ export function Tutor(props: TutorProps) {
   const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
   const prompt = (actualMode === "real" ? props.courseQuestion : drafts[group] ?? props.courseQuestion) ?? "";
   const error = failure?.group === group ? failure.message : "";
+  const canSend = Boolean(
+    props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))),
+  );
+
   function fail(message: string) {
     setFailure(message ? { group, message } : undefined);
   }
+
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
+
   useEffect(() => {
     if (!props.packVersion) return;
     let current = true;
     void api("/history?workspace=" + props.workspace + "&step=" + props.step +
       (props.project === "mini-agent" ? "" : "&project=" + props.project))
-      .then(({ last }) => {
-        if (current && last)
-          save((previous) =>
-            previous[selected] ? previous : { ...previous, [selected]: last },
+      .then(({ last }: { last?: TutorReply | null }) => {
+        if (current && last) {
+          setThreads((previous) =>
+            previous[selected]?.length ? previous : { ...previous, [selected]: [{ runId: last.runId, reply: last }] },
           );
+        }
       })
       .catch((e) => {
         if (current) fail(String(e));
@@ -90,22 +97,31 @@ export function Tutor(props: TutorProps) {
       current = false;
     };
   }, [selected, props.workspace, props.step, props.project, props.packVersion]);
-  function remember(run: Reply) {
+
+  function remember(run: TutorReply, question?: string) {
     show(run);
     const { workspace, step, relation } = run.context;
-    save((previous) => ({
-      ...previous,
-      [run.context.project + "/" + workspace + "/" + (relation ? "graph" : step)]: run,
-    }));
+    const key = run.context.project + "/" + workspace + "/" + (relation ? "graph" : step);
+    setThreads((previous) => {
+      const list = previous[key] ?? [];
+      const idx = list.findIndex((entry) => entry.runId === run.runId);
+      if (idx >= 0) {
+        const next = [...list];
+        next[idx] = { ...next[idx], reply: run, ...(question && !next[idx].question ? { question } : {}) };
+        return { ...previous, [key]: next };
+      }
+      return { ...previous, [key]: [...list, { runId: run.runId, question, reply: run }] };
+    });
     if (!relation && run.status === "completed") props.onCompleted(run.context);
   }
-  async function attach(run: Reply, live = false) {
-    const notifyArrival = (finalRun: Reply) => {
+
+  async function attach(run: TutorReply, live = false, question?: string) {
+    const notifyArrival = (finalRun: TutorReply) => {
       if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
       notifiedRuns.current.add(finalRun.runId);
       props.onReplyArrived?.(finalRun.runId);
     };
-    remember(run);
+    remember(run, question);
     sessionStorage.setItem("devlearn.last", run.runId);
     if (terminal(run.status)) {
       notifyArrival(run);
@@ -122,8 +138,8 @@ export function Tutor(props: TutorProps) {
     const finish = async () => {
       source.close();
       try {
-        const latest: Reply = await api(base);
-        remember(latest);
+        const latest: TutorReply = await api(base);
+        remember(latest, question);
         notifyArrival(latest);
       } catch (e) {
         fail(String(e));
@@ -133,7 +149,7 @@ export function Tutor(props: TutorProps) {
     source.addEventListener("reset", (e) => {
       current = JSON.parse(e.data);
       seq = current.seq;
-      remember(current);
+      remember(current, question);
       if (terminal(current.status)) void finish();
     });
     source.addEventListener("update", (e) => {
@@ -146,15 +162,13 @@ export function Tutor(props: TutorProps) {
             event.seq > seq + 1) throw new Error("事件需要重新同步");
       } catch {
         source.close();
-        void api(base).then((r) => attach(r, live)).catch(err => {fail(String(err));setBusy(false);});
+        void api(base).then((r) => attach(r, live, question)).catch((err) => {
+          fail(String(err));
+          setBusy(false);
+        });
         return;
       }
-      if (
-        event.runId !== run.runId ||
-        !Number.isInteger(event.seq) ||
-        event.seq <= seq
-      )
-        return;
+      if (event.runId !== run.runId || !Number.isInteger(event.seq) || event.seq <= seq) return;
       seq = event.seq;
       current = { ...current, seq, status: "running" };
       if (event.type === "delta") current.text += event.payload.text;
@@ -162,19 +176,15 @@ export function Tutor(props: TutorProps) {
       if (event.type === "approval") current.pending = event.payload.callId;
       if (event.type === "proposal") current.proposal = event.payload.id;
       if (["approved", "rejected"].includes(event.type)) current.pending = null;
-      if (
-        event.type === "completed" ||
-        event.type === "failed" ||
-        event.type === "cancelled"
-      ) {
+      if (event.type === "completed" || event.type === "failed" || event.type === "cancelled") {
         current.status = event.type;
         current.reason = event.payload.reason ?? null;
         current.pending = null;
-        remember(current);
+        remember(current, question);
         void finish();
         return;
       }
-      remember(current);
+      remember(current, question);
     });
     source.onerror = () => {
       fail("事件流断开，正在重连");
@@ -182,7 +192,7 @@ export function Tutor(props: TutorProps) {
         .then((latest) => {
           if (stream.current === source && terminal(latest.status)) {
             source.close();
-            remember(latest);
+            remember(latest, question);
             notifyArrival(latest);
             setBusy(false);
             fail("");
@@ -192,10 +202,11 @@ export function Tutor(props: TutorProps) {
     };
     source.onopen = () => fail("");
   }
+
   useEffect(() => {
     let mounted = true;
     const last = sessionStorage.getItem("devlearn.last");
-    if (last)
+    if (last) {
       void api("/runs/" + last)
         .then((r) => {
           if (mounted) void attach(r);
@@ -203,13 +214,16 @@ export function Tutor(props: TutorProps) {
         .catch(() => {
           sessionStorage.removeItem("devlearn.last");
         });
+    }
     return () => {
       mounted = false;
       stream.current?.close();
     };
   }, []);
-  async function send(relation?: RelationRef) {
-    if (busy || !props.packVersion || (!relation && !prompt.trim())) return;
+
+  async function send(relation?: RelationRef, overrideQuestion?: string) {
+    const outgoing = (overrideQuestion ?? prompt).trim();
+    if (busy || !props.packVersion || (!relation && !outgoing)) return;
     if (!relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
     fail("");
@@ -226,20 +240,24 @@ export function Tutor(props: TutorProps) {
             version: props.version,
             mode: actualMode,
             exercise: props.disk || props.offlineOnly ? false : exercise,
-            question: prompt,
+            question: outgoing,
             ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
           }),
         }),
         true,
+        relation ? undefined : outgoing,
       );
     } catch (e) {
       fail(String(e));
       setBusy(false);
     }
   }
+
   useImperativeHandle(props.ref, () => ({ explain: (relation) => { void send(relation); } }));
-  const visible = records[props.showingGraph ? group + "/graph" : selected];
-  const relation = visible?.context.relation;
+
+  const threadKey = props.showingGraph ? group + "/graph" : selected;
+  const turns = threads[threadKey] ?? [];
+
   return (
     <aside className="tutor">
       <header>
@@ -248,145 +266,93 @@ export function Tutor(props: TutorProps) {
           {props.showingGraph ? "图谱提问 · 离线模拟" : props.title ? "已关联 · " + props.title : "正在等待课程"}
         </small>
       </header>
-      <section className="history" aria-live="polite">
-        {visible ? (
-          <>
-            <div className="tutor-card">
-              {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
-              <small className="tutor-status-meta">
-                {visible.mode === "real" ? "DoCode" : "模拟"} ·{" "}
-                {labels[visible.status]}
-              </small>
-              {visible.text && <div className="tutor-response">
-                <Markdown skipHtml unwrapDisallowed allowedElements={tutorMarkdownElements}>{visible.text}</Markdown>
-              </div>}
-              {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
-              {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
-              {visible.mode === "real" && <small>
-                成本 {visible.metrics.cost ?? "未知"}{!visible.metrics.usage && " · 用量未知"}
-              </small>}
-              {visible.proposal && visible.status === "completed" &&
-                <button type="button" onClick={() => props.onProposal(visible.proposal!)}>查看修改提案</button>}
-              {relation && <ul className="graph-sources">
-                {relation.citations.map((source) => <li key={source.url}>
-                  <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-                  <small>{source.version}</small>
-                </li>)}
-              </ul>}
-              {visible.reason && <p className="tutor-reason">{failures[visible.reason] ?? visible.reason}</p>}
-              {visible.tool && (
-                <small>
-                  工具 · {String(visible.tool.name)} ·{" "}
-                  {visible.tool.stage === "tool_execution_end"
-                    ? "已结束"
-                    : visible.status === "failed" || visible.status === "cancelled"
-                      ? "已中断"
-                      : "执行中"}
-                </small>
-              )}
-              {(visible.metrics.totalMs !== null || visible.metrics.usage) && <details className="run-details">
-                <summary>调用详情</summary>
-                {visible.metrics.totalMs !== null && <small>
-                  总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
-                </small>}
-                {visible.metrics.usage && <small>
-                  输入 {visible.metrics.usage.input} · 输出 {visible.metrics.usage.output} tokens
-                </small>}
-              </details>}
-            </div>
-            {visible.pending && (
-              <div className="tutor-approval" role="group" aria-labelledby="tutor-approval-question">
-                <p id="tutor-approval-question">允许读取本步练习反馈？</p>
-                {[true, false].map((allow) => (
-                  <button
-                    key={String(allow)}
-                    onClick={() =>
-                      void api("/runs/" + visible.runId + "/approval", {
-                        callId: visible.pending,
-                        allow,
-                      }).catch((e) => fail(String(e)))
-                    }
-                  >
-                    {allow ? "允许一次" : "拒绝"}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        ) : props.showingGraph && props.graphContext && props.graphContext.relations.length > 0 ? (
-          <section className="tutor-graph-prompts" aria-label="当前节点推荐关系提问">
-            <small className="tutor-graph-eyebrow">当前节点 · {props.graphContext.nodeTypeLabel}</small>
-            <h3>{props.graphContext.nodeTitle}</h3>
-            <p className="tutor-graph-hint">点击一条直接关系，由导师结合证据说明方向与依据：</p>
-            <div className="tutor-graph-actions">
-              {props.graphContext.relations.map((item) => (
-                <button key={item.id} type="button" className="tutor-graph-prompt"
-                  disabled={busy || !props.packVersion}
-                  onClick={() => void send({
-                    id: item.id,
-                    graphVersion: item.graphVersion,
-                    ...(item.graphId ? { graphId: item.graphId } : {}),
-                  })}>
-                  向导师询问：{item.sourceTitle} · {item.label} → {item.targetTitle}
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : (
-          <p className="tutor-empty">{props.showingGraph ? "在图谱详情选择一条关系，向导师询问它的方向和依据。"
-            : props.offlineOnly ? "可以选中原稿中的一条记录，向导师核对当前章节。"
-              : "选择练习代码，向导师询问当前步骤。"}</p>
-        )}
-      </section>
+      <TutorThread
+        threadKey={threadKey}
+        turns={turns}
+        showingGraph={props.showingGraph}
+        graphContext={props.graphContext}
+        offlineOnly={props.offlineOnly}
+        courseQuestion={props.courseQuestion}
+        chapterObjective={props.chapterObjective}
+        actualMode={actualMode}
+        busy={busy}
+        canSend={canSend}
+        labels={labels}
+        failures={failures}
+        onQuickAsk={(question) => void send(undefined, question)}
+        onExplainRelation={(relation) => void send(relation)}
+        onApprove={(runId, callId, allow) => {
+          void api("/runs/" + runId + "/approval", { callId, allow }).catch((e) => fail(String(e)));
+        }}
+        onProposal={props.onProposal}
+      />
       <form
+        className="tutor-composer"
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
       >
-        {!props.showingGraph && <>
-        {props.disk ? <label>
-          <span>教学模式</span>
-          <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
-            <option value="guided">Guided · 分级提示</option>
-            <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
-          </select>
-        </label> : props.offlineOnly ? <small>阅读课 · 离线指导</small> : <><label>
-          <span>调用方式</span>
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="simulated">离线模拟</option>
-            <option value="real">真实模型 · 仅内置样例</option>
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={exercise}
-            onChange={(e) => setExercise(e.target.checked)}
-          />
-          获取本步反馈
-        </label>
-        </>}
-        <textarea
-          aria-label="导师问题"
-          value={prompt}
-          readOnly={actualMode === "real"}
-          onChange={(e) => {
-            const text = e.target.value;
-            setDrafts((previous) => ({ ...previous, [group]: text }));
-          }}
-        />
-        <button className="tutor-send" disabled={busy || !props.packVersion || !prompt.trim() ||
-          Boolean(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist")))}>发送提问</button>
-        {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
-        </>}
+        {!props.showingGraph && (
+          <>
+            <TutorContextBar
+              file={props.file}
+              chapterNumber={props.chapterNumber}
+              title={props.title}
+              selection={props.selection}
+              onClearSelection={props.onClearSelection}
+            />
+            <div className="tutor-toolbar">
+              {props.disk ? (
+                <label className="tutor-tool-field">
+                  <span>教学模式</span>
+                  <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
+                    <option value="guided">Guided · 分级提示</option>
+                    <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
+                  </select>
+                </label>
+              ) : props.offlineOnly ? (
+                <small className="tutor-tool-note">阅读课 · 离线指导</small>
+              ) : (
+                <>
+                  <label className="tutor-tool-field">
+                    <span>调用方式</span>
+                    <select value={mode} onChange={(e) => setMode(e.target.value)}>
+                      <option value="simulated">离线模拟</option>
+                      <option value="real">真实模型 · 仅内置样例</option>
+                    </select>
+                  </label>
+                  <label className="tutor-tool-check">
+                    <input
+                      type="checkbox"
+                      checked={exercise}
+                      onChange={(e) => setExercise(e.target.checked)}
+                    />
+                    获取本步反馈
+                  </label>
+                </>
+              )}
+            </div>
+            <textarea
+              aria-label="导师问题"
+              value={prompt}
+              readOnly={actualMode === "real"}
+              onChange={(e) => {
+                const text = e.target.value;
+                setDrafts((previous) => ({ ...previous, [group]: text }));
+              }}
+            />
+            <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
+              发送提问
+            </button>
+            {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
+          </>
+        )}
         {busy && reply && (
           <button
             type="button"
             onClick={() =>
-              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) =>
-                fail(String(e)),
-              )
+              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
             }
           >
             取消执行
