@@ -107,12 +107,28 @@ async function verifyAssistant(page, service) {
   await chat.getByRole("button", { name: "复制回答" }).nth(1).waitFor();
 
   const sentence = "Python 是一种通用编程语言。";
+  await answer.first().locator("p").first().waitFor();
+  const chatLayout = await chat.evaluate((panel) => {
+    const log = panel.querySelector(".author-chat-log")?.getBoundingClientRect();
+    const composer = panel.querySelector(".author-chat-composer")?.getBoundingClientRect();
+    return Boolean(log && composer && log.bottom <= composer.top + 1);
+  });
+  assert.ok(chatLayout, "Author chat should stack scrollable log above fixed composer");
   await answer.first().evaluate((element, sentence) => {
-    const range = new Range();
-    range.setStart(element.firstChild, 0);
-    range.setEnd(element.firstChild, sentence.length);
-    const selection = window.getSelection();
-    selection.removeAllRanges(); selection.addRange(range);
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const start = node.textContent.indexOf(sentence);
+      if (start >= 0) {
+        const range = new Range();
+        range.setStart(node, start);
+        range.setEnd(node, start + sentence.length);
+        const selection = window.getSelection();
+        selection.removeAllRanges(); selection.addRange(range);
+        return;
+      }
+    }
+    throw new Error("Sentence text node not found in rendered markdown");
   }, sentence);
   await page.keyboard.press("Control+c");
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), sentence);
@@ -290,7 +306,7 @@ async function verifyNativeZoom(page, service) {
     await zoom.goto(service.base);
     await button(zoom, "课程与内容").press("Enter");
     await button(zoom, "新建阅读课").press("Enter");
-    await zoom.locator("summary").filter({ hasText: /^课程设置$/ }).press("Enter");
+    await button(zoom, "课程设置").waitFor();
     await button(zoom, "问 Agent").press("Enter");
     assert.deepEqual(await zoom.evaluate(() => ({ ratio: devicePixelRatio, css: getComputedStyle(document.body).zoom,
       fits: document.documentElement.scrollWidth <= innerWidth })), { ratio: 1.25, css: "1", fits: true });
@@ -414,6 +430,16 @@ async function verifyVisual(service) {
   const trace = page.locator(".author-trace");
   assert.deepEqual(await trace.locator("line").evaluateAll((lines) => lines.map((line) => [line.getAttribute("y1"), line.getAttribute("y2")])),
     [["17.5", "52.5"], ["52.5", "17.5"]]);
+  assert.equal(await trace.locator('line[data-pair="1"]').evaluate((line) => getComputedStyle(line).stroke), "rgb(194, 65, 12)");
+  assert.equal(await page.locator(".author-material").evaluate((node) => getComputedStyle(node).opacity), "1");
+  assert.equal(await page.locator(".author-trial-action").count(), 0);
+  assert.equal(await page.locator(".author-back").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
+  assert.deepEqual(await page.locator(".author-outline ol").evaluate((list) => {
+    const style = getComputedStyle(list, "::before");
+    return { background: style.backgroundColor, borderLeftWidth: style.borderLeftWidth };
+  }), { background: "rgb(255, 255, 255)", borderLeftWidth: "1px" });
+  assert.equal(await page.locator(".author-readiness li").count(), 4);
+  assert.equal(await page.locator(".author-editor-snippets button").count(), 4);
   await page.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
   await page.screenshot({ path: join(screenshots, "desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -484,6 +510,9 @@ async function verifyVisual(service) {
   await button(page, "trace.txt，查看完整原稿").press("Enter");
   await trace.getByLabel("完整原稿").getByText(/09.*run.end/).waitFor();
   await button(page, "trace.txt，查看完整原稿").press("Enter");
+  await page.locator(".author-outline ol").evaluate((list) =>
+    Promise.all(list.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
   await page.screenshot({ path: join(screenshots, "trial.png") });
 
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -816,12 +845,25 @@ try {
   else {
   const page = await pair(service);
   await button(page, "新建阅读课").press("Enter");
-  await page.getByLabel("课程名称").fill("工具调用阅读课");
-  await page.getByLabel("课程目标").fill("根据调用 ID 匹配请求和返回");
-  await page.locator("summary").filter({ hasText: /^课程设置$/ }).press("Enter");
+  await button(page, "课程设置").press("Enter");
+  const settingsDrawer = page.getByRole("complementary", { name: "课程设置" });
+  await settingsDrawer.getByLabel("课程名称").fill("工具调用阅读课");
+  await settingsDrawer.getByLabel("课程目标").fill("根据调用 ID 匹配请求和返回");
+  await page.keyboard.press("Escape");
+  assert.equal(await settingsDrawer.count(), 0);
+  assert.ok(await button(page, "课程设置").evaluate((node) => node === document.activeElement));
   const chapterName = page.getByLabel("章节名称");
   const body = page.getByLabel("本章正文");
   await chapterName.fill("找到请求");
+  await body.fill("请求 A、B 依次发出。");
+  await body.focus();
+  await body.press("Home");
+  for (let i = 0; i < 6; i++) await body.press("Shift+ArrowRight");
+  const selectionPill = page.locator(".author-selection-pill").filter({ hasText: "已选 6 字 · 可按选区拟题" });
+  await selectionPill.waitFor();
+  assert.equal(await selectionPill.textContent(), "已选 6 字 · 可按选区拟题");
+  await button(page, "提示").click();
+  assert.match(await body.inputValue(), /> 提示：/);
   await body.fill("请求 A、B 依次发出。");
   await button(page, "编辑关联").press("Enter");
   const picker = page.getByRole("complementary", { name: "选择知识点" });
@@ -893,10 +935,12 @@ try {
   await button(reopened, "第 1 章 · 填写学习目标").press("Enter");
   const chapterObjective = reopened.getByLabel("本章目标", { exact: true });
   assert.ok(await chapterObjective.evaluate((field) => field === document.activeElement));
-  await reopened.locator("summary").filter({ hasText: /^课程设置$/ }).press("Enter");
-  await reopened.getByLabel("内容来源").fill("自编的合成调用轨迹");
+  await button(reopened, "填写内容来源").press("Enter");
+  const sourceField = reopened.getByLabel("内容来源");
+  assert.ok(await sourceField.evaluate((field) => field === document.activeElement));
+  await sourceField.fill("自编的合成调用轨迹");
   await reopened.getByLabel("使用说明").fill("供本机学习使用");
-  await reopened.locator("summary").filter({ hasText: /^课程设置$/ }).press("Enter");
+  await button(reopened, "关闭设置").press("Enter");
   for (const label of ["01　核对返回", "02　找到请求", "03　解释失败"]) {
     await button(reopened, label).press("Enter");
     await chapterObjective.fill("跟踪调用 ID 并比较返回顺序");

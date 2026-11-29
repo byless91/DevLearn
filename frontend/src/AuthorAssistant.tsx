@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import Markdown from "react-markdown";
 import { api } from "./api";
 import type { components } from "./schema";
+
+const chatMarkdownElements = ["p", "ul", "ol", "li", "code", "pre", "strong", "em", "blockquote", "h3", "h4"];
 
 export type AuthorReply = components["schemas"]["AuthorRunView"];
 export type ReviewRequest = components["schemas"]["AuthorReview"];
@@ -159,35 +162,63 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
   config: AuthorTutorConfig; realBlocked: boolean;
 }) {
   const [copied, setCopied] = useState("");
+  const logRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const node = logRef.current;
+    if (!node) return;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollTo({ top: node.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+  }, [turns.length, answer, pending]);
+
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); setCopied("已复制"); }
     catch { setCopied("剪贴板不可用，请选中回答后手动复制。"); }
   }
 
   return <aside className="author-chat" aria-label="问 Agent">
-    <header><h2>问 Agent</h2><button onClick={close}>返回正文</button></header>
-    <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} showOfflineHint />
-    <form onSubmit={(event) => { event.preventDefault(); send(); }}>
+    <header><h2>问 Agent</h2><button type="button" onClick={close}>返回正文</button></header>
+    <div className="author-chat-log" ref={logRef} aria-live="polite">
+      {turns.length === 0 && !pending && !answer && (
+        <p className="author-chat-empty">可在此查问概念、找示例或斟酌表达。回答仅供参考，不会自动修改章节正文。</p>
+      )}
+      {turns.map((turn, index) => <article key={index} className="author-chat-turn">
+        <div className="author-chat-question">
+          <span className="author-chat-role">你</span>
+          <p>{turn.question}</p>
+        </div>
+        <div className="author-chat-reply">
+          <span className="author-chat-role">Agent</span>
+          <div className="author-answer">
+            <Markdown skipHtml allowedElements={chatMarkdownElements} unwrapDisallowed>{turn.answer}</Markdown>
+          </div>
+          {turn.meta && <small className="author-metrics">{turn.meta}</small>}
+          <div className="author-chat-reply-actions">
+            <button type="button" onClick={() => void copy(turn.answer)}>复制回答</button>
+          </div>
+        </div>
+      </article>)}
+      {pending && !answer && <p className="author-chat-status" role="status"><span className="author-waiting" style={sheenStyle}>
+        {mode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "正在回答…"}
+      </span></p>}
+      {answer && <div className="author-chat-reply" role="status">
+        <span className="author-chat-role">Agent</span>
+        <div className="author-answer">
+          <Markdown skipHtml allowedElements={chatMarkdownElements} unwrapDisallowed>{answer}</Markdown>
+        </div>
+      </div>}
+    </div>
+    <form className="author-chat-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
+      <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} showOfflineHint />
       <label>编课问题<textarea ref={input} maxLength={2000} rows={3} value={prompt} readOnly={pending}
+        placeholder="输入想问的概念、示例或表达…"
         onChange={(event) => setPrompt(event.target.value)} /></label>
       <div className="actions">
         <button className="primary" disabled={!prompt.trim() || pending || realBlocked}>发送编课问题</button>
         {pending && <button type="button" onClick={cancel}>取消编课问答</button>}
       </div>
+      {copied && <p className="author-chat-feedback" role="status">{copied}</p>}
+      {error && <p className="author-chat-feedback" role="alert">{error}</p>}
     </form>
-    <div className="author-chat-log">
-      {turns.map((turn, index) => <section key={index}>
-        <p>{turn.question}</p>
-        <div className="self-test-text author-answer">{turn.answer}</div>
-        {turn.meta && <small className="author-metrics">{turn.meta}</small>}
-        <button onClick={() => void copy(turn.answer)}>复制回答</button>
-      </section>)}
-      {pending && !answer && <p role="status"><span className="author-waiting" style={sheenStyle}>
-        {mode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "正在回答…"}
-      </span></p>}
-      {answer && <div className="self-test-text author-answer" role="status">{answer}</div>}
-    </div>
-    {copied && <p role="status">{copied}</p>}
-    {error && <p role="alert">{error}</p>}
   </aside>;
 }
