@@ -1,0 +1,434 @@
+import { useState, type FormEvent } from "react";
+import { api } from "./api";
+import type { components } from "./schema";
+
+export type CourseResource = components["schemas"]["CourseResource"];
+export type ProjectDigest = components["schemas"]["ProjectDigestView"];
+type FolderSelection = components["schemas"]["FolderSelection"];
+
+export const resourceKindLabels: Record<CourseResource["kind"], string> = {
+  github: "GitHub",
+  video: "视频",
+  doc: "文档",
+};
+
+export function inferResourceKind(url: string): CourseResource["kind"] {
+  const lower = url.trim().toLowerCase();
+  if (/^https:\/\/(?:www\.)?github\.com\//.test(lower)) return "github";
+  if (/^https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be|bilibili\.com|vimeo\.com)\//.test(lower)) return "video";
+  return "doc";
+}
+
+function formatKb(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+export interface ResourceLinksEditorProps {
+  label: string;
+  resources: CourseResource[];
+  disabled?: boolean;
+  onChange: (next: CourseResource[]) => void;
+}
+
+export function ResourceLinksEditor({ label, resources, disabled = false, onChange }: ResourceLinksEditorProps) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [url, setUrl] = useState("");
+  const [kind, setKind] = useState<CourseResource["kind"]>("github");
+  const [kindTouched, setKindTouched] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  function handleUrlChange(nextUrl: string) {
+    setUrl(nextUrl);
+    setError("");
+    if (!kindTouched) setKind(inferResourceKind(nextUrl));
+  }
+
+  function addLink() {
+    const cleanTitle = title.trim();
+    const cleanUrl = url.trim();
+    if (!cleanTitle) {
+      setError("请填写链接标题。");
+      return;
+    }
+    if (!/^https:\/\/[^\s\\]+$/.test(cleanUrl)) {
+      setError("请填写合法的 https:// 链接。");
+      return;
+    }
+    if (resources.some((item) => item.url === cleanUrl)) {
+      setError("该链接已添加。");
+      return;
+    }
+    if (resources.length >= 8) {
+      setError("最多添加 8 条学习链接。");
+      return;
+    }
+    onChange([...resources, { title: cleanTitle, url: cleanUrl, kind, note: note.trim() }]);
+    setTitle("");
+    setUrl("");
+    setNote("");
+    setKind("github");
+    setKindTouched(false);
+    setError("");
+    setOpen(false);
+  }
+
+  return (
+    <section className="author-resources" aria-label={label}>
+      <div className="author-resources-head">
+        <strong>{label}</strong>
+        <small>{resources.length} / 8</small>
+        {!disabled && resources.length < 8 && (
+          <button
+            type="button"
+            className="author-resources-add"
+            aria-expanded={open}
+            onClick={() => { setOpen((value) => !value); setError(""); }}
+          >
+            {open ? "收起添加" : "+ 添加学习链接"}
+          </button>
+        )}
+      </div>
+
+      {resources.length > 0 && (
+        <ul className="author-resource-list">
+          {resources.map((item, idx) => (
+            <li key={item.url} className="author-resource-item">
+              <div className="author-resource-main">
+                <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
+                <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
+                {item.note && <small>{item.note}</small>}
+              </div>
+              {!disabled && (
+                <button
+                  type="button"
+                  className="danger-ghost"
+                  aria-label={`移除链接 ${item.title}`}
+                  onClick={() => onChange(resources.filter((_, i) => i !== idx))}
+                >
+                  移除
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {open && !disabled && (
+        <div className="author-resource-form" role="group" aria-label={`添加${label}`}>
+          <label>
+            链接标题
+            <input
+              maxLength={80}
+              value={title}
+              placeholder="例如：项目仓库 / 讲解视频 / 官方文档"
+              onChange={(e) => { setTitle(e.target.value); setError(""); }}
+            />
+          </label>
+          <label>
+            链接地址（HTTPS）
+            <input
+              type="url"
+              maxLength={512}
+              value={url}
+              placeholder="https://github.com/owner/repo"
+              onChange={(e) => handleUrlChange(e.target.value)}
+            />
+          </label>
+          <label>
+            链接类型
+            <select
+              value={kind}
+              onChange={(e) => { setKind(e.target.value as CourseResource["kind"]); setKindTouched(true); }}
+            >
+              <option value="github">GitHub 项目</option>
+              <option value="video">视频课程</option>
+              <option value="doc">技术文档</option>
+            </select>
+          </label>
+          <label>
+            备注或视频要点（可选）
+            <textarea
+              rows={2}
+              maxLength={240}
+              value={note}
+              placeholder="可记录要重点关注的目录、时间点或阅读线索"
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <div className="actions">
+            <button type="button" className="primary" onClick={addLink}>确认添加链接</button>
+            <button type="button" onClick={() => setOpen(false)}>取消</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export interface ProjectResourcesPanelProps {
+  projectId: string;
+  resources: CourseResource[];
+  digest: ProjectDigest | null;
+  onDigestChange: (digest: ProjectDigest | null) => void;
+}
+
+export function ProjectResourcesPanel({
+  projectId,
+  resources,
+  digest,
+  onDigestChange,
+}: ProjectResourcesPanelProps) {
+  const firstGithub = resources.find((item) => item.kind === "github")?.url ?? "";
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [syncKind, setSyncKind] = useState<"github" | "local">(firstGithub ? "github" : "local");
+  const [target, setTarget] = useState(firstGithub);
+  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function runSync(kind: "github" | "local", rawTarget: string) {
+    const clean = rawTarget.trim();
+    if (!clean) {
+      setError(kind === "github" ? "请填写 GitHub 项目链接。" : "请填写本机项目目录的绝对路径。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated: ProjectDigest = await api(`/projects/${projectId}/digest/sync`, {
+        kind,
+        target: clean,
+      });
+      onDigestChange(updated);
+      setPanelOpen(false);
+      setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），现在可以结合源码向导师提问。`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "读取项目失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pickLocalFolder() {
+    if (picking || busy) return;
+    setPicking(true);
+    setError("");
+    try {
+      const selection: FolderSelection = await api("/workspaces/folder-picker", {});
+      if (selection.path !== null) {
+        setSyncKind("local");
+        setTarget(selection.path);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法打开文件夹选择器，请手动粘贴绝对路径");
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  async function clearDigest() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api(`/projects/${projectId}/digest`, {}, "DELETE");
+      onDigestChange(null);
+      setNotice("已清除本项目源码读取缓存。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "清除缓存失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitForm(event: FormEvent) {
+    event.preventDefault();
+    void runSync(syncKind, target);
+  }
+
+  return (
+    <div className="project-resources-area">
+      {resources.length > 0 && (
+        <div className="resource-strip" role="region" aria-label="外部参考资源">
+          {resources.map((item) => (
+            <a
+              key={item.url}
+              className="resource-pill"
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={item.note ? `${item.title} · ${item.note}` : item.url}
+            >
+              <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
+              <span className="resource-pill-title">{item.title}</span>
+              <span className="resource-pill-ext" aria-hidden="true">↗</span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div className="project-digest-bar" role="region" aria-label="Agent 项目读码">
+        <div className="project-digest-row">
+          {digest ? (
+            <>
+              <span className="project-digest-badge">
+                Agent 已读取 {digest.files.length} 个文件 · {formatKb(digest.totalBytes)}
+              </span>
+              <span className="project-digest-ref" title={digest.sourceRef}>
+                {digest.sourceType === "github" ? "GitHub" : "本机只读"} · {digest.sourceRef}
+              </span>
+              <div className="project-digest-actions">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    const retryTarget = digest.sourceType === "github"
+                      ? (target.startsWith("https://github.com/")
+                        ? target
+                        : firstGithub || `https://github.com/${digest.sourceRef}`)
+                      : digest.sourceRef;
+                    void runSync(digest.sourceType, retryTarget);
+                  }}
+                >
+                  {busy ? "正在同步…" : "重新同步"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-expanded={panelOpen}
+                  disabled={busy}
+                  onClick={() => { setPanelOpen((value) => !value); setError(""); }}
+                >
+                  切换来源
+                </button>
+                <button type="button" className="danger-ghost" disabled={busy} onClick={() => void clearDigest()}>
+                  清除缓存
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="project-digest-actions">
+                {firstGithub ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runSync("github", firstGithub)}
+                  >
+                    {busy ? "正在读取项目…" : "让 Agent 读取项目"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-expanded={panelOpen}
+                    disabled={busy}
+                    onClick={() => { setPanelOpen((value) => !value); setError(""); }}
+                  >
+                    让 Agent 读取项目
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-expanded={panelOpen}
+                  disabled={busy}
+                  onClick={() => {
+                    setPanelOpen((value) => !value);
+                    if (!panelOpen && !target && firstGithub) {
+                      setSyncKind("github");
+                      setTarget(firstGithub);
+                    }
+                    setError("");
+                  }}
+                >
+                  {panelOpen ? "收起项目来源" : "读取本机目录 / 自定义链接"}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {panelOpen && (
+          <form className="project-digest-form" onSubmit={submitForm}>
+            <div className="project-digest-kind" role="group" aria-label="项目来源方式">
+              <button
+                type="button"
+                aria-pressed={syncKind === "github"}
+                onClick={() => {
+                  setSyncKind("github");
+                  if (!target && firstGithub) setTarget(firstGithub);
+                  setError("");
+                }}
+              >
+                GitHub 公开链接
+              </button>
+              <button
+                type="button"
+                aria-pressed={syncKind === "local"}
+                onClick={() => {
+                  setSyncKind("local");
+                  if (target.startsWith("https://")) setTarget("");
+                  setError("");
+                }}
+              >
+                本机只读目录
+              </button>
+            </div>
+            <label>
+              {syncKind === "github" ? "GitHub 项目或子目录链接" : "本机只读目录路径"}
+              <div className="binding-path-row">
+                <input
+                  required
+                  disabled={busy}
+                  value={target}
+                  placeholder={syncKind === "github" ? "https://github.com/owner/repo" : "例如 D:\\projects\\demo"}
+                  onChange={(e) => { setTarget(e.target.value); setError(""); }}
+                />
+                {syncKind === "local" && (
+                  <button type="button" disabled={busy || picking} onClick={() => void pickLocalFolder()}>
+                    {picking ? "正在打开…" : "选择文件夹"}
+                  </button>
+                )}
+              </div>
+            </label>
+            <div className="actions">
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? "正在精选核心文件…" : "开始读取项目"}
+              </button>
+              <button type="button" disabled={busy} onClick={() => setPanelOpen(false)}>取消</button>
+            </div>
+          </form>
+        )}
+
+        {digest && (
+          <details className="project-digest-details">
+            <summary>查看已读文件清单（{digest.files.length} 个文件 · 同步于 {digest.fetchedAt.replace("T", " ").replace("Z", " UTC")}）</summary>
+            <ul className="project-digest-files">
+              {digest.files.map((item) => (
+                <li key={item.path}>
+                  <code>{item.path}</code>
+                  <span className="project-digest-meta">{item.reason} · {formatKb(item.bytes)}</span>
+                </li>
+              ))}
+            </ul>
+            {digest.tree && (
+              <details className="project-digest-tree">
+                <summary>精简目录树</summary>
+                <pre>{digest.tree}</pre>
+              </details>
+            )}
+          </details>
+        )}
+
+        {notice && <p className="hint" role="status">{notice}</p>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </div>
+  );
+}

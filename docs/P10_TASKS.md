@@ -4,7 +4,7 @@
 1. **多专区与可自建图谱生态**：将底层已有的多知识包模型自然升级为面向用户的「专区」体验，内置 **Agent 开发** 与 **Vibe Coding** 两大专区，并支持用户新建或复制出自己的独立专区，在线维护专属知识图谱与归属课程；
 2. **链接驱动学习与 Agent 精选读码**：支持课程挂载 GitHub 开源项目/子目录、视频与文档链接（同时保留自主补充正文与练习题），并支持一键「让 Agent 读取项目」（兼容 GitHub 公开链接与本机只读目录双入口），提取最有价值的目录树与关键源码供 AI 导师精准答疑。
 
-**状态**　**2026-11-30：P10-A（多专区生态与自建可编辑知识图谱）已独立验收并获用户批准提交；用户已批准实施 P10-B（项目链接编排、Agent 精选读码与自建课可选真实模型问答）**（按 `P10-A → P10-B` 两批独立实施、独立验收、独立提交）。阶段起始提交 `0da2b4e`（已推送至 `origin/main`）。
+**状态**　**2026-11-30：P10-A（`a8a968b`）与 P10-B（项目链接编排、Agent 精选读码与自建课可选真实模型问答）均已独立验收并获用户批准提交推送**（待用户重启本机服务体验后正式签核 P10）。阶段起始提交 `0da2b4e`（已推送至 `origin/main`）。
 
 > **设计克制与护栏（遵循 D-01–D-08）**：
 > - **零新增运行依赖**：后端 GitHub 只读抓取基于 Python 标准库 `urllib.request` + `asyncio.to_thread`（不引入向量库、RAG 框架、`git clone` 子进程或额外第三方运行包），前端零新增 npm 依赖。
@@ -184,4 +184,8 @@
   - 用户批准实施 **P10-A（多专区生态与自建可编辑知识图谱）**。
   - 变更范围：零新增运行依赖；后端升级 SQLite `user_version 7 → 8`（新增 `custom_zones` 表），扩展 `course.py`（`CourseResource` 与只读预置课程 `vibe-coding-starter` 显式隔离）、`knowledge.py`、`packs.py`、`author.py` 并新增 `backend/app/zones.py`（`/api/zones` CRUD/克隆/乐观锁与课程/草稿引用保护）；新增 `content/knowledge-packs/vibe-coding.json`（14 节点 / 18 边）、`content/project-packs/vibe-coding-starter/`（3 章入门课）及现有课程外链补强；前端更新 `AppHeader.tsx`、`Workspace.tsx`、`LocalContent.tsx`、`Graph.tsx`、`LessonPane.tsx`、`api.ts`、`style.css` 并新增 `frontend/src/GraphEditor.tsx`；同步 `frontend/openapi.json`、`frontend/src/schema.d.ts` 及测试 `test/test_zones.py`、`test_packs.py`、`test_knowledge.py`、`author_browser.mjs`。
   - 独立验证：`scripts/export_api.py` + `openapi-typescript --check` 与 `tsc --noEmit` 退出 `0`；CSS Token 审计 0 违规；`frontend/dist` 干净重建（`index-BgnQv44m.js` / `index-Du9iQtr1.css` 核对一致）；离线 Node 单测 `10/10` 通过；全量离线后端 `pytest test --ignore=test/test_launcher.py -q` **64 passed, 2 skipped**；主会话全部 4 组隔离端口 Edge 回归（`author_browser.mjs --workbench-visual`、`--visual`、`--assistant`、`course_browser.mjs`）全部退出 `0`；人工目视审计 6 张新版截图（`zone-vibe.png`、`zone-graph-edit.png`、`desktop-first-lesson.png`、`graph-desktop.png`、`content.png`、`graph-mobile.png`）全部达标。未实跑占用固定 `8765` 端口的 `test_launcher.py` / `browser.mjs` / `launcher_browser.mjs`，未触发真实外部模型调用。
-  - 2026-11-30 用户批准提交推送 P10-A，并批准实施 **P10-B（项目链接编排与 Agent 精选读码学习）**。
+  - 2026-11-30 用户批准提交推送 P10-A（提交 `a8a968b`），并批准实施 **P10-B（项目链接编排与 Agent 精选读码学习）**。
+- **2026-11-30 · P10-B 实施与独立验收**：
+  - 变更范围：零新增运行依赖；后端升级 SQLite `user_version 8 → 9`（新增 `project_digests` 表），扩展 `author.py`（课程/章节 `resources` 与链接驱动发布默认元信息）、`contracts.py`、`runs.py`（放开非内置课程可选 DoCode 真实模型只读问答、注入受限 `projectContext`）、`packs.py`（删课清理摘要）、`main.py` 并新增 `backend/app/project_sources.py`（GitHub 公开链接标准库 SSRF 安全抓取 + 本机 NTFS 只读目录双入口、启发式 ≤12 文件 / ≤64 KiB 精选与缓存 API）；更新 `agent/src/index.ts`、`session.ts`（重建 `agent/dist`，`<external_project_context>` 不可信数据隔离与离线源码指引）；新增 `frontend/src/ResourceLinks.tsx` 并更新 `Author.tsx`、`LessonPane.tsx`、`Tutor.tsx`、`TutorThread.tsx`、`Workspace.tsx`、`style.css`、`author.css`；同步 `frontend/openapi.json`、`frontend/src/schema.d.ts` 及测试 `test/test_project_sources.py`、`test/session.test.mjs`、`test_knowledge.py`、`test_packs.py`、`test_zones.py`、`course_browser.mjs`、`author_browser.mjs`。
+  - 独立验证：`scripts/export_api.py` + `openapi-typescript --check` 与 `tsc --noEmit` 退出 `0`；CSS Token 审计 0 违规；`agent/dist` 与 `frontend/dist` 干净重建（`index-Bc3cirdm.js` / `index-BX9IC_xb.css` 核对一致）；离线 Node 单测 **12/12 通过**；全量离线后端 `pytest test --ignore=test/test_launcher.py -q` **70 passed, 2 skipped**；主会话全部 4 组隔离端口 Edge 回归（`author_browser.mjs --workbench-visual`、`--visual`、`--assistant`、`course_browser.mjs`）一次性全通过；人工目视审计 3 张新版截图（`p10b-author-links.png`、`p10b-project-digest.png`、`zone-vibe.png`）全部达标。未实跑占用固定 `8765` 端口的 `test_launcher.py` / `browser.mjs` / `launcher_browser.mjs`，未触发真实公网 GitHub 请求或付费 DoCode 调用。
+  - 2026-11-30 用户批准提交推送 P10-B 锁定基线（待用户重启服务体验后正式签核 P10）。

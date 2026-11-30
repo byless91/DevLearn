@@ -137,7 +137,7 @@ try {
     assert.equal(await button(page, label).count(), 0, label);
   }
   assert.equal(await page.getByLabel("教学模式").count(), 0);
-  assert.equal(await page.getByLabel("调用方式").count(), 0);
+  assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
   await page.screenshot({ path: join(artifacts, "read-only.png") });
 
   await button(page, "02　定位工具结果").press("Enter");

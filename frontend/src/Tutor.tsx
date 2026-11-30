@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { api } from "./api";
 import type { GraphMentorContext } from "./Graph";
+import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import { TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
 
@@ -12,6 +13,7 @@ export interface TutorProps {
   workspace: string;
   project: string;
   offlineOnly: boolean;
+  projectDigest?: ProjectDigest | null;
   step: string;
   file?: string;
   chapterNumber?: number;
@@ -54,6 +56,7 @@ export function Tutor(props: TutorProps) {
   const [reply, show] = useState<TutorReply>();
   const [threads, setThreads] = useState<Record<string, TutorTurn[]>>({});
   const [mode, setMode] = useState("simulated");
+  const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
   const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
@@ -64,12 +67,25 @@ export function Tutor(props: TutorProps) {
   const notifiedRuns = useRef(new Set<string>());
   const group = props.project + "/" + props.workspace;
   const selected = group + "/" + props.step;
-  const actualMode = props.offlineOnly || props.disk ? "simulated" : mode;
-  const prompt = (actualMode === "real" ? props.courseQuestion : drafts[group] ?? props.courseQuestion) ?? "";
+  const realBlocked = props.offlineOnly && credentialConfigured === false;
+  const actualMode = props.disk ? "simulated" : (mode === "real" && realBlocked ? "simulated" : mode);
+  const prompt = (!props.offlineOnly && actualMode === "real" ? props.courseQuestion : drafts[group] ?? props.courseQuestion) ?? "";
   const error = failure?.group === group ? failure.message : "";
   const canSend = Boolean(
     props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))),
   );
+
+  useEffect(() => {
+    let active = true;
+    void api("/settings/tutor")
+      .then((loaded: components["schemas"]["TutorSettings"]) => {
+        if (active) setCredentialConfigured(loaded.credentialConfigured);
+      })
+      .catch(() => {
+        if (active) setCredentialConfigured(null);
+      });
+    return () => { active = false; };
+  }, []);
 
   function fail(message: string) {
     setFailure(message ? { group, message } : undefined);
@@ -272,6 +288,7 @@ export function Tutor(props: TutorProps) {
         showingGraph={props.showingGraph}
         graphContext={props.graphContext}
         offlineOnly={props.offlineOnly}
+        projectDigest={props.projectDigest}
         courseQuestion={props.courseQuestion}
         chapterObjective={props.chapterObjective}
         actualMode={actualMode}
@@ -300,6 +317,7 @@ export function Tutor(props: TutorProps) {
               chapterNumber={props.chapterNumber}
               title={props.title}
               selection={props.selection}
+              projectDigest={props.projectDigest}
               onClearSelection={props.onClearSelection}
             />
             <div className="tutor-toolbar">
@@ -311,32 +329,37 @@ export function Tutor(props: TutorProps) {
                     <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
                   </select>
                 </label>
-              ) : props.offlineOnly ? (
-                <small className="tutor-tool-note">阅读课 · 离线指导</small>
               ) : (
                 <>
                   <label className="tutor-tool-field">
                     <span>调用方式</span>
-                    <select value={mode} onChange={(e) => setMode(e.target.value)}>
+                    <select value={actualMode} onChange={(e) => setMode(e.target.value)}>
                       <option value="simulated">离线模拟</option>
-                      <option value="real">真实模型 · 仅内置样例</option>
+                      <option value="real" disabled={realBlocked}>
+                        {props.offlineOnly
+                          ? (realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）")
+                          : "真实模型 · 仅内置样例"}
+                      </option>
                     </select>
                   </label>
-                  <label className="tutor-tool-check">
-                    <input
-                      type="checkbox"
-                      checked={exercise}
-                      onChange={(e) => setExercise(e.target.checked)}
-                    />
-                    获取本步反馈
-                  </label>
+                  {!props.offlineOnly && (
+                    <label className="tutor-tool-check">
+                      <input
+                        type="checkbox"
+                        checked={exercise}
+                        onChange={(e) => setExercise(e.target.checked)}
+                      />
+                      获取本步反馈
+                    </label>
+                  )}
                 </>
               )}
             </div>
+            {realBlocked && <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线模拟。</small>}
             <textarea
               aria-label="导师问题"
               value={prompt}
-              readOnly={actualMode === "real"}
+              readOnly={!props.offlineOnly && actualMode === "real"}
               onChange={(e) => {
                 const text = e.target.value;
                 setDrafts((previous) => ({ ...previous, [group]: text }));

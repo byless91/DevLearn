@@ -997,10 +997,74 @@ async function verifyWorkbench(service) {
   await button(page, "课程与内容").press("Enter");
   await button(catalog, "新建阅读课").click();
   await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
-  await button(page, "返回课程与内容").click();
-  await catalog.getByRole("heading", { name: "课程与内容" }).waitFor();
+
+  // P10-B: link-driven authoring (GitHub + video links without manual source/rights) -> publish -> local read-only project digest -> tutor Q&A.
+  await button(page, "课程设置").click();
+  const p10bDrawer = page.getByRole("complementary", { name: "课程设置" });
+  await p10bDrawer.getByLabel("课程名称").fill("链接驱动项目实战课");
+  await p10bDrawer.getByLabel("课程目标").fill("结合项目仓库与视频梳理启动主线");
+  const courseLinks = p10bDrawer.getByRole("region", { name: "课程学习链接" });
+  await button(courseLinks, "+ 添加学习链接").click();
+  await courseLinks.getByLabel("链接标题").fill("示例项目仓库");
+  await courseLinks.getByLabel("链接地址（HTTPS）").fill("https://github.com/octocat/hello-world");
+  await courseLinks.getByLabel("备注或视频要点（可选）").fill("关注主循环与入口");
+  await button(courseLinks, "确认添加链接").click();
+  await button(p10bDrawer, "关闭设置").click();
+
+  await page.getByLabel("章节名称").fill("定位核心入口");
+  await page.getByLabel("本章目标").fill("阅读项目说明与核心源码入口，梳理解析链路");
+  await page.getByLabel("本章正文").fill("先浏览外部学习链接并同步项目摘要，再向导师结合源码提问。");
+  await button(page, "编辑关联").click();
+  const p10bPicker = page.getByRole("complementary", { name: "选择知识点" });
+  await p10bPicker.getByRole("checkbox").first().check();
+  await button(page, "应用到本章（1）").click();
+  const chapterLinks = page.getByRole("region", { name: "本章学习链接" });
+  await button(chapterLinks, "+ 添加学习链接").click();
+  await chapterLinks.getByLabel("链接标题").fill("架构拆解视频");
+  await chapterLinks.getByLabel("链接地址（HTTPS）").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await chapterLinks.getByLabel("备注或视频要点（可选）").fill("前 5 分钟梳理目录结构");
+  await button(chapterLinks, "确认添加链接").click();
+  await button(page, "添加自测题").click();
+  await page.getByLabel("题干").fill("同步项目后应先阅读哪类文件？");
+  await page.getByLabel("参考答案").fill("先读 README.md，再看核心入口文件。");
+  await page.getByLabel("判断依据").fill("项目摘要按说明、配置、核心入口依次精选文件。");
+  await page.evaluate(() => document.querySelector(".author-chapter")?.scrollTo(0, 0));
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p10b-author-links.png") });
+
+  await button(page, "保存草稿").click();
+  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await button(page, "发布到本机").click();
+  await button(page, "确认发布").click();
+  await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
+  await button(page, "开始学习").click();
+  await page.getByRole("heading", { name: "定位核心入口", exact: true }).waitFor();
+  assert.equal(await page.locator(".resource-strip .resource-pill").count(), 2);
+  assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
+
+  const sampleProject = join(data, "p10b-sample-repo");
+  await mkdir(join(sampleProject, "src"), { recursive: true });
+  await writeFile(join(sampleProject, "README.md"), "# Sample Project\nCore loop overview.\n", "utf8");
+  await writeFile(join(sampleProject, "src", "main.py"), "def main():\n    return 'ok'\n", "utf8");
+
+  const digestBar = page.getByRole("region", { name: "Agent 项目读码" });
+  await button(digestBar, "读取本机目录 / 自定义链接").click();
+  await button(digestBar, "本机只读目录").click();
+  await digestBar.getByLabel("本机只读目录路径").fill(sampleProject);
+  await button(digestBar, "开始读取项目").click();
+  await digestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await digestBar.locator(".project-digest-details > summary").click();
+  await digestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
+  const tutorPane = page.locator(".tutor");
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目已读 · 2 文件").waitFor();
+  await button(tutorPane, "发送提问").click();
+  await tutorPane.getByText(/README\.md/).first().waitFor();
+  await tutorPane.getByText(/src\/main\.py/).first().waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p10b-project-digest.png") });
+
   await zoneSelect.selectOption("agent-development");
-  await button(page, "返回学习位置").press("Enter");
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
 
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");

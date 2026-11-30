@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type RefObject } from "react";
 import { ExercisePanel } from "./ExercisePanel";
 import { LessonReading } from "./LessonReading";
+import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
 import type { Knowledge } from "./Graph";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
 
 export type Course = components["schemas"]["CourseView"];
-export type CourseResource = components["schemas"]["CourseResource"];
+export type { CourseResource, ProjectDigest };
 export type Step = Course["lessons"][number]["id"];
 export type Progress = NonNullable<Course["progress"][Step]>;
 export type Binding = components["schemas"]["Binding"];
@@ -34,12 +35,6 @@ const knowledgeTypeColors: Record<Knowledge["nodes"][number]["type"], string> = 
   pattern: "#0284c7",
   tool: "#475569",
   project: "#c2410c",
-};
-
-const resourceKindLabels: Record<CourseResource["kind"], string> = {
-  github: "GitHub",
-  video: "视频",
-  doc: "文档",
 };
 
 const trimPeriod = (value: string) => value.trim().replace(/[。.]+$/u, "");
@@ -74,6 +69,8 @@ export interface LessonPaneProps {
   diffHeadingRef: RefObject<HTMLParagraphElement | null>;
   changeBusy: boolean;
   changeError?: ChangeError;
+  projectDigest: ProjectDigest | null;
+  onProjectDigestChange: (digest: ProjectDigest | null) => void;
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
   onChooseWorkspace: (id: string) => void;
@@ -116,6 +113,8 @@ export function LessonPane({
   diffHeadingRef,
   changeBusy,
   changeError,
+  projectDigest,
+  onProjectDigestChange,
   onSelectTab,
   onShowGraph,
   onChooseWorkspace,
@@ -387,24 +386,13 @@ export function LessonPane({
           );
         })}
       </div>
-      {mergedResources.length > 0 && (
-        <div className="resource-strip" role="region" aria-label="外部参考资源">
-          {mergedResources.map((item) => (
-            <a
-              key={item.url}
-              className="resource-pill"
-              href={item.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={item.note ? `${item.title} · ${item.note}` : item.url}
-            >
-              <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
-              <span className="resource-pill-title">{item.title}</span>
-              <span className="resource-pill-ext" aria-hidden="true">↗</span>
-            </a>
-          ))}
-        </div>
-      )}
+      <ProjectResourcesPanel
+        key={course.id}
+        projectId={course.id}
+        resources={mergedResources}
+        digest={projectDigest}
+        onDigestChange={onProjectDigestChange}
+      />
 
       {!sameScreen && viewTabs(false)}
 

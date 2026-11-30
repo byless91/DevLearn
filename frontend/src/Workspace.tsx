@@ -18,6 +18,7 @@ import {
   type DiskFile,
   type LessonTab,
   type Progress,
+  type ProjectDigest,
   type Step,
 } from "./LessonPane";
 import type { components } from "./schema";
@@ -71,6 +72,7 @@ export function Workspace() {
   const [zoneDraftBusy, setZoneDraftBusy] = useState(false);
   const [zoneDraftError, setZoneDraftError] = useState("");
   const [project, setProject] = useState(initialZone === defaultZone ? builtin : "");
+  const [projectDigest, setProjectDigest] = useState<ProjectDigest | null>(null);
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [contentVisible, setContentVisible] = useState(false);
@@ -541,6 +543,23 @@ export function Workspace() {
 
   useEffect(() => {
     if (!project) {
+      setProjectDigest(null);
+      return;
+    }
+    let active = true;
+    setProjectDigest(null);
+    void api(`/projects/${project}/digest`)
+      .then((loaded: ProjectDigest | null) => {
+        if (active) setProjectDigest(loaded ?? null);
+      })
+      .catch(() => {
+        if (active) setProjectDigest(null);
+      });
+    return () => { active = false; };
+  }, [project]);
+
+  useEffect(() => {
+    if (!project) {
       setLoadError("");
       return;
     }
@@ -962,6 +981,8 @@ export function Workspace() {
             diffHeadingRef={diffHeading}
             changeBusy={changeBusy}
             changeError={changeError}
+            projectDigest={projectDigest}
+            onProjectDigestChange={setProjectDigest}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onChooseWorkspace={chooseWorkspace}
@@ -991,6 +1012,7 @@ export function Workspace() {
         <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
+          projectDigest={projectDigest}
           step={step} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}

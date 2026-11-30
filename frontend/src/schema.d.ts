@@ -603,6 +603,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Digest */
+        get: operations["get_project_digest_api_projects__project__digest_get"];
+        put?: never;
+        post?: never;
+        /** Delete Project Digest */
+        delete: operations["delete_project_digest_api_projects__project__digest_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project}/digest/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Project Digest */
+        post: operations["sync_project_digest_api_projects__project__digest_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -1033,6 +1068,7 @@ export interface components {
             relation?: components["schemas"]["RelationSnapshot"] | null;
             disk?: components["schemas"]["DiskContext"] | null;
             check?: components["schemas"]["CheckContext"] | null;
+            projectDigest?: components["schemas"]["ProjectDigestBrief"] | null;
         };
         /** CourseResource */
         CourseResource: {
@@ -1083,6 +1119,15 @@ export interface components {
             knowledgeVersion: string;
             /** Resources */
             resources?: components["schemas"]["CourseResource"][];
+        };
+        /** DigestFileInfo */
+        DigestFileInfo: {
+            /** Path */
+            path: string;
+            /** Bytes */
+            bytes: number;
+            /** Reason */
+            reason: string;
         };
         /** DiskContext */
         DiskContext: {
@@ -1135,6 +1180,8 @@ export interface components {
             /** Knowledgeids */
             knowledgeIds?: string[];
             exercise?: components["schemas"]["DraftQuestion"] | null;
+            /** Resources */
+            resources?: components["schemas"]["CourseResource"][];
         };
         /** DraftCreate */
         DraftCreate: {
@@ -1191,6 +1238,8 @@ export interface components {
             knowledgeVersion: string;
             /** Chapters */
             chapters: components["schemas"]["DraftChapter"][];
+            /** Resources */
+            resources?: components["schemas"]["CourseResource"][];
         };
         /** DraftQuestion */
         DraftQuestion: {
@@ -1532,6 +1581,61 @@ export interface components {
             file: string;
             /** Writable */
             writable: boolean;
+        };
+        /** ProjectDigestBrief */
+        ProjectDigestBrief: {
+            /**
+             * Sourcetype
+             * @enum {string}
+             */
+            sourceType: "github" | "local";
+            /** Sourceref */
+            sourceRef: string;
+            /** Filecount */
+            fileCount: number;
+            /** Totalbytes */
+            totalBytes: number;
+        };
+        /** ProjectDigestRemoved */
+        ProjectDigestRemoved: {
+            /**
+             * Removed
+             * @default true
+             * @constant
+             */
+            removed: true;
+        };
+        /** ProjectDigestSync */
+        ProjectDigestSync: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "github" | "local";
+            /** Target */
+            target: string;
+            /** Excludepaths */
+            excludePaths?: string[];
+        };
+        /** ProjectDigestView */
+        ProjectDigestView: {
+            /** Scope */
+            scope: string;
+            /**
+             * Sourcetype
+             * @enum {string}
+             */
+            sourceType: "github" | "local";
+            /** Sourceref */
+            sourceRef: string;
+            /** Fetchedat */
+            fetchedAt: string;
+            /** Totalbytes */
+            totalBytes: number;
+            /** Tree */
+            tree: string;
+            /** Files */
+            files: components["schemas"]["DigestFileInfo"][];
         };
         /** PublicationConfirm */
         PublicationConfirm: {
@@ -3292,6 +3396,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ZoneRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_digest_api_projects__project__digest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestView"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_digest_api_projects__project__digest_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_project_digest_api_projects__project__digest_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDigestSync"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestView"];
                 };
             };
             /** @description Validation Error */

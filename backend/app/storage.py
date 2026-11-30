@@ -20,7 +20,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         interrupted = []
@@ -50,7 +50,10 @@ class History:
                 published_id TEXT)""")
             self.db.execute("""CREATE TABLE IF NOT EXISTS custom_zones (
                 id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=8")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS project_digests (
+                scope TEXT PRIMARY KEY, source_type TEXT NOT NULL, source_ref TEXT NOT NULL,
+                fetched_at TEXT NOT NULL, manifest TEXT NOT NULL, payload TEXT NOT NULL)""")
+            self.db.execute("PRAGMA user_version=9")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():

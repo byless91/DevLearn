@@ -153,5 +153,5 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
         assert [group["name"] for group in last.json()] == ["项目会用"]
         assert path.read_bytes() == original_pack
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
         assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)

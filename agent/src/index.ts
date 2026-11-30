@@ -4,6 +4,13 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+export interface ProjectContext {
+  sourceType: "github" | "local";
+  sourceRef: string;
+  tree: string;
+  files: { path: string; reason: string; content: string }[];
+}
+
 export interface Snapshot {
   project: string;
   packVersion?: string;
@@ -15,6 +22,12 @@ export interface Snapshot {
   selection: string;
   version: number;
   knowledgeIds?: string[];
+  projectDigest?: {
+    sourceType: "github" | "local";
+    sourceRef: string;
+    fileCount: number;
+    totalBytes: number;
+  };
   disk?: {
     revision: string;
     tutorMode: "guided" | "assist";
@@ -47,6 +60,8 @@ export interface Start {
   modelId?: string;
   skillVersion?: string;
   author?: AuthorPrompt;
+  projectContext?: ProjectContext;
+  readOnlyCourse?: boolean;
 }
 
 export type AuthorPrompt =
@@ -174,8 +189,12 @@ async function execute(cmd: Start, signal: AbortSignal) {
     }
     if (cmd.mode === "real") {
       const { teach } = await import("./session.js");
-      const { lessonTools } = await import("./tools.js");
-      await teach(cmd, signal, emit, lessonTools(cmd, signal, emit));
+      if (cmd.readOnlyCourse || cmd.projectContext) {
+        await teach(cmd, signal, emit, []);
+      } else {
+        const { lessonTools } = await import("./tools.js");
+        await teach(cmd, signal, emit, lessonTools(cmd, signal, emit));
+      }
     } else {
       if (cmd.exercise) {
         const { feedback } = await import("./tools.js");
@@ -190,10 +209,16 @@ async function execute(cmd: Start, signal: AbortSignal) {
         });
         await emit("delta", { text });
       }
+      const projectHints: string[] = [];
+      if (cmd.projectContext && cmd.projectContext.files.length > 0) {
+        const { simulateProjectGuidance } = await import("./session.js");
+        projectHints.push("\n" + simulateProjectGuidance(cmd.projectContext));
+      }
       for (const text of [
         "当前学习目标是",
         cmd.context.objective,
         cmd.guidance ? "。" + cmd.guidance : "。请先说明你的思路。",
+        ...projectHints,
         ...skillHint,
       ]) {
         await delay(35, undefined, { signal });

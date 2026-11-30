@@ -53,8 +53,8 @@ def test_import_second_project_graph_and_restart(tmp_path, monkeypatch):
         state, _ = outcome(client, response.json()["runId"])
         assert state["context"]["project"] == "trace-basics"
         assert "先找 tool_request" in state["text"]
-        assert client.post("/api/runs", json={**request, "mode": "real"}).status_code == 422
         assert client.post("/api/runs", json={**request, "exercise": True}).status_code == 422
+        assert client.post("/api/runs", json={**request, "disk": {"revision": "0" * 64, "tutorMode": "assist"}}).status_code == 422
         assert client.post("/api/progress", json={key: request[key] for key in ("project", "step", "workspace", "packVersion")}).status_code == 200
         assert client.get(history).json() == {"last": None, "progress": "new"}
         (root / "lessons/tools.md").write_text("External mutation", encoding="utf8")
@@ -138,7 +138,7 @@ def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, 
         assert client.get(trace_history).json() == {"last": None, "progress": "new"}
 
         for unavailable in (
-            {"mode": "real"}, {"exercise": True}, {"testToken": str(uuid.uuid4())},
+            {"exercise": True}, {"testToken": str(uuid.uuid4())},
             {"disk": {"revision": "0" * 64, "tutorMode": "assist"}},
         ):
             denied = client.post("/api/runs", json={**trace, "key": str(uuid.uuid4()), **unavailable})

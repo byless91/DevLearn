@@ -56,6 +56,13 @@ class DiskContext(BaseModel):
     lastCheck: CheckBrief | None = None
 
 
+class ProjectDigestBrief(BaseModel):
+    sourceType: Literal["github", "local"]
+    sourceRef: str
+    fileCount: int
+    totalBytes: int
+
+
 class Context(BaseModel):
     project: str
     workspace: str
@@ -70,6 +77,7 @@ class Context(BaseModel):
     relation: RelationSnapshot | None = None
     disk: DiskContext | None = None
     check: CheckContext | None = None
+    projectDigest: ProjectDigestBrief | None = None
 
 
 class Metrics(BaseModel):

@@ -20,6 +20,7 @@ from .knowledge import RelationRef, relation_for
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
+from .project_sources import load_project_digest
 from .tutor_settings import SKILL, preferences
 
 router = APIRouter(prefix="/api/runs")
@@ -67,7 +68,7 @@ class Run:
         self.body = body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
-        ).model_dump(exclude={"relation", "disk", "check"})
+        ).model_dump(exclude={"relation", "disk", "check", "projectDigest"})
         self.proposal = None
         self.execution = None
         self.check_result = None
@@ -361,8 +362,8 @@ class Manager:
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
-            if not course.built_in and (bound or body.mode != "simulated" or checking or body.exercise or body.disk):
-                raise HTTPException(422, "导入课程只支持离线指导和静态原稿")
+            if not course.built_in and (bound or checking or body.exercise or body.disk):
+                raise HTTPException(422, "非内置代码课仅支持只读原稿与问答，不支持本机写盘或检查工具")
             if bound and body.mode != "simulated":
                 raise HTTPException(422, "本机工作区只支持离线导师")
             if checking and (
@@ -437,7 +438,7 @@ class Manager:
                     raise HTTPException(422, "图谱解释仅接受内置关系的离线请求")
                 relation = relation_for(self, body.relation)
                 question = "请解释这条有方向的知识关系。"
-            if body.mode == "real" and (
+            if body.mode == "real" and course.built_in and (
                 len(body.selection) > 512
                 or body.selection not in course.starter
                 or question != course.manifest.question
@@ -445,6 +446,12 @@ class Manager:
                 raise HTTPException(422, "真实调用仅接受内置问题和不超过 512 字的原稿选区")
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
+            loaded_digest = (
+                load_project_digest(self.history.db, course.manifest.id)
+                if (not checking and relation is None)
+                else None
+            )
+            project_context = loaded_digest[1] if loaded_digest else None
             check_ticket = None
             if checking:
                 with file_errors():
@@ -453,6 +460,14 @@ class Manager:
                 await self.ensure_worker()
             self.prune_finished()
             run = Run(body, owner, course, relation)
+            if loaded_digest:
+                digest_view = loaded_digest[0]
+                run.context["projectDigest"] = {
+                    "sourceType": digest_view.sourceType,
+                    "sourceRef": digest_view.sourceRef,
+                    "fileCount": len(digest_view.files),
+                    "totalBytes": digest_view.totalBytes,
+                }
             selected = preferences(self.history.db)
             model_id = selected.modelId if body.mode == "real" else None
             skill_version = SKILL["version"] if selected.skillEnabled and not relation and not checking else None
@@ -469,6 +484,28 @@ class Manager:
                 result = previous.get("checkResult") if previous and previous["status"] == "completed" else None
                 if result and result["revision"] == body.disk.revision:
                     run.context["disk"]["lastCheck"] = {key: result[key] for key in ("checkId", "checkerVersion", "passed")}
+            dispatch_fields = dict(
+                mode=body.mode,
+                context=run.context,
+                question=question,
+                exercise=body.exercise,
+                **({"modelId": model_id} if model_id else {}),
+                **({"skillVersion": skill_version} if skill_version else {}),
+                **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
+                **({"canSuggest": can_suggest} if current else {}),
+                **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
+                **({"projectContext": project_context} if project_context else {}),
+                **({"readOnlyCourse": True} if not course.built_in else {}),
+            )
+            if not check_ticket:
+                frame_bytes = len(
+                    json.dumps(
+                        {"v": 1, "type": "start", "runId": run.id, "requestId": "0" * 32, **dispatch_fields},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                )
+                if frame_bytes >= 240 * 1024:
+                    raise HTTPException(422, "项目上下文体积超出传输上限，请排除部分文件后重新读取")
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
@@ -479,18 +516,7 @@ class Manager:
             if check_ticket:
                 self.check_task = asyncio.create_task(self.run_check(run, check_ticket.context, current.raw))
                 return run.view()
-            await self.dispatch_worker(
-                run,
-                mode=body.mode,
-                context=run.context,
-                question=question,
-                exercise=body.exercise,
-                **({"modelId": model_id} if model_id else {}),
-                **({"skillVersion": skill_version} if skill_version else {}),
-                **({"guidance": course.steps[body.step].feedback} if not course.built_in else {}),
-                **({"canSuggest": can_suggest} if current else {}),
-                **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
-            )
+            await self.dispatch_worker(run, **dispatch_fields)
             return run.view()
 
 

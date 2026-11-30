@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { GraphMentorContext } from "./Graph";
+import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 
 const tutorMarkdownElements = [
@@ -20,6 +21,7 @@ export interface TutorThreadProps {
   showingGraph: boolean;
   graphContext?: GraphMentorContext;
   offlineOnly: boolean;
+  projectDigest?: ProjectDigest | null;
   courseQuestion?: string;
   chapterObjective?: string;
   actualMode: string;
@@ -37,10 +39,17 @@ function buildQuickPrompts(
   courseQuestion: string | undefined,
   offlineOnly: boolean,
   actualMode: string,
+  projectDigest?: ProjectDigest | null,
 ): string[] {
   const candidates: string[] = [];
+  if (projectDigest && projectDigest.files.length > 0 && (offlineOnly || actualMode !== "real")) {
+    candidates.push(
+      "帮我梳理这个项目的核心目录和入口调用链",
+      "这个项目最关键的配置或模块边界在哪里？",
+    );
+  }
   if (courseQuestion?.trim()) candidates.push(courseQuestion.trim());
-  if (actualMode !== "real") {
+  if (offlineOnly || actualMode !== "real") {
     candidates.push(
       offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
       offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
@@ -55,6 +64,7 @@ export function TutorThread({
   showingGraph,
   graphContext,
   offlineOnly,
+  projectDigest,
   courseQuestion,
   actualMode,
   busy,
@@ -81,7 +91,7 @@ export function TutorThread({
   }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending]);
 
   const earlierTurns = turns.length > 1 ? turns.slice(0, -1) : [];
-  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, actualMode);
+  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, actualMode, projectDigest);
 
   function renderTurn(turn: TutorTurn, isLatest: boolean) {
     const visible = turn.reply;
@@ -259,6 +269,7 @@ export interface TutorContextBarProps {
   chapterNumber?: number;
   title?: string;
   selection: string;
+  projectDigest?: ProjectDigest | null;
   onClearSelection?: () => void;
 }
 
@@ -267,6 +278,7 @@ export function TutorContextBar({
   chapterNumber,
   title,
   selection,
+  projectDigest,
   onClearSelection,
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
@@ -297,6 +309,11 @@ export function TutorContextBar({
       ) : (
         <span className="tutor-context-chip">
           {fileLabel} · {stepLabel}
+        </span>
+      )}
+      {projectDigest && (
+        <span className="tutor-context-chip is-project" title={projectDigest.sourceRef}>
+          项目已读 · {projectDigest.files.length} 文件
         </span>
       )}
     </div>

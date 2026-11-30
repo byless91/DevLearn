@@ -4,6 +4,7 @@ import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
+import { ResourceLinksEditor, resourceKindLabels } from "./ResourceLinks";
 import {
   AuthorChatPanel, AuthorModeControl, formatAuthorMetrics, taskError, useAuthorTask,
   type AssistantMode, type AuthorReply, type AuthorTutorConfig, type ChatEntry, type ReviewInput, type ReviewRequest,
@@ -603,6 +604,33 @@ export function Author({ initial, packs, close, learn }: {
           </button>}
           {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
         </section>
+        {trial ? (
+          ([...(chapter.resources ?? []), ...(document.resources ?? [])].length > 0 && (
+            <div className="resource-strip" role="region" aria-label="外部参考资源">
+              {[...(chapter.resources ?? []), ...(document.resources ?? [])].map((item) => (
+                <a
+                  key={item.url}
+                  className="resource-pill"
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={item.note ? `${item.title} · ${item.note}` : item.url}
+                >
+                  <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
+                  <span className="resource-pill-title">{item.title}</span>
+                  <span className="resource-pill-ext" aria-hidden="true">↗</span>
+                </a>
+              ))}
+            </div>
+          ))
+        ) : (
+          <ResourceLinksEditor
+            label="本章学习链接"
+            resources={chapter.resources ?? []}
+            disabled={busy || Boolean(saved.publishedId)}
+            onChange={(resources) => edit({ resources })}
+          />
+        )}
         <ReadingMaterial key={active} material={document.material} markdown={chapter.markdown} />
         {trial ? <article className="author-prose">
           <LessonReading editorial key={active} exercise={chapter.exercise?.prompt.trim() ? chapter.exercise : null}>{chapter.markdown}</LessonReading>
@@ -723,6 +751,12 @@ export function Author({ initial, packs, close, learn }: {
               chapters: document.chapters.map((item) => ({ ...item, knowledgeIds: [] })) });
           }}>{packs.filter((entry) => entry.kind === "knowledge").map((entry) =>
             <option key={entry.id} value={entry.id}>{entry.title} · {entry.version}</option>)}</select></label>
+          <ResourceLinksEditor
+            label="课程学习链接"
+            resources={document.resources ?? []}
+            disabled={busy || Boolean(saved.publishedId)}
+            onChange={(resources) => patch({ resources })}
+          />
         </fieldset>
         {!saved.publishedId && <div className="author-danger-zone">
           <h3>删除草稿</h3>

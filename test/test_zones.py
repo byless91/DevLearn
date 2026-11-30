@@ -67,7 +67,6 @@ def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatc
             "packVersion": "1.0.0",
         }
         for forbidden in (
-            {"mode": "real"},
             {"exercise": True},
             {"testToken": str(uuid.uuid4())},
             {"disk": {"revision": "0" * 64, "tutorMode": "assist"}},
@@ -83,7 +82,7 @@ def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatc
         assert "spec.md" in state["text"]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='custom_zones'"
         ).fetchone() == ("custom_zones",)

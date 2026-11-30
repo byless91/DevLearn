@@ -390,6 +390,10 @@ class Packs:
                         "UPDATE course_drafts SET published_id=NULL WHERE published_id=?",
                         (pack_id,),
                     )
+                    self.db.execute(
+                        "DELETE FROM project_digests WHERE scope=?",
+                        (pack_id,),
+                    )
         except sqlite3.Error as exc:
             raise HTTPException(503, "内容包移除失败，请重试") from exc
         self.confirmed = {

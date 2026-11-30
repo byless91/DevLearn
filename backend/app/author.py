@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import State
-from .course import BUILTIN_GRAPH, ContentId, Manifest, SelfTest, StepId
+from .course import BUILTIN_GRAPH, ContentId, CourseResource, Manifest, SelfTest, StepId
 from .knowledge import knowledge_pack_for
 from .packs import Candidate, MAX_FILE, MAX_TOTAL, PackInfo
 
@@ -35,6 +35,7 @@ class DraftChapter(AuthorModel):
     markdown: str = Field(default="", max_length=16000)
     knowledgeIds: list[ContentId] = Field(default_factory=list, max_length=30)
     exercise: DraftQuestion | None = None
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
 
 class DraftDocument(AuthorModel):
@@ -46,6 +47,7 @@ class DraftDocument(AuthorModel):
     knowledgePack: ContentId = BUILTIN_GRAPH
     knowledgeVersion: str = Field(default="1.0.0", pattern=r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
     chapters: list[DraftChapter] = Field(min_length=1, max_length=12)
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def unique_ids(self):
@@ -176,11 +178,27 @@ def current_revision(db, draft_id, revision):
     return current
 
 
+DEFAULT_LINK_SOURCE = "外部学习链接自编课程（详见课程学习链接）"
+DEFAULT_LINK_RIGHTS = "仅引用公开链接，笔记与自测题为学习者原创。"
+
+
+def has_resources(document: DraftDocument) -> bool:
+    return bool(document.resources) or any(bool(chapter.resources) for chapter in document.chapters)
+
+
 def publication_issues(document):
-    issues = [PublicationIssue(field=field, message=message) for field, message in (
-        ("title", "填写课程名称"), ("objective", "填写课程目标"),
-        ("source", "填写内容来源"), ("rights", "填写使用说明"),
-    ) if not getattr(document, field).strip()]
+    required_meta = (
+        ("title", "填写课程名称"),
+        ("objective", "填写课程目标"),
+    ) + (() if has_resources(document) else (
+        ("source", "填写内容来源"),
+        ("rights", "填写使用说明"),
+    ))
+    issues = [
+        PublicationIssue(field=field, message=message)
+        for field, message in required_meta
+        if not getattr(document, field).strip()
+    ]
     for index, chapter in enumerate(document.chapters, 1):
         for field, message in (("title", "填写章节名称"), ("objective", "填写学习目标"),
                                ("markdown", "补充正文"), ("knowledgeIds", "关联知识点")):
@@ -210,14 +228,31 @@ def build_publication(manager, draft):
     for chapter in document.chapters:
         path = f"lessons/{chapter.id}.md"
         files[path] = chapter.markdown
-        lessons.append(dict(id=chapter.id, title=chapter.title.strip(), objective=chapter.objective.strip(),
-                            document=path, knowledgeIds=chapter.knowledgeIds,
-                            feedback=f"对照本章材料核对目标：{chapter.objective.strip()}",
-                            exercise=chapter.exercise.model_dump() if chapter.exercise else None))
-    manifest = Manifest(id=draft.id, title=document.title.strip(), version="1.0.0",
-                        source=document.source.strip(), rights=document.rights.strip(), starter=starter,
-                        question="我应该从本章哪部分开始核对？", lessons=lessons,
-                        knowledgePack=document.knowledgePack, knowledgeVersion=document.knowledgeVersion)
+        lessons.append(dict(
+            id=chapter.id,
+            title=chapter.title.strip(),
+            objective=chapter.objective.strip(),
+            document=path,
+            knowledgeIds=chapter.knowledgeIds,
+            feedback=f"对照本章材料核对目标：{chapter.objective.strip()}",
+            exercise=chapter.exercise.model_dump() if chapter.exercise else None,
+            resources=[item.model_dump() for item in chapter.resources],
+        ))
+    source_text = document.source.strip() or (DEFAULT_LINK_SOURCE if has_resources(document) else "")
+    rights_text = document.rights.strip() or (DEFAULT_LINK_RIGHTS if has_resources(document) else "")
+    manifest = Manifest(
+        id=draft.id,
+        title=document.title.strip(),
+        version="1.0.0",
+        source=source_text,
+        rights=rights_text,
+        starter=starter,
+        question="我应该从本章哪部分开始核对？",
+        lessons=lessons,
+        knowledgePack=document.knowledgePack,
+        knowledgeVersion=document.knowledgeVersion,
+        resources=document.resources,
+    )
     files["manifest.json"] = manifest.model_dump_json(exclude_none=True)
     if any("\0" in value for value in files.values()):
         raise HTTPException(422, "课程原稿和正文不能包含空字符")

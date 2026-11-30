@@ -1626,6 +1626,142 @@
         }
       }
     },
+    "/api/projects/{project}/digest": {
+      "get": {
+        "summary": "Get Project Digest",
+        "operationId": "get_project_digest_api_projects__project__digest_get",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectDigestView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Project Digest Api Projects  Project  Digest Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Project Digest",
+        "operationId": "delete_project_digest_api_projects__project__digest_delete",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project}/digest/sync": {
+      "post": {
+        "summary": "Sync Project Digest",
+        "operationId": "sync_project_digest_api_projects__project__digest_sync_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDigestSync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -2828,6 +2964,16 @@
                 "type": "null"
               }
             ]
+          },
+          "projectDigest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDigestBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2974,6 +3120,29 @@
         ],
         "title": "CourseView"
       },
+      "DigestFileInfo": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "bytes",
+          "reason"
+        ],
+        "title": "DigestFileInfo"
+      },
       "DiskContext": {
         "properties": {
           "revision": {
@@ -3083,6 +3252,14 @@
                 "type": "null"
               }
             ]
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Resources"
           }
         },
         "additionalProperties": false,
@@ -3184,6 +3361,14 @@
             "maxItems": 12,
             "minItems": 1,
             "title": "Chapters"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Resources"
           }
         },
         "additionalProperties": false,
@@ -4092,6 +4277,133 @@
           "writable"
         ],
         "title": "Preview"
+      },
+      "ProjectDigestBrief": {
+        "properties": {
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "github",
+              "local"
+            ],
+            "title": "Sourcetype"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref"
+          },
+          "fileCount": {
+            "type": "integer",
+            "title": "Filecount"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "title": "Totalbytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sourceType",
+          "sourceRef",
+          "fileCount",
+          "totalBytes"
+        ],
+        "title": "ProjectDigestBrief"
+      },
+      "ProjectDigestRemoved": {
+        "properties": {
+          "removed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Removed",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ProjectDigestRemoved"
+      },
+      "ProjectDigestSync": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "github",
+              "local"
+            ],
+            "title": "Kind"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Target"
+          },
+          "excludePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Excludepaths"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "target"
+        ],
+        "title": "ProjectDigestSync"
+      },
+      "ProjectDigestView": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "github",
+              "local"
+            ],
+            "title": "Sourcetype"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref"
+          },
+          "fetchedAt": {
+            "type": "string",
+            "title": "Fetchedat"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "title": "Totalbytes"
+          },
+          "tree": {
+            "type": "string",
+            "title": "Tree"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DigestFileInfo"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "sourceType",
+          "sourceRef",
+          "fetchedAt",
+          "totalBytes",
+          "tree",
+          "files"
+        ],
+        "title": "ProjectDigestView"
       },
       "PublicationConfirm": {
         "properties": {
