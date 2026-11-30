@@ -141,9 +141,12 @@ try {
   await page.screenshot({ path: join(artifacts, "read-only.png") });
 
   await button(page, "02　定位工具结果").press("Enter");
+  assert.equal(await prompt.inputValue(), "");
+  await prompt.fill("为什么第二个请求的结果先返回？");
   await button(page, "发送提问").press("Enter");
-  await tutor.getByText(/第二个请求的结果先返回/).waitFor();
+  await tutor.locator(".tutor-response").getByText(/第二个请求的结果先返回/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.equal(await prompt.inputValue(), "");
   await button(page, "标记完成").press("Enter");
   await button(page, "已完成").waitFor();
   const trace = await history(page, service, "agent-trace");
@@ -158,7 +161,7 @@ try {
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();
   assert.equal(await button(page, "编辑").getAttribute("aria-pressed"), "true");
   await miniDraft.waitFor();
-  assert.equal(await prompt.inputValue(), "Mini Agent 草稿问题");
+  assert.equal(await prompt.inputValue(), "");
   await button(page, "知识关系图谱").press("Enter");
   await page.getByLabel("搜索知识").fill("工具调用");
   await button(page, "工具调用").press("Enter");
@@ -169,7 +172,7 @@ try {
   await page.screenshot({ path: join(artifacts, "graph-links.png") });
   await button(page, traceLink).press("Enter");
   await button(page, "已完成").waitFor();
-  await tutor.getByText(/第二个请求的结果先返回/).waitFor();
+  await tutor.locator(".tutor-response").getByText(/第二个请求的结果先返回/).waitFor();
   await button(page, "知识关系图谱").press("Enter");
   await button(page, miniLink).press("Enter");
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();

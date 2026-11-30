@@ -215,9 +215,13 @@ def publication_issues(document):
     return issues
 
 
-def build_publication(manager, draft):
+def next_patch_version(version: str) -> str:
+    major, minor, patch = (int(part) for part in version.split("."))
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def _build_candidate(manager, draft, version: str) -> Candidate:
     document = draft.document
-    validate_knowledge(manager, document)
     starter = "starter/reading.txt"
     intro = [document.title.strip(), document.objective.strip(), "", *(
         f"{index}. {chapter.title.strip()}\n{chapter.objective.strip()}"
@@ -243,7 +247,7 @@ def build_publication(manager, draft):
     manifest = Manifest(
         id=draft.id,
         title=document.title.strip(),
-        version="1.0.0",
+        version=version,
         source=source_text,
         rights=rights_text,
         starter=starter,
@@ -273,19 +277,25 @@ def build_publication(manager, draft):
     return Candidate(info, hashlib.sha256(snapshot.encode()).hexdigest(), snapshot, "")
 
 
+def build_publication(manager, draft):
+    validate_knowledge(manager, draft.document)
+    installed = manager.packs.installed_meta(draft.id, "project")
+    if installed is not None:
+        installed_version, installed_digest = installed
+        same = _build_candidate(manager, draft, installed_version)
+        if same.digest == installed_digest:
+            return same
+        return _build_candidate(manager, draft, next_patch_version(installed_version))
+    return _build_candidate(manager, draft, "1.0.0")
+
+
 def publication_token(request, candidate, revision):
     topic = f"author-publication/{candidate.info.id}/{revision}/{candidate.digest}"
     return hmac.new(request.cookies["devlearn"].encode(), topic.encode(), "sha256").hexdigest()
 
 
-def require_unpublished(draft):
-    if draft.publishedId:
-        raise HTTPException(409, "课程已发布，请另存为新课后继续编写")
-    return draft
-
-
 def review_input(manager, draft_id, body):
-    draft = require_unpublished(current_revision(manager.history.db, draft_id, body.revision))
+    draft = current_revision(manager.history.db, draft_id, body.revision)
     chapter = next((entry for entry in draft.document.chapters if entry.id == body.chapterId), None)
     if chapter is None:
         raise HTTPException(404, "章节不存在")
@@ -359,19 +369,19 @@ async def save_draft(draft_id: ContentId, body: DraftSave, request: Request):
     manager = request.app.state.manager
     db = manager.history.db
     current = read_draft(db, draft_id)
-    if current.publishedId or current.revision != body.revision:
-        raise HTTPException(409, "草稿已在别处更新或发布。当前编辑仍在，请查看最新版本")
+    if current.revision != body.revision:
+        raise HTTPException(409, "草稿已在别处更新。当前编辑仍在，请查看最新版本")
     validate_knowledge(manager, body.document)
     try:
         with db:
             updated = db.execute("""UPDATE course_drafts SET revision=revision+1, document=?
-                WHERE id=? AND revision=? AND published_id IS NULL""",
+                WHERE id=? AND revision=?""",
                 (body.document.model_dump_json(), draft_id, body.revision))
             if not updated.rowcount:
                 raise HTTPException(409, "草稿已在别处更新。当前编辑仍在，请查看最新版本")
     except sqlite3.Error as exc:
         raise HTTPException(503, "草稿保存失败，当前编辑仍在，请重试") from exc
-    return DraftView(id=draft_id, revision=body.revision + 1, document=body.document)
+    return DraftView(id=draft_id, revision=body.revision + 1, document=body.document, publishedId=current.publishedId)
 
 
 @router.post("/{draft_id}/copy", response_model=DraftView)
@@ -416,7 +426,8 @@ async def preview_publication(draft_id: ContentId, body: DraftRevision, request:
     if issues:
         return PublicationPreview(issues=issues)
     candidate = build_publication(manager, draft)
-    manager.packs.existing(candidate)
+    if not draft.publishedId:
+        manager.packs.existing(candidate)
     return PublicationPreview(issues=[], token=publication_token(request, candidate, draft.revision), pack=candidate.info)
 
 
@@ -437,7 +448,7 @@ async def publish_draft(draft_id: ContentId, body: PublicationConfirm, request: 
                 (draft_id, draft_id, body.revision, draft_id))
             if not changed.rowcount:
                 raise HTTPException(409, "草稿已更新，请重新确认发布")
-            manager.packs.install(candidate)
+            manager.packs.install_or_replace(candidate)
     except sqlite3.Error as exc:
         raise HTTPException(503, "课程发布失败，请重试") from exc
     return draft.model_copy(update={"publishedId": draft_id})
@@ -459,7 +470,7 @@ def author_run(request, draft_id, run_id):
 async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
     manager = request.app.state.manager
     if isinstance(body, AuthorChat):
-        require_unpublished(read_draft(manager.history.db, draft_id))
+        read_draft(manager.history.db, draft_id)
         if not body.question.strip():
             raise HTTPException(422, "请输入你想问的问题")
         payload = body.model_dump(exclude={"mode"})
@@ -485,7 +496,7 @@ async def get_task(draft_id: ContentId, run_id: str, request: Request):
 async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
     manager = request.app.state.manager
     run = author_run(request, draft_id, body.runId)
-    current = require_unpublished(current_revision(manager.history.db, draft_id, body.revision))
+    current = current_revision(manager.history.db, draft_id, body.revision)
     result = run.author_result
     if (run.status != "completed" or not result or not result.exercise or run.context["step"] != body.chapterId
             or run.context["version"] != body.revision):

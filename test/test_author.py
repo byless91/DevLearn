@@ -92,10 +92,10 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         published = client.post(path + "/publish", json=confirm)
         assert published.status_code == 200, published.text
         assert client.post(path + "/publish", json=confirm).json() == published.json()
-        assert client.post(path, json={**change, "revision": 3}).status_code == 409
         assert client.post(path + "/copy", json={}).json()["id"] != project
         assert [pack["id"] for pack in client.get("/api/packs").json()].count(project) == 1
         view = client.get(f"/api/projects/{project}?workspace=practice-a").json()
+        assert view["version"] == "1.0.0"
         assert view["lessons"][0]["exercise"] == chapter["exercise"]
         assert view["file"] == "reading.txt" and "本机阅读课" in view["starter"]
         assert view["progress"][chapter["id"]] == "new"
@@ -103,10 +103,38 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert any(item["project"] == project and item["id"] == chapter["id"] for item in graph["lessons"]["tools"])
         assert client.post("/api/progress", json={"workspace": "practice-a", "step": chapter["id"],
                      "project": project, "packVersion": "1.0.0"}).status_code == 200
+
+        # P11-A: in-place edit, assistant review prep, and re-publication bumps patch version while preserving chapter progress.
+        document["title"] = "本机阅读课（修订版）"
+        chapter["markdown"] = "请求 B 对应结果 B（已补充说明）。"
+        updated_draft = client.post(path, json={"document": document, "revision": 3})
+        assert updated_draft.status_code == 200, updated_draft.text
+        assert updated_draft.json()["revision"] == 4
+        assert updated_draft.json()["publishedId"] == project
+        assert client.post(
+            path + "/prepare-review",
+            json={"kind": "review", "chapterId": chapter["id"], "revision": 4},
+        ).status_code == 200
+        repreview = client.post(path + "/publication", json={"revision": 4})
+        assert repreview.status_code == 200, repreview.text
+        assert repreview.json()["issues"] == []
+        assert repreview.json()["pack"]["version"] == "1.0.1"
+        reconfirm = {"revision": 4, "token": repreview.json()["token"]}
+        republished = client.post(path + "/publish", json=reconfirm)
+        assert republished.status_code == 200, republished.text
+        assert client.post(path + "/publish", json=reconfirm).json() == republished.json()
+        assert [pack["id"] for pack in client.get("/api/packs").json()].count(project) == 1
+        updated_view = client.get(f"/api/projects/{project}?workspace=practice-a").json()
+        assert updated_view["version"] == "1.0.1"
+        assert updated_view["title"] == "本机阅读课（修订版）"
+        assert "已补充说明" in updated_view["lessons"][0]["markdown"]
+        assert updated_view["progress"][chapter["id"]] == "completed"
     with TestClient(app, base_url=BASE) as client:
         pair(client)
         assert client.get("/api/runs/" + old["runId"]).json() == old
-        assert client.get(f"/api/projects/{project}?workspace=practice-a").json()["progress"][chapter["id"]] == "completed"
+        persisted = client.get(f"/api/projects/{project}?workspace=practice-a").json()
+        assert persisted["version"] == "1.0.1"
+        assert persisted["progress"][chapter["id"]] == "completed"
 
 
 def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, monkeypatch):

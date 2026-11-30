@@ -160,7 +160,7 @@ export function Author({ initial, packs, close, learn }: {
   }
 
   function removeChapter(id: string) {
-    if (document.chapters.length <= 1 || busy || Boolean(saved.publishedId)) return;
+    if (document.chapters.length <= 1 || busy) return;
     const pos = document.chapters.findIndex((entry) => entry.id === id);
     if (pos < 0) return;
     const remaining = document.chapters.filter((entry) => entry.id !== id);
@@ -174,7 +174,7 @@ export function Author({ initial, packs, close, learn }: {
   }
 
   async function deleteCurrentDraft() {
-    if (busy || Boolean(saved.publishedId)) return;
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -196,7 +196,7 @@ export function Author({ initial, packs, close, learn }: {
   }
 
   function insertMarkdown(snippet: string) {
-    if (busy || Boolean(saved.publishedId)) return;
+    if (busy) return;
     const input = materialInput.current;
     const current = chapter.markdown;
     const [start, end] = input
@@ -350,13 +350,14 @@ export function Author({ initial, packs, close, learn }: {
     setError("");
     try {
       if (confirm) {
+        const wasPublished = Boolean(saved.publishedId);
         const result: Draft = await api(`${draftsPath}/${saved.id}/publish`, {
           revision: saved.revision, token: publication?.token,
         });
         setSaved(result);
         setDocument(result.document);
         setPublication(undefined);
-        setNotice("课程已发布到本机。");
+        setNotice(wasPublished ? "已发布课程已更新。" : "课程已发布到本机。");
       } else {
         setPublication(await api(`${draftsPath}/${saved.id}/publication`, { revision: saved.revision }));
       }
@@ -439,12 +440,15 @@ export function Author({ initial, packs, close, learn }: {
         <span className="author-status" role="status" data-dirty={dirty}>{trial ? "正在试学" : notice || (dirty ? "有未保存编辑" : "草稿已保存。")}</span>
         {!trial && <button className="author-settings-toggle" ref={settingsButton} aria-expanded={settingsOpen}
           onClick={() => settingsOpen ? closeSettings() : openSettings()}>课程设置</button>}
-        {!trial && !saved.publishedId && <button className="author-ask" ref={askButton} aria-expanded={chatOpen}
+        {!trial && <button className="author-ask" ref={askButton} aria-expanded={chatOpen}
           onClick={() => toggleChat(!chatOpen)}><span aria-hidden="true">✧</span> 问 Agent</button>}
-        {!trial && <div className="author-save-actions">{saved.publishedId ? <button className="primary" onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button> : <>
-          <button className="primary" disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
-          <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>发布到本机</button>
-        </>}</div>}
+        {!trial && <div className="author-save-actions">
+          <button className={!saved.publishedId || dirty ? "primary" : undefined} disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
+          <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>
+            {saved.publishedId ? "更新已发布课程" : "发布到本机"}
+          </button>
+          {saved.publishedId && <button className="primary" disabled={busy} onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button>}
+        </div>}
       </div>
     </header>
     {leaving && <section className="author-alert" aria-label="处理未保存编辑">
@@ -461,10 +465,10 @@ export function Author({ initial, packs, close, learn }: {
       {latest && <div>
         <p>最新修订 {latest.revision} · {latest.document.title || "未命名阅读课"}</p>
         <p>{latest.document.chapters.map((entry, position) => name(entry, position)).join("、")}</p>
-        {!latest.publishedId && <button onClick={() => {
+        <button onClick={() => {
           setSaved(latest); setLatest(undefined); setError("");
           setNotice("已保留当前编辑。再点保存可覆盖最新修订。");
-        }}>保留我的编辑以重新保存</button>}
+        }}>保留我的编辑以重新保存</button>
       </div>}
     </section>}
     {publication && <section className="author-alert" aria-label="发布检查">
@@ -474,9 +478,11 @@ export function Author({ initial, packs, close, learn }: {
           <button onClick={() => locateIssue(issue)}>{issue.message}</button>
         </li>)}</ul>
       </> : <>
-        <h2>确认发布到本机</h2>
+        <h2>{saved.publishedId ? "确认更新已发布课程" : "确认发布到本机"}</h2>
         <p>{publication.pack?.title} · {document.chapters.length} 章 · 版本 {publication.pack?.version}</p>
-        <button className="primary" disabled={busy} onClick={() => void publish(true)}>确认发布</button>
+        <button className="primary" disabled={busy} onClick={() => void publish(true)}>
+          {saved.publishedId ? "确认更新发布" : "确认发布"}
+        </button>
       </>}
       <button disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
     </section>}
@@ -520,7 +526,7 @@ export function Author({ initial, packs, close, learn }: {
               setDragging(undefined); setDropAt(undefined);
             }}>
             <div className="author-outline-row">
-              <span hidden={trial} draggable={!trial && !busy && !saved.publishedId} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
+              <span hidden={trial} draggable={!trial && !busy} className="author-handle" title="拖动排序" aria-hidden="true" onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("text/plain", entry.id); setDragging(entry.id);
               }} onDragEnd={() => { setDragging(undefined); setDropAt(undefined); }}>⠿</span>
@@ -533,7 +539,7 @@ export function Author({ initial, packs, close, learn }: {
                 {!entry.markdown?.trim() && <small className="author-missing-badge">缺正文</small>}
               </button>
             </div>
-            {!trial && active === entry.id && !saved.publishedId && <div className="author-move">
+            {!trial && active === entry.id && <div className="author-move">
               <button disabled={!position || busy} onClick={() => reorder(entry.id, position - 1)}><span aria-hidden="true">↑</span> 上移</button>
               <button disabled={position === document.chapters.length - 1 || busy} onClick={() => reorder(entry.id, position + 1)}><span aria-hidden="true">↓</span> 下移</button>
               {document.chapters.length > 1 && <button type="button" className="author-delete-chapter" disabled={busy}
@@ -542,7 +548,7 @@ export function Author({ initial, packs, close, learn }: {
                 删除本章
               </button>}
             </div>}
-            {!trial && active === entry.id && !saved.publishedId && confirmDeleteChapter && document.chapters.length > 1 && (
+            {!trial && active === entry.id && confirmDeleteChapter && document.chapters.length > 1 && (
               <div className="author-inline-confirm" role="group" aria-label="确认删除本章">
                 <p>删除「{name(entry, position)}」？保存草稿后生效。</p>
                 <div className="actions">
@@ -552,7 +558,7 @@ export function Author({ initial, packs, close, learn }: {
               </div>
             )}
           </li>)}</ol>
-        <button className="author-add-chapter" hidden={trial} disabled={busy || Boolean(saved.publishedId) || document.chapters.length >= 12} onClick={() => {
+        <button className="author-add-chapter" hidden={trial} disabled={busy || document.chapters.length >= 12} onClick={() => {
           const id = "chapter-" + crypto.randomUUID().replaceAll("-", "");
           patch({ chapters: [...document.chapters, { id, title: "", objective: "", markdown: "" }] });
           select(id);
@@ -585,12 +591,12 @@ export function Author({ initial, packs, close, learn }: {
           <h1 className="author-chapter-number" aria-label={`第 ${index + 1} 章${chapter.title ? ` · ${chapter.title}` : ""}`}>第 {index + 1} 章</h1>
           <div className="author-title">
             <input className="author-title-input" aria-label="章节名称" ref={(element) => { titleInput.current = element; field(active, "title")(element); }}
-              disabled={busy || Boolean(saved.publishedId)} maxLength={80} value={chapter.title} placeholder="输入章节名称"
+              disabled={busy} maxLength={80} value={chapter.title} placeholder="输入章节名称"
               onChange={(event) => edit({ title: event.target.value })} />
           </div>
           <div className="author-objective">
             <textarea className="author-objective-input" aria-label="本章目标" ref={field(active, "objective")} rows={1}
-              disabled={busy || Boolean(saved.publishedId)} maxLength={200} value={chapter.objective} placeholder="用一句话写明本章学习目标"
+              disabled={busy} maxLength={200} value={chapter.objective} placeholder="用一句话写明本章学习目标"
               onChange={(event) => edit({ objective: event.target.value })} />
           </div>
         </>}
@@ -598,7 +604,7 @@ export function Author({ initial, packs, close, learn }: {
           {(chapter.knowledgeIds ?? []).length > 0 && <p>{(chapter.knowledgeIds ?? []).map((id) =>
             <span key={id}>{knowledge?.nodes.find((node) => node.id === id)?.title ?? id}</span>)}</p>}
           {!trial && <button className="author-tags-edit" ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }}
-            disabled={!knowledge || busy || Boolean(saved.publishedId)}
+            disabled={!knowledge || busy}
             onClick={() => { setSettingsOpen(false); setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>
             <span aria-hidden="true">+</span> 编辑关联
           </button>}
@@ -627,7 +633,7 @@ export function Author({ initial, packs, close, learn }: {
           <ResourceLinksEditor
             label="本章学习链接"
             resources={chapter.resources ?? []}
-            disabled={busy || Boolean(saved.publishedId)}
+            disabled={busy}
             onChange={(resources) => edit({ resources })}
           />
         )}
@@ -646,7 +652,7 @@ export function Author({ initial, packs, close, learn }: {
                   ["提示", "\n> 提示："],
                   ["引用", "\n> "],
                 ] as const).map(([label, snippet]) => (
-                  <button key={label} type="button" disabled={busy || Boolean(saved.publishedId)}
+                  <button key={label} type="button" disabled={busy}
                     onClick={() => insertMarkdown(snippet)}>{label}</button>
                 ))}
               </div>
@@ -660,7 +666,7 @@ export function Author({ initial, packs, close, learn }: {
           </div>
           <textarea aria-label="本章正文" ref={(element) => { materialInput.current = element; field(active, "markdown")(element); }}
             className="author-material" rows={10} maxLength={16000} value={chapter.markdown} placeholder="输入本章阅读材料（支持 Markdown），选中片段可交给 AI 拟题"
-            disabled={busy || Boolean(saved.publishedId)}
+            disabled={busy}
             onSelect={(event) => trackSelection(event.currentTarget)}
             onMouseUp={(event) => trackSelection(event.currentTarget)}
             onKeyUp={(event) => trackSelection(event.currentTarget)}
@@ -669,7 +675,7 @@ export function Author({ initial, packs, close, learn }: {
               setSelectionLen(Math.max(0, event.currentTarget.selectionEnd - event.currentTarget.selectionStart));
             }} />
         </div>
-        <fieldset disabled={busy || Boolean(saved.publishedId)}>
+        <fieldset disabled={busy}>
           <section aria-label="编辑本章自测" className="author-question">
             <h3>本章自测</h3>
             {chapter.exercise ? <>
@@ -683,7 +689,7 @@ export function Author({ initial, packs, close, learn }: {
               edit({ exercise: emptyQuestion });
               requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
             }}>添加自测题</button>}
-            {!saved.publishedId && <div className="author-review">
+            <div className="author-review">
               <AuthorModeControl mode={assistantMode} setMode={setAssistantMode}
                 disabled={Boolean(assistant.pending)} config={tutorConfig} />
               <label>出题意图（可选）<input maxLength={500} value={reviewIntent[active] ?? ""}
@@ -723,7 +729,7 @@ export function Author({ initial, packs, close, learn }: {
                   onClick={() => void adopt(review)}>{chapter.exercise ? "替换本章原题" : "采纳到本章"}</button>}
                 <button onClick={() => reviewState(active, {})}>放弃建议</button>
               </section>}
-            </div>}
+            </div>
           </section>
         </fieldset>
         </>}
@@ -734,7 +740,7 @@ export function Author({ initial, packs, close, learn }: {
           <h2 ref={settingsHeading} tabIndex={-1}>课程设置</h2>
           <button type="button" onClick={closeSettings}>关闭设置</button>
         </header>
-        <fieldset disabled={busy || Boolean(saved.publishedId)}>
+        <fieldset disabled={busy}>
           <label>课程名称<input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
           <label>课程目标<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
           <label>内容来源<input ref={field("course", "source")} maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
@@ -754,7 +760,7 @@ export function Author({ initial, packs, close, learn }: {
           <ResourceLinksEditor
             label="课程学习链接"
             resources={document.resources ?? []}
-            disabled={busy || Boolean(saved.publishedId)}
+            disabled={busy}
             onChange={(resources) => patch({ resources })}
           />
         </fieldset>

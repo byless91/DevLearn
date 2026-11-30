@@ -48,10 +48,33 @@ def test_simulated(client):
     assert tail.text.count("event: update") == 1
 
 
-def test_real_restricts_payload(client):
+def test_real_accepts_custom_question_and_enforces_bounds(client, monkeypatch):
+    manager = app.state.manager
+    sent = []
+
+    async def intercept(kind, **fields):
+        if kind == "start":
+            sent.append(fields)
+            manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+
+    monkeypatch.setattr(manager.worker, "send", intercept)
+    custom_selection = "# custom user code\n" + ("x = 1\n" * 120)
+    assert 512 < len(custom_selection) <= 2048
+    rid = start(
+        client,
+        mode="real",
+        question="为什么要把工具结果追加回消息列表？",
+        selection=custom_selection,
+    )
+    state, _ = outcome(client, rid)
+    assert state["status"] == "completed"
+    assert len(sent) == 1
+    assert sent[0]["question"] == "为什么要把工具结果追加回消息列表？"
+    assert sent[0]["context"]["selection"] == custom_selection
+
     for fields in (
-        {"selection": "personal code"},
-        {"question": "external text"},
+        {"selection": "x" * 2049},
+        {"question": "q" * 501},
         {"workspace": "../private"},
     ):
         assert (

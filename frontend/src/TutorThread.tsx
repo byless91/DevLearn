@@ -24,7 +24,6 @@ export interface TutorThreadProps {
   projectDigest?: ProjectDigest | null;
   courseQuestion?: string;
   chapterObjective?: string;
-  actualMode: string;
   busy: boolean;
   canSend: boolean;
   labels: Record<TutorReply["status"], string>;
@@ -38,23 +37,20 @@ export interface TutorThreadProps {
 function buildQuickPrompts(
   courseQuestion: string | undefined,
   offlineOnly: boolean,
-  actualMode: string,
   projectDigest?: ProjectDigest | null,
 ): string[] {
   const candidates: string[] = [];
-  if (projectDigest && projectDigest.files.length > 0 && (offlineOnly || actualMode !== "real")) {
+  if (projectDigest && projectDigest.files.length > 0) {
     candidates.push(
       "帮我梳理这个项目的核心目录和入口调用链",
       "这个项目最关键的配置或模块边界在哪里？",
     );
   }
   if (courseQuestion?.trim()) candidates.push(courseQuestion.trim());
-  if (offlineOnly || actualMode !== "real") {
-    candidates.push(
-      offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
-      offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
-    );
-  }
+  candidates.push(
+    offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
+    offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
+  );
   return Array.from(new Set(candidates)).slice(0, 3);
 }
 
@@ -66,7 +62,6 @@ export function TutorThread({
   offlineOnly,
   projectDigest,
   courseQuestion,
-  actualMode,
   busy,
   canSend,
   labels,
@@ -91,7 +86,7 @@ export function TutorThread({
   }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending]);
 
   const earlierTurns = turns.length > 1 ? turns.slice(0, -1) : [];
-  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, actualMode, projectDigest);
+  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, projectDigest);
 
   function renderTurn(turn: TutorTurn, isLatest: boolean) {
     const visible = turn.reply;

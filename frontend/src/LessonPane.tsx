@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { ExercisePanel } from "./ExercisePanel";
 import { LessonReading } from "./LessonReading";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
@@ -130,6 +130,10 @@ export function LessonPane({
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1280px)").matches : true,
   );
   const [taskExpanded, setTaskExpanded] = useState(false);
+  const [codeFullscreen, setCodeFullscreen] = useState(false);
+  const [editorHeight, setEditorHeight] = useState<number | null>(null);
+  const [resizingCode, setResizingCode] = useState(false);
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
@@ -142,6 +146,52 @@ export function LessonPane({
   useEffect(() => {
     setTaskExpanded(false);
   }, [lessonKey, tab]);
+
+  useEffect(() => {
+    if (tab === "测试") setCodeFullscreen(false);
+  }, [tab, course.id]);
+
+  useEffect(() => {
+    if (!codeFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setCodeFullscreen(false);
+        requestAnimationFrame(() => fullscreenButtonRef.current?.focus({ preventScroll: true }));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [codeFullscreen]);
+
+  function startCodeResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (codeFullscreen) return;
+    const surface = event.currentTarget.closest(".code-surface");
+    const editorHost = surface?.querySelector(".code-editor");
+    if (!editorHost) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = editorHost.getBoundingClientRect().height;
+    setResizingCode(true);
+    const onMove = (move: PointerEvent) => {
+      const next = Math.max(260, Math.min(920, Math.round(startHeight + (move.clientY - startY))));
+      setEditorHeight(next);
+    };
+    const onStop = () => {
+      setResizingCode(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onStop);
+      window.removeEventListener("pointercancel", onStop);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onStop);
+    window.addEventListener("pointercancel", onStop);
+  }
 
   const sameScreen = Boolean(course.builtIn && isWide);
   const review = pending?.view.reviewStatus;
@@ -200,18 +250,20 @@ export function LessonPane({
 
   const workspaceControls = course.builtIn ? (
     <div className="code-surface-workspace">
-      <select
-        className="code-workspace-select"
-        aria-label="当前练习目录"
-        value={workspace}
-        onChange={(event) => onChooseWorkspace(event.target.value)}
-      >
-        <option value="practice-a">练习 A</option>
-        <option value="practice-b">练习 B</option>
-        {bindings.map((item) => (
-          <option key={item.id} value={item.id}>{item.root}</option>
-        ))}
-      </select>
+      {bindings.length > 0 && (
+        <select
+          className="code-workspace-select"
+          aria-label="当前练习目录"
+          value={workspace}
+          onChange={(event) => onChooseWorkspace(event.target.value)}
+        >
+          <option value="practice-a">页面暂存</option>
+          {workspace === "practice-b" && <option value="practice-b">练习 B</option>}
+          {bindings.map((item) => (
+            <option key={item.id} value={item.id}>{item.root}</option>
+          ))}
+        </select>
+      )}
       <button type="button" onClick={onOpenBindingDialog}>绑定本机目录</button>
     </div>
   ) : null;
@@ -316,27 +368,78 @@ export function LessonPane({
           </>
         )}
         {codeSurface ? (
-          <div className="code-surface">
-            <div className="code-surface-bar">
-              <div className="code-surface-info">
-                <span className="code-surface-file">{course.file}</span>
-                <span
-                  className="code-surface-status"
-                  data-dirty={dirty || (!binding && hasDraft) || undefined}
-                  title={statusDetail}
-                  aria-label={statusDetail}
-                >
-                  {statusBadge}
-                </span>
+          <>
+            {codeFullscreen && (
+              <div
+                className="code-fullscreen-backdrop"
+                aria-hidden="true"
+                onClick={() => {
+                  setCodeFullscreen(false);
+                  requestAnimationFrame(() => fullscreenButtonRef.current?.focus({ preventScroll: true }));
+                }}
+              />
+            )}
+            <div
+              className={"code-surface" + (codeFullscreen ? " is-fullscreen" : "") + (resizingCode ? " is-resizing" : "")}
+              style={!codeFullscreen && editorHeight !== null ? { ["--code-editor-height" as string]: `${editorHeight}px` } : undefined}
+            >
+              <div className="code-surface-bar">
+                <div className="code-surface-info">
+                  <span className="code-surface-file">{course.file}</span>
+                  <span
+                    className="code-surface-status"
+                    data-dirty={dirty || (!binding && hasDraft) || undefined}
+                    title={statusDetail}
+                    aria-label={statusDetail}
+                  >
+                    {statusBadge}
+                  </span>
+                </div>
+                <div className="code-surface-right">
+                  {workspaceControls}
+                  {includeCompactTabs && viewTabs(true)}
+                  {bindingActions}
+                  <button
+                    ref={fullscreenButtonRef}
+                    type="button"
+                    className="code-fullscreen-btn"
+                    aria-pressed={codeFullscreen}
+                    onClick={() => setCodeFullscreen((value) => !value)}
+                  >
+                    {codeFullscreen ? "退出全屏" : "全屏编码"}
+                  </button>
+                </div>
               </div>
-              <div className="code-surface-right">
-                {workspaceControls}
-                {includeCompactTabs && viewTabs(true)}
-                {bindingActions}
-              </div>
+              {editorNode}
+              {!codeFullscreen && (
+                <div
+                  className="code-resize-handle"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="调整代码区高度"
+                  aria-valuemin={260}
+                  aria-valuemax={920}
+                  aria-valuenow={editorHeight ?? undefined}
+                  tabIndex={0}
+                  title="上下拖拽调整代码区高度，双击恢复默认"
+                  onPointerDown={startCodeResize}
+                  onDoubleClick={() => setEditorHeight(null)}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      event.preventDefault();
+                      const host = event.currentTarget.parentElement?.querySelector(".code-editor");
+                      const current = editorHeight ?? (host ? Math.round(host.getBoundingClientRect().height) : 480);
+                      const next = Math.max(260, Math.min(920, current + (event.key === "ArrowDown" ? 32 : -32)));
+                      setEditorHeight(next);
+                    } else if (event.key === "Home") {
+                      event.preventDefault();
+                      setEditorHeight(null);
+                    }
+                  }}
+                />
+              )}
             </div>
-            {editorNode}
-          </div>
+          </>
         ) : (
           <>
             <p className="muted" title={statusDetail}>{statusBadge}</p>

@@ -301,6 +301,12 @@ class Packs:
         except ValueError as exc:
             raise HTTPException(422, str(exc) if not isinstance(exc, UnicodeError) else "包资源必须是 UTF-8") from exc
 
+    def installed_meta(self, pack_id: str, kind: PackKind = "project") -> tuple[str, str] | None:
+        row = self.db.execute(
+            "SELECT version, digest FROM installed_packs WHERE id=? AND kind=?", (pack_id, kind),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
     def existing(self, item: Candidate):
         row = self.db.execute(
             "SELECT kind, version, digest FROM installed_packs WHERE id=?", (item.info.id,),
@@ -317,6 +323,39 @@ class Packs:
         info = item.info
         self.db.execute("INSERT INTO installed_packs VALUES(?,?,?,?,?,?)",
                         (info.id, info.kind, info.version, item.digest, info.model_dump_json(), item.snapshot))
+
+    def install_or_replace(self, item: Candidate):
+        row = self.db.execute(
+            "SELECT kind, version, digest FROM installed_packs WHERE id=?", (item.info.id,),
+        ).fetchone()
+        if row is None:
+            self.install(item)
+            return
+        old_kind, old_version, old_digest = row
+        if old_kind != item.info.kind:
+            raise HTTPException(409, "同名包类型冲突，无法更新")
+        if (old_version, old_digest) == (item.info.version, item.digest):
+            return
+        info = item.info
+        self.db.execute(
+            "UPDATE installed_packs SET version=?, digest=?, info=?, snapshot=? WHERE id=? AND kind=?",
+            (info.version, item.digest, info.model_dump_json(), item.snapshot, info.id, info.kind),
+        )
+        if info.kind == "project" and old_version != info.version:
+            manifest = json.loads(json.loads(item.snapshot)["manifest.json"])
+            valid_steps = {lesson["id"] for lesson in manifest.get("lessons", [])}
+            old_prefix = f"{info.id}/{old_version}/"
+            new_prefix = f"{info.id}/{info.version}/"
+            for old_scope, step, status in self.db.execute(
+                "SELECT workspace, step, status FROM progress WHERE workspace LIKE ?",
+                (old_prefix + "%",),
+            ).fetchall():
+                if step in valid_steps:
+                    migrated_scope = new_prefix + old_scope[len(old_prefix):]
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO progress VALUES(?,?,?)",
+                        (migrated_scope, step, status),
+                    )
 
     def preview(self, body, owner):
         candidate = self.inspect_or_reject(body)

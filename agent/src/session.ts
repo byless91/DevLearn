@@ -38,7 +38,7 @@ export function simulateProjectGuidance(projectContext: ProjectContext): string 
 }
 
 export function buildTeachingPrompt(cmd: Start): string {
-  const instruction = cmd.exercise
+  const instruction = cmd.exercise && !cmd.readOnlyCourse && !cmd.projectContext
     ? "先调用 exercise_feedback 获取本次反馈，再回答。\n"
     : "";
   const { context, question } = cmd;

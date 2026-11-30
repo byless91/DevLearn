@@ -158,6 +158,16 @@ test("buildTeachingPrompt isolates external project context inside XML boundary"
   assert.ok(withProject.includes("<external_project_context>\n"));
   assert.ok(withProject.includes("\n</external_project_context>"));
   assert.ok(withProject.includes("src/main.py"));
+
+  const miniWithProject = buildTeachingPrompt({
+    exercise: true,
+    context: { step: "tools", selection: "def custom(): pass" },
+    question: "请结合同步的项目代码回答我的自定义问题",
+    projectContext,
+  });
+  assert.ok(!miniWithProject.includes("先调用 exercise_feedback"));
+  assert.ok(miniWithProject.includes("<external_project_context>\n"));
+  assert.ok(miniWithProject.includes("请结合同步的项目代码回答我的自定义问题"));
 });
 
 test("simulateProjectGuidance cites synced source reference and concrete filenames", () => {

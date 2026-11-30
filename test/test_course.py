@@ -110,9 +110,8 @@ def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tm
         rejects = [
             (422, {"step": "invalid"}),
             (422, {"workspace": "../a"}),
-            (422, {"mode": "real", "selection": "private edit"}),
-            (422, {"mode": "real", "selection": course["starter"][:513]}),
-            (422, {"mode": "real", "question": "not a preset"}),
+            (422, {"mode": "real", "selection": "x" * 2049}),
+            (422, {"mode": "real", "question": "q" * 501}),
             (409, {"packVersion": "0.1.0"}),
         ]
         for status, fields in rejects:
@@ -129,6 +128,19 @@ def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tm
             )
             == 2
         )
+        # P11-A: Mini Agent real mode accepts custom freeform question and custom code selection <= 2048 chars.
+        free_rid = start(
+            client,
+            step="tools",
+            mode="real",
+            question="这一步的自定义提问应该如何调试？",
+            packVersion=course["version"],
+            selection="def my_edit():\n    return 'ok'\n",
+        )
+        free_state, _ = outcome(client, free_rid)
+        assert free_state["status"] == "completed"
+        assert sent[2]["question"] == "这一步的自定义提问应该如何调试？"
+        assert sent[2]["context"]["selection"] == "def my_edit():\n    return 'ok'\n"
 
     assert "exerciseFeedback" not in sent[0]
     feedback = manager.course.steps["loop"].feedback
@@ -148,7 +160,7 @@ def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tm
         boundary = json.loads(probe.stdout)
         assert feedback not in boundary["text"]
         snapshot = json.loads(boundary["text"].splitlines()[-1])
-        assert snapshot["question"] == course["question"]
+        assert snapshot["question"] == command["question"]
         assert snapshot["context"]["objective"] == lesson["objective"]
         assert snapshot["context"]["knowledgeIds"] == lesson["knowledgeIds"]
         assert ("exercise_feedback" in boundary["names"]) == command["exercise"]

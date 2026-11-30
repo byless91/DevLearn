@@ -67,9 +67,9 @@ export function Tutor(props: TutorProps) {
   const notifiedRuns = useRef(new Set<string>());
   const group = props.project + "/" + props.workspace;
   const selected = group + "/" + props.step;
-  const realBlocked = props.offlineOnly && credentialConfigured === false;
+  const realBlocked = credentialConfigured === false;
   const actualMode = props.disk ? "simulated" : (mode === "real" && realBlocked ? "simulated" : mode);
-  const prompt = (!props.offlineOnly && actualMode === "real" ? props.courseQuestion : drafts[group] ?? props.courseQuestion) ?? "";
+  const prompt = drafts[group] ?? "";
   const error = failure?.group === group ? failure.message : "";
   const canSend = Boolean(
     props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))),
@@ -239,27 +239,32 @@ export function Tutor(props: TutorProps) {
 
   async function send(relation?: RelationRef, overrideQuestion?: string) {
     const outgoing = (overrideQuestion ?? prompt).trim();
+    const fromInput = !relation && overrideQuestion === undefined;
     if (busy || !props.packVersion || (!relation && !outgoing)) return;
     if (!relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
     fail("");
     try {
-      await attach(
-        await api("/runs", {
-          workspace: props.workspace,
-          step: props.step,
-          ...(props.project === "mini-agent" ? {} : { project: props.project }),
-          packVersion: props.packVersion,
-          key: crypto.randomUUID(),
-          ...(relation ? { relation } : {
-            selection: props.selection,
-            version: props.version,
-            mode: actualMode,
-            exercise: props.disk || props.offlineOnly ? false : exercise,
-            question: outgoing,
-            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
-          }),
+      const created: TutorReply = await api("/runs", {
+        workspace: props.workspace,
+        step: props.step,
+        ...(props.project === "mini-agent" ? {} : { project: props.project }),
+        packVersion: props.packVersion,
+        key: crypto.randomUUID(),
+        ...(relation ? { relation } : {
+          selection: props.selection,
+          version: props.version,
+          mode: actualMode,
+          exercise: props.disk || props.offlineOnly ? false : exercise,
+          question: outgoing,
+          ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
         }),
+      });
+      if (fromInput) {
+        setDrafts((previous) => ({ ...previous, [group]: "" }));
+      }
+      await attach(
+        created,
         true,
         relation ? undefined : outgoing,
       );
@@ -291,7 +296,6 @@ export function Tutor(props: TutorProps) {
         projectDigest={props.projectDigest}
         courseQuestion={props.courseQuestion}
         chapterObjective={props.chapterObjective}
-        actualMode={actualMode}
         busy={busy}
         canSend={canSend}
         labels={labels}
@@ -336,9 +340,7 @@ export function Tutor(props: TutorProps) {
                     <select value={actualMode} onChange={(e) => setMode(e.target.value)}>
                       <option value="simulated">离线模拟</option>
                       <option value="real" disabled={realBlocked}>
-                        {props.offlineOnly
-                          ? (realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）")
-                          : "真实模型 · 仅内置样例"}
+                        {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
                       </option>
                     </select>
                   </label>
@@ -359,7 +361,13 @@ export function Tutor(props: TutorProps) {
             <textarea
               aria-label="导师问题"
               value={prompt}
-              readOnly={!props.offlineOnly && actualMode === "real"}
+              placeholder={props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）"}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
               onChange={(e) => {
                 const text = e.target.value;
                 setDrafts((previous) => ({ ...previous, [group]: text }));

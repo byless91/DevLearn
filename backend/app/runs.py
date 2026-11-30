@@ -438,12 +438,6 @@ class Manager:
                     raise HTTPException(422, "图谱解释仅接受内置关系的离线请求")
                 relation = relation_for(self, body.relation)
                 question = "请解释这条有方向的知识关系。"
-            if body.mode == "real" and course.built_in and (
-                len(body.selection) > 512
-                or body.selection not in course.starter
-                or question != course.manifest.question
-            ):
-                raise HTTPException(422, "真实调用仅接受内置问题和不超过 512 字的原稿选区")
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
             loaded_digest = (

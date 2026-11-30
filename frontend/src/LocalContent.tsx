@@ -417,9 +417,14 @@ export function LocalContent({
                     <small>{draft.document.chapters.length} 章</small>
                   </div>
                   <div className="course-row-actions">
-                    <button disabled={draftBusy} onClick={() => void editDraft(draft.id, Boolean(draft.publishedId))}>
-                      {draft.publishedId ? "另存为新课" : "继续编课"}
+                    <button disabled={draftBusy} onClick={() => void editDraft(draft.id, false)}>
+                      继续编课
                     </button>
+                    {draft.publishedId && (
+                      <button disabled={draftBusy} onClick={() => void editDraft(draft.id, true)}>
+                        另存为新课
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="danger-ghost"

@@ -86,6 +86,10 @@ try {
   const loop = page.getByRole("button", { name: "02　Agent Loop" });
   const tools = page.getByRole("button", { name: "03　实现工具调用" });
   const send = page.getByRole("button", { name: "发送提问" });
+  const ask = async (question = "请说明当前步骤的关键点") => {
+    await page.getByLabel("导师问题").fill(question);
+    await send.click();
+  };
   const complete = page.getByRole("button", { name: "标记完成" });
   const lesson = page.getByRole("main");
   await page.getByRole("heading", { name: "消息与单次调用" }).waitFor();
@@ -111,11 +115,11 @@ try {
     }
   };
   page.on("request", record);
-  await send.click();
+  await ask("请说明当前步骤的关键点");
   await page.getByText(/区分用户消息与助手回复，检查单次调用的消息顺序。/).waitFor();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await loop.click();
-  await send.click();
+  await ask("请说明当前步骤的关键点");
   await page.getByText(/区分最终回答、工具请求与轮次上限。/).waitFor();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   page.off("request", record);
@@ -133,15 +137,16 @@ try {
   await page.unroute(progressPath, unavailable);
   await complete.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
-  await send.click();
+  await ask("完成后的追问");
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await loop.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
-  await page.getByLabel("当前练习目录").selectOption("practice-b");
-  await complete.waitFor();
-  await page.getByLabel("当前练习目录").selectOption("practice-a");
-  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  assert.equal(await page.getByLabel("当前练习目录").count(), 0);
+  const isolatedB = await page.evaluate(async () =>
+    (await fetch("/api/projects/mini-agent?workspace=practice-b")).json(),
+  );
+  assert.equal(isolatedB.progress.loop, "new");
 
   const graphButton = page.getByRole("button", { name: "知识关系图谱" });
   const graphHeading = page.getByRole("heading", { name: "知识关系图谱" });
@@ -397,7 +402,7 @@ try {
   const posted = page.waitForRequest(
     (r) => r.method() === "POST" && r.url().endsWith("/api/runs"),
   );
-  await page.getByRole("button", { name: "发送提问" }).click();
+  await ask("请解释选中的工具调用代码");
   assert.match((await posted).postDataJSON().selection, /execute_tool/);
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await editor.click();
@@ -431,7 +436,7 @@ try {
   await page.getByLabel("获取本步反馈").check();
   const approvalResponse = page.waitForResponse((response) =>
     response.request().method() === "POST" && response.url().endsWith("/api/runs"));
-  await page.getByRole("button", { name: "发送提问" }).click();
+  await ask("请给我本步练习反馈");
   const submittedApproval = await approvalResponse;
   assert.equal(submittedApproval.request().postDataJSON().exercise, true);
   assert.equal(submittedApproval.status(), 200, await submittedApproval.text());
@@ -459,21 +464,21 @@ try {
   const approve = page.getByRole("button", { name: "允许一次" });
   const interrupted = page.getByText("工具 · exercise_feedback · 已中断", { exact: true });
   await exercise.check();
-  await send.click();
+  await ask("测试取消执行");
   await approve.waitFor();
   await page.getByRole("button", { name: "取消执行" }).click();
   await page.getByText("模拟 · 已取消", { exact: true }).waitFor();
   await interrupted.waitFor();
   await page.screenshot({ path: join(dir, "tool-cancelled.png") });
 
-  await send.click();
+  await ask("测试中断恢复");
   await approve.waitFor();
   process.kill(workerPid);
   await page.getByText("模拟 · 失败", { exact: true }).waitFor();
   await interrupted.waitFor();
   await page.screenshot({ path: join(dir, "tool-interrupted.png") });
 
-  await send.click();
+  await ask("测试重新执行");
   await approve.waitFor();
   await approve.click();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
@@ -482,20 +487,15 @@ try {
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".monaco-editor").first().waitFor();
   await page.screenshot({ path: join(dir, "workspace.png") });
-  await page.getByLabel("当前练习目录").selectOption("practice-b");
-  assert.equal(
-    await page.getByText("模拟 · 已完成", { exact: true }).count(),
-    0,
-  );
   if (live) {
     await page.getByLabel("获取本步反馈").uncheck();
     await page.getByLabel("调用方式").selectOption("real");
-    await page.getByRole("button", { name: "发送提问" }).click();
+    await ask("请说明工具调用这一步需要注意什么？");
     await page
       .getByText("DoCode · 已完成", { exact: true })
       .waitFor({ timeout: 150000 });
     const last = await page.evaluate(async () =>
-      (await fetch("/api/history?workspace=practice-b&step=tools")).json(),
+      (await fetch("/api/history?workspace=practice-a&step=tools")).json(),
     );
     console.log(
       "browser live",
@@ -588,13 +588,13 @@ try {
   await page.keyboard.press("Shift+End");
   const scopeRequest = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"));
-  await send.click();
+  await ask("请提示我如何完成这行代码");
   const scoped = (await scopeRequest).postDataJSON();
   assert.equal(scoped.disk.tutorMode, "guided");
   assert.match(scoped.selection, /NotImplementedError/);
   await tutor.getByText(/等待异步结果/).waitFor();
   await page.getByLabel("教学模式").selectOption("assist");
-  await send.click();
+  await ask("请给我修改建议");
   await page.route("**/api/workspaces/*/changes/*", (route) => route.abort(), { times: 1 });
   await page.getByRole("button", { name: "查看修改提案" }).press("Enter");
   await page.getByRole("alert").getByText(/修改提案暂时无法读取.*连接暂时中断/).waitFor();
@@ -757,7 +757,7 @@ try {
   await page.locator(".monaco-diff-editor:visible").waitFor();
   await applyDisk("确认保存");
   assert.match(await readFile(practiceFile, "utf8"), /浏览器草稿/);
-  await diskPicker.selectOption("practice-b");
+  await diskPicker.selectOption("practice-a");
   await page.setViewportSize({ width: 430, height: 840 });
   await page.getByRole("button", { name: "章节", exact: true }).click();
   await graphButton.click();
@@ -819,14 +819,14 @@ try {
   assert.equal(await diskPicker.count(), 0);
   assert.equal(await page.getByLabel("当前项目").inputValue(), "trace-basics");
   await page.getByRole("heading", { name: "工具轨迹阅读" }).waitFor();
-  await send.click();
+  await ask("如何定位工具调用？");
   await tutor.getByText(/先找 tool_request/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await complete.click();
   await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "p4-imported-course.png") });
   await page.getByRole("button", { name: /初读响应轨迹/ }).click();
-  await send.click();
+  await ask("这一步先看哪条记录？");
   await tutor.getByText(/先标出第一条 user 记录/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await graphButton.click();
@@ -939,7 +939,7 @@ try {
   await page.screenshot({ path: join(dir, "p4-tutor-settings.png") });
   await page.keyboard.press("Escape");
   await settingsPanel.waitFor({ state: "hidden" });
-  await send.click();
+  await ask("启用分级提示后的问题");
   await tutor.getByText(/先验证一个可观察结果/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
@@ -955,7 +955,7 @@ try {
   await page.getByRole("button", { name: /追踪工具结果/ }).click();
   const finished = page.waitForResponse((response) =>
     response.request().method() === "GET" && /\/api\/runs\/[0-9a-f]{32}$/.test(response.url()));
-  await send.click();
+  await ask("关闭分级提示后的问题");
   assert.equal((await finished).status(), 200);
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutor.getByText(/先验证一个可观察结果/).count(), 0);
