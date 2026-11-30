@@ -10,9 +10,34 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .contracts import RelationSnapshot
-from .course import BUILTIN_GRAPH, BUILTIN_PROJECT, ContentId, Course, StepId
+from .course import (
+    BUILTIN_GRAPH,
+    BUILTIN_PROJECT,
+    CONTENT_DIR,
+    ContentId,
+    Course,
+    StepId,
+    validate_https_url,
+)
 
-PACK_PATH = Path(__file__).resolve().parents[2] / "content/knowledge-packs/agent-development.json"
+KNOWLEDGE_DIR = CONTENT_DIR / "knowledge-packs"
+PACK_PATH = KNOWLEDGE_DIR / "agent-development.json"
+BUILTIN_GRAPHS = {
+    "agent-development": KNOWLEDGE_DIR / "agent-development.json",
+    "vibe-coding": KNOWLEDGE_DIR / "vibe-coding.json",
+}
+BUILTIN_GRAPH_META: dict[str, tuple[int, list[str], str]] = {
+    "agent-development": (
+        20,
+        [BUILTIN_PROJECT],
+        "围绕 Agent Loop、消息状态、异步工具调用与运行轨迹构建 Agent 工程能力。",
+    ),
+    "vibe-coding": (
+        12,
+        ["vibe-coding-starter"],
+        "围绕规格驱动、上下文工程、Diff 审查与自动化护栏建立稳健的 AI 协作开发工作流。",
+    ),
+}
 RELATION_LABELS = {
     "contains": "包含",
     "requires": "依赖",
@@ -24,6 +49,9 @@ RELATION_LABELS = {
     "related_to": "关联",
 }
 NodeId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
+NodeType = Literal["domain", "concept", "framework", "library", "architecture", "pattern", "tool", "project"]
+EdgeKind = Literal["contains", "requires", "uses", "implements", "extends", "alternative_to", "teaches", "related_to"]
+ZoneKind = Literal["builtin", "custom", "imported"]
 
 
 class Source(BaseModel):
@@ -50,14 +78,40 @@ class Source(BaseModel):
         return value
 
 
+class FlexibleSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=160)
+    url: str = Field(max_length=512)
+    version: str = Field(default="自定义", min_length=1, max_length=100)
+    verifiedAt: date = Field(default_factory=date.today)
+    rights: str = Field(default="用户自建引证", min_length=1, max_length=160)
+
+    @field_validator("url")
+    @classmethod
+    def safe_url(cls, value: str) -> str:
+        return validate_https_url(value, "知识来源必须是合法的 HTTPS 链接")
+
+
 class Node(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: NodeId
     title: str = Field(min_length=1, max_length=64)
-    type: Literal["domain", "concept", "framework", "library", "architecture", "pattern", "tool", "project"]
+    type: NodeType
     summary: str = Field(min_length=1, max_length=200)
     evidence: list[str] = Field(min_length=1, max_length=4)
+    projectId: ContentId | None = None
+
+
+class FlexibleNode(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: NodeId
+    title: str = Field(min_length=1, max_length=64)
+    type: NodeType
+    summary: str = Field(min_length=1, max_length=200)
+    evidence: list[str] = Field(default_factory=list, max_length=4)
     projectId: ContentId | None = None
 
 
@@ -67,9 +121,20 @@ class Edge(BaseModel):
     id: str = Field(max_length=100)
     source: str
     target: str
-    kind: Literal["contains", "requires", "uses", "implements", "extends", "alternative_to", "teaches", "related_to"]
+    kind: EdgeKind
     reason: str = Field(min_length=1, max_length=200)
     evidence: list[str] = Field(min_length=1, max_length=4)
+
+
+class FlexibleEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(max_length=100)
+    source: NodeId
+    target: NodeId
+    kind: EdgeKind
+    reason: str = Field(min_length=1, max_length=200)
+    evidence: list[str] = Field(default_factory=list, max_length=4)
 
 
 class RelationRef(BaseModel):
@@ -78,6 +143,25 @@ class RelationRef(BaseModel):
     id: str = Field(min_length=1, max_length=100)
     graphVersion: str = Field(max_length=32)
     graphId: ContentId | None = None
+
+
+def _validate_graph_structure(nodes, edges, sources):
+    ids = {node.id for node in nodes}
+    if len(ids) != len(nodes):
+        raise ValueError("知识节点 ID 重复")
+    if any(node.projectId for node in nodes if node.type != "project"):
+        raise ValueError("仅项目节点可绑定课程")
+    seen_edges = set()
+    for edge in edges:
+        if edge.source not in ids or edge.target not in ids or edge.source == edge.target:
+            raise ValueError(f"无效关系端点：{edge.id}")
+        expected = f"{edge.source}.{edge.kind}.{edge.target}"
+        if edge.id != expected or expected in seen_edges:
+            raise ValueError(f"重复或不规范的关系 ID：{edge.id}")
+        seen_edges.add(expected)
+    for item in [*nodes, *edges]:
+        if len(set(item.evidence)) != len(item.evidence) or set(item.evidence) - sources.keys():
+            raise ValueError(f"知识来源无效：{item.id}")
 
 
 class KnowledgePack(BaseModel):
@@ -91,22 +175,23 @@ class KnowledgePack(BaseModel):
 
     @model_validator(mode="after")
     def valid_graph(self):
-        ids = {node.id for node in self.nodes}
-        if len(ids) != len(self.nodes):
-            raise ValueError("知识节点 ID 重复")
-        if any(node.projectId for node in self.nodes if node.type != "project"):
-            raise ValueError("仅项目节点可绑定课程")
-        edges = set()
-        for edge in self.edges:
-            if edge.source not in ids or edge.target not in ids or edge.source == edge.target:
-                raise ValueError(f"无效关系端点：{edge.id}")
-            expected = f"{edge.source}.{edge.kind}.{edge.target}"
-            if edge.id != expected or expected in edges:
-                raise ValueError(f"重复或不规范的关系 ID：{edge.id}")
-            edges.add(expected)
-        for item in [*self.nodes, *self.edges]:
-            if len(set(item.evidence)) != len(item.evidence) or set(item.evidence) - self.sources.keys():
-                raise ValueError(f"知识来源无效：{item.id}")
+        _validate_graph_structure(self.nodes, self.edges, self.sources)
+        return self
+
+
+class CustomZoneDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    version: str = Field(default="1.0.0", pattern=r"^\d+\.\d+\.\d+$")
+    title: str = Field(min_length=1, max_length=64)
+    summary: str = Field(default="", max_length=240)
+    sources: dict[str, FlexibleSource] = Field(default_factory=dict, max_length=60)
+    nodes: list[FlexibleNode] = Field(min_length=1, max_length=40)
+    edges: list[FlexibleEdge] = Field(default_factory=list, max_length=160)
+
+    @model_validator(mode="after")
+    def valid_graph(self):
+        _validate_graph_structure(self.nodes, self.edges, self.sources)
         return self
 
 
@@ -118,9 +203,18 @@ class LessonLink(BaseModel):
     packVersion: str
 
 
-class GraphView(KnowledgePack):
+class GraphView(BaseModel):
+    version: str
+    title: str
+    summary: str = ""
+    sources: dict[str, FlexibleSource]
+    nodes: list[FlexibleNode]
+    edges: list[FlexibleEdge]
     packId: str
     lessons: dict[str, list[LessonLink]]
+    editable: bool = False
+    revision: int | None = None
+    zoneKind: ZoneKind = "builtin"
 
 
 class ImportedKnowledge(KnowledgePack):
@@ -162,14 +256,28 @@ class TagGroup(BaseModel):
     nodes: list[TaggedNode]
 
 
-def graph_view(pack_id: str, pack: KnowledgePack, courses: list[Course]):
+def graph_view(
+    pack_id: str,
+    pack: KnowledgePack | CustomZoneDocument,
+    courses: list[Course],
+    *,
+    editable: bool = False,
+    revision: int | None = None,
+    zone_kind: ZoneKind = "builtin",
+    summary: str = "",
+) -> GraphView:
     links: dict[str, list[LessonLink]] = {node.id: [] for node in pack.nodes}
     for course in courses:
         project = course.manifest.id
         bound_nodes = {node.id for node in pack.nodes if node.projectId == project}
         for lesson in course.lessons:
-            link = LessonLink(id=lesson.id, title=lesson.title, project=project,
-                              projectTitle=course.manifest.title, packVersion=course.manifest.version)
+            link = LessonLink(
+                id=lesson.id,
+                title=lesson.title,
+                project=project,
+                projectTitle=course.manifest.title,
+                packVersion=course.manifest.version,
+            )
             local = course.manifest.knowledgePack == pack_id and course.manifest.knowledgeVersion == pack.version
             node_ids = set(lesson.knowledgeIds) if local else set()
             if node_ids - links.keys():
@@ -177,34 +285,116 @@ def graph_view(pack_id: str, pack: KnowledgePack, courses: list[Course]):
             node_ids.update(bound_nodes)
             for node_id in node_ids:
                 links[node_id].append(link)
-    fields = pack.model_dump(include=set(KnowledgePack.model_fields))
-    return GraphView(**fields, packId=pack_id, lessons=links)
+    raw_sources = {key: value.model_dump() for key, value in pack.sources.items()}
+    raw_nodes = [node.model_dump() for node in pack.nodes]
+    raw_edges = [edge.model_dump() for edge in pack.edges]
+    resolved_summary = summary or getattr(pack, "summary", "")
+    return GraphView(
+        version=pack.version,
+        title=pack.title,
+        summary=resolved_summary,
+        sources=raw_sources,
+        nodes=raw_nodes,
+        edges=raw_edges,
+        packId=pack_id,
+        lessons=links,
+        editable=editable,
+        revision=revision,
+        zoneKind=zone_kind,
+    )
 
 
-def load_knowledge(course: Course) -> GraphView:
-    with PACK_PATH.open("rb") as stream:
+def load_builtin_knowledge(pack_id: str = BUILTIN_GRAPH) -> KnowledgePack:
+    path = PACK_PATH if pack_id == BUILTIN_GRAPH else BUILTIN_GRAPHS[pack_id]
+    with path.open("rb") as stream:
         data = stream.read(65_537)
     if len(data) > 65_536:
         raise ValueError("知识包超过大小限制")
     pack = KnowledgePack.model_validate_json(data)
-    if len(pack.nodes) < 20 or [n.projectId for n in pack.nodes if n.type == "project"] != [BUILTIN_PROJECT]:
-        raise ValueError("内置图谱不符合 Mini Agent 发布清单")
-    return graph_view(BUILTIN_GRAPH, pack, [course])
+    min_nodes, expected_projects, _ = BUILTIN_GRAPH_META[pack_id]
+    if len(pack.nodes) < min_nodes or [n.projectId for n in pack.nodes if n.type == "project"] != expected_projects:
+        raise ValueError(f"内置图谱 {pack_id} 不符合发布清单")
+    return pack
+
+
+def load_knowledge(course: Course) -> GraphView:
+    pack = load_builtin_knowledge(BUILTIN_GRAPH)
+    return graph_view(
+        BUILTIN_GRAPH,
+        pack,
+        [course],
+        editable=False,
+        revision=None,
+        zone_kind="builtin",
+        summary=BUILTIN_GRAPH_META[BUILTIN_GRAPH][2],
+    )
+
+
+def custom_zone_entry(db, pack_id: str) -> tuple[CustomZoneDocument, int] | None:
+    row = db.execute("SELECT revision, document FROM custom_zones WHERE id=?", (pack_id,)).fetchone()
+    if row is None:
+        return None
+    revision, raw = row
+    return CustomZoneDocument.model_validate_json(raw), revision
+
+
+def resolve_knowledge_pack(manager, pack_id: str):
+    if pack_id in BUILTIN_GRAPHS:
+        cache = getattr(manager, "knowledge_cache", None)
+        if cache is None:
+            cache = {}
+            manager.knowledge_cache = cache
+        if pack_id == BUILTIN_GRAPH and manager.knowledge is not None:
+            pack = manager.knowledge
+        elif pack_id in cache:
+            pack = cache[pack_id]
+        else:
+            pack = load_builtin_knowledge(pack_id)
+            cache[pack_id] = pack
+            if pack_id == BUILTIN_GRAPH:
+                manager.knowledge = graph_view(
+                    BUILTIN_GRAPH,
+                    pack,
+                    [manager.course],
+                    editable=False,
+                    revision=None,
+                    zone_kind="builtin",
+                    summary=BUILTIN_GRAPH_META[BUILTIN_GRAPH][2],
+                )
+        return pack, "builtin", False, None, BUILTIN_GRAPH_META[pack_id][2]
+    custom = custom_zone_entry(manager.history.db, pack_id)
+    if custom is not None:
+        doc, revision = custom
+        return doc, "custom", True, revision, doc.summary
+    imported = manager.packs.knowledge(pack_id)
+    return imported, "imported", False, None, imported.source
 
 
 def knowledge_pack_for(manager, pack_id):
     try:
-        if pack_id == BUILTIN_GRAPH and manager.knowledge is None:
-            manager.knowledge = load_knowledge(manager.course)
-        return manager.knowledge if pack_id == BUILTIN_GRAPH else manager.packs.knowledge(pack_id)
-    except (OSError, ValueError) as exc:
+        pack, _, _, _, _ = resolve_knowledge_pack(manager, pack_id)
+        return pack
+    except HTTPException:
+        raise
+    except (OSError, ValueError, sqlite3.Error) as exc:
         raise HTTPException(503, "知识图谱暂不可用，请检查已安装内容后重试") from exc
 
 
 def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
     try:
-        return graph_view(pack_id, knowledge_pack_for(manager, pack_id), list(manager.packs.courses()))
-    except (OSError, ValueError) as exc:
+        pack, zone_kind, editable, revision, summary = resolve_knowledge_pack(manager, pack_id)
+        return graph_view(
+            pack_id,
+            pack,
+            list(manager.packs.courses()),
+            editable=editable,
+            revision=revision,
+            zone_kind=zone_kind,
+            summary=summary,
+        )
+    except HTTPException:
+        raise
+    except (OSError, ValueError, sqlite3.Error) as exc:
         raise HTTPException(503, "知识图谱暂不可用，请检查已安装内容后重试") from exc
 
 
@@ -226,8 +416,15 @@ def tags_for(manager) -> list[TagGroup]:
             node = next((node for node in pack.nodes if node.id == node_id), None)
             if node is not None:
                 group = groups.setdefault(name, [])
-                group.append(TaggedNode(packId=pack_id, packVersion=version, packTitle=pack.title,
-                                        nodeId=node_id, nodeTitle=node.title))
+                group.append(
+                    TaggedNode(
+                        packId=pack_id,
+                        packVersion=version,
+                        packTitle=pack.title,
+                        nodeId=node_id,
+                        nodeTitle=node.title,
+                    )
+                )
     except sqlite3.Error as exc:
         raise HTTPException(503, "暂时无法读取标签，请重试") from exc
     return [TagGroup(name=name, nodes=nodes) for name, nodes in groups.items()]
@@ -242,8 +439,13 @@ def change_tag(manager, body: TagChange) -> list[TagGroup]:
             raise HTTPException(404, "该知识点不存在")
         history = manager.history
         with history.db:
-            history.change_knowledge_tag(body.name, body.packId, body.packVersion, body.nodeId,
-                                         add=body.action == "add")
+            history.change_knowledge_tag(
+                body.name,
+                body.packId,
+                body.packVersion,
+                body.nodeId,
+                add=body.action == "add",
+            )
             return tags_for(manager)
     except sqlite3.Error as exc:
         raise HTTPException(503, "暂时无法保存标签，请重试") from exc
@@ -269,5 +471,6 @@ def relation_for(manager, ref: RelationRef) -> RelationSnapshot:
         citations=[
             graph.sources[source].model_dump(include={"title", "url", "version"})
             for source in edge.evidence
+            if source in graph.sources
         ],
     )

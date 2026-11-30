@@ -1,0 +1,96 @@
+{
+  "id": "vibe-coding-starter",
+  "title": "Vibe Coding 实战入门",
+  "version": "1.0.0",
+  "source": "DevLearn 原创 Vibe Coding 协作工程入门课",
+  "rights": "随 DevLearn 源码仓库提供，未引用第三方源码。",
+  "knowledgePack": "vibe-coding",
+  "knowledgeVersion": "1.0.0",
+  "starter": "starter/spec.md",
+  "question": "这一步的规格边界或验证清单最容易漏掉哪一项？",
+  "resources": [
+    {
+      "title": "AGENTS.md 开源协作规范",
+      "url": "https://github.com/agentsmd/agents.md",
+      "kind": "github",
+      "note": "了解如何用简明仓库规范约束 AI 编码代理的行为边界"
+    },
+    {
+      "title": "Claude Code 官方仓库",
+      "url": "https://github.com/anthropics/claude-code",
+      "kind": "github",
+      "note": "终端型 AI 编码代理的典型读写授权与迭代流程参考"
+    },
+    {
+      "title": "Model Context Protocol 规范",
+      "url": "https://github.com/modelcontextprotocol/specification",
+      "kind": "doc",
+      "note": "理解编码代理接入外部只读上下文与工具的协议边界"
+    }
+  ],
+  "lessons": [
+    {
+      "id": "spec-first",
+      "title": "用清晰规格启动 AI 协作",
+      "objective": "把模糊需求收束为包含目标、非目标与可观察验收条件的短规格",
+      "document": "lessons/spec-first.md",
+      "knowledgeIds": ["vibe-coding", "spec-driven", "task-decomposition"],
+      "feedback": "核对原稿 spec.md 中的“范围边界”与“验收条件”两栏：如果缺少明确的“本次不做”与可运行验证命令，代理很容易顺手改坏无关模块。",
+      "resources": [
+        {
+          "title": "DevLearn 仓库协作指引",
+          "url": "https://github.com/byless91/DevLearn/blob/main/AGENTS.md",
+          "kind": "doc",
+          "note": "对照真实工程仓库如何先立边界与通过条件再开始实现"
+        }
+      ],
+      "exercise": {
+        "prompt": "在把任务交给 AI 编码代理前，规格说明里为什么必须同时写清“本次不做（Non-Goals）”和“可观察验收条件”？",
+        "answer": "“本次不做”能阻止代理顺手重构无关代码或擅自加依赖，“可观察验收条件”则把“做完了”转化为可重复执行的检查标准，便于客观核验与收敛返工。",
+        "rationale": "AI 代理倾向于热情补全未写明的细节；只有同时锁定负边界与客观验证指标，才能把生成结果控制在可审阅的最小范围内。"
+      }
+    },
+    {
+      "id": "context-rules",
+      "title": "组织上下文与项目规则",
+      "objective": "控制上下文窗口预算，用最小必要文件与仓库规则提升代理一次命中率",
+      "document": "lessons/context-rules.md",
+      "knowledgeIds": ["context-engineering", "rules-and-skills", "context-budget", "coding-agent"],
+      "feedback": "先检查喂给代理的文件清单是否包含接口契约、目标源码和对应测试，再剔除构建产物与冗长日志，把注意力留给关键约束。",
+      "resources": [
+        {
+          "title": "AGENTS.md 规范示例",
+          "url": "https://github.com/agentsmd/agents.md",
+          "kind": "github",
+          "note": "学习如何用短小精悍的条目沉淀目录约定与构建命令"
+        }
+      ],
+      "exercise": {
+        "prompt": "为什么把整座仓库所有文件（含 lockfile 和构建日志）一次性贴进对话，反而容易降低 AI 修改代码的准确度？",
+        "answer": "无关内容会挤占上下文窗口预算并稀释关键约束，让模型更难聚焦真正需要修改的接口契约与核心模块。",
+        "rationale": "上下文工程的核心是高信噪比而非堆砌字数；优先提供入口契约、直接相关实现与稳定规则文件，准确率显著更高。"
+      }
+    },
+    {
+      "id": "verify-diff",
+      "title": "审查 AI Diff 与闭环验证",
+      "objective": "逐行核对 AI 改动并结合类型检查、单测与小步回滚完成稳健交付",
+      "document": "lessons/verify-diff.md",
+      "knowledgeIds": ["diff-review", "verification-guardrails", "prompt-iteration", "reproducible-rollback", "code-taste"],
+      "feedback": "审查 AI Diff 时按“安全红线 → 变更范围 → 失败日志驱动下一轮修正”的顺序检查，永远以真实命令输出而非模型口头承诺作为验收依据。",
+      "resources": [
+        {
+          "title": "Claude Code 官方仓库",
+          "url": "https://github.com/anthropics/claude-code",
+          "kind": "github",
+          "note": "参考代理编辑代码后立即运行测试并在差异中确认变更的实践"
+        }
+      ],
+      "exercise": {
+        "prompt": "当 AI 改完代码后测试失败时，最有效的下一轮提示词应该提供什么信息？",
+        "answer": "提供真实的失败命令、精确的报错堆栈或断言差异，以及期望保持不变的边界，让代理基于客观证据做最小定点修复。",
+        "rationale": "直接贴出失败断言和最小复现信息比笼统地说“还是不行，请重写”更能避免代理引入二次破坏。"
+      }
+    }
+  ]
+}

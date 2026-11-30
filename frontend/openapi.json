@@ -934,6 +934,23 @@
       "post": {
         "summary": "Create Draft",
         "operationId": "create_draft_api_author_drafts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DraftCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -941,6 +958,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1424,6 +1451,164 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DraftView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones": {
+      "get": {
+        "summary": "Get Zones",
+        "operationId": "get_zones_api_zones_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ZoneSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Get Zones Api Zones Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Post Zone",
+        "operationId": "post_zone_api_zones_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/{zone_id}": {
+      "put": {
+        "summary": "Put Zone",
+        "operationId": "put_zone_api_zones__zone_id__put",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/{zone_id}/remove": {
+      "post": {
+        "summary": "Delete Zone",
+        "operationId": "delete_zone_api_zones__zone_id__remove_post",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneRemove"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneRemoved"
                 }
               }
             }
@@ -2657,6 +2842,44 @@
         ],
         "title": "Context"
       },
+      "CourseResource": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Url"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "github",
+              "video",
+              "doc"
+            ],
+            "title": "Kind"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "kind"
+        ],
+        "title": "CourseResource"
+      },
       "CourseView": {
         "properties": {
           "id": {
@@ -2723,6 +2946,14 @@
           "knowledgeVersion": {
             "type": "string",
             "title": "Knowledgeversion"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Resources"
           }
         },
         "type": "object",
@@ -2860,6 +3091,25 @@
           "id"
         ],
         "title": "DraftChapter"
+      },
+      "DraftCreate": {
+        "properties": {
+          "knowledgePack": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgepack"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DraftCreate"
       },
       "DraftDeleted": {
         "properties": {
@@ -3039,63 +3289,6 @@
         ],
         "title": "DraftView"
       },
-      "Edge": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "maxLength": 100,
-            "title": "Id"
-          },
-          "source": {
-            "type": "string",
-            "title": "Source"
-          },
-          "target": {
-            "type": "string",
-            "title": "Target"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "contains",
-              "requires",
-              "uses",
-              "implements",
-              "extends",
-              "alternative_to",
-              "teaches",
-              "related_to"
-            ],
-            "title": "Kind"
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Reason"
-          },
-          "evidence": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 4,
-            "minItems": 1,
-            "title": "Evidence"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "source",
-          "target",
-          "kind",
-          "reason",
-          "evidence"
-        ],
-        "title": "Edge"
-      },
       "Execution": {
         "properties": {
           "provider": {
@@ -3196,6 +3389,168 @@
         ],
         "title": "FileView"
       },
+      "FlexibleEdge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Target"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "requires",
+              "uses",
+              "implements",
+              "extends",
+              "alternative_to",
+              "teaches",
+              "related_to"
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "target",
+          "kind",
+          "reason"
+        ],
+        "title": "FlexibleEdge"
+      },
+      "FlexibleNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "concept",
+              "framework",
+              "library",
+              "architecture",
+              "pattern",
+              "tool",
+              "project"
+            ],
+            "title": "Type"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Evidence"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "type",
+          "summary"
+        ],
+        "title": "FlexibleNode"
+      },
+      "FlexibleSource": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Url"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Version",
+            "default": "自定义"
+          },
+          "verifiedAt": {
+            "type": "string",
+            "format": "date",
+            "title": "Verifiedat"
+          },
+          "rights": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Rights",
+            "default": "用户自建引证"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "FlexibleSource"
+      },
       "FolderSelection": {
         "properties": {
           "path": {
@@ -3220,40 +3575,36 @@
         "properties": {
           "version": {
             "type": "string",
-            "pattern": "^\\d+\\.\\d+\\.\\d+$",
             "title": "Version"
           },
           "title": {
             "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
             "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
           },
           "sources": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Source"
+              "$ref": "#/components/schemas/FlexibleSource"
             },
             "type": "object",
-            "maxProperties": 60,
-            "minProperties": 1,
             "title": "Sources"
           },
           "nodes": {
             "items": {
-              "$ref": "#/components/schemas/Node"
+              "$ref": "#/components/schemas/FlexibleNode"
             },
             "type": "array",
-            "maxItems": 30,
-            "minItems": 1,
             "title": "Nodes"
           },
           "edges": {
             "items": {
-              "$ref": "#/components/schemas/Edge"
+              "$ref": "#/components/schemas/FlexibleEdge"
             },
             "type": "array",
-            "maxItems": 120,
-            "minItems": 1,
             "title": "Edges"
           },
           "packId": {
@@ -3269,9 +3620,34 @@
             },
             "type": "object",
             "title": "Lessons"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable",
+            "default": false
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "zoneKind": {
+            "type": "string",
+            "enum": [
+              "builtin",
+              "custom",
+              "imported"
+            ],
+            "title": "Zonekind",
+            "default": "builtin"
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
           "version",
@@ -3332,6 +3708,14 @@
                 "type": "null"
               }
             ]
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Resources"
           }
         },
         "type": "object",
@@ -3472,72 +3856,6 @@
         ],
         "title": "ModelStatus"
       },
-      "Node": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]{0,39}$",
-            "title": "Id"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Title"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "domain",
-              "concept",
-              "framework",
-              "library",
-              "architecture",
-              "pattern",
-              "tool",
-              "project"
-            ],
-            "title": "Type"
-          },
-          "summary": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Summary"
-          },
-          "evidence": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 4,
-            "minItems": 1,
-            "title": "Evidence"
-          },
-          "projectId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{0,39}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projectid"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "type",
-          "summary",
-          "evidence"
-        ],
-        "title": "Node"
-      },
       "PackConfirmation": {
         "properties": {
           "token": {
@@ -3587,6 +3905,22 @@
             "type": "boolean",
             "title": "Builtin",
             "default": false
+          },
+          "interactive": {
+            "type": "boolean",
+            "title": "Interactive",
+            "default": false
+          },
+          "knowledgePack": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgepack"
           }
         },
         "type": "object",
@@ -4180,48 +4514,6 @@
         ],
         "title": "SkillInfo"
       },
-      "Source": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "maxLength": 160,
-            "minLength": 1,
-            "title": "Title"
-          },
-          "url": {
-            "type": "string",
-            "maxLength": 512,
-            "title": "Url"
-          },
-          "version": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Version"
-          },
-          "verifiedAt": {
-            "type": "string",
-            "format": "date",
-            "title": "Verifiedat"
-          },
-          "rights": {
-            "type": "string",
-            "maxLength": 160,
-            "minLength": 1,
-            "title": "Rights"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "title",
-          "url",
-          "version",
-          "verifiedAt",
-          "rights"
-        ],
-        "title": "Source"
-      },
       "Start": {
         "properties": {
           "key": {
@@ -4654,6 +4946,204 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ZoneCreate": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Summary",
+            "default": ""
+          },
+          "cloneFrom": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clonefrom"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ZoneCreate"
+      },
+      "ZoneRemove": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "ZoneRemove"
+      },
+      "ZoneRemoved": {
+        "properties": {
+          "removed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Removed",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ZoneRemoved"
+      },
+      "ZoneSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "zoneKind": {
+            "type": "string",
+            "enum": [
+              "builtin",
+              "custom",
+              "imported"
+            ],
+            "title": "Zonekind"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "title": "Nodecount"
+          },
+          "courseCount": {
+            "type": "integer",
+            "title": "Coursecount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "version",
+          "zoneKind",
+          "editable",
+          "nodeCount",
+          "courseCount"
+        ],
+        "title": "ZoneSummary"
+      },
+      "ZoneUpdate": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Summary",
+            "default": ""
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FlexibleSource"
+            },
+            "type": "object",
+            "maxProperties": 60,
+            "title": "Sources"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/FlexibleNode"
+            },
+            "type": "array",
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/FlexibleEdge"
+            },
+            "type": "array",
+            "maxItems": 160,
+            "title": "Edges"
+          },
+          "pruneDraftRefs": {
+            "type": "boolean",
+            "title": "Prunedraftrefs",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "title",
+          "nodes"
+        ],
+        "title": "ZoneUpdate"
       },
       "CheckFrame": {
         "properties": {

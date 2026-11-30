@@ -15,8 +15,22 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .course import BUILTIN_GRAPH, BUILTIN_PROJECT, ContentId, Course, Manifest
-from .knowledge import ImportedKnowledge, graph_for
+from .course import (
+    BUILTIN_GRAPH,
+    BUILTIN_PROJECT,
+    BUILTIN_PROJECTS,
+    BUILTIN_READONLY_PROJECTS,
+    ContentId,
+    Course,
+    Manifest,
+)
+from .knowledge import (
+    BUILTIN_GRAPHS,
+    CustomZoneDocument,
+    ImportedKnowledge,
+    graph_for,
+    knowledge_pack_for,
+)
 from .workspaces import file_errors, identity, local_directory, metadata, pinned_root
 
 router = APIRouter(prefix="/api/packs")
@@ -48,6 +62,8 @@ class PackInfo(BaseModel):
     source: str
     rights: str
     builtIn: bool = False
+    interactive: bool = False
+    knowledgePack: str | None = None
 
 
 class PackPreview(BaseModel):
@@ -118,10 +134,16 @@ class Packs:
         self.db = manager.history.db
         self.previews = {}
         self.confirmed = {}
+        self.builtin_readonly_courses = {
+            project_id: Course(directory, readonly=True)
+            for project_id, directory in BUILTIN_READONLY_PROJECTS.items()
+        }
 
     def course(self, project: str | None):
         if project is None or project == BUILTIN_PROJECT:
             return self.manager.course
+        if project in self.builtin_readonly_courses:
+            return self.builtin_readonly_courses[project]
         row = self.db.execute(
             "SELECT snapshot FROM installed_packs WHERE kind='project' AND id=?", (project,),
         ).fetchone()
@@ -131,6 +153,7 @@ class Packs:
 
     def courses(self):
         yield self.manager.course
+        yield from self.builtin_readonly_courses.values()
         for (snapshot,) in self.db.execute("SELECT snapshot FROM installed_packs WHERE kind='project' ORDER BY id"):
             yield Course(snapshot=json.loads(snapshot))
 
@@ -143,17 +166,59 @@ class Packs:
         return ImportedKnowledge.model_validate_json(json.loads(row[0])["knowledge.json"])
 
     def list(self):
-        course = self.manager.course.manifest
-        builtin = [
-            PackInfo(kind="project", id=course.id, title=course.title, version=course.version,
-                     source=course.source, rights=course.rights, builtIn=True),
-            PackInfo(kind="knowledge", id=BUILTIN_GRAPH, title="Agent 开发", version="1.0.0",
-                     source="DevLearn 内置知识包", rights="具体来源与权利见各节点", builtIn=True),
-        ]
-        return builtin + [
-            PackInfo.model_validate_json(info)
-            for (info,) in self.db.execute("SELECT info FROM installed_packs ORDER BY kind, id")
-        ]
+        builtin = []
+        for entry in (self.manager.course, *self.builtin_readonly_courses.values()):
+            manifest = entry.manifest
+            builtin.append(
+                PackInfo(
+                    kind="project",
+                    id=manifest.id,
+                    title=manifest.title,
+                    version=manifest.version,
+                    source=manifest.source,
+                    rights=manifest.rights,
+                    builtIn=True,
+                    interactive=entry.built_in,
+                    knowledgePack=manifest.knowledgePack,
+                )
+            )
+        for graph_id in BUILTIN_GRAPHS:
+            pack = knowledge_pack_for(self.manager, graph_id)
+            builtin.append(
+                PackInfo(
+                    kind="knowledge",
+                    id=graph_id,
+                    title=pack.title,
+                    version=pack.version,
+                    source="DevLearn 内置知识包",
+                    rights="具体来源与权利见各节点",
+                    builtIn=True,
+                )
+            )
+        custom_zones = []
+        for zone_id, raw in self.db.execute("SELECT id, document FROM custom_zones ORDER BY rowid"):
+            doc = CustomZoneDocument.model_validate_json(raw)
+            custom_zones.append(
+                PackInfo(
+                    kind="knowledge",
+                    id=zone_id,
+                    title=doc.title,
+                    version=doc.version,
+                    source=doc.summary or "本机自建专区",
+                    rights="用户自建可编辑知识图谱",
+                    builtIn=False,
+                )
+            )
+        installed = []
+        for kind, raw_info, raw_snapshot in self.db.execute(
+            "SELECT kind, info, snapshot FROM installed_packs ORDER BY kind, id"
+        ):
+            info = PackInfo.model_validate_json(raw_info)
+            if kind == "project" and info.knowledgePack is None:
+                manifest = json.loads(json.loads(raw_snapshot)["manifest.json"])
+                info = info.model_copy(update={"knowledgePack": manifest.get("knowledgePack", BUILTIN_GRAPH)})
+            installed.append(info)
+        return builtin + custom_zones + installed
 
     def inspect(self, body: PackInput):
         root = local_directory(body.root)
@@ -183,7 +248,7 @@ class Packs:
         with pinned_root(root, root_id):
             if body.kind == "project":
                 item = Manifest.model_validate_json(read("manifest.json"))
-                if item.id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
+                if item.id in BUILTIN_PROJECTS or item.id in BUILTIN_GRAPHS:
                     raise ValueError("包 ID 与内置内容冲突")
                 read(resource_name(item.starter, "starter", (".py", ".txt", ".md")))
                 refs = [resource_name(step.document, "lessons", (".md",)) for step in item.lessons]
@@ -194,13 +259,24 @@ class Packs:
                 self.validate_project(files)
             else:
                 item = ImportedKnowledge.model_validate_json(read("knowledge.json"))
-                if item.id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
-                    raise ValueError("包 ID 与内置内容冲突")
+                if (
+                    item.id in BUILTIN_PROJECTS
+                    or item.id in BUILTIN_GRAPHS
+                    or self.db.execute("SELECT 1 FROM custom_zones WHERE id=?", (item.id,)).fetchone() is not None
+                ):
+                    raise ValueError("包 ID 与内置内容或自定义专区冲突")
                 for node in item.nodes:
                     if node.projectId is not None:
                         self.course(node.projectId)
-        info = PackInfo(kind=body.kind, id=item.id, title=item.title, version=item.version,
-                        source=item.source, rights=item.rights)
+        info = PackInfo(
+            kind=body.kind,
+            id=item.id,
+            title=item.title,
+            version=item.version,
+            source=item.source,
+            rights=item.rights,
+            knowledgePack=item.knowledgePack if body.kind == "project" else None,
+        )
         return Candidate(info, digest.hexdigest(), json.dumps(files, ensure_ascii=False), root_id)
 
     def validate_project(self, files):
@@ -282,7 +358,7 @@ class Packs:
         self.previews.pop(token)
 
     def remove(self, pack_id: str, body: PackRemove) -> PackRemoved:
-        if pack_id in (BUILTIN_PROJECT, BUILTIN_GRAPH):
+        if pack_id in BUILTIN_PROJECTS or pack_id in BUILTIN_GRAPHS:
             raise HTTPException(409, "内置内容不可移除")
         try:
             with self.db:

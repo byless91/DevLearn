@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import cytoscape from "cytoscape";
 import { api } from "./api";
+import { GraphEditor } from "./GraphEditor";
 import type { components } from "./schema";
 
 export type Knowledge = components["schemas"]["GraphView"];
@@ -145,9 +146,15 @@ type Props = {
   explaining: boolean;
   explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
   onContextChange?: (context: GraphMentorContext | undefined) => void;
+  onCloneZone?: (sourceId: string) => Promise<void>;
+  onZoneUpdated?: (updated: Knowledge) => void;
+  zoneCourses?: { id: string; title: string }[];
 };
 
-export function Graph({ data, open, target, openTaggedGraph, explaining, explain, onContextChange }: Props) {
+export function Graph({
+  data, open, target, openTaggedGraph, explaining, explain, onContextChange,
+  onCloneZone, onZoneUpdated, zoneCourses = [],
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
   const restoreLayout = useRef<() => void>(null);
@@ -164,6 +171,9 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
   const [tagsRetry, setTagsRetry] = useState(0);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [cloning, setCloning] = useState(false);
+  const [cloneError, setCloneError] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const [locateNotice, setLocateNotice] = useState("");
   const tagsButton = useRef<HTMLButtonElement>(null);
@@ -183,7 +193,8 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
   );
   const node = matches.find((item) => item.id === selected);
   const current = node && edges.find((edge) => edge.id === relation);
-  const detailVisible = Boolean(matches.length > 0 && !tagsOpen && detailOpen && node);
+  const editorVisible = Boolean(data.editable && editing && !tagsOpen);
+  const detailVisible = Boolean(editorVisible || (matches.length > 0 && !tagsOpen && detailOpen && node));
   const title = (id: string) => data.nodes.find((item) => item.id === id)?.title ?? id;
   const nodeTags = tags?.filter((tag) => tag.nodes.some((member) =>
     member.packId === data.packId && member.packVersion === data.version && member.nodeId === node?.id,
@@ -411,7 +422,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
       restoreLayout.current = null;
       fitViewport.current = null;
     };
-  }, [data.packId, data.version]);
+  }, [data.packId, data.version, data.revision]);
 
   useEffect(() => {
     if (!target) return;
@@ -574,19 +585,35 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
     });
   }
 
-  function evidence(refs: string[]) {
-    return <ul className="graph-sources">{refs.map((ref) => {
+  function evidence(refs?: string[]) {
+    const valid = (refs ?? []).filter((ref) => Boolean(data.sources[ref]));
+    if (valid.length === 0) return <p className="muted">暂无外部引证。</p>;
+    return <ul className="graph-sources">{valid.map((ref) => {
       const source = data.sources[ref];
       return <li key={ref}>
         <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-        <small>{source.version} · 核验 {source.verifiedAt} · {source.rights}</small>
+        <small>{source.version}{source.verifiedAt ? ` · 核验 ${source.verifiedAt}` : ""} · {source.rights}</small>
       </li>;
     })}</ul>;
+  }
+
+  async function handleClone() {
+    if (!onCloneZone || cloning) return;
+    setCloning(true);
+    setCloneError("");
+    try {
+      await onCloneZone(data.packId);
+    } catch (cause) {
+      setCloneError(cause instanceof Error ? cause.message : "复制专区失败，请重试");
+    } finally {
+      setCloning(false);
+    }
   }
 
   return <div className="knowledge-graph">
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
     {locateNotice && <p className="hint" role="status">{locateNotice}</p>}
+    {cloneError && <p role="alert">{cloneError}</p>}
     <div
       className="graph-stage"
       data-tags-open={tagsOpen}
@@ -608,6 +635,28 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
             局部探索
           </button>
           <button type="button" onClick={clear}>清除筛选与选择</button>
+          {data.editable ? (
+            <button
+              type="button"
+              aria-pressed={editing}
+              onClick={() => {
+                setEditing((value) => {
+                  const next = !value;
+                  if (next) {
+                    setTagsOpen(false);
+                    setDetailOpen(true);
+                  }
+                  return next;
+                });
+              }}
+            >
+              编辑图谱
+            </button>
+          ) : onCloneZone ? (
+            <button type="button" disabled={cloning} onClick={() => void handleClone()}>
+              {cloning ? "正在复制…" : "复制为我的专区"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="graph-tags-toggle"
@@ -640,7 +689,22 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
         </div>
       </div>
       <section aria-label="图谱详情" className="graph-detail graph-detail-drawer" hidden={!detailVisible}>
-        {node && <>
+        {editorVisible ? (
+          <GraphEditor
+            data={data}
+            selectedNodeId={selected}
+            zoneCourses={zoneCourses}
+            onSelectNode={(id) => { select(id); setRelation(""); }}
+            onSaved={(updated) => {
+              onZoneUpdated?.(updated);
+              if (!updated.nodes.some((entry) => entry.id === selected)) {
+                select(updated.nodes[0]?.id ?? "");
+                setRelation("");
+              }
+            }}
+            onClose={() => setEditing(false)}
+          />
+        ) : node && <>
           <header className="graph-detail-head">
             <small>{types[node.type][0]}</small>
             <button type="button" className="graph-detail-close" onClick={() => setDetailOpen(false)}>
@@ -661,7 +725,9 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
                 {lesson.projectTitle}／学习：{lesson.title}
               </button>)}
           </div>
-          <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
+          {(node.evidence?.length ?? 0) > 0 && (
+            <details><summary>节点来源与版本</summary>{evidence(node.evidence)}</details>
+          )}
           {edges.length > 0 && <details>
             <summary>直接关系（{edges.length}）</summary>
             <ul className="graph-relations">{edges.map((edge) => <li key={edge.id}>
@@ -675,7 +741,7 @@ export function Graph({ data, open, target, openTaggedGraph, explaining, explain
               <strong>{title(current.source)} · {directions[current.kind]} → {title(current.target)}</strong>
             </div>
             <p>{current.reason}</p>
-            {evidence(current.evidence)}
+            {(current.evidence?.length ?? 0) > 0 && evidence(current.evidence)}
             <button className="primary" disabled={explaining} onClick={() => explain({
               id: current.id, graphVersion: data.version,
               ...(data.packId === "agent-development" ? {} : { graphId: data.packId }),

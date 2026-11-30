@@ -68,6 +68,10 @@ class DraftRevision(AuthorModel):
     revision: int = Field(ge=1)
 
 
+class DraftCreate(AuthorModel):
+    knowledgePack: ContentId | None = None
+
+
 class DraftDeleted(AuthorModel):
     deleted: Literal[True] = True
     id: ContentId
@@ -222,8 +226,15 @@ def build_publication(manager, draft):
         raise HTTPException(422, "课程包超过容量限制，请缩短正文、原稿或题目后重试")
     manager.packs.validate_project(files)
     snapshot = json.dumps(files, ensure_ascii=False, sort_keys=True)
-    info = PackInfo(kind="project", id=manifest.id, title=manifest.title, version=manifest.version,
-                    source=manifest.source, rights=manifest.rights)
+    info = PackInfo(
+        kind="project",
+        id=manifest.id,
+        title=manifest.title,
+        version=manifest.version,
+        source=manifest.source,
+        rights=manifest.rights,
+        knowledgePack=manifest.knowledgePack,
+    )
     return Candidate(info, hashlib.sha256(snapshot.encode()).hexdigest(), snapshot, "")
 
 
@@ -291,10 +302,15 @@ def insert_draft(db, document):
 
 
 @router.post("", response_model=DraftView)
-async def create_draft(request: Request):
+async def create_draft(request: Request, body: DraftCreate | None = None):
     manager = request.app.state.manager
-    pack = knowledge_pack_for(manager, BUILTIN_GRAPH)
-    document = DraftDocument(knowledgeVersion=pack.version, chapters=[DraftChapter(id="chapter-" + uuid4().hex)])
+    pack_id = body.knowledgePack if body and body.knowledgePack else BUILTIN_GRAPH
+    pack = knowledge_pack_for(manager, pack_id)
+    document = DraftDocument(
+        knowledgePack=pack_id,
+        knowledgeVersion=pack.version,
+        chapters=[DraftChapter(id="chapter-" + uuid4().hex)],
+    )
     return insert_draft(manager.history.db, document)
 
 

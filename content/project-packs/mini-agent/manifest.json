@@ -6,6 +6,26 @@
   "rights": "为本仓库新编，未引用第三方源码。仓库当前未声明单独的课程许可证。",
   "starter": "starter/loop.py",
   "question": "当前步骤要完成什么？我应该先检查哪一步？",
+  "resources": [
+    {
+      "title": "Python asyncio 官方文档",
+      "url": "https://docs.python.org/3/library/asyncio.html",
+      "kind": "doc",
+      "note": "查阅协程、async/await 与事件循环的标准库参考"
+    },
+    {
+      "title": "Anthropic Python SDK",
+      "url": "https://github.com/anthropics/anthropic-sdk-python",
+      "kind": "github",
+      "note": "对照生产级消息结构与工具调用请求格式"
+    },
+    {
+      "title": "DevLearn 源码仓库",
+      "url": "https://github.com/byless91/DevLearn",
+      "kind": "github",
+      "note": "查看本课程对应的本地工作台与执行循环实现"
+    }
+  ],
   "lessons": [
     {
       "id": "messages",

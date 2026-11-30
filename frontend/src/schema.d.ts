@@ -551,6 +551,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Zones */
+        get: operations["get_zones_api_zones_get"];
+        put?: never;
+        /** Post Zone */
+        post: operations["post_zone_api_zones_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/{zone_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Zone */
+        put: operations["put_zone_api_zones__zone_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/{zone_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Zone */
+        post: operations["delete_zone_api_zones__zone_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -982,6 +1034,23 @@ export interface components {
             disk?: components["schemas"]["DiskContext"] | null;
             check?: components["schemas"]["CheckContext"] | null;
         };
+        /** CourseResource */
+        CourseResource: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "github" | "video" | "doc";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /** CourseView */
         CourseView: {
             /** Id */
@@ -1012,6 +1081,8 @@ export interface components {
             knowledgePack: string;
             /** Knowledgeversion */
             knowledgeVersion: string;
+            /** Resources */
+            resources?: components["schemas"]["CourseResource"][];
         };
         /** DiskContext */
         DiskContext: {
@@ -1064,6 +1135,11 @@ export interface components {
             /** Knowledgeids */
             knowledgeIds?: string[];
             exercise?: components["schemas"]["DraftQuestion"] | null;
+        };
+        /** DraftCreate */
+        DraftCreate: {
+            /** Knowledgepack */
+            knowledgePack?: string | null;
         };
         /** DraftDeleted */
         DraftDeleted: {
@@ -1155,24 +1231,6 @@ export interface components {
             /** Publishedid */
             publishedId?: string | null;
         };
-        /** Edge */
-        Edge: {
-            /** Id */
-            id: string;
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "contains" | "requires" | "uses" | "implements" | "extends" | "alternative_to" | "teaches" | "related_to";
-            /** Reason */
-            reason: string;
-            /** Evidence */
-            evidence: string[];
-        };
         /** Execution */
         Execution: {
             /** Provider */
@@ -1200,6 +1258,64 @@ export interface components {
             /** Recoveryrequired */
             recoveryRequired: boolean;
         };
+        /** FlexibleEdge */
+        FlexibleEdge: {
+            /** Id */
+            id: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "contains" | "requires" | "uses" | "implements" | "extends" | "alternative_to" | "teaches" | "related_to";
+            /** Reason */
+            reason: string;
+            /** Evidence */
+            evidence?: string[];
+        };
+        /** FlexibleNode */
+        FlexibleNode: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
+            /** Summary */
+            summary: string;
+            /** Evidence */
+            evidence?: string[];
+            /** Projectid */
+            projectId?: string | null;
+        };
+        /** FlexibleSource */
+        FlexibleSource: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /**
+             * Version
+             * @default 自定义
+             */
+            version: string;
+            /**
+             * Verifiedat
+             * Format: date
+             */
+            verifiedAt?: string;
+            /**
+             * Rights
+             * @default 用户自建引证
+             */
+            rights: string;
+        };
         /** FolderSelection */
         FolderSelection: {
             /** Path */
@@ -1211,20 +1327,38 @@ export interface components {
             version: string;
             /** Title */
             title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /** Sources */
             sources: {
-                [key: string]: components["schemas"]["Source"];
+                [key: string]: components["schemas"]["FlexibleSource"];
             };
             /** Nodes */
-            nodes: components["schemas"]["Node"][];
+            nodes: components["schemas"]["FlexibleNode"][];
             /** Edges */
-            edges: components["schemas"]["Edge"][];
+            edges: components["schemas"]["FlexibleEdge"][];
             /** Packid */
             packId: string;
             /** Lessons */
             lessons: {
                 [key: string]: components["schemas"]["LessonLink"][];
             };
+            /**
+             * Editable
+             * @default false
+             */
+            editable: boolean;
+            /** Revision */
+            revision?: number | null;
+            /**
+             * Zonekind
+             * @default builtin
+             * @enum {string}
+             */
+            zoneKind: "builtin" | "custom" | "imported";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1244,6 +1378,8 @@ export interface components {
             /** Markdown */
             markdown: string;
             exercise?: components["schemas"]["SelfTest"] | null;
+            /** Resources */
+            resources?: components["schemas"]["CourseResource"][];
         };
         /** LessonLink */
         LessonLink: {
@@ -1287,24 +1423,6 @@ export interface components {
              */
             gateway: "untested";
         };
-        /** Node */
-        Node: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
-            /** Summary */
-            summary: string;
-            /** Evidence */
-            evidence: string[];
-            /** Projectid */
-            projectId?: string | null;
-        };
         /** PackConfirmation */
         PackConfirmation: {
             /**
@@ -1335,6 +1453,13 @@ export interface components {
              * @default false
              */
             builtIn: boolean;
+            /**
+             * Interactive
+             * @default false
+             */
+            interactive: boolean;
+            /** Knowledgepack */
+            knowledgePack?: string | null;
         };
         /** PackInput */
         PackInput: {
@@ -1538,22 +1663,6 @@ export interface components {
             /** Purpose */
             purpose: string;
         };
-        /** Source */
-        Source: {
-            /** Title */
-            title: string;
-            /** Url */
-            url: string;
-            /** Version */
-            version: string;
-            /**
-             * Verifiedat
-             * Format: date
-             */
-            verifiedAt: string;
-            /** Rights */
-            rights: string;
-        };
         /** Start */
         Start: {
             /**
@@ -1703,6 +1812,83 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ZoneCreate */
+        ZoneCreate: {
+            /** Title */
+            title?: string | null;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Clonefrom */
+            cloneFrom?: string | null;
+        };
+        /** ZoneRemove */
+        ZoneRemove: {
+            /** Revision */
+            revision: number;
+        };
+        /** ZoneRemoved */
+        ZoneRemoved: {
+            /**
+             * Removed
+             * @default true
+             * @constant
+             */
+            removed: true;
+            /** Id */
+            id: string;
+        };
+        /** ZoneSummary */
+        ZoneSummary: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Version */
+            version: string;
+            /**
+             * Zonekind
+             * @enum {string}
+             */
+            zoneKind: "builtin" | "custom" | "imported";
+            /** Editable */
+            editable: boolean;
+            /** Revision */
+            revision?: number | null;
+            /** Nodecount */
+            nodeCount: number;
+            /** Coursecount */
+            courseCount: number;
+        };
+        /** ZoneUpdate */
+        ZoneUpdate: {
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Sources */
+            sources?: {
+                [key: string]: components["schemas"]["FlexibleSource"];
+            };
+            /** Nodes */
+            nodes: components["schemas"]["FlexibleNode"][];
+            /** Edges */
+            edges?: components["schemas"]["FlexibleEdge"][];
+            /**
+             * Prunedraftrefs
+             * @default false
+             */
+            pruneDraftRefs: boolean;
         };
         /** CheckFrame */
         CheckFrame: {
@@ -2631,7 +2817,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DraftCreate"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2640,6 +2830,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2970,6 +3169,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DraftView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_zones_api_zones_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneSummary"][];
+                };
+            };
+        };
+    };
+    post_zone_api_zones_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_zone_api_zones__zone_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_zone_api_zones__zone_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneRemoved"];
                 };
             };
             /** @description Validation Error */

@@ -5,13 +5,13 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-export async function api(path: string, data?: unknown) {
+export async function api(path: string, data?: unknown, method: "POST" | "PUT" | "DELETE" = "POST") {
   const response = await fetch(
     "/api" + path,
     data === undefined
       ? {}
       : {
-          method: "POST",
+          method,
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
           body: JSON.stringify(data),
         },

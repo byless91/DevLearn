@@ -1,0 +1,288 @@
+{
+  "version": "1.0.0",
+  "title": "Vibe Coding",
+  "sources": {
+    "starter_manifest": {
+      "title": "Vibe Coding 实战入门课程清单",
+      "url": "https://github.com/byless91/DevLearn/blob/main/content/project-packs/vibe-coding-starter/manifest.json",
+      "version": "Vibe Coding 1.0.0",
+      "verifiedAt": "2026-11-30",
+      "rights": "DevLearn 本仓库原创教学材料，仅作引证与定位。"
+    },
+    "devlearn_agents": {
+      "title": "DevLearn 仓库协作指引（AGENTS.md）",
+      "url": "https://github.com/byless91/DevLearn/blob/main/AGENTS.md",
+      "version": "DevLearn main",
+      "verifiedAt": "2026-11-30",
+      "rights": "DevLearn 本仓库原创工程协作规范。"
+    },
+    "agents_md": {
+      "title": "AGENTS.md 开源仓库协作规范",
+      "url": "https://github.com/agentsmd/agents.md",
+      "version": "main",
+      "verifiedAt": "2026-11-30",
+      "rights": "外部开源项目规范，本站仅作引证与原创概述。"
+    },
+    "claude_code": {
+      "title": "Claude Code 官方仓库",
+      "url": "https://github.com/anthropics/claude-code",
+      "version": "main",
+      "verifiedAt": "2026-11-30",
+      "rights": "外部开源文档与工具仓库，本站仅作引证与原创概述。"
+    },
+    "mcp_spec": {
+      "title": "Model Context Protocol 规范仓库",
+      "url": "https://github.com/modelcontextprotocol/specification",
+      "version": "main",
+      "verifiedAt": "2026-11-30",
+      "rights": "外部开放协议规范，本站仅作引证与原创概述。"
+    }
+  },
+  "nodes": [
+    {
+      "id": "vibe-coding",
+      "title": "Vibe Coding",
+      "type": "domain",
+      "summary": "以清晰规格、上下文约束与自动化验证驱动 AI 编写、重构和交付软件的协作开发范式。",
+      "evidence": ["starter_manifest", "devlearn_agents"]
+    },
+    {
+      "id": "spec-driven",
+      "title": "规格驱动开发",
+      "type": "pattern",
+      "summary": "先写清目标、范围边界与可观察验收条件，再交给代理实现，避免模型自由发挥偏题。",
+      "evidence": ["starter_manifest", "devlearn_agents"]
+    },
+    {
+      "id": "context-engineering",
+      "title": "上下文工程",
+      "type": "concept",
+      "summary": "主动筛选并组织关键源码、接口契约与有效决策给模型，用高信噪比上下文换取稳定改动。",
+      "evidence": ["agents_md", "devlearn_agents"]
+    },
+    {
+      "id": "rules-and-skills",
+      "title": "规则与 Skill",
+      "type": "pattern",
+      "summary": "把仓库级红线、目录约定和专项工作流沉淀进 AGENTS.md 与可复用技能文件，减少重复叮嘱。",
+      "evidence": ["agents_md", "devlearn_agents"]
+    },
+    {
+      "id": "task-decomposition",
+      "title": "任务拆解",
+      "type": "pattern",
+      "summary": "将复杂需求拆分为可独立验收的小批次，每步锁住范围并核对结果后再进入下一步。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "coding-agent",
+      "title": "AI 编码代理",
+      "type": "tool",
+      "summary": "能够在人类授权边界内读文件、编辑代码并运行验证命令的代理工具，承担高频机械实现。",
+      "evidence": ["claude_code"]
+    },
+    {
+      "id": "diff-review",
+      "title": "Diff 审查",
+      "type": "pattern",
+      "summary": "逐行审阅 AI 生成的最小变更集，拦截无关重构、安全退化与契约漂移。",
+      "evidence": ["starter_manifest", "devlearn_agents"]
+    },
+    {
+      "id": "verification-guardrails",
+      "title": "自动化验证护栏",
+      "type": "architecture",
+      "summary": "通过类型检查、单测、契约核验与端到端回归把“看起来能跑”变成可重复验证的客观证据。",
+      "evidence": ["starter_manifest", "devlearn_agents"]
+    },
+    {
+      "id": "prompt-iteration",
+      "title": "提示词迭代",
+      "type": "concept",
+      "summary": "基于真实报错堆栈、失败断言和差异片段收敛下一轮指令，避免笼统重生成整份代码。",
+      "evidence": ["claude_code"]
+    },
+    {
+      "id": "context-budget",
+      "title": "上下文窗口预算",
+      "type": "concept",
+      "summary": "控制单次喂入的文件体积与日志噪音，防止核心约束在长对话中被稀释或挤出窗口。",
+      "evidence": ["agents_md"]
+    },
+    {
+      "id": "mcp-protocol",
+      "title": "MCP 协议",
+      "type": "architecture",
+      "summary": "为编码代理提供标准化、受控的外部文档、代码仓库与只读工具接入协议。",
+      "evidence": ["mcp_spec"]
+    },
+    {
+      "id": "reproducible-rollback",
+      "title": "可复现回滚",
+      "type": "pattern",
+      "summary": "依靠小步提交、隔离数据目录与清晰基线，让任何一次 AI 试错都能安全、无损地回退。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "code-taste",
+      "title": "代码品味",
+      "type": "concept",
+      "summary": "坚持模块内聚、少依赖与明确边界，拒绝为图省事引入冗余抽象或不可维护的样板代码。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "vibe-coding-starter",
+      "title": "Vibe Coding 实战入门",
+      "type": "project",
+      "summary": "通过写规格、理上下文与审 Diff 三个精炼步骤，建立可落地、可验证的 AI 协作开发闭环。",
+      "evidence": ["starter_manifest"],
+      "projectId": "vibe-coding-starter"
+    }
+  ],
+  "edges": [
+    {
+      "id": "vibe-coding.contains.spec-driven",
+      "source": "vibe-coding",
+      "target": "spec-driven",
+      "kind": "contains",
+      "reason": "高质量 Vibe Coding 的起点是把模糊想法收束为可核对的短规格。",
+      "evidence": ["starter_manifest"]
+    },
+    {
+      "id": "vibe-coding.contains.context-engineering",
+      "source": "vibe-coding",
+      "target": "context-engineering",
+      "kind": "contains",
+      "reason": "上下文工程决定了编码代理能否在正确边界内理解现有架构与约束。",
+      "evidence": ["agents_md"]
+    },
+    {
+      "id": "vibe-coding.contains.verification-guardrails",
+      "source": "vibe-coding",
+      "target": "verification-guardrails",
+      "kind": "contains",
+      "reason": "没有自动化验证护栏的 AI 编写极易产生隐蔽回归与幻觉代码。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "vibe-coding.contains.diff-review",
+      "source": "vibe-coding",
+      "target": "diff-review",
+      "kind": "contains",
+      "reason": "逐行审查 Diff 是人类开发者掌握代码所有权的关键防线。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "vibe-coding.uses.coding-agent",
+      "source": "vibe-coding",
+      "target": "coding-agent",
+      "kind": "uses",
+      "reason": "Vibe Coding 依托编码代理执行多文件读写与验证命令，人类聚焦目标与把关。",
+      "evidence": ["claude_code"]
+    },
+    {
+      "id": "spec-driven.requires.task-decomposition",
+      "source": "spec-driven",
+      "target": "task-decomposition",
+      "kind": "requires",
+      "reason": "规格落地前需要拆成独立可验收的小步，避免代理一次改动过多文件失控。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "context-engineering.uses.rules-and-skills",
+      "source": "context-engineering",
+      "target": "rules-and-skills",
+      "kind": "uses",
+      "reason": "规则文件和技能手册能将稳定的项目约定持久注入每轮上下文。",
+      "evidence": ["agents_md", "devlearn_agents"]
+    },
+    {
+      "id": "context-engineering.requires.context-budget",
+      "source": "context-engineering",
+      "target": "context-budget",
+      "kind": "requires",
+      "reason": "只有主动控制上下文预算、剔除无关文件，模型注意力才能集中在关键约束上。",
+      "evidence": ["agents_md"]
+    },
+    {
+      "id": "coding-agent.uses.mcp-protocol",
+      "source": "coding-agent",
+      "target": "mcp-protocol",
+      "kind": "uses",
+      "reason": "编码代理通过 MCP 协议以统一权限边界访问外部文档与只读数据源。",
+      "evidence": ["mcp_spec"]
+    },
+    {
+      "id": "coding-agent.uses.rules-and-skills",
+      "source": "coding-agent",
+      "target": "rules-and-skills",
+      "kind": "uses",
+      "reason": "代理启动时读取 AGENTS.md 与技能规范，确保代码风格和安全边界一致。",
+      "evidence": ["agents_md", "claude_code"]
+    },
+    {
+      "id": "diff-review.requires.code-taste",
+      "source": "diff-review",
+      "target": "code-taste",
+      "kind": "requires",
+      "reason": "审查 Diff 不仅看功能是否通过，还需以代码品味及时拦截冗余封装与越界修改。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "diff-review.related_to.reproducible-rollback",
+      "source": "diff-review",
+      "target": "reproducible-rollback",
+      "kind": "related_to",
+      "reason": "小步 Diff 审查配合清晰提交点，能保证发现方向偏差时快速回滚。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "verification-guardrails.related_to.prompt-iteration",
+      "source": "verification-guardrails",
+      "target": "prompt-iteration",
+      "kind": "related_to",
+      "reason": "自动化测试的精准失败信息是最好的下一轮提示词反馈，胜过抽象描述。",
+      "evidence": ["claude_code"]
+    },
+    {
+      "id": "task-decomposition.related_to.reproducible-rollback",
+      "source": "task-decomposition",
+      "target": "reproducible-rollback",
+      "kind": "related_to",
+      "reason": "每次只做一个可独立验收的小批次，天然形成低风险的回滚检查点。",
+      "evidence": ["devlearn_agents"]
+    },
+    {
+      "id": "vibe-coding-starter.teaches.spec-driven",
+      "source": "vibe-coding-starter",
+      "target": "spec-driven",
+      "kind": "teaches",
+      "reason": "第 1 章通过编写三段式短规格，演练如何把需求变成代理可执行的验收边界。",
+      "evidence": ["starter_manifest"]
+    },
+    {
+      "id": "vibe-coding-starter.teaches.context-engineering",
+      "source": "vibe-coding-starter",
+      "target": "context-engineering",
+      "kind": "teaches",
+      "reason": "第 2 章拆解如何挑选最小必要文件与项目规则，提升代理修改命中率。",
+      "evidence": ["starter_manifest"]
+    },
+    {
+      "id": "vibe-coding-starter.teaches.diff-review",
+      "source": "vibe-coding-starter",
+      "target": "diff-review",
+      "kind": "teaches",
+      "reason": "第 3 章练习如何核对 AI Diff 并结合自动化回归完成闭环收口。",
+      "evidence": ["starter_manifest"]
+    },
+    {
+      "id": "vibe-coding-starter.teaches.verification-guardrails",
+      "source": "vibe-coding-starter",
+      "target": "verification-guardrails",
+      "kind": "teaches",
+      "reason": "第 3 章演示用可重复运行的检查命令验收改动，避免口头确认风险。",
+      "evidence": ["starter_manifest"]
+    }
+  ]
+}

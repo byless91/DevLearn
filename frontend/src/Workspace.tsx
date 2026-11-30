@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
 import { Tutor, type TutorControls } from "./Tutor";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
-import { LocalContent, type Pack } from "./LocalContent";
+import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
 import {
@@ -23,6 +23,8 @@ import {
 import type { components } from "./schema";
 
 const builtin = "mini-agent";
+const defaultZone = "agent-development";
+const zoneStorageKey = "devlearn.activeZone";
 type WorkspaceId = string;
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
@@ -39,8 +41,36 @@ const RIGHT_MIN = 265;
 const RIGHT_MAX = 440;
 const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
 
+function readStoredZone(): string {
+  try {
+    return localStorage.getItem(zoneStorageKey) || defaultZone;
+  } catch {
+    return defaultZone;
+  }
+}
+
+function writeStoredZone(id: string) {
+  try {
+    localStorage.setItem(zoneStorageKey, id);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
 export function Workspace() {
-  const [project, setProject] = useState(builtin);
+  const initialZone = readStoredZone();
+  const [activeZone, setActiveZone] = useState(initialZone);
+  const [zones, setZones] = useState<ZoneSummary[]>([]);
+  const [zoneDialogOpen, setZoneDialogOpen] = useState(false);
+  const [zoneTitleInput, setZoneTitleInput] = useState("");
+  const [zoneSummaryInput, setZoneSummaryInput] = useState("");
+  const [zoneBusy, setZoneBusy] = useState(false);
+  const [zoneDialogError, setZoneDialogError] = useState("");
+  const zoneDialogTrigger = useRef<HTMLElement | null>(null);
+  const zoneTitleRef = useRef<HTMLInputElement>(null);
+  const [zoneDraftBusy, setZoneDraftBusy] = useState(false);
+  const [zoneDraftError, setZoneDraftError] = useState("");
+  const [project, setProject] = useState(initialZone === defaultZone ? builtin : "");
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [contentVisible, setContentVisible] = useState(false);
@@ -74,7 +104,7 @@ export function Workspace() {
   const [graphOpened, setGraphOpened] = useState(false);
   const [graphVisible, setGraphVisible] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
-  const [graphPack, setGraphPack] = useState("agent-development");
+  const [graphPack, setGraphPack] = useState(initialZone);
   const [graphError, setGraphError] = useState("");
   const [graphRetry, setGraphRetry] = useState(0);
   const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean }>();
@@ -127,9 +157,14 @@ export function Workspace() {
   const status = completion?.key === lessonKey ? completion : undefined;
   const lessonTabs: LessonTab[] = !course?.builtIn ? ["指导", "编辑"] :
     binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"];
-  const availableCourses = packs.filter((item) => item.kind === "project");
-  const domain = packs.find((item) => item.kind === "knowledge" && item.id === course?.knowledgePack)?.title
-    ?? (knowledge?.packId === course?.knowledgePack ? knowledge?.title : course?.knowledgePack);
+  const allProjectPacks = packs.filter((item) => item.kind === "project");
+  const availableCourses = allProjectPacks.filter(
+    (item) => (item.knowledgePack ?? defaultZone) === activeZone,
+  );
+  const activeZoneInfo = zones.find((item) => item.id === activeZone);
+  const domain = zones.find((item) => item.id === (course?.knowledgePack ?? activeZone))?.title
+    ?? packs.find((item) => item.kind === "knowledge" && item.id === (course?.knowledgePack ?? activeZone))?.title
+    ?? (knowledge?.packId === (course?.knowledgePack ?? activeZone) ? knowledge?.title : course?.knowledgePack ?? activeZone);
 
   useEffect(() => { if (appliedHere) appliedStatus.current?.focus(); }, [appliedHere]);
   useEffect(() => { if (pending) diffHeading.current?.focus(); }, [pending]);
@@ -139,12 +174,47 @@ export function Workspace() {
   }, [rail, right]);
 
   async function refreshPacks() {
-    setPacks(await api("/packs"));
+    const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+    setPacks(nextPacks);
+    setZones(nextZones);
     setContentError("");
     setGraphRetry((value) => value + 1);
   }
 
-  useEffect(() => { void api("/packs").then(setPacks).catch((error: Error) => setContentError(error.message)); }, []);
+  useEffect(() => {
+    void Promise.all([api("/packs"), api("/zones")])
+      .then(([loadedPacks, loadedZones]: [Pack[], ZoneSummary[]]) => {
+        setPacks(loadedPacks);
+        setZones(loadedZones);
+        const validZone = loadedZones.some((item) => item.id === activeZone) ? activeZone : defaultZone;
+        if (validZone !== activeZone) {
+          setActiveZone(validZone);
+          setGraphPack(validZone);
+          writeStoredZone(validZone);
+        }
+        const zoneCourses = loadedPacks.filter(
+          (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === validZone,
+        );
+        setProject((currentProject) => {
+          if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
+          return zoneCourses[0]?.id ?? "";
+        });
+      })
+      .catch((error: Error) => setContentError(error.message));
+  }, []);
+
+  useEffect(() => {
+    if (!zoneDialogOpen) return;
+    requestAnimationFrame(() => zoneTitleRef.current?.focus());
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !zoneBusy) {
+        event.preventDefault();
+        closeCreateZoneDialog();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [zoneDialogOpen, zoneBusy]);
   useEffect(() => { if (contentVisible) contentBack.current?.focus(); }, [contentVisible]);
 
   useEffect(() => {
@@ -324,8 +394,9 @@ export function Workspace() {
       graphTrigger.current = focused instanceof HTMLElement ? focused : null;
     }
     if (id) setGraphTarget({ id, fromTag });
-    if (pack && pack !== graphPack) {
-      setGraphPack(pack);
+    const targetPack = pack ?? activeZone;
+    if (targetPack && targetPack !== graphPack) {
+      setGraphPack(targetPack);
       setKnowledge(undefined);
       setGraphContext(undefined);
       if (!id) setGraphTarget(undefined);
@@ -343,7 +414,136 @@ export function Workspace() {
     requestAnimationFrame(() => graphTrigger.current?.focus());
   }
 
+  function openCreateZoneDialog() {
+    const focused = document.activeElement;
+    zoneDialogTrigger.current = focused instanceof HTMLElement ? focused : null;
+    setZoneTitleInput("");
+    setZoneSummaryInput("");
+    setZoneDialogError("");
+    setZoneDialogOpen(true);
+  }
+
+  function closeCreateZoneDialog() {
+    setZoneDialogOpen(false);
+    setZoneDialogError("");
+    requestAnimationFrame(() => zoneDialogTrigger.current?.focus({ preventScroll: true }));
+  }
+
+  function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[] }) {
+    setActiveZone(nextZoneId);
+    writeStoredZone(nextZoneId);
+    setZoneDraftError("");
+    if (nextZoneId !== graphPack) {
+      setGraphPack(nextZoneId);
+      setKnowledge(undefined);
+      setGraphTarget(undefined);
+      setGraphContext(undefined);
+    }
+    const sourcePacks = options?.nextPacks ?? packs;
+    const zoneCourses = sourcePacks.filter(
+      (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === nextZoneId,
+    );
+    if (zoneCourses.length > 0) {
+      const targetCourse = zoneCourses.find((item) => item.id === project) ?? zoneCourses[0];
+      if (targetCourse.id !== project) {
+        if (project) positions.current.set(project, { step, workspace, tab });
+        const saved = positions.current.get(targetCourse.id);
+        chooseWorkspace(saved?.workspace ?? "practice-a");
+        setProject(targetCourse.id);
+        setStep(saved?.step ?? "messages");
+        setTab(saved?.tab ?? "指导");
+        setLinkVersion(undefined);
+      }
+    } else {
+      if (project) positions.current.set(project, { step, workspace, tab });
+      chooseWorkspace("practice-a");
+      setProject("");
+      setLinkVersion(undefined);
+    }
+    if (options?.openGraph) {
+      setContentVisible(false);
+      setGraphOpened(true);
+      setGraphVisible(true);
+      setPanel("学习");
+    }
+  }
+
+  async function submitCreateZone(event: FormEvent) {
+    event.preventDefault();
+    if (zoneBusy) return;
+    const cleanTitle = zoneTitleInput.trim();
+    if (!cleanTitle) {
+      setZoneDialogError("请填写专区名称。");
+      return;
+    }
+    setZoneBusy(true);
+    setZoneDialogError("");
+    try {
+      const created: Knowledge = await api("/zones", { title: cleanTitle, summary: zoneSummaryInput.trim() });
+      const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+      setPacks(nextPacks);
+      setZones(nextZones);
+      setKnowledge(created);
+      setGraphPack(created.packId);
+      setZoneDialogOpen(false);
+      selectZone(created.packId, { openGraph: true, nextPacks });
+    } catch (cause) {
+      setZoneDialogError(cause instanceof Error ? cause.message : "创建专区失败，请重试");
+    } finally {
+      setZoneBusy(false);
+    }
+  }
+
+  async function cloneZone(sourceId: string) {
+    const created: Knowledge = await api("/zones", { cloneFrom: sourceId });
+    const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+    setPacks(nextPacks);
+    setZones(nextZones);
+    setKnowledge(created);
+    setGraphPack(created.packId);
+    selectZone(created.packId, { openGraph: true, nextPacks });
+  }
+
+  async function removeZone(zone: ZoneSummary) {
+    if (!zone.revision) return;
+    await api(`/zones/${zone.id}/remove`, { revision: zone.revision });
+    const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+    setPacks(nextPacks);
+    setZones(nextZones);
+    if (activeZone === zone.id || graphPack === zone.id) {
+      selectZone(defaultZone, { nextPacks });
+    }
+  }
+
+  function handleZoneUpdated(updated: Knowledge) {
+    setKnowledge(updated);
+    void Promise.all([api("/packs"), api("/zones")])
+      .then(([nextPacks, nextZones]) => {
+        setPacks(nextPacks);
+        setZones(nextZones);
+      })
+      .catch(() => { /* keep updated graph visible */ });
+  }
+
+  async function createZoneDraft() {
+    if (zoneDraftBusy) return;
+    setZoneDraftBusy(true);
+    setZoneDraftError("");
+    try {
+      const draft: AuthorDraft = await api("/author/drafts", { knowledgePack: activeZone });
+      setAuthor(draft);
+    } catch (cause) {
+      setZoneDraftError(cause instanceof Error ? cause.message : "无法创建本专区课程草稿");
+    } finally {
+      setZoneDraftBusy(false);
+    }
+  }
+
   useEffect(() => {
+    if (!project) {
+      setLoadError("");
+      return;
+    }
     let current = true;
     setLoadError("");
     void api("/projects/" + project + "?workspace=" + workspace + (linkVersion ? "&version=" + linkVersion : ""))
@@ -380,7 +580,10 @@ export function Workspace() {
       return next;
     });
     if (project === removedId) {
-      setProject(builtin);
+      const remaining = packs.filter(
+        (item) => item.kind === "project" && item.id !== removedId && (item.knowledgePack ?? defaultZone) === activeZone,
+      );
+      setProject(remaining[0]?.id ?? (activeZone === defaultZone ? builtin : ""));
       setWorkspace("practice-a");
       setStep("messages");
       setTab("指导");
@@ -393,17 +596,26 @@ export function Workspace() {
   }
 
   function handleRemovedGraph(removedId: string) {
-    if (graphPack === removedId) {
-      setGraphPack("agent-development");
-      setKnowledge(undefined);
-      setGraphTarget(undefined);
-      setGraphContext(undefined);
+    if (graphPack === removedId || activeZone === removedId) {
+      selectZone(defaultZone);
     }
   }
 
-  function openProject(id: string, target?: string, version?: string) {
+  function openProject(id: string, target?: string, version?: string, knownPacks?: Pack[]) {
+    const coursePack = (knownPacks ?? packs).find((item) => item.kind === "project" && item.id === id);
+    const targetZone = coursePack?.knowledgePack ?? undefined;
+    if (targetZone && targetZone !== activeZone) {
+      setActiveZone(targetZone);
+      writeStoredZone(targetZone);
+      if (targetZone !== graphPack) {
+        setGraphPack(targetZone);
+        setKnowledge(undefined);
+        setGraphTarget(undefined);
+        setGraphContext(undefined);
+      }
+    }
     if (id !== project) {
-      positions.current.set(project, { step, workspace, tab });
+      if (project) positions.current.set(project, { step, workspace, tab });
       const saved = positions.current.get(id);
       chooseWorkspace(saved?.workspace ?? "practice-a");
       setProject(id);
@@ -512,13 +724,36 @@ export function Workspace() {
       ? (knowledge ? `知识关系图谱 · ${knowledge.title}` : "知识关系图谱")
       : course
         ? `${domain}　/　${course.title}`
-        : "工程学习空间";
+        : activeZoneInfo
+          ? `${activeZoneInfo.title}　/　暂无课程`
+          : "工程学习空间";
+
+  const zoneSwitcher = zones.length > 0 ? (
+    <div className="app-header-zone">
+      <select
+        className="app-zone-select"
+        aria-label="学习专区"
+        value={activeZone}
+        onChange={(event) => selectZone(event.target.value)}
+      >
+        {zones.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.title}{item.zoneKind === "custom" ? " · 自建" : ""}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="app-zone-new" onClick={openCreateZoneDialog}>
+        + 新建专区
+      </button>
+    </div>
+  ) : null;
 
   return (<>
     <div className="shell" hidden={Boolean(author)} data-view={contentVisible ? "content" : undefined}
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <AppHeader
+        zoneSlot={zoneSwitcher}
         contextLabel={headerContext}
         actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : undefined}
         actionRef={contentVisible ? contentBack : undefined}
@@ -572,7 +807,7 @@ export function Workspace() {
               当前项目<select value={project} aria-describedby={hasDraft ? "course-draft" : undefined}
                 onChange={(e) => openProject(e.target.value)}>
                 {availableCourses.map((item) =>
-                  <option key={item.id} value={item.id}>{item.title} · {item.builtIn ? "代码练习" : "阅读课"}</option>)}
+                  <option key={item.id} value={item.id}>{item.title} · {item.interactive ? "代码练习" : "阅读课"}</option>)}
               </select>
               {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
             </label>}
@@ -630,13 +865,31 @@ export function Workspace() {
         <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
-          <LocalContent packs={packs} update={refreshPacks} openProject={openProject}
-            openGraph={(id) => showGraph(undefined, id)} openDraft={setAuthor} draftReload={draftReload}
-            onRemovedProject={handleRemovedProject} onRemovedGraph={handleRemovedGraph} />
+          <LocalContent
+            packs={packs}
+            zones={zones}
+            activeZone={activeZone}
+            update={refreshPacks}
+            openProject={(id) => openProject(id)}
+            openGraph={(id) => {
+              if (zones.some((zone) => zone.id === id)) {
+                setActiveZone(id);
+                writeStoredZone(id);
+              }
+              showGraph(undefined, id);
+            }}
+            openDraft={setAuthor}
+            draftReload={draftReload}
+            onRemovedProject={handleRemovedProject}
+            onRemovedGraph={handleRemovedGraph}
+            onOpenCreateZone={openCreateZoneDialog}
+            onCloneZone={cloneZone}
+            onRemoveZone={removeZone}
+          />
         </div>
         <div hidden={contentVisible}>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}
-        {!course && !loadError && <p role="status">正在加载课程…</p>}
+        {project && !course && !loadError && <p role="status">正在加载课程…</p>}
         <div hidden={!graphVisible}>
           <header className="graph-heading">
             <div><small>{knowledge?.title ?? "知识包"}{knowledge && " · " + knowledge.version}</small>
@@ -651,12 +904,33 @@ export function Workspace() {
             open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
             openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
             onContextChange={setGraphContext}
+            onCloneZone={cloneZone}
+            onZoneUpdated={handleZoneUpdated}
+            zoneCourses={allProjectPacks
+              .filter((item) => (item.knowledgePack ?? defaultZone) === knowledge.packId)
+              .map((item) => ({ id: item.id, title: item.title }))}
             explaining={tutorBusy || !course} explain={(relation) => {
               setPanel("导师");
               tutor.current?.explain(relation);
             }} />}
         </div>
         <div className="workbench-chapter" hidden={graphVisible} data-tab={tab}>
+        {!project && (
+          <section className="zone-empty-card" aria-label="当前专区暂无课程">
+            <small>{activeZoneInfo?.title ?? activeZone}</small>
+            <h1>当前专区暂无课程</h1>
+            <p>{activeZoneInfo?.summary || "可以先在专区图谱中梳理核心知识点与关系，再为本专区新建一门阅读课。"}</p>
+            <div className="actions">
+              <button type="button" className="primary" onClick={() => showGraph(undefined, activeZone)}>
+                查看专区图谱
+              </button>
+              <button type="button" disabled={zoneDraftBusy} onClick={() => void createZoneDraft()}>
+                {zoneDraftBusy ? "正在创建…" : "新建本专区课程"}
+              </button>
+            </div>
+            {zoneDraftError && <p role="alert">{zoneDraftError}</p>}
+          </section>
+        )}
         {course && chapter && (
           <LessonPane
             course={course}
@@ -747,12 +1021,65 @@ export function Workspace() {
         onClose={closeBindingDialog}
       />
       <TutorSettingsDialog open={settingsOpen} onClose={closeSettingsDialog} />
+      {zoneDialogOpen && (
+        <div
+          className="app-dialog-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !zoneBusy) closeCreateZoneDialog();
+          }}
+        >
+          <div className="app-dialog" role="dialog" aria-modal="true" aria-label="新建学习专区">
+            <header className="app-dialog-header">
+              <h2>新建学习专区</h2>
+              <button type="button" disabled={zoneBusy} onClick={closeCreateZoneDialog}>关闭</button>
+            </header>
+            <form className="settings-dialog-form" onSubmit={(event) => void submitCreateZone(event)}>
+              <label>
+                专区名称
+                <input
+                  ref={zoneTitleRef}
+                  required
+                  maxLength={64}
+                  disabled={zoneBusy}
+                  placeholder="例如：系统设计 / 前端工程"
+                  value={zoneTitleInput}
+                  onChange={(event) => setZoneTitleInput(event.target.value)}
+                />
+              </label>
+              <label>
+                专区简介（可选）
+                <textarea
+                  rows={3}
+                  maxLength={240}
+                  disabled={zoneBusy}
+                  placeholder="简要说明这个专区想沉淀的知识主线或学习目标"
+                  value={zoneSummaryInput}
+                  onChange={(event) => setZoneSummaryInput(event.target.value)}
+                />
+              </label>
+              {zoneDialogError && <p role="alert">{zoneDialogError}</p>}
+              <div className="actions">
+                <button type="submit" className="primary" disabled={zoneBusy}>
+                  {zoneBusy ? "正在创建…" : "创建并进入图谱"}
+                </button>
+                <button type="button" disabled={zoneBusy} onClick={closeCreateZoneDialog}>
+                  取消
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
     {author && <Author key={author.id} initial={author} packs={packs} learn={async (id) => {
-      await refreshPacks();
+      const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+      setPacks(nextPacks);
+      setZones(nextZones);
+      setGraphRetry((value) => value + 1);
       setAuthor(undefined);
       setDraftReload((value) => value + 1);
-      openProject(id);
+      openProject(id, undefined, undefined, nextPacks);
     }} close={() => {
       setAuthor(undefined);
       setDraftReload((value) => value + 1);

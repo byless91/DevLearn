@@ -82,7 +82,7 @@ def test_bad_import_has_no_registration_and_can_retry(tmp_path, monkeypatch):
         candidate = preview(client, root)
         (root / "lessons/tools.md").write_text("Changed", encoding="utf8")
         assert confirm(client, candidate).status_code == 409
-        assert len(client.get("/api/packs").json()) == 2
+        assert len(client.get("/api/packs").json()) == 4
         manifest = manifest_path.read_text(encoding="utf8")
         for invalid in [
             manifest.replace("lessons/intro.md", "../private.md"),
@@ -99,7 +99,7 @@ def test_bad_import_has_no_registration_and_can_retry(tmp_path, monkeypatch):
         db = app.state.manager.history.db
         client.portal.call(lambda: db.execute("PRAGMA query_only=on").close())
         assert confirm(client, candidate).status_code == 503
-        assert len(client.get("/api/packs").json()) == 2
+        assert len(client.get("/api/packs").json()) == 4
         assert client.get("/api/projects/mini-agent?workspace=practice-a").status_code == 200
         client.portal.call(lambda: db.execute("PRAGMA query_only=off").close())
         assert confirm(client, candidate).status_code == 200
@@ -272,10 +272,14 @@ def test_remove_installed_project_and_knowledge_packs(tmp_path, monkeypatch):
         )
         assert removed_graph.status_code == 200, removed_graph.text
         assert removed_graph.json() == {"removed": True, "id": "trace-graph", "kind": "knowledge"}
-        assert {pack["id"] for pack in client.get("/api/packs").json()} == {"mini-agent", "agent-development"}
+        assert {pack["id"] for pack in client.get("/api/packs").json()} == {
+            "mini-agent", "vibe-coding-starter", "agent-development", "vibe-coding",
+        }
 
     with TestClient(app, base_url=BASE) as client:
         pair(client)
-        assert {pack["id"] for pack in client.get("/api/packs").json()} == {"mini-agent", "agent-development"}
+        assert {pack["id"] for pack in client.get("/api/packs").json()} == {
+            "mini-agent", "vibe-coding-starter", "agent-development", "vibe-coding",
+        }
         assert client.get(f"/api/projects/{draft_id}?workspace=practice-a").status_code == 404
         assert client.get("/api/knowledge/graph?pack=trace-graph").status_code == 404

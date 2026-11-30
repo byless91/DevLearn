@@ -4,13 +4,29 @@ import type { components } from "./schema";
 import type { Draft } from "./Author";
 
 export type Pack = components["schemas"]["PackInfo"];
+export type ZoneSummary = components["schemas"]["ZoneSummary"];
 type Preview = components["schemas"]["PackPreview"];
 const traceCourse = "agent-trace";
+const defaultZone = "agent-development";
 
 export function LocalContent({
-  packs, update, openProject, openGraph, openDraft, draftReload, onRemovedProject, onRemovedGraph,
+  packs,
+  zones,
+  activeZone,
+  update,
+  openProject,
+  openGraph,
+  openDraft,
+  draftReload,
+  onRemovedProject,
+  onRemovedGraph,
+  onOpenCreateZone,
+  onCloneZone,
+  onRemoveZone,
 }: {
   packs: Pack[];
+  zones: ZoneSummary[];
+  activeZone: string;
   update: () => Promise<void>;
   openProject: (id: string) => void;
   openGraph: (id: string) => void;
@@ -18,6 +34,9 @@ export function LocalContent({
   draftReload: number;
   onRemovedProject?: (id: string) => void;
   onRemovedGraph?: (id: string) => void;
+  onOpenCreateZone: () => void;
+  onCloneZone: (id: string) => Promise<void>;
+  onRemoveZone: (zone: ZoneSummary) => Promise<void>;
 }) {
   const [importOpen, setImportOpen] = useState(false);
   const [root, setRoot] = useState("");
@@ -36,6 +55,8 @@ export function LocalContent({
   const [draftRetry, setDraftRetry] = useState(0);
   const [confirmDraftId, setConfirmDraftId] = useState<string>();
   const [confirmPackId, setConfirmPackId] = useState<string>();
+  const [confirmZoneId, setConfirmZoneId] = useState<string>();
+  const [scope, setScope] = useState<"zone" | "all">("zone");
 
   useEffect(() => {
     let current = true;
@@ -65,7 +86,8 @@ export function LocalContent({
     setConfirmDraftId(undefined);
     try {
       const url = id ? `/author/drafts/${id}${copy ? "/copy" : ""}` : "/author/drafts";
-      openDraft(await (id && !copy ? api(url) : api(url, {})));
+      const payload = id ? (copy ? {} : undefined) : { knowledgePack: activeZone };
+      openDraft(await api(url, payload));
     } catch (cause) {
       setDraftError(cause instanceof Error ? cause.message : "无法打开草稿");
     } finally {
@@ -113,6 +135,36 @@ export function LocalContent({
     }
   }
 
+  async function handleCloneZone(zone: ZoneSummary) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await onCloneZone(zone.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "复制专区失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveZone(zone: ZoneSummary) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await onRemoveZone(zone);
+      setConfirmZoneId(undefined);
+      setNotice(`已删除自建专区「${zone.title}」。`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法删除专区");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function act(action: "preview" | "bundled" | "confirm" | "cancel") {
     if (busy) return;
     setBusy(true);
@@ -144,8 +196,19 @@ export function LocalContent({
     void act("preview");
   }
 
-  const courses = packs.filter((item) => item.kind === "project");
-  const knowledgePacks = packs.filter((item) => item.kind === "knowledge");
+  const allCourses = packs.filter((item) => item.kind === "project");
+  const courses = scope === "all"
+    ? allCourses
+    : allCourses.filter((item) => (item.knowledgePack ?? defaultZone) === activeZone);
+  const filteredDrafts = scope === "all"
+    ? drafts
+    : drafts.filter((draft) => draft.document.knowledgePack === activeZone);
+  const importedKnowledgeById = new Map(
+    packs.filter((item) => item.kind === "knowledge" && !item.builtIn).map((item) => [item.id, item]),
+  );
+  const activeZoneTitle = zones.find((zone) => zone.id === activeZone)?.title ?? activeZone;
+  const showBundledTrace = (scope === "all" || activeZone === defaultZone)
+    && !allCourses.some((course) => course.id === traceCourse);
 
   return (
     <section
@@ -161,7 +224,7 @@ export function LocalContent({
       <header className="content-page-head">
         <div>
           <h1>课程与内容</h1>
-          <p className="content-page-sub">管理本机学习课程、自编阅读课草稿与知识图谱包。</p>
+          <p className="content-page-sub">管理学习专区、本机课程与自编阅读课草稿。</p>
         </div>
         <div className="content-head-actions">
           <button
@@ -171,6 +234,9 @@ export function LocalContent({
             onClick={() => void editDraft()}
           >
             新建阅读课
+          </button>
+          <button type="button" disabled={busy} onClick={onOpenCreateZone}>
+            + 新建专区
           </button>
           <button
             type="button"
@@ -247,80 +313,96 @@ export function LocalContent({
 
       <section className="content-group" aria-label="我的课程">
         <div className="content-group-head">
-          <h2>我的课程</h2>
-          <small>{courses.length} 门</small>
+          <div className="content-group-title">
+            <h2>我的课程</h2>
+            <small>{courses.length} 门</small>
+          </div>
+          <div className="content-scope-toggle" role="group" aria-label="课程筛选范围">
+            <button type="button" aria-pressed={scope === "zone"} onClick={() => setScope("zone")}>
+              仅看当前专区（{activeZoneTitle}）
+            </button>
+            <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+              全部专区
+            </button>
+          </div>
         </div>
-        <ul className="pack-list content-cards">
-          {courses.map((item) => {
-            const confirming = confirmPackId === item.id;
-            return (
-              <li className="course-row content-card" key={item.id}>
+        {courses.length === 0 && !showBundledTrace ? (
+          <div className="content-empty-card">
+            <p>当前专区「{activeZoneTitle}」暂无课程，可直接新建阅读课或切换到全部专区查看。</p>
+          </div>
+        ) : (
+          <ul className="pack-list content-cards">
+            {courses.map((item) => {
+              const confirming = confirmPackId === item.id;
+              const badgeKind = item.interactive ? "code" : "reading";
+              const badgeLabel = item.interactive ? "代码练习" : item.builtIn ? "内置阅读课" : "阅读课";
+              return (
+                <li className="course-row content-card" key={item.id}>
+                  <div className="content-card-main">
+                    <div className="content-card-title-row">
+                      <strong>{item.title}</strong>
+                      <span className="content-badge" data-kind={badgeKind}>{badgeLabel}</span>
+                    </div>
+                    <small>版本 {item.version} · {item.source}</small>
+                  </div>
+                  <div className="course-row-actions">
+                    <button className="primary" onClick={() => openProject(item.id)}>继续学习</button>
+                    {!item.builtIn && (
+                      <button
+                        type="button"
+                        className="danger-ghost"
+                        disabled={busy}
+                        aria-expanded={confirming}
+                        onClick={() => { setError(""); setConfirmPackId(confirming ? undefined : item.id); }}
+                      >
+                        移除课程
+                      </button>
+                    )}
+                  </div>
+                  {!item.builtIn && confirming && (
+                    <div className="inline-confirm" role="group" aria-label="确认移除课程">
+                      <p>确认移除课程「{item.title}」？移除后将从本机课程列表清除，无法恢复。</p>
+                      <div className="actions">
+                        <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>
+                          确认移除课程
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>
+                          取消移除
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {showBundledTrace && (
+              <li className="course-row content-card content-card-bundled">
                 <div className="content-card-main">
                   <div className="content-card-title-row">
-                    <strong>{item.title}</strong>
-                    <span className="content-badge" data-kind={item.builtIn ? "code" : "reading"}>
-                      {item.builtIn ? "代码练习" : "阅读课"}
-                    </span>
+                    <strong>读懂一次 Agent 调用轨迹</strong>
+                    <span className="content-badge" data-kind="reading">内置体验阅读课</span>
                   </div>
-                  <small>版本 {item.version} · {item.source}</small>
+                  <small>2 章 · 离线轨迹分析与调用 ID 配对练习</small>
                 </div>
                 <div className="course-row-actions">
-                  <button className="primary" onClick={() => openProject(item.id)}>继续学习</button>
-                  {!item.builtIn && (
-                    <button
-                      type="button"
-                      className="danger-ghost"
-                      disabled={busy}
-                      aria-expanded={confirming}
-                      onClick={() => { setError(""); setConfirmPackId(confirming ? undefined : item.id); }}
-                    >
-                      移除课程
-                    </button>
-                  )}
+                  <button disabled={busy || Boolean(preview)} onClick={() => void act("bundled")}>
+                    预览轨迹课
+                  </button>
                 </div>
-                {!item.builtIn && confirming && (
-                  <div className="inline-confirm" role="group" aria-label="确认移除课程">
-                    <p>确认移除课程「{item.title}」？移除后将从本机课程列表清除，无法恢复。</p>
-                    <div className="actions">
-                      <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>
-                        确认移除课程
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>
-                        取消移除
-                      </button>
-                    </div>
-                  </div>
-                )}
               </li>
-            );
-          })}
-          {!courses.some((course) => course.id === traceCourse) && (
-            <li className="course-row content-card content-card-bundled">
-              <div className="content-card-main">
-                <div className="content-card-title-row">
-                  <strong>读懂一次 Agent 调用轨迹</strong>
-                  <span className="content-badge" data-kind="reading">内置体验阅读课</span>
-                </div>
-                <small>2 章 · 离线轨迹分析与调用 ID 配对练习</small>
-              </div>
-              <div className="course-row-actions">
-                <button disabled={busy || Boolean(preview)} onClick={() => void act("bundled")}>
-                  预览轨迹课
-                </button>
-              </div>
-            </li>
-          )}
-        </ul>
+            )}
+          </ul>
+        )}
       </section>
 
-      {drafts.length > 0 && (
+      {filteredDrafts.length > 0 && (
         <section className="content-group" aria-label="阅读课草稿">
           <div className="content-group-head">
             <h2>阅读课草稿</h2>
-            <small>{drafts.length} 份</small>
+            <small>{filteredDrafts.length} 份</small>
           </div>
           <ul className="pack-list content-cards">
-            {drafts.map((draft) => {
+            {filteredDrafts.map((draft) => {
               const title = draft.document.title || "未命名阅读课";
               const confirming = confirmDraftId === draft.id;
               return (
@@ -372,44 +454,78 @@ export function LocalContent({
         </section>
       )}
 
-      <section className="content-group" aria-label="知识包">
+      <section className="content-group" aria-label="学习专区">
         <div className="content-group-head">
-          <h2>知识包</h2>
-          <small>{knowledgePacks.length} 个</small>
+          <h2>学习专区</h2>
+          <small>{zones.length} 个</small>
         </div>
         <ul className="pack-list content-cards">
-          {knowledgePacks.map((item) => {
-            const confirming = confirmPackId === item.id;
+          {zones.map((zone) => {
+            const importedPack = zone.zoneKind === "imported" ? importedKnowledgeById.get(zone.id) : undefined;
+            const confirmingPack = Boolean(importedPack && confirmPackId === importedPack.id);
+            const confirmingZone = zone.zoneKind === "custom" && confirmZoneId === zone.id;
+            const badgeLabel = zone.zoneKind === "builtin" ? "内置专区" : zone.zoneKind === "custom" ? "自建专区" : "已导入";
             return (
-              <li className="course-row content-card" key={item.id}>
+              <li className="course-row content-card" key={zone.id}>
                 <div className="content-card-main">
                   <div className="content-card-title-row">
-                    <strong>{item.title}</strong>
-                    <span className="content-badge" data-kind={item.builtIn ? "builtin" : "imported"}>
-                      {item.builtIn ? "内置" : "已导入"}
-                    </span>
+                    <strong>{zone.title}</strong>
+                    <span className="content-badge" data-kind={zone.zoneKind}>{badgeLabel}</span>
+                    {zone.id === activeZone && <span className="content-badge" data-kind="code">当前专区</span>}
                   </div>
-                  <small>版本 {item.version} · {item.source}</small>
+                  <small>
+                    {zone.nodeCount} 个知识点 · {zone.courseCount} 门课程
+                    {zone.summary ? ` · ${zone.summary}` : ""}
+                  </small>
                 </div>
                 <div className="course-row-actions">
-                  <button onClick={() => openGraph(item.id)}>打开知识包</button>
-                  {!item.builtIn && (
+                  <button onClick={() => openGraph(zone.id)}>
+                    {zone.zoneKind === "imported" ? "打开知识包" : "进入图谱"}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => void handleCloneZone(zone)}>
+                    复制为我的专区
+                  </button>
+                  {zone.zoneKind === "custom" && (
                     <button
                       type="button"
                       className="danger-ghost"
                       disabled={busy}
-                      aria-expanded={confirming}
-                      onClick={() => { setError(""); setConfirmPackId(confirming ? undefined : item.id); }}
+                      aria-expanded={confirmingZone}
+                      onClick={() => { setError(""); setConfirmZoneId(confirmingZone ? undefined : zone.id); }}
+                    >
+                      删除专区
+                    </button>
+                  )}
+                  {importedPack && (
+                    <button
+                      type="button"
+                      className="danger-ghost"
+                      disabled={busy}
+                      aria-expanded={confirmingPack}
+                      onClick={() => { setError(""); setConfirmPackId(confirmingPack ? undefined : importedPack.id); }}
                     >
                       移除知识包
                     </button>
                   )}
                 </div>
-                {!item.builtIn && confirming && (
-                  <div className="inline-confirm" role="group" aria-label="确认移除知识包">
-                    <p>确认移除知识包「{item.title}」？移除后将从本机知识包列表清除。</p>
+                {confirmingZone && (
+                  <div className="inline-confirm" role="group" aria-label="确认删除专区">
+                    <p>确认删除自建专区「{zone.title}」？删除后其图谱与个人标签将无法恢复。</p>
                     <div className="actions">
-                      <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>
+                      <button type="button" className="danger" disabled={busy} onClick={() => void handleRemoveZone(zone)}>
+                        确认删除专区
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => setConfirmZoneId(undefined)}>
+                        取消删除
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {importedPack && confirmingPack && (
+                  <div className="inline-confirm" role="group" aria-label="确认移除知识包">
+                    <p>确认移除知识包「{importedPack.title}」？移除后将从本机知识包列表清除。</p>
+                    <div className="actions">
+                      <button type="button" className="danger" disabled={busy} onClick={() => void removePack(importedPack)}>
                         确认移除知识包
                       </button>
                       <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>

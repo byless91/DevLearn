@@ -1,9 +1,11 @@
 """Validated course content and its public learning context."""
 
 from pathlib import Path
+import re
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .contracts import Context
 
@@ -13,7 +15,36 @@ StepId = ContentId
 Progress = Literal["new", "learning", "completed"]
 BUILTIN_PROJECT = "mini-agent"
 BUILTIN_GRAPH = "agent-development"
-PACK_DIR = Path(__file__).resolve().parents[2] / "content/project-packs/mini-agent"
+CONTENT_DIR = Path(__file__).resolve().parents[2] / "content"
+PACK_DIR = CONTENT_DIR / "project-packs/mini-agent"
+BUILTIN_READONLY_PROJECTS = {
+    "vibe-coding-starter": CONTENT_DIR / "project-packs/vibe-coding-starter",
+}
+BUILTIN_PROJECTS = {BUILTIN_PROJECT: PACK_DIR, **BUILTIN_READONLY_PROJECTS}
+HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$")
+
+
+def validate_https_url(value: str, message: str = "链接必须是合法的 HTTPS 地址") -> str:
+    if not isinstance(value, str):
+        raise ValueError(message)
+    if (
+        not value
+        or len(value) > 512
+        or "\\" in value
+        or any(character.isspace() or ord(character) < 32 for character in value)
+    ):
+        raise ValueError(message)
+    parsed = urlsplit(value)
+    host = parsed.hostname or ""
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or not host
+        or not HOSTNAME_RE.fullmatch(host)
+    ):
+        raise ValueError(message)
+    return value
 
 EXERCISE_EDITS = {
     "messages": (
@@ -44,6 +75,20 @@ def suggested_edit(step: StepId, text: str, selection: str):
     return text.replace(anchor, replacement, 1)
 
 
+class CourseResource(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=80)
+    url: str = Field(max_length=512)
+    kind: Literal["github", "video", "doc"]
+    note: str = Field(default="", max_length=240)
+
+    @field_validator("url")
+    @classmethod
+    def safe_url(cls, value: str) -> str:
+        return validate_https_url(value, "学习资源链接必须是合法的 HTTPS 地址")
+
+
 class SelfTest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -63,6 +108,7 @@ class LessonSpec(BaseModel):
     feedback: str = Field(min_length=1, max_length=400)
     checkId: StepId | None = None
     exercise: SelfTest | None = None
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
 
 class Manifest(BaseModel):
@@ -78,6 +124,7 @@ class Manifest(BaseModel):
     lessons: list[LessonSpec] = Field(min_length=1, max_length=12)
     knowledgePack: ContentId = BUILTIN_GRAPH
     knowledgeVersion: str = Field(default="1.0.0", pattern=r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
 
 class Lesson(BaseModel):
@@ -87,6 +134,7 @@ class Lesson(BaseModel):
     knowledgeIds: list[str]
     markdown: str
     exercise: SelfTest | None = None
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
 
 class CourseView(BaseModel):
@@ -103,6 +151,7 @@ class CourseView(BaseModel):
     builtIn: bool
     knowledgePack: str
     knowledgeVersion: str
+    resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
 
 def read_asset(root: Path, reference: str, directory: str, suffix: str) -> str:
@@ -121,21 +170,33 @@ def read_asset(root: Path, reference: str, directory: str, suffix: str) -> str:
 
 
 class Course:
-    def __init__(self, directory: Path = PACK_DIR, *, snapshot: dict[str, str] | None = None):
-        self.built_in = snapshot is None
+    def __init__(self, directory: Path = PACK_DIR, *, snapshot: dict[str, str] | None = None, readonly: bool = False):
         if snapshot is None:
             root = directory.resolve()
             manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
-            if manifest.id != BUILTIN_PROJECT or [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
-                raise ValueError("Mini Agent 课程必须依次包含三个内置步骤")
-            if any(step.checkId != step.id for step in manifest.lessons):
-                raise ValueError("Mini Agent 内置检查必须与章节一一对应")
-            starter = read_asset(root, manifest.starter, "starter", ".py")
+            self.bundled_builtin = True
+            if not readonly:
+                if manifest.id != BUILTIN_PROJECT or [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
+                    raise ValueError("Mini Agent 课程必须依次包含三个内置步骤")
+                if any(step.checkId != step.id for step in manifest.lessons):
+                    raise ValueError("Mini Agent 内置检查必须与章节一一对应")
+                self.built_in = True
+                starter = read_asset(root, manifest.starter, "starter", ".py")
+            else:
+                if manifest.id not in BUILTIN_READONLY_PROJECTS or any(step.checkId is not None for step in manifest.lessons):
+                    raise ValueError("内置只读课程不能继承内置练习权限")
+                self.built_in = False
+                suffix = Path(manifest.starter).suffix
+                if suffix not in {".py", ".txt", ".md"}:
+                    raise ValueError("课程原稿类型无效")
+                starter = read_asset(root, manifest.starter, "starter", suffix)
             lessons = {step.document: read_asset(root, step.document, "lessons", ".md") for step in manifest.lessons}
         else:
             manifest = Manifest.model_validate_json(snapshot["manifest.json"])
-            if manifest.id == BUILTIN_PROJECT or any(step.checkId is not None for step in manifest.lessons):
+            if manifest.id in BUILTIN_PROJECTS or any(step.checkId is not None for step in manifest.lessons):
                 raise ValueError("导入项目不能继承内置练习权限")
+            self.built_in = False
+            self.bundled_builtin = False
             starter = snapshot[manifest.starter]
             lessons = snapshot
         self.manifest = manifest
@@ -152,6 +213,7 @@ class Course:
                 knowledgeIds=step.knowledgeIds,
                 markdown=lessons[step.document],
                 exercise=step.exercise,
+                resources=step.resources,
             )
             for step in manifest.lessons
         ]
@@ -171,6 +233,7 @@ class Course:
             builtIn=self.built_in,
             knowledgePack=self.manifest.knowledgePack,
             knowledgeVersion=self.manifest.knowledgeVersion,
+            resources=self.manifest.resources,
         )
 
     def storage_scope(self, workspace: str):

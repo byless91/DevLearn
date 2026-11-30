@@ -8,6 +8,20 @@
   "knowledgeVersion": "1.0.0",
   "starter": "starter/trace.txt",
   "question": "我应该从轨迹里的哪一条记录开始核对？",
+  "resources": [
+    {
+      "title": "DevLearn 源码仓库",
+      "url": "https://github.com/byless91/DevLearn",
+      "kind": "github",
+      "note": "对照事件流、工具调用 ID 与状态机回放设计"
+    },
+    {
+      "title": "Python asyncio 官方文档",
+      "url": "https://docs.python.org/3/library/asyncio.html",
+      "kind": "doc",
+      "note": "理解并发工具调用为何会出现交错返回顺序"
+    }
+  ],
   "lessons": [
     {
       "id": "first-response",
