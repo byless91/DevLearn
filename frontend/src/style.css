@@ -1008,11 +1008,53 @@ summary { color: var(--muted); cursor: pointer; }
 @media (min-width: 721px) {
   .graph-stage {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: stretch;
   }
   .graph-stage[data-empty="true"] {
     display: block;
+  }
+  .graph-stage[data-drawer-resizing="true"] {
+    user-select: none;
+    cursor: col-resize;
+  }
+  .graph-drawer-splitter {
+    position: relative;
+    width: 1px;
+    background: var(--line);
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 4;
+  }
+  .graph-drawer-splitter[hidden] {
+    display: none;
+  }
+  .graph-drawer-splitter::after {
+    content: "";
+    position: absolute;
+    inset: 0 -4px;
+    width: 9px;
+  }
+  .graph-drawer-splitter::before {
+    content: "";
+    position: absolute;
+    inset: 0 -1px;
+    width: 3px;
+    background: transparent;
+    transition: background-color 120ms ease;
+  }
+  .graph-drawer-splitter:hover::before,
+  .graph-drawer-splitter:focus-visible::before,
+  .graph-drawer-splitter[data-dragging="true"]::before {
+    background: var(--accent);
+  }
+  .graph-drawer-splitter:focus-visible {
+    outline: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .graph-drawer-splitter::before {
+    transition: none;
   }
 }
 .graph-stage[data-tags-open="true"] {
@@ -1372,15 +1414,20 @@ summary { color: var(--muted); cursor: pointer; }
     padding: 14px 16px;
     overflow-y: auto;
     border: 0;
-    border-inline-start: 1px solid var(--line);
     border-radius: 0;
     box-shadow: -6px 0 18px rgba(24, 24, 27, 0.04);
+  }
+  .graph-stage[data-drawer-resized="true"] .graph-detail-drawer {
+    width: min(var(--graph-drawer-w, 340px), calc(100cqw - 240px));
   }
   .graph-stage[data-fullscreen="true"] .graph-detail-drawer {
     height: 100dvh;
   }
 }
 @media (max-width: 720px) {
+  .graph-drawer-splitter {
+    display: none;
+  }
   .graph-canvas-top {
     position: static;
     max-width: none;

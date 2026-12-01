@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import cytoscape from "cytoscape";
 import { api } from "./api";
 import { GraphEditor } from "./GraphEditor";
@@ -24,6 +32,33 @@ type Tag = components["schemas"]["TagGroup"];
 type TaggedNode = Tag["nodes"][number];
 type TagAction = components["schemas"]["TagChange"]["action"];
 const tagsPath = "/knowledge/tags";
+const DRAWER_WIDTH_KEY = "devlearn.graphDrawerWidth";
+const DRAWER_MIN = 260;
+const DRAWER_MAX = 720;
+const CANVAS_MIN = 240;
+
+function readStoredDrawerWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(DRAWER_WIDTH_KEY);
+    if (raw === null) return null;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= DRAWER_MIN && parsed <= DRAWER_MAX) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+  return null;
+}
+
+function writeStoredDrawerWidth(value: number | null) {
+  try {
+    if (value === null) localStorage.removeItem(DRAWER_WIDTH_KEY);
+    else localStorage.setItem(DRAWER_WIDTH_KEY, String(Math.round(value)));
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
 
 const types: Record<Node["type"], [string, string]> = {
   domain: ["领域", "--graph-domain"],
@@ -156,8 +191,15 @@ export function Graph({
   data, open, target, openTaggedGraph, explaining, explain, onContextChange,
   onCloneZone, onZoneUpdated, onOpenNode, zoneCourses = [],
 }: Props) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
+  const [drawerWidth, setDrawerWidth] = useState<number | null>(() => readStoredDrawerWidth());
+  const [resizingDrawer, setResizingDrawer] = useState(false);
+  const drawerResizeOrigin = useRef<{ startX: number; startWidth: number } | null>(null);
+  const drawerWidthRef = useRef<number | null>(drawerWidth);
+  drawerWidthRef.current = drawerWidth;
   const restoreLayout = useRef<() => void>(null);
   const fitViewport = useRef<() => void>(null);
   const [hasPositions, setHasPositions] = useState(false);
@@ -619,16 +661,88 @@ export function Graph({
     }
   }
 
+  function maxDrawerLimit() {
+    const stageWidth = stageRef.current?.clientWidth ?? 0;
+    if (!stageWidth) return DRAWER_MAX;
+    const byRatio = Math.min(DRAWER_MAX, Math.max(360, Math.round(stageWidth * 0.7)));
+    const byCanvas = Math.max(DRAWER_MIN, stageWidth - CANVAS_MIN);
+    return Math.min(byRatio, byCanvas);
+  }
+
+  function clampDrawerWidth(value: number) {
+    return Math.max(DRAWER_MIN, Math.min(maxDrawerLimit(), Math.round(value)));
+  }
+
+  function startDrawerResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startWidth = drawerRef.current?.getBoundingClientRect().width || drawerWidth || 340;
+    drawerResizeOrigin.current = { startX: event.clientX, startWidth };
+    setResizingDrawer(true);
+    try { event.currentTarget.setPointerCapture(event.pointerId); }
+    catch { /* synthetic pointer events without active pointer id */ }
+  }
+
+  function moveDrawerResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const origin = drawerResizeOrigin.current;
+    if (!origin) return;
+    const next = clampDrawerWidth(origin.startWidth + (origin.startX - event.clientX));
+    drawerWidthRef.current = next;
+    setDrawerWidth(next);
+  }
+
+  function endDrawerResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!drawerResizeOrigin.current) return;
+    drawerResizeOrigin.current = null;
+    setResizingDrawer(false);
+    if (drawerWidthRef.current !== null) {
+      writeStoredDrawerWidth(drawerWidthRef.current);
+    }
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch { /* ignore */ }
+  }
+
+  function resetDrawerWidth() {
+    drawerWidthRef.current = null;
+    setDrawerWidth(null);
+    writeStoredDrawerWidth(null);
+  }
+
+  function keyDrawerResize(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Home") {
+      event.preventDefault();
+      resetDrawerWidth();
+      return;
+    }
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const base = drawerWidth ?? drawerRef.current?.getBoundingClientRect().width ?? 340;
+    const stepPx = event.key === "ArrowLeft" ? 16 : -16;
+    const next = clampDrawerWidth(base + stepPx);
+    drawerWidthRef.current = next;
+    setDrawerWidth(next);
+    writeStoredDrawerWidth(next);
+  }
+
+  const maxDrawerWidth = maxDrawerLimit();
+
   return <div className="knowledge-graph">
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
     {locateNotice && <p className="hint" role="status">{locateNotice}</p>}
     {cloneError && <p role="alert">{cloneError}</p>}
     <div
+      ref={stageRef}
       className="graph-stage"
       data-tags-open={tagsOpen}
       data-detail-open={detailVisible}
       data-empty={matches.length === 0}
       data-fullscreen={fullscreen}
+      data-drawer-resizing={resizingDrawer || undefined}
+      data-drawer-resized={drawerWidth !== null || undefined}
+      style={drawerWidth !== null ? { ["--graph-drawer-w" as string]: `${drawerWidth}px` } : undefined}
     >
       <div className="graph-canvas-wrap">
         <div className="graph-canvas-top" role="toolbar" aria-label="图谱筛选与操作">
@@ -697,7 +811,26 @@ export function Graph({
           </button>
         </div>
       </div>
-      <section aria-label="图谱详情" className="graph-detail graph-detail-drawer" hidden={!detailVisible}>
+      <div
+        className="graph-drawer-splitter"
+        role="separator"
+        tabIndex={0}
+        hidden={!detailVisible}
+        aria-orientation="vertical"
+        aria-label="调整图谱侧边栏宽度"
+        aria-valuemin={DRAWER_MIN}
+        aria-valuemax={maxDrawerWidth}
+        aria-valuenow={Math.round(drawerWidth ?? drawerRef.current?.getBoundingClientRect().width ?? 340)}
+        data-dragging={resizingDrawer || undefined}
+        title="拖动调整侧边栏宽度，双击恢复默认"
+        onPointerDown={startDrawerResize}
+        onPointerMove={moveDrawerResize}
+        onPointerUp={endDrawerResize}
+        onPointerCancel={endDrawerResize}
+        onDoubleClick={resetDrawerWidth}
+        onKeyDown={keyDrawerResize}
+      />
+      <section ref={drawerRef} aria-label="图谱详情" className="graph-detail graph-detail-drawer" hidden={!detailVisible}>
         {editorVisible ? (
           <GraphEditor
             data={data}
