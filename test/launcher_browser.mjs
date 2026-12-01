@@ -186,7 +186,7 @@ async function learnTools(page, workspace, path, original) {
   const request = guided.request().postDataJSON();
   assert.equal(request.disk.tutorMode, "guided");
   assert.match(request.selection, /NotImplementedError/);
-  await tutor.getByText(/等待异步结果/).waitFor();
+  await tutor.getByText(/await 拿到结果/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await screenshot(page, "guided");
 

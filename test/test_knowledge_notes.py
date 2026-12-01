@@ -328,3 +328,23 @@ def test_tutor_node_context_offline_real_and_progress_isolation(tmp_path, monkey
 
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("SELECT COUNT(*) FROM progress").fetchone() == (0,)
+
+
+def test_all_22_agent_knowledge_docs_load_with_valid_resources(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        graph = client.get("/api/knowledge/graph?pack=agent-development").json()
+        assert len(graph["nodes"]) == 22
+        for node in graph["nodes"]:
+            res = client.get(f"/api/knowledge/nodes/agent-development/{node['id']}")
+            assert res.status_code == 200, (node["id"], res.text)
+            view = res.json()
+            assert view["hasDefault"] is True, node["id"]
+            assert view["hasOverride"] is False, node["id"]
+            assert len(view["markdown"].strip()) >= 200, node["id"]
+            assert len(view["resources"]) >= 1, node["id"]
+            for link in view["resources"]:
+                assert link["url"].startswith("https://"), (node["id"], link)
+                assert link["kind"] in {"github", "video", "doc"}, (node["id"], link)
+

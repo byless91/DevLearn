@@ -151,6 +151,48 @@ function ProgressiveHints({ hints, chapterKey }: { hints: string[]; chapterKey?:
 function SelfTest({ exercise }: { exercise: Question }) {
   const [visible, setVisible] = useState(false);
   const [attempt, setAttempt] = useState("");
+  if (exercise.kind === "python_code") {
+    const hasReference = Boolean(exercise.answer?.trim() || exercise.rationale?.trim());
+    return (
+      <section className="self-test self-test-python-preview" aria-label="Python 代码练习">
+        <h2>Python 代码练习</h2>
+        <div className="self-test-text">{exercise.prompt}</div>
+        {exercise.starterCode && (
+          <div className="self-test-code-block">
+            <div className="self-test-code-bar">
+              <span>solution.py</span>
+              <small>初始代码预览</small>
+            </div>
+            <pre><code>{exercise.starterCode}</code></pre>
+          </div>
+        )}
+        <p className="muted">发布后，学习者可在页面编辑器中作答并在 5 秒限时临时目录一键运行测试脚本。</p>
+        {hasReference && (
+          <>
+            <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}>
+              {visible ? "收起参考实现" : "查看参考实现"}
+            </button>
+            {visible && (
+              <div aria-label="参考实现与思路" role="region" className="self-test-python-ref">
+                {exercise.answer?.trim() && (
+                  <>
+                    <h3>参考实现</h3>
+                    <pre><code>{exercise.answer}</code></pre>
+                  </>
+                )}
+                {exercise.rationale?.trim() && (
+                  <>
+                    <h3>解题思路</h3>
+                    <div className="self-test-text">{exercise.rationale}</div>
+                  </>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
   return <section className="self-test" aria-label="本章自测">
     <h2>本章自测</h2>
     <div className="self-test-text">{exercise.prompt}</div>
@@ -159,8 +201,8 @@ function SelfTest({ exercise }: { exercise: Question }) {
       {visible ? "收起参考答案" : "查看参考答案"}
     </button>
     {visible && <div aria-label="答案与依据" role="region">
-      <h3>参考答案</h3><div className="self-test-text">{exercise.answer}</div>
-      <h3>判断依据</h3><div className="self-test-text">{exercise.rationale}</div>
+      <h3>参考答案</h3><div className="self-test-text">{exercise.answer ?? ""}</div>
+      <h3>判断依据</h3><div className="self-test-text">{exercise.rationale ?? ""}</div>
     </div>}
   </section>;
 }

@@ -26,7 +26,7 @@ class RelationSnapshot(BaseModel):
 
 
 class CheckContext(BaseModel):
-    checkId: Literal["messages", "loop", "tools"]
+    checkId: Literal["messages", "loop", "tools", "guardrails", "context", "custom-python"]
     checkerVersion: str
     revision: str
 

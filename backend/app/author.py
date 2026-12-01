@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .contracts import State
+from .contracts import CheckResult, State
 from .course import BUILTIN_GRAPH, ContentId, CourseResource, Manifest, SelfTest, StepId
+from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check
 from .knowledge import knowledge_pack_for
 from .packs import Candidate, MAX_FILE, MAX_TOTAL, PackInfo
 
@@ -23,9 +24,28 @@ class AuthorModel(BaseModel):
 
 
 class DraftQuestion(AuthorModel):
+    kind: Literal["short_answer", "python_code"] = "short_answer"
     prompt: str = Field(default="", max_length=1200)
     answer: str = Field(default="", max_length=2000)
     rationale: str = Field(default="", max_length=2000)
+    starterCode: str = Field(default="", max_length=16_000)
+    testCode: str = Field(default="", max_length=16_000)
+
+    @model_validator(mode="after")
+    def no_null_bytes(self):
+        for value in (self.prompt, self.answer, self.rationale, self.starterCode, self.testCode):
+            if "\0" in value:
+                raise ValueError("自测题内容不能包含空字符")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        data = handler(self)
+        if self.kind == "short_answer" and not self.starterCode and not self.testCode:
+            data.pop("kind", None)
+            data.pop("starterCode", None)
+            data.pop("testCode", None)
+        return data
 
 
 class DraftChapter(AuthorModel):
@@ -80,7 +100,10 @@ class DraftDeleted(AuthorModel):
 
 
 class PublicationIssue(AuthorModel):
-    field: Literal["title", "objective", "source", "rights", "markdown", "knowledgeIds", "prompt", "answer", "rationale", "exercise"]
+    field: Literal[
+        "title", "objective", "source", "rights", "markdown", "knowledgeIds",
+        "prompt", "answer", "rationale", "starterCode", "testCode", "exercise",
+    ]
     chapterId: StepId | None = None
     message: str
 
@@ -152,6 +175,12 @@ class Adoption(DraftRevision):
     runId: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class DraftPythonTest(AuthorModel):
+    code: str = Field(min_length=1, max_length=16_000)
+    testCode: str = Field(min_length=1, max_length=16_000)
+    trustedCustomTest: bool = False
+
+
 def read_draft(db, draft_id):
     row = db.execute("SELECT revision,document,published_id FROM course_drafts WHERE id=?", (draft_id,)).fetchone()
     if row is None:
@@ -206,7 +235,12 @@ def publication_issues(document):
             if not (value.strip() if isinstance(value, str) else value):
                 issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
         if chapter.exercise:
-            for field, message in (("prompt", "填写题干"), ("answer", "填写参考答案"), ("rationale", "填写判断依据")):
+            required_exercise = (
+                (("prompt", "填写题目说明"), ("starterCode", "填写初始代码"), ("testCode", "填写测试脚本"))
+                if chapter.exercise.kind == "python_code"
+                else (("prompt", "填写题干"), ("answer", "填写参考答案"), ("rationale", "填写判断依据"))
+            )
+            for field, message in required_exercise:
                 if not getattr(chapter.exercise, field).strip():
                     issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
     if not any(chapter.exercise for chapter in document.chapters):
@@ -232,6 +266,16 @@ def _build_candidate(manager, draft, version: str) -> Candidate:
     for chapter in document.chapters:
         path = f"lessons/{chapter.id}.md"
         files[path] = chapter.markdown
+        exercise_payload = None
+        if chapter.exercise:
+            if chapter.exercise.kind == "python_code":
+                exercise_payload = chapter.exercise.model_dump()
+            else:
+                exercise_payload = {
+                    "prompt": chapter.exercise.prompt,
+                    "answer": chapter.exercise.answer,
+                    "rationale": chapter.exercise.rationale,
+                }
         lessons.append(dict(
             id=chapter.id,
             title=chapter.title.strip(),
@@ -239,7 +283,7 @@ def _build_candidate(manager, draft, version: str) -> Candidate:
             document=path,
             knowledgeIds=chapter.knowledgeIds,
             feedback=f"对照本章材料核对目标：{chapter.objective.strip()}",
-            exercise=chapter.exercise.model_dump() if chapter.exercise else None,
+            exercise=exercise_payload,
             resources=[item.model_dump() for item in chapter.resources],
         ))
     source_text = document.source.strip() or (DEFAULT_LINK_SOURCE if has_resources(document) else "")
@@ -507,3 +551,20 @@ async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
             chapter.exercise = DraftQuestion.model_validate(result.exercise.model_dump())
             return await save_draft(draft_id, DraftSave(revision=body.revision, document=document), request)
     raise HTTPException(404, "章节不存在")
+
+
+@router.post("/{draft_id}/test-python", response_model=CheckResult)
+async def test_draft_python(draft_id: ContentId, body: DraftPythonTest, request: Request):
+    manager = request.app.state.manager
+    read_draft(manager.history.db, draft_id)
+    if not body.trustedCustomTest:
+        raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")
+    if "\0" in body.code or "\0" in body.testCode:
+        raise HTTPException(422, "代码和测试脚本不能包含空字符")
+    if not body.code.strip() or not body.testCode.strip():
+        raise HTTPException(422, "请填写代码和测试脚本后再试跑")
+    try:
+        async with manager.page_check_semaphore:
+            return await execute_custom_check(body.code.encode("utf-8"), body.testCode.encode("utf-8"))
+    except CheckFailure as exc:
+        raise check_failure_http(exc) from exc

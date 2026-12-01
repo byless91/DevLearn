@@ -551,6 +551,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/author/drafts/{draft_id}/test-python": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Draft Python */
+        post: operations["test_draft_python_api_author_drafts__draft_id__test_python_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/zones": {
         parameters: {
             query?: never;
@@ -789,6 +806,23 @@ export interface paths {
         get: operations["course_api_projects__project__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exercises/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Page Exercise */
+        post: operations["run_page_exercise_api_exercises_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1041,7 +1075,7 @@ export interface components {
              * Checkid
              * @enum {string}
              */
-            checkId: "messages" | "loop" | "tools";
+            checkId: "messages" | "loop" | "tools" | "guardrails" | "context" | "custom-python";
             /** Checkerversion */
             checkerVersion: string;
             /** Revision */
@@ -1068,7 +1102,7 @@ export interface components {
              * Checkid
              * @enum {string}
              */
-            checkId: "messages" | "loop" | "tools";
+            checkId: "messages" | "loop" | "tools" | "guardrails" | "context" | "custom-python";
             /** Checkerversion */
             checkerVersion: string;
             /** Revision */
@@ -1296,8 +1330,26 @@ export interface components {
             /** Resources */
             resources?: components["schemas"]["CourseResource"][];
         };
+        /** DraftPythonTest */
+        DraftPythonTest: {
+            /** Code */
+            code: string;
+            /** Testcode */
+            testCode: string;
+            /**
+             * Trustedcustomtest
+             * @default false
+             */
+            trustedCustomTest: boolean;
+        };
         /** DraftQuestion */
         DraftQuestion: {
+            /**
+             * Kind
+             * @default short_answer
+             * @enum {string}
+             */
+            kind: "short_answer" | "python_code";
             /**
              * Prompt
              * @default
@@ -1313,6 +1365,16 @@ export interface components {
              * @default
              */
             rationale: string;
+            /**
+             * Startercode
+             * @default
+             */
+            starterCode: string;
+            /**
+             * Testcode
+             * @default
+             */
+            testCode: string;
         };
         /** DraftRevision */
         DraftRevision: {
@@ -1693,6 +1755,20 @@ export interface components {
              */
             kind: "project" | "knowledge";
         };
+        /** PageExerciseRun */
+        PageExerciseRun: {
+            /** Project */
+            project: string;
+            /** Step */
+            step: string;
+            /** Code */
+            code: string;
+            /**
+             * Trustedcustomtest
+             * @default false
+             */
+            trustedCustomTest: boolean;
+        };
         /** PairCode */
         PairCode: {
             /** Code */
@@ -1791,7 +1867,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "title" | "objective" | "source" | "rights" | "markdown" | "knowledgeIds" | "prompt" | "answer" | "rationale" | "exercise";
+            field: "title" | "objective" | "source" | "rights" | "markdown" | "knowledgeIds" | "prompt" | "answer" | "rationale" | "starterCode" | "testCode" | "exercise";
             /** Chapterid */
             chapterId?: string | null;
             /** Message */
@@ -1890,12 +1966,34 @@ export interface components {
         };
         /** SelfTest */
         SelfTest: {
+            /**
+             * Kind
+             * @default short_answer
+             * @enum {string}
+             */
+            kind: "short_answer" | "python_code";
             /** Prompt */
             prompt: string;
-            /** Answer */
+            /**
+             * Answer
+             * @default
+             */
             answer: string;
-            /** Rationale */
+            /**
+             * Rationale
+             * @default
+             */
             rationale: string;
+            /**
+             * Startercode
+             * @default
+             */
+            starterCode: string;
+            /**
+             * Testcode
+             * @default
+             */
+            testCode: string;
         };
         /** SkillInfo */
         SkillInfo: {
@@ -3428,6 +3526,41 @@ export interface operations {
             };
         };
     };
+    test_draft_python_api_author_drafts__draft_id__test_python_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftPythonTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_zones_api_zones_get: {
         parameters: {
             query?: never;
@@ -4039,6 +4172,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_page_exercise_api_exercises_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageExerciseRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
                 };
             };
             /** @description Validation Error */

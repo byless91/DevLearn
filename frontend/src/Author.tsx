@@ -4,6 +4,7 @@ import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
+import { CheckResultCard, type CheckResult } from "./ExercisePanel";
 import { ResourceLinksEditor, resourceKindLabels } from "./ResourceLinks";
 import {
   AuthorChatPanel, AuthorModeControl, formatAuthorMetrics, taskError, useAuthorTask,
@@ -19,8 +20,21 @@ type Question = NonNullable<Chapter["exercise"]>;
 type Publication = components["schemas"]["PublicationPreview"];
 type Issue = Publication["issues"][number];
 type ReviewState = { request?: ReviewRequest; materials?: ReviewInput; reply?: AuthorReply; error?: string };
+type PythonTestState = { running: boolean; result?: CheckResult; error: string };
 const draftsPath = "/author/drafts";
-const emptyQuestion = { prompt: "", answer: "", rationale: "" };
+const emptyQuestion: Question = { kind: "short_answer", prompt: "", answer: "", rationale: "", starterCode: "", testCode: "" };
+const questionKind = (question?: Question | null): "short_answer" | "python_code" =>
+  question?.kind === "python_code" ? "python_code" : "short_answer";
+const isExerciseComplete = (question?: Question | null) => {
+  if (!question) return false;
+  if (questionKind(question) === "python_code") {
+    return Boolean(question.prompt.trim() && (question.starterCode ?? "").trim() && (question.testCode ?? "").trim());
+  }
+  return Boolean(question.prompt.trim() && question.answer.trim() && question.rationale.trim());
+};
+const hasExerciseInput = (question?: Question | null) =>
+  Boolean(question && [question.prompt, question.answer, question.rationale, question.starterCode ?? "", question.testCode ?? ""]
+    .some((value) => value.trim()));
 
 export function Author({ initial, packs, close, learn }: {
   initial: Draft; packs: Pack[]; close: () => void; learn: (id: string) => Promise<void>;
@@ -60,6 +74,9 @@ export function Author({ initial, packs, close, learn }: {
   const [selectionLen, setSelectionLen] = useState(0);
   const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
+  const [pythonTests, setPythonTests] = useState<Record<string, PythonTestState>>({});
+  const [pythonTestTrusted, setPythonTestTrusted] = useState(false);
+  const [pythonConfirmOpen, setPythonConfirmOpen] = useState(false);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
   const askButton = useRef<HTMLButtonElement>(null);
@@ -150,6 +167,7 @@ export function Author({ initial, packs, close, learn }: {
     setPicking(undefined);
     setSelectionLen(0);
     setConfirmDeleteChapter(false);
+    setPythonConfirmOpen(false);
     setShowOutline(false);
     if (showOutline) outlineButton.current?.focus();
   }
@@ -400,7 +418,48 @@ export function Author({ initial, packs, close, learn }: {
     return (element: HTMLElement | null) => { fields.current[`${owner}/${key}`] = element; };
   }
 
-  const changeExercise = (key: keyof Question, value: string) => edit({ exercise: { ...(chapter.exercise ?? emptyQuestion), [key]: value } });
+  const patchExercise = (partial: Partial<Question>) =>
+    edit({ exercise: { ...emptyQuestion, ...(chapter.exercise ?? {}), ...partial } });
+
+  const activeExerciseKind = questionKind(chapter.exercise);
+  const currentPythonTest = pythonTests[active];
+
+  async function runDraftPythonTest(trusted = false) {
+    const exercise = chapter.exercise;
+    if (!exercise || questionKind(exercise) !== "python_code" || currentPythonTest?.running) return;
+    const code = exercise.answer.trim() ? exercise.answer : (exercise.starterCode ?? "");
+    const testCode = exercise.testCode ?? "";
+    const chapterId = active;
+    if (!code.trim() || !testCode.trim()) {
+      setPythonTests((prev) => ({
+        ...prev,
+        [chapterId]: { running: false, result: undefined, error: "请先填写初始代码（或参考实现）与测试脚本后再试跑。" },
+      }));
+      return;
+    }
+    if (!trusted && !pythonTestTrusted) {
+      setPythonConfirmOpen(true);
+      return;
+    }
+    if (trusted) {
+      setPythonTestTrusted(true);
+      setPythonConfirmOpen(false);
+    }
+    setPythonTests((prev) => ({ ...prev, [chapterId]: { running: true, result: undefined, error: "" } }));
+    try {
+      const result: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
+        code,
+        testCode,
+        trustedCustomTest: true,
+      });
+      setPythonTests((prev) => ({ ...prev, [chapterId]: { running: false, result, error: "" } }));
+    } catch (cause) {
+      setPythonTests((prev) => ({
+        ...prev,
+        [chapterId]: { running: false, result: undefined, error: issueText(cause) },
+      }));
+    }
+  }
 
   function switchTrial(next: boolean) {
     if (next === trial) return;
@@ -575,7 +634,7 @@ export function Author({ initial, packs, close, learn }: {
               ["标题", Boolean(chapter.title.trim())],
               ["目标", Boolean(chapter.objective.trim())],
               ["正文", Boolean(chapter.markdown.trim())],
-              ["自测", Boolean(chapter.exercise?.prompt.trim() && chapter.exercise?.answer.trim() && chapter.exercise?.rationale.trim())],
+              ["自测", isExerciseComplete(chapter.exercise)],
             ] as const).map(([label, done]) => (
               <li key={label} data-done={done}><i aria-hidden="true" />{label}</li>
             ))}
@@ -677,18 +736,154 @@ export function Author({ initial, packs, close, learn }: {
         </div>
         <fieldset disabled={busy}>
           <section aria-label="编辑本章自测" className="author-question">
-            <h3>本章自测</h3>
-            {chapter.exercise ? <>
-              {([ ["prompt", "题干", 1200], ["answer", "参考答案", 2000], ["rationale", "判断依据", 2000] ] as const).map(([key, label, limit]) =>
-                <label key={key}>{label}<textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
-                  onChange={(event) => changeExercise(key, event.target.value)} /></label>)}
-              <button onClick={() => {
-                if (!Object.values(chapter.exercise ?? {}).some((value) => value.trim()) || window.confirm("移除本章自测题？")) edit({ exercise: null });
-              }}>移除自测题</button>
-            </> : <button onClick={() => {
-              edit({ exercise: emptyQuestion });
-              requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
-            }}>添加自测题</button>}
+            <div className="author-question-head">
+              <h3>本章自测</h3>
+              {chapter.exercise && (
+                <div className="author-question-kind" role="group" aria-label="自测题型">
+                  <button
+                    type="button"
+                    aria-pressed={activeExerciseKind === "short_answer"}
+                    onClick={() => {
+                      setPythonConfirmOpen(false);
+                      patchExercise({ kind: "short_answer" });
+                    }}
+                  >
+                    简答自测
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={activeExerciseKind === "python_code"}
+                    onClick={() => patchExercise({ kind: "python_code" })}
+                  >
+                    Python 代码题
+                  </button>
+                </div>
+              )}
+            </div>
+            {chapter.exercise ? (
+              activeExerciseKind === "python_code" ? (
+                <div className="author-python-question">
+                  <label>
+                    题目说明
+                    <textarea
+                      ref={field(active, "prompt")}
+                      rows={3}
+                      maxLength={1200}
+                      value={chapter.exercise.prompt}
+                      placeholder="说明要实现的函数名、输入参数与返回要求"
+                      onChange={(event) => patchExercise({ prompt: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    初始代码
+                    <textarea
+                      ref={field(active, "starterCode")}
+                      className="author-code-textarea"
+                      rows={6}
+                      maxLength={16000}
+                      spellCheck={false}
+                      value={chapter.exercise.starterCode ?? ""}
+                      placeholder={"def add(a, b):\n    # 请补全实现\n    raise NotImplementedError\n"}
+                      onChange={(event) => patchExercise({ starterCode: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    测试脚本
+                    <textarea
+                      ref={field(active, "testCode")}
+                      className="author-code-textarea"
+                      rows={6}
+                      maxLength={16000}
+                      spellCheck={false}
+                      value={chapter.exercise.testCode ?? ""}
+                      placeholder={"def test_basic():\n    assert add(1, 2) == 3\n"}
+                      onChange={(event) => patchExercise({ testCode: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    参考实现（可选，试跑时优先使用）
+                    <textarea
+                      ref={field(active, "answer")}
+                      className="author-code-textarea"
+                      rows={4}
+                      maxLength={2000}
+                      spellCheck={false}
+                      value={chapter.exercise.answer}
+                      placeholder={"def add(a, b):\n    return a + b\n"}
+                      onChange={(event) => patchExercise({ answer: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    解题思路（可选）
+                    <textarea
+                      ref={field(active, "rationale")}
+                      rows={2}
+                      maxLength={2000}
+                      value={chapter.exercise.rationale}
+                      placeholder="简要说明本题考察的知识点或常见易错点"
+                      onChange={(event) => patchExercise({ rationale: event.target.value })}
+                    />
+                  </label>
+                  <div className="actions author-python-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={Boolean(currentPythonTest?.running)}
+                      onClick={() => void runDraftPythonTest(false)}
+                    >
+                      {currentPythonTest?.running ? "试跑中…" : "试跑测试"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) {
+                          setPythonConfirmOpen(false);
+                          edit({ exercise: null });
+                        }
+                      }}
+                    >
+                      移除自测题
+                    </button>
+                  </div>
+                  {pythonConfirmOpen && !pythonTestTrusted && (
+                    <div className="python-trust-banner" role="region" aria-label="确认试跑 Python 测试">
+                      <p>将使用本机 Python 在 5 秒限时临时目录试跑测试脚本（优先运行参考实现，留空时运行初始代码），请确认脚本来源可信。</p>
+                      <div className="actions">
+                        <button type="button" className="primary" onClick={() => void runDraftPythonTest(true)}>
+                          确认并试跑
+                        </button>
+                        <button type="button" onClick={() => setPythonConfirmOpen(false)}>取消</button>
+                      </div>
+                    </div>
+                  )}
+                  <CheckResultCard
+                    result={currentPythonTest?.result}
+                    running={Boolean(currentPythonTest?.running)}
+                    error={currentPythonTest?.error ?? ""}
+                  />
+                </div>
+              ) : (
+                <>
+                  {([["prompt", "题干", 1200], ["answer", "参考答案", 2000], ["rationale", "判断依据", 2000]] as const).map(([key, label, limit]) =>
+                    <label key={key}>{label}<textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
+                      onChange={(event) => patchExercise({ [key]: event.target.value })} /></label>)}
+                  <button type="button" onClick={() => {
+                    if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) edit({ exercise: null });
+                  }}>移除自测题</button>
+                </>
+              )
+            ) : (
+              <div className="actions author-question-empty-actions">
+                <button type="button" onClick={() => {
+                  edit({ exercise: emptyQuestion });
+                  requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
+                }}>添加自测题</button>
+                <button type="button" onClick={() => {
+                  edit({ exercise: { ...emptyQuestion, kind: "python_code" } });
+                  requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
+                }}>添加 Python 代码题</button>
+              </div>
+            )}
             <div className="author-review">
               <AuthorModeControl mode={assistantMode} setMode={setAssistantMode}
                 disabled={Boolean(assistant.pending)} config={tutorConfig} />
@@ -696,7 +891,9 @@ export function Author({ initial, packs, close, learn }: {
                 onChange={(event) => setReviewIntent({ ...reviewIntent, [active]: event.target.value })} /></label>
               <div className="actions">
                 <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按本章目标拟题</button>
-                {chapter.exercise && <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>}
+                {chapter.exercise && activeExerciseKind === "short_answer" && (
+                  <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>
+                )}
               </div>
               {reviewPending === active && <div role="status">
                 {assistantMode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "离线模拟生成中…"}

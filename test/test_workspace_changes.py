@@ -91,7 +91,7 @@ def test_assist_proposal_privacy_and_approval(tmp_path, monkeypatch):
         guide = run(client, workspace, revision, selection=selected, disk={"revision": revision, "tutorMode": "guided"})
         guided, guided_events = outcome(client, guide.json()["runId"])
         assert "proposal" not in guided
-        assert "等待异步结果" in guided["text"]
+        assert "await 拿到结果" in guided["text"]
         assert all(event["type"] != "proposal" for event in guided_events)
         assert guided["context"]["selection"] == ""
         assert run(client, workspace, revision, mode="real").status_code == 422

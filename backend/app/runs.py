@@ -210,6 +210,7 @@ class Manager:
         self.packs = Packs(self)
         self.workspaces = Workspaces(self.history.db, self.course)
         self.checks = ExerciseChecks(self.workspaces)
+        self.page_check_semaphore = asyncio.Semaphore(2)
         self.check_task = None
         self.deadline = None
 

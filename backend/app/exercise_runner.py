@@ -3,6 +3,7 @@ import asyncio
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -149,19 +150,39 @@ async def bounded_output(process):
     return bytes(output)
 
 
-async def execute_check(check: CheckContext, raw: bytes) -> CheckResult:
+def check_failure_http(exc: CheckFailure) -> HTTPException:
+    code = str(exc)
+    if code == "check_timeout":
+        return HTTPException(422, "测试超时（超过 5 秒），执行已停止。请检查是否存在死循环或阻塞。")
+    if code == "check_output_limit":
+        return HTTPException(422, "测试输出超过上限，执行已停止。")
+    if code == "check_process_failed":
+        return HTTPException(422, "测试进程退出异常，请检查代码后重试。")
+    if code == "check_bad_result":
+        return HTTPException(503, "测试结果无法读取，请重新运行。")
+    return HTTPException(503, "本地 Python 测试暂不可用，请重试。")
+
+
+async def _run_checker(
+    check: CheckContext,
+    snapshots: list[tuple[str, bytes]],
+    build_args,
+) -> CheckResult:
     process = None
     try:
         with TemporaryDirectory(prefix="devlearn-check-") as directory, Job() as job:
             try:
-                snapshot = Path(directory) / "loop.py"
-                snapshot.write_bytes(raw)
+                paths = []
+                for filename, payload in snapshots:
+                    target = Path(directory) / filename
+                    target.write_bytes(payload)
+                    paths.append(target)
                 env = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
                 env.update(TEMP=directory, TMP=directory)
                 # The base interpreter avoids an intermediate venv redirector process on Windows.
                 process = await asyncio.create_subprocess_exec(
                     sys._base_executable, "-I", "-S", "-B", str(CHECKER),
-                    check.checkId, str(snapshot), check.revision,
+                    *build_args(paths),
                     cwd=directory, env=env, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW,
@@ -192,3 +213,28 @@ async def execute_check(check: CheckContext, raw: bytes) -> CheckResult:
     except ValueError as exc:
         raise CheckFailure("check_bad_result") from exc
     return CheckResult(**check.model_dump(), passed=all(case.passed for case in cases), cases=cases)
+
+
+async def execute_check(check: CheckContext, raw: bytes) -> CheckResult:
+    return await _run_checker(
+        check,
+        [("loop.py", raw)],
+        lambda paths: [check.checkId, str(paths[0]), check.revision],
+    )
+
+
+async def execute_page_check(check_id: str, solution_raw: bytes) -> CheckResult:
+    revision = hashlib.sha256(solution_raw).hexdigest()
+    check = CheckContext(checkId=check_id, checkerVersion=CHECKER_VERSION, revision=revision)
+    return await execute_check(check, solution_raw)
+
+
+async def execute_custom_check(solution_raw: bytes, test_raw: bytes) -> CheckResult:
+    solution_sha = hashlib.sha256(solution_raw).hexdigest()
+    test_sha = hashlib.sha256(test_raw).hexdigest()
+    check = CheckContext(checkId="custom-python", checkerVersion=CHECKER_VERSION, revision=solution_sha)
+    return await _run_checker(
+        check,
+        [("solution.py", solution_raw), ("test_exercise.py", test_raw)],
+        lambda paths: [check.checkId, str(paths[0]), solution_sha, str(paths[1]), test_sha],
+    )

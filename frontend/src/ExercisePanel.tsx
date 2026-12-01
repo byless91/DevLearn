@@ -5,6 +5,8 @@ import type { components } from "./schema";
 type CheckRun = components["schemas"]["State"];
 type CheckPreview = components["schemas"]["CheckPreview"];
 type Step = components["schemas"]["Lesson"]["id"];
+export type CheckResult = components["schemas"]["CheckResult"];
+type Progress = "new" | "learning" | "completed";
 type Props = {
   workspace: string;
   step: Step;
@@ -15,6 +17,128 @@ type Props = {
   busyTutor: boolean;
   hidden: boolean;
 };
+
+export function CheckResultCard({
+  result,
+  running = false,
+  error = "",
+  progress,
+  completionBusy = false,
+  onComplete,
+}: {
+  result?: CheckResult;
+  running?: boolean;
+  error?: string;
+  progress?: Progress;
+  completionBusy?: boolean;
+  onComplete?: () => void;
+}) {
+  if (!running && !error && !result) return null;
+  const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
+  const totalCount = result?.cases.length ?? 0;
+  const state = running ? "active" : error ? "fail" : result?.passed ? "pass" : "fail";
+  return (
+    <div className="exercise-result page-check-result" aria-live="polite" data-result={state}>
+      <div className="page-check-head">
+        <strong>
+          {running
+            ? "正在运行测试…"
+            : error
+              ? "测试未能完成"
+              : result?.passed
+                ? `全部通过 · ${passedCount} / ${totalCount}`
+                : `未通过 · ${passedCount} / ${totalCount}`}
+        </strong>
+        {result && !running && (
+          <small className="page-check-meta">
+            {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
+            {" · "}
+            {result.revision.slice(0, 8)}
+          </small>
+        )}
+      </div>
+      {error && <p className="page-check-error" role="alert">{error}</p>}
+      {result && !running && (
+        <ul className="page-check-cases">
+          {result.cases.map((item, idx) => (
+            <li key={`${idx}-${item.name}`} data-passed={item.passed ? "true" : "false"}>
+              <span className="page-check-badge" aria-hidden="true">
+                {item.passed ? "✓" : "✕"}
+              </span>
+              <span className="page-check-case-body">
+                <span className="page-check-case-name">
+                  {item.passed ? "通过" : "未通过"} · {item.name}
+                </span>
+                {item.detail && <small className="page-check-case-detail">{item.detail}</small>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {result?.passed && !running && onComplete && progress !== "completed" && (
+        <div className="page-check-complete-hint" role="status">
+          <span>全部用例已通过，可以标记本章完成。</span>
+          <button type="button" disabled={completionBusy} onClick={onComplete}>
+            {completionBusy ? "正在保存…" : "标记本章完成"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PageExercisePanel({
+  file,
+  hasDraft,
+  running,
+  result,
+  error,
+  hidden,
+  progress,
+  completionBusy,
+  onRun,
+  onBackToEdit,
+  onComplete,
+}: {
+  file: string;
+  hasDraft: boolean;
+  running: boolean;
+  result?: CheckResult;
+  error: string;
+  hidden: boolean;
+  progress?: Progress;
+  completionBusy?: boolean;
+  onRun: () => void;
+  onBackToEdit: () => void;
+  onComplete?: () => void;
+}) {
+  return (
+    <section className="exercise-panel page-exercise-panel" aria-label="本步测试" hidden={hidden}>
+      <div className="page-exercise-head">
+        <div>
+          <h2>本步检查</h2>
+          <p className="muted">
+            {file} · {hasDraft ? "页面暂存（已修改）" : "页面暂存（原稿）"} · 5 秒限时临时目录直接跑测，无需绑定本机文件夹
+          </p>
+        </div>
+        <div className="actions page-exercise-actions">
+          <button className="primary" type="button" disabled={running} onClick={onRun}>
+            {running ? "运行中…" : "运行测试"}
+          </button>
+          <button type="button" onClick={onBackToEdit}>返回编辑代码</button>
+        </div>
+      </div>
+      <CheckResultCard
+        result={result}
+        running={running}
+        error={error}
+        progress={progress}
+        completionBusy={completionBusy}
+        onComplete={onComplete}
+      />
+    </section>
+  );
+}
 
 const ended = (status: CheckRun["status"]) =>
   status === "completed" || status === "failed" || status === "cancelled";

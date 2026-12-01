@@ -1468,6 +1468,56 @@
         }
       }
     },
+    "/api/author/drafts/{draft_id}/test-python": {
+      "post": {
+        "summary": "Test Draft Python",
+        "operationId": "test_draft_python_api_author_drafts__draft_id__test_python_post",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftPythonTest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/zones": {
       "get": {
         "summary": "Get Zones",
@@ -2370,6 +2420,44 @@
         }
       }
     },
+    "/api/exercises/run": {
+      "post": {
+        "summary": "Run Page Exercise",
+        "operationId": "run_page_exercise_api_exercises_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageExerciseRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspace}/tests/preview": {
       "post": {
         "summary": "Preview Check",
@@ -3036,7 +3124,10 @@
             "enum": [
               "messages",
               "loop",
-              "tools"
+              "tools",
+              "guardrails",
+              "context",
+              "custom-python"
             ],
             "title": "Checkid"
           },
@@ -3107,7 +3198,10 @@
             "enum": [
               "messages",
               "loop",
-              "tools"
+              "tools",
+              "guardrails",
+              "context",
+              "custom-python"
             ],
             "title": "Checkid",
             "type": "string"
@@ -3710,8 +3804,45 @@
         ],
         "title": "DraftDocument"
       },
+      "DraftPythonTest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "testCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Testcode"
+          },
+          "trustedCustomTest": {
+            "type": "boolean",
+            "title": "Trustedcustomtest",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "testCode"
+        ],
+        "title": "DraftPythonTest"
+      },
       "DraftQuestion": {
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "short_answer",
+              "python_code"
+            ],
+            "title": "Kind",
+            "default": "short_answer"
+          },
           "prompt": {
             "type": "string",
             "maxLength": 1200,
@@ -3728,6 +3859,18 @@
             "type": "string",
             "maxLength": 2000,
             "title": "Rationale",
+            "default": ""
+          },
+          "starterCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Startercode",
+            "default": ""
+          },
+          "testCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Testcode",
             "default": ""
           }
         },
@@ -4801,6 +4944,39 @@
         ],
         "title": "PackRemoved"
       },
+      "PageExerciseRun": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Project"
+          },
+          "step": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Step"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "trustedCustomTest": {
+            "type": "boolean",
+            "title": "Trustedcustomtest",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project",
+          "step",
+          "code"
+        ],
+        "title": "PageExerciseRun"
+      },
       "PairCode": {
         "properties": {
           "code": {
@@ -5027,6 +5203,8 @@
               "prompt",
               "answer",
               "rationale",
+              "starterCode",
+              "testCode",
               "exercise"
             ],
             "title": "Field"
@@ -5357,6 +5535,15 @@
       },
       "SelfTest": {
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "short_answer",
+              "python_code"
+            ],
+            "title": "Kind",
+            "default": "short_answer"
+          },
           "prompt": {
             "type": "string",
             "maxLength": 1200,
@@ -5366,22 +5553,32 @@
           "answer": {
             "type": "string",
             "maxLength": 2000,
-            "minLength": 1,
-            "title": "Answer"
+            "title": "Answer",
+            "default": ""
           },
           "rationale": {
             "type": "string",
             "maxLength": 2000,
-            "minLength": 1,
-            "title": "Rationale"
+            "title": "Rationale",
+            "default": ""
+          },
+          "starterCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Startercode",
+            "default": ""
+          },
+          "testCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Testcode",
+            "default": ""
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "prompt",
-          "answer",
-          "rationale"
+          "prompt"
         ],
         "title": "SelfTest"
       },

@@ -130,6 +130,7 @@ export function Workspace() {
   const [retry, setRetry] = useState(0);
   const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
+  const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
@@ -163,8 +164,11 @@ export function Workspace() {
   const appliedHere = !dirty && applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
-  const lessonTabs: LessonTab[] = !course?.builtIn ? ["指导", "编辑"] :
-    binding?.writable ? ["指导", "编辑", "Diff", "测试"] : ["指导", "编辑", "Diff"];
+  const lessonTabs: LessonTab[] = !course?.builtIn
+    ? ["指导", "编辑"]
+    : binding && !binding.writable
+      ? ["指导", "编辑", "Diff"]
+      : ["指导", "编辑", "Diff", "测试"];
   const allProjectPacks = packs.filter((item) => item.kind === "project");
   const availableCourses = allProjectPacks.filter(
     (item) => (item.knowledgePack ?? defaultZone) === activeZone,
@@ -1054,6 +1058,10 @@ export function Workspace() {
             changeBusy={changeBusy}
             changeError={changeError}
             projectDigest={projectDigest}
+            trustedCustomCourse={trustedCustomCourses.includes(course.id)}
+            onTrustCustomCourse={() =>
+              setTrustedCustomCourses((previous) => (previous.includes(course.id) ? previous : [...previous, course.id]))
+            }
             onProjectDigestChange={setProjectDigest}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}

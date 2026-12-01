@@ -14,6 +14,12 @@
       "note": "查阅协程、async/await 与事件循环的标准库参考"
     },
     {
+      "title": "Python 错误与异常教程",
+      "url": "https://docs.python.org/3/tutorial/errors.html",
+      "kind": "doc",
+      "note": "第 4 章用 try / except 把工具异常变成错误文本"
+    },
+    {
       "title": "Anthropic Python SDK",
       "url": "https://github.com/anthropics/anthropic-sdk-python",
       "kind": "github",
@@ -31,7 +37,7 @@
       "id": "messages",
       "checkId": "messages",
       "title": "消息与单次调用",
-      "objective": "区分用户消息与助手回复，检查单次调用的消息顺序",
+      "objective": "明白模型本身不记事，把 user 和 assistant 两条消息按顺序记进列表",
       "document": "lessons/messages.md",
       "knowledgeIds": ["messages", "loop"],
       "feedback": "自查时检查第二条消息的 role 和 content。改动问题或回复后，列表仍应先记录 user，再记录 assistant。"
@@ -40,7 +46,7 @@
       "id": "loop",
       "checkId": "loop",
       "title": "Agent Loop",
-      "objective": "区分最终回答、工具请求与轮次上限",
+      "objective": "把一问一答变成循环，分清最终回答、响应耗尽和轮次上限三种结束方式",
       "document": "lessons/loop.md",
       "knowledgeIds": ["loop"],
       "feedback": "先比较最终回答与轮次耗尽的 reason。limit=1 且第一条模型响应为工具请求时，结果应保留工具消息，但退出原因为 limit。"
@@ -49,10 +55,28 @@
       "id": "tools",
       "checkId": "tools",
       "title": "实现工具调用",
-      "objective": "等待已登记的异步工具返回，并把结果回填到消息列表",
+      "objective": "按名字查到已登记的异步工具，await 拿到结果并回填成 tool 消息",
       "document": "lessons/tools.md",
       "knowledgeIds": ["tools", "loop", "await"],
       "feedback": "检查工具调用后的那条消息。字数工具收到 Python 时应回填 6，未知工具应回填 unknown_tool:missing。"
+    },
+    {
+      "id": "guardrails",
+      "checkId": "guardrails",
+      "title": "工具出错与刹车",
+      "objective": "工具抛异常时返回 tool_error 文本而不是让整轮崩溃，并确认轮次上限仍然生效",
+      "document": "lessons/guardrails.md",
+      "knowledgeIds": ["budget", "stop", "tools"],
+      "feedback": "让 to_int 收到 abc：execute_tool 应返回 tool_error:to_int:ValueError，run_agent 应把它记成 tool 消息后继续读下一条响应。"
+    },
+    {
+      "id": "context",
+      "checkId": "context",
+      "title": "裁剪上下文窗口",
+      "objective": "实现 trim_messages，保留第一条任务和最近几条消息，且不改动原列表",
+      "document": "lessons/context.md",
+      "knowledgeIds": ["context", "window", "messages"],
+      "feedback": "6 条历史、max_items=3 时应得到第 1、5、6 条；max_items=1 时只剩第 1 条；原列表长度保持不变。"
     }
   ]
 }

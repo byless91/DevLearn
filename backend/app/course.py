@@ -5,7 +5,7 @@ import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from .contracts import Context
 
@@ -60,7 +60,17 @@ EXERCISE_EDITS = {
         'raise NotImplementedError("练习 03：等待工具")',
         "return await tool(argument)",
     ),
+    "guardrails": (
+        "raise  # 练习 04：把异常改写成错误文本",
+        'return f"tool_error:{name}:{type(error).__name__}"',
+    ),
+    "context": (
+        'raise NotImplementedError("练习 05：裁剪上下文")',
+        "keep = max(max_items - 1, 0)\n"
+        "    return [messages[0], *messages[len(messages) - keep:]]",
+    ),
 }
+BUILTIN_STEPS = list(EXERCISE_EDITS)
 
 
 def suggested_edit(step: StepId, text: str, selection: str):
@@ -90,11 +100,41 @@ class CourseResource(BaseModel):
 
 
 class SelfTest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
 
+    kind: Literal["short_answer", "python_code"] = "short_answer"
     prompt: str = Field(min_length=1, max_length=1200)
-    answer: str = Field(min_length=1, max_length=2000)
-    rationale: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(default="", max_length=2000)
+    rationale: str = Field(default="", max_length=2000)
+    starterCode: str = Field(default="", max_length=16_000)
+    testCode: str = Field(default="", max_length=16_000)
+
+    @model_validator(mode="after")
+    def validate_exercise(self):
+        for value in (self.prompt, self.answer, self.rationale, self.starterCode, self.testCode):
+            if "\0" in value:
+                raise ValueError("自测题内容不能包含空字符")
+        self.prompt = self.prompt.strip()
+        self.rationale = self.rationale.strip()
+        if not self.prompt:
+            raise ValueError("请填写题干")
+        if self.kind == "short_answer":
+            self.answer = self.answer.strip()
+            if not self.answer or not self.rationale:
+                raise ValueError("简答自测必须填写参考答案与判断依据")
+        else:
+            if not self.starterCode.strip() or not self.testCode.strip():
+                raise ValueError("Python 代码题必须填写初始代码与测试脚本")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        data = handler(self)
+        if self.kind == "short_answer" and not self.starterCode and not self.testCode:
+            data.pop("kind", None)
+            data.pop("starterCode", None)
+            data.pop("testCode", None)
+        return data
 
 
 class LessonSpec(BaseModel):
@@ -176,8 +216,8 @@ class Course:
             manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
             self.bundled_builtin = True
             if not readonly:
-                if manifest.id != BUILTIN_PROJECT or [step.id for step in manifest.lessons] != ["messages", "loop", "tools"]:
-                    raise ValueError("Mini Agent 课程必须依次包含三个内置步骤")
+                if manifest.id != BUILTIN_PROJECT or [step.id for step in manifest.lessons] != BUILTIN_STEPS:
+                    raise ValueError("Mini Agent 课程必须依次包含五个内置步骤")
                 if any(step.checkId != step.id for step in manifest.lessons):
                     raise ValueError("Mini Agent 内置检查必须与章节一一对应")
                 self.built_in = True

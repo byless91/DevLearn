@@ -129,7 +129,7 @@
       "id": "mini",
       "title": "Mini Agent",
       "type": "project",
-      "summary": "用 Python 内存原稿和预置响应完成三项练习。可逐步验证角色顺序、退出条件和工具回填。",
+      "summary": "用 Python 原稿和预置响应完成五章练习，逐步验证角色顺序、退出条件、工具回填、异常兜底和上下文裁剪。",
       "evidence": [
         "project"
       ],
@@ -339,7 +339,7 @@
       "source": "agent",
       "kind": "contains",
       "target": "mini",
-      "reason": "Mini Agent 是本专区用于练习三项基本行为的项目",
+      "reason": "Mini Agent 是本专区用于练习 Agent 五项基本行为的项目",
       "evidence": [
         "project"
       ]

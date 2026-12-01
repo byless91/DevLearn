@@ -20,9 +20,9 @@ def test_graph_and_course_links(client):
     assert response.status_code == 200, response.text
     graph = response.json()
     assert (len(graph["nodes"]), len(graph["edges"])) == (22, 29)
-    assert [lesson["id"] for lesson in graph["lessons"]["mini"]] == ["messages", "loop", "tools"]
+    assert [lesson["id"] for lesson in graph["lessons"]["mini"]] == ["messages", "loop", "tools", "guardrails", "context"]
     assert [lesson["id"] for lesson in graph["lessons"]["loop"]] == ["messages", "loop", "tools"]
-    assert graph["lessons"]["tools"][-1]["id"] == "tools"
+    assert [lesson["id"] for lesson in graph["lessons"]["tools"]] == ["tools", "guardrails"]
     assert graph["lessons"]["python"] == []
     assert all(graph["sources"][ref]["rights"] for item in graph["nodes"] + graph["edges"] for ref in item["evidence"])
     unauthenticated = TestClient(app, base_url=BASE)

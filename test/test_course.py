@@ -10,7 +10,8 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.course import Course, PACK_DIR
+from backend.app.course import Course, EXERCISE_EDITS, PACK_DIR
+from backend.app.exercise_checks import evaluate as evaluate_exercise
 from backend.app.main import app
 from backend.app.runs import Start
 from test_runs import client, outcome, start
@@ -19,7 +20,7 @@ from test_security import BASE
 
 def test_manifest_and_reference_traces(tmp_path):
     course = Course()
-    assert [lesson.id for lesson in course.lessons] == ["messages", "loop", "tools"]
+    assert [lesson.id for lesson in course.lessons] == ["messages", "loop", "tools", "guardrails", "context"]
     assert course.manifest.source and course.manifest.rights
     starter = runpy.run_path(str(PACK_DIR / course.manifest.starter))
     assert len(starter["build_messages"]("你好", "收到")) == 1
@@ -27,20 +28,12 @@ def test_manifest_and_reference_traces(tmp_path):
         asyncio.run(starter["run_agent"]("问题", [{"text": "完成"}], 1))
     with pytest.raises(NotImplementedError, match="练习 03"):
         asyncio.run(starter["execute_tool"]("length", "Python"))
-    reference = (
-        course.starter.replace(
-            "# TODO 01：把助手回复追加到消息列表。",
-            'messages.append({"role": "assistant", "content": reply})',
-        )
-        .replace(
-            'raise NotImplementedError("练习 02：处理最终回答")',
-            'messages.append({"role": "assistant", "content": response["text"]})\n            return messages, "final"',
-        )
-        .replace(
-            'raise NotImplementedError("练习 03：等待工具")',
-            "return await tool(argument)",
-        )
-    )
+    with pytest.raises(NotImplementedError, match="练习 05"):
+        starter["trim_messages"]([{"role": "user", "content": str(i)} for i in range(5)], 2)
+    reference = course.starter
+    for anchor, replacement in EXERCISE_EDITS.values():
+        assert anchor in reference
+        reference = reference.replace(anchor, replacement, 1)
     solved = tmp_path / "solved.py"
     solved.write_text(reference, encoding="utf-8")
     code = runpy.run_path(str(solved))
@@ -68,6 +61,16 @@ def test_manifest_and_reference_traces(tmp_path):
         asyncio.run(code["execute_tool"]("missing", "Python")) == "unknown_tool:missing"
     )
     assert asyncio.run(code["execute_tool"]("length", "Agent")) == "5"
+    assert asyncio.run(code["execute_tool"]("to_int", "abc")) == "tool_error:to_int:ValueError"
+    history = [{"role": "user", "content": f"第 {i} 条"} for i in range(1, 7)]
+    assert code["trim_messages"](history, 3) == [history[0], history[4], history[5]]
+    assert code["trim_messages"](history, 1) == [history[0]]
+
+    # All 5 built-in exercise checks pass cleanly on the reference solution.
+    raw_ref = reference.encode("utf-8")
+    for step_id in ("messages", "loop", "tools", "guardrails", "context"):
+        cases = evaluate_exercise(raw_ref, step_id)
+        assert cases and all(case["passed"] for case in cases), (step_id, cases)
 
     copied = tmp_path / "pack"
     shutil.copytree(PACK_DIR, copied)
@@ -82,7 +85,13 @@ def test_manifest_and_reference_traces(tmp_path):
 def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tmp_path):
     manager = app.state.manager
     course = client.get("/api/projects/mini-agent?workspace=practice-a").json()
-    assert course["progress"] == {"messages": "new", "loop": "new", "tools": "new"}
+    assert course["progress"] == {
+        "messages": "new",
+        "loop": "new",
+        "tools": "new",
+        "guardrails": "new",
+        "context": "new",
+    }
     for lesson in manager.course.steps.values():
         assert lesson.feedback not in json.dumps(course, ensure_ascii=False)
 
@@ -231,6 +240,8 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
             "messages": "new",
             "loop": "learning",
             "tools": "learning",
+            "guardrails": "new",
+            "context": "new",
         }
         assert c.post("/api/progress", json=body).json() == {"status": "completed"}
         assert outcome(c, start(c, step="loop"))[0]["status"] == "completed"

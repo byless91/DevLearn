@@ -369,6 +369,8 @@ async function verifyVisual(service) {
   const page = await pair(service);
   await button(page, "返回学习位置").press("Enter");
   const workbench = page.locator(".chapter-track");
+  await page.locator(".editor .monaco-editor").first().waitFor();
+  await workbench.evaluate((list) => Promise.all(list.getAnimations({ subtree: true }).map((animation) => animation.finished)));
   const markerPosition = (track) => track.evaluate(async (list) => {
     const motion = list.getAnimations({ subtree: true }).find((animation) => animation.transitionProperty === "transform");
     const durationMs = motion?.effect.getTiming().duration ?? 0;
@@ -707,17 +709,19 @@ async function verifyWorkbench(service) {
   const hintsRegion = page.getByRole("region", { name: "分级提示" });
   await hintsRegion.waitFor();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
-  await button(hintsRegion, "显示提示 1 / 2").click();
+  await button(hintsRegion, "显示提示 1 / 3").click();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 1);
-  await hintsRegion.getByText("已查看 1 / 2 级", { exact: true }).waitFor();
-  await button(hintsRegion, "显示提示 2 / 2").click();
+  await hintsRegion.getByText("已查看 1 / 3 级", { exact: true }).waitFor();
+  await button(hintsRegion, "显示提示 2 / 3").click();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 2);
-  await hintsRegion.getByText("已查看全部 2 级提示", { exact: true }).waitFor();
+  await button(hintsRegion, "显示提示 3 / 3").click();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 3);
+  await hintsRegion.getByText("已查看全部 3 级提示", { exact: true }).waitFor();
   await button(hintsRegion, "收起提示").click();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
-  await hintsRegion.getByText("已查看 2 / 2 级", { exact: true }).waitFor();
+  await hintsRegion.getByText("已查看 3 / 3 级", { exact: true }).waitFor();
   await page.locator(".course-progress").waitFor();
-  assert.equal(await page.locator(".course-progress-meta small").textContent(), "0 / 3");
+  assert.equal(await page.locator(".course-progress-meta small").textContent(), "0 / 5");
   const shellGeometry = await page.evaluate(() => {
     const header = document.querySelector(".app-header")?.getBoundingClientRect();
     const nav = document.querySelector(".rail-nav")?.getBoundingClientRect();
@@ -856,7 +860,7 @@ async function verifyWorkbench(service) {
   await tutor.getByRole("button", { name: "收起较早对话", exact: true }).click();
   await button(page, "标记完成").click();
   await button(page, "已完成").waitFor();
-  assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 3");
+  assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
   await button(page, "进入第 2 章").click();
   await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
   await first.click();
@@ -1102,6 +1106,7 @@ async function verifyWorkbench(service) {
   const nodeRail = page.getByRole("region", { name: "知识点导航" });
   const nodeStudyPane = page.getByRole("region", { name: "知识点学习：工具调用" });
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
   await nodeRail.getByRole("heading", { name: "工具调用", exact: true, level: 2 }).waitFor();
   await page.locator(".app-header-crumb").filter({ hasText: "知识点 · 工具调用" }).waitFor();
   const firstNeighbor = nodeRail.getByRole("list", { name: "关联知识点" }).getByRole("button").first();
@@ -1148,10 +1153,100 @@ async function verifyWorkbench(service) {
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
 
   await button(nodeStudyPane, "恢复默认").click();
-  await nodeStudyPane.getByText("已恢复默认知识点摘要。", { exact: true }).waitFor();
+  await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
+  await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
   await nodeRail.getByRole("button", { name: "← 返回知识图谱" }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   await button(page, "返回课程").click();
+
+  // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
+  const replaceMonacoCode = async (editorHost, code) => {
+    await editorHost.locator(".view-lines").click();
+    await page.keyboard.press("Control+a");
+    await editorHost.evaluate((node, text) => {
+      const target =
+        (document.activeElement && node.contains(document.activeElement) ? document.activeElement : null)
+        ?? node.querySelector("textarea.inputarea, .native-edit-context");
+      if (!target) throw new Error("Monaco input target not found");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, code.replaceAll("\r\n", "\n"));
+  };
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await button(page, "编辑").click();
+  const miniEditor = page.locator(".editor .monaco-editor").first();
+  await miniEditor.waitFor();
+  const miniStarter = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
+  const miniSolved = miniStarter.replace(
+    "# TODO 01：把助手回复追加到消息列表。",
+    'messages.append({"role": "assistant", "content": reply})',
+  );
+  await replaceMonacoCode(miniEditor, miniSolved);
+  await button(page, "运行测试").click();
+  const pageTestPanel = page.getByRole("region", { name: "本步测试" });
+  await pageTestPanel.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
+  await pageTestPanel.getByText("通过 · 保持角色与顺序", { exact: true }).waitFor();
+  await pageTestPanel.getByText("通过 · 使用实际传入的内容", { exact: true }).waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p11d-page-test.png") });
+
+  // P11-D (2): Author a custom Python code exercise -> dry-run test -> publish -> solve in page editor & run tests.
+  await button(page, "课程与内容").click();
+  await button(catalog, "新建阅读课").click();
+  await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await button(page, "课程设置").click();
+  const p11dDrawer = page.getByRole("complementary", { name: "课程设置" });
+  await p11dDrawer.getByLabel("课程名称").fill("Python 实战代码课");
+  await p11dDrawer.getByLabel("课程目标").fill("在页面编辑器编写 Python 函数并一键跑测");
+  await p11dDrawer.getByLabel("内容来源").fill("自编 Python 代码练习");
+  await p11dDrawer.getByLabel("使用说明").fill("供本机学习使用");
+  await button(p11dDrawer, "关闭设置").click();
+  await page.getByLabel("章节名称").fill("补全求和函数");
+  await page.getByLabel("本章目标").fill("实现 sum_two(a, b) 并通过两条单元测试");
+  await page.getByLabel("本章正文").fill("阅读要求后，在下方的 Python 编辑器补全 `sum_two(a, b)`。");
+  await button(page, "编辑关联").click();
+  const p11dPicker = page.getByRole("complementary", { name: "选择知识点" });
+  await p11dPicker.getByRole("checkbox").first().check();
+  await button(page, "应用到本章（1）").click();
+  await button(page, "添加 Python 代码题").click();
+  const questionSection = page.getByRole("region", { name: "编辑本章自测" });
+  await questionSection.getByLabel("题目说明").fill("实现 sum_two(a, b)，返回两数之和。");
+  await questionSection.getByLabel("初始代码").fill("def sum_two(a, b):\n    raise NotImplementedError\n");
+  await questionSection.getByLabel("测试脚本").fill("def test_basic():\n    assert sum_two(2, 3) == 5\n\ndef test_negative():\n    assert sum_two(-1, 4) == 3\n");
+  await questionSection.getByLabel("参考实现（可选，试跑时优先使用）").fill("def sum_two(a, b):\n    return a + b\n");
+  await questionSection.getByLabel("解题思路（可选）").fill("直接返回 a + b。");
+  await button(questionSection, "试跑测试").click();
+  const authorTrust = questionSection.getByRole("region", { name: "确认试跑 Python 测试" });
+  await authorTrust.waitFor();
+  await button(authorTrust, "确认并试跑").click();
+  await questionSection.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
+  await questionSection.getByText("通过 · test_basic", { exact: true }).waitFor();
+  await questionSection.getByText("通过 · test_negative", { exact: true }).waitFor();
+  await button(page, "试学本章").click();
+  await page.getByRole("region", { name: "Python 代码练习" }).getByText("solution.py", { exact: true }).waitFor();
+  await button(page, "返回编辑").click();
+  await button(page, "保存草稿").click();
+  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await button(page, "发布到本机").click();
+  await button(page, "确认发布").click();
+  await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
+  await button(page, "开始学习").click();
+  await page.getByRole("heading", { name: "补全求和函数", exact: true }).waitFor();
+  const customPySection = page.getByRole("region", { name: "Python 代码练习" });
+  const customEditor = customPySection.locator(".editor .monaco-editor").first();
+  await customEditor.waitFor();
+  await replaceMonacoCode(customEditor, "def sum_two(a, b):\n    return a + b\n");
+  await button(customPySection, "运行测试").click();
+  const learnerTrust = customPySection.getByRole("region", { name: "确认运行自编 Python 测试" });
+  await learnerTrust.waitFor();
+  await button(learnerTrust, "确认并运行").click();
+  await customPySection.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
+  await customPySection.getByText("通过 · test_basic", { exact: true }).waitFor();
+  await customPySection.getByText("通过 · test_negative", { exact: true }).waitFor();
+  await customPySection.scrollIntoViewIfNeeded();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p11d-custom-python.png") });
 
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");

@@ -14,7 +14,8 @@ from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, ta
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .folder_picker import FolderPicker
-from .contracts import CheckContext, State
+from .contracts import CheckContext, CheckResult, State
+from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check, execute_page_check
 from .packs import router as pack_router
 from .tutor_settings import router as settings_router
 from .author import router as author_router
@@ -139,6 +140,39 @@ class CheckInput(FileVersion):
 class CheckPreview(BaseModel):
     token: str
     check: CheckContext
+
+
+class PageExerciseRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: ContentId
+    step: StepId
+    code: str = Field(min_length=1, max_length=32_768)
+    trustedCustomTest: bool = False
+
+
+@app.post("/api/exercises/run", response_model=CheckResult)
+async def run_page_exercise(body: PageExerciseRun, request: Request):
+    if "\0" in body.code:
+        raise HTTPException(422, "代码不能包含空字符")
+    manager = request.app.state.manager
+    course = manager.packs.course(body.project)
+    if body.step not in course.steps:
+        raise HTTPException(422, "课程步骤不存在")
+    spec = course.steps[body.step]
+    raw = body.code.encode("utf-8")
+    try:
+        if course.built_in and spec.checkId is not None:
+            async with manager.page_check_semaphore:
+                return await execute_page_check(spec.checkId, raw)
+        if spec.exercise is not None and spec.exercise.kind == "python_code":
+            if not body.trustedCustomTest:
+                raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")
+            async with manager.page_check_semaphore:
+                return await execute_custom_check(raw, spec.exercise.testCode.encode("utf-8"))
+    except CheckFailure as exc:
+        raise check_failure_http(exc) from exc
+    raise HTTPException(422, "当前章节未配置可运行的 Python 代码测试")
 
 
 @app.post("/api/workspaces/{workspace}/tests/preview", response_model=CheckPreview)

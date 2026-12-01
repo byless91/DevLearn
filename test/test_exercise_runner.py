@@ -39,8 +39,8 @@ def test_real_independent_checks_and_history(tmp_path, monkeypatch):
         workspace, endpoint, path = initialize(client, tmp_path / "practice")
         starter = path.read_text(encoding="utf-8")
         baseline = path.read_bytes()
+        solved_text = starter
         for step, (anchor, replacement) in EXERCISE_EDITS.items():
-            path.write_bytes(baseline)
             version = client.get(endpoint + "/file").json()["revision"]
             info = propose(client, endpoint, step, version).json()
             assert info["check"]["checkerVersion"] == "1.0.0"
@@ -58,7 +58,8 @@ def test_real_independent_checks_and_history(tmp_path, monkeypatch):
                 "last": None, "progress": "new",
             }
 
-            change = save(client, endpoint, version, starter.replace(anchor, replacement, 1)).json()
+            solved_text = solved_text.replace(anchor, replacement, 1)
+            change = save(client, endpoint, version, solved_text).json()
             updated = commit(client, endpoint, change)
             assert updated.status_code == 200, updated.text
             approved_revision = updated.json()["revision"]
@@ -72,10 +73,11 @@ def test_real_independent_checks_and_history(tmp_path, monkeypatch):
 
         question, _ = outcome(client, run(
             client, workspace, approved_revision,
+            step="context",
             disk={"revision": approved_revision, "tutorMode": "guided"},
         ).json()["runId"])
         assert question["context"]["disk"]["lastCheck"] == {
-            "checkId": "tools", "checkerVersion": "1.0.0", "passed": True,
+            "checkId": "context", "checkerVersion": "1.0.0", "passed": True,
         }
         path.write_bytes(baseline)
         revision = hashlib.sha256(baseline).hexdigest()
@@ -127,10 +129,10 @@ def test_handwritten_answers_logic_failure_and_exceptions(tmp_path, monkeypatch)
         revision = original["revision"]
         anchor = EXERCISE_EDITS["tools"][0]
         attempts = (
-            ('value = await tool("x")\n    return value', False, "实际结果与本步预期不一致"),
+            ('value = await tool("x")\n        return value', False, "实际结果与本步预期不一致"),
             ('raise ValueError("private-fix-fixture")', False, "练习抛出异常：ValueError"),
             ("return (", False, "语法错误"),
-            ('value = await tool(argument)\n    print("private-print-fixture")\n    return value', True, None),
+            ('value = await tool(argument)\n        print("private-print-fixture")\n        return value', True, None),
         )
         for replacement, passed, expected in attempts:
             change = save(client, endpoint, revision, starter.replace(anchor, replacement, 1)).json()

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { ExercisePanel } from "./ExercisePanel";
+import { api } from "./api";
+import { CheckResultCard, ExercisePanel, PageExercisePanel, type CheckResult } from "./ExercisePanel";
 import { LessonReading } from "./LessonReading";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
 import type { Knowledge } from "./Graph";
@@ -70,6 +71,8 @@ export interface LessonPaneProps {
   changeBusy: boolean;
   changeError?: ChangeError;
   projectDigest: ProjectDigest | null;
+  trustedCustomCourse: boolean;
+  onTrustCustomCourse: () => void;
   onProjectDigestChange: (digest: ProjectDigest | null) => void;
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
@@ -114,6 +117,8 @@ export function LessonPane({
   changeBusy,
   changeError,
   projectDigest,
+  trustedCustomCourse,
+  onTrustCustomCourse,
   onProjectDigestChange,
   onSelectTab,
   onShowGraph,
@@ -133,6 +138,9 @@ export function LessonPane({
   const [codeFullscreen, setCodeFullscreen] = useState(false);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
   const [resizingCode, setResizingCode] = useState(false);
+  const [pageChecks, setPageChecks] = useState<Record<string, { running: boolean; result?: CheckResult; error: string }>>({});
+  const [customConfirmOpen, setCustomConfirmOpen] = useState(false);
+  const [customResetTick, setCustomResetTick] = useState(0);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -145,6 +153,7 @@ export function LessonPane({
 
   useEffect(() => {
     setTaskExpanded(false);
+    setCustomConfirmOpen(false);
   }, [lessonKey, tab]);
 
   useEffect(() => {
@@ -196,7 +205,79 @@ export function LessonPane({
   const sameScreen = Boolean(course.builtIn && isWide);
   const review = pending?.view.reviewStatus;
   const nextLesson = course.lessons[chapterNumber + 1];
+  const canRunBuiltinPageTest = Boolean(course.builtIn && !binding);
+  const isCustomPython = Boolean(!course.builtIn && chapter.exercise?.kind === "python_code");
+  const customPythonKey = `custom-py/${course.id}/${course.version}/${chapter.id}`;
+  const customStarter = chapter.exercise?.starterCode ?? "";
+  const customDraft = buffers.get(customPythonKey);
+  const customHasDraft = Boolean(customDraft && customDraft.text !== customStarter);
+  const currentPageCheck = pageChecks[lessonKey];
   const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
+
+  async function runPageTest(trusted = false) {
+    if (currentPageCheck?.running) return;
+    if (isCustomPython && !trusted && !trustedCustomCourse) {
+      setCodeFullscreen(false);
+      setCustomConfirmOpen(true);
+      return;
+    }
+    if (isCustomPython && trusted) {
+      onTrustCustomCourse();
+      setCustomConfirmOpen(false);
+    }
+    const targetLessonKey = lessonKey;
+    const code = canRunBuiltinPageTest
+      ? (buffers.get(bufferKey)?.text ?? course.starter)
+      : (buffers.get(customPythonKey)?.text ?? customStarter);
+    if (!code.trim()) {
+      setPageChecks((prev) => ({
+        ...prev,
+        [targetLessonKey]: { running: false, result: undefined, error: "当前代码为空，请先填写代码再运行测试。" },
+      }));
+      return;
+    }
+    if (canRunBuiltinPageTest && tab !== "测试") {
+      onSelectTab("测试");
+    } else if (isCustomPython) {
+      setCodeFullscreen(false);
+    }
+    setPageChecks((prev) => ({
+      ...prev,
+      [targetLessonKey]: { running: true, result: undefined, error: "" },
+    }));
+    try {
+      const result: CheckResult = await api("/exercises/run", {
+        project: course.id,
+        step: chapter.id,
+        code,
+        trustedCustomTest: isCustomPython ? (trusted || trustedCustomCourse) : false,
+      });
+      setPageChecks((prev) => ({
+        ...prev,
+        [targetLessonKey]: { running: false, result, error: "" },
+      }));
+    } catch (cause) {
+      setPageChecks((prev) => ({
+        ...prev,
+        [targetLessonKey]: {
+          running: false,
+          result: undefined,
+          error: cause instanceof Error ? cause.message : "测试运行失败，请重试。",
+        },
+      }));
+    }
+  }
+
+  function resetCustomCode() {
+    buffers.delete(customPythonKey);
+    setCustomResetTick((value) => value + 1);
+    setPageChecks((prev) => {
+      if (!(lessonKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[lessonKey];
+      return next;
+    });
+  }
   const rev8 = diskFile?.revision.slice(0, 8) ?? "";
   const rev12 = diskFile?.revision.slice(0, 12) ?? "";
   const statusBadge = binding
@@ -399,6 +480,16 @@ export function LessonPane({
                   {workspaceControls}
                   {includeCompactTabs && viewTabs(true)}
                   {bindingActions}
+                  {canRunBuiltinPageTest && !pending && (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={currentPageCheck?.running}
+                      onClick={() => void runPageTest(false)}
+                    >
+                      {currentPageCheck?.running ? "运行中…" : "运行测试"}
+                    </button>
+                  )}
                   <button
                     ref={fullscreenButtonRef}
                     type="button"
@@ -448,6 +539,147 @@ export function LessonPane({
           </>
         )}
       </>
+    );
+  };
+
+  const renderCustomPythonExercise = () => {
+    if (!isCustomPython || !chapter.exercise) return null;
+    const hasReference = Boolean(chapter.exercise.answer?.trim() || chapter.exercise.rationale?.trim());
+    return (
+      <section className="python-exercise-section" aria-label="Python 代码练习">
+        <div className="python-exercise-header">
+          <h2>Python 代码练习</h2>
+          <div className="self-test-text">{chapter.exercise.prompt}</div>
+        </div>
+        {codeFullscreen && (
+          <div
+            className="code-fullscreen-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              setCodeFullscreen(false);
+              requestAnimationFrame(() => fullscreenButtonRef.current?.focus({ preventScroll: true }));
+            }}
+          />
+        )}
+        <div
+          className={"code-surface" + (codeFullscreen ? " is-fullscreen" : "") + (resizingCode ? " is-resizing" : "")}
+          style={!codeFullscreen && editorHeight !== null ? { ["--code-editor-height" as string]: `${editorHeight}px` } : undefined}
+        >
+          <div className="code-surface-bar">
+            <div className="code-surface-info">
+              <span className="code-surface-file">solution.py</span>
+              <span
+                className="code-surface-status"
+                data-dirty={customHasDraft || undefined}
+                title="代码编辑保留在当前页面会话，刷新会恢复初始代码。"
+              >
+                {customHasDraft ? "页面暂存 · 已修改" : "页面暂存"}
+              </span>
+            </div>
+            <div className="code-surface-right">
+              <button
+                type="button"
+                className="primary"
+                disabled={currentPageCheck?.running}
+                onClick={() => void runPageTest(false)}
+              >
+                {currentPageCheck?.running ? "运行中…" : "运行测试"}
+              </button>
+              <button
+                type="button"
+                disabled={currentPageCheck?.running}
+                onClick={resetCustomCode}
+              >
+                重置代码
+              </button>
+              <button
+                ref={fullscreenButtonRef}
+                type="button"
+                className="code-fullscreen-btn"
+                aria-pressed={codeFullscreen}
+                onClick={() => setCodeFullscreen((value) => !value)}
+              >
+                {codeFullscreen ? "退出全屏" : "全屏编码"}
+              </button>
+            </div>
+          </div>
+          <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+            <Editor
+              key={`${customPythonKey}/${customResetTick}`}
+              scope={customPythonKey}
+              file="solution.py"
+              starter={customStarter}
+              diff={false}
+              readOnly={false}
+              buffers={buffers}
+              onSelection={onSelection}
+            />
+          </Suspense>
+          {!codeFullscreen && (
+            <div
+              className="code-resize-handle"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="调整代码区高度"
+              aria-valuemin={260}
+              aria-valuemax={920}
+              aria-valuenow={editorHeight ?? undefined}
+              tabIndex={0}
+              title="上下拖拽调整代码区高度，双击恢复默认"
+              onPointerDown={startCodeResize}
+              onDoubleClick={() => setEditorHeight(null)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const host = event.currentTarget.parentElement?.querySelector(".code-editor");
+                  const current = editorHeight ?? (host ? Math.round(host.getBoundingClientRect().height) : 480);
+                  const next = Math.max(260, Math.min(920, current + (event.key === "ArrowDown" ? 32 : -32)));
+                  setEditorHeight(next);
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  setEditorHeight(null);
+                }
+              }}
+            />
+          )}
+        </div>
+        {customConfirmOpen && !trustedCustomCourse && (
+          <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
+            <p>将使用本机 Python 在 5 秒限时临时目录运行本课自编测试代码，请确认来源可信。</p>
+            <div className="actions">
+              <button type="button" className="primary" onClick={() => void runPageTest(true)}>
+                确认并运行
+              </button>
+              <button type="button" onClick={() => setCustomConfirmOpen(false)}>取消</button>
+            </div>
+          </div>
+        )}
+        <CheckResultCard
+          result={currentPageCheck?.result}
+          running={Boolean(currentPageCheck?.running)}
+          error={currentPageCheck?.error ?? ""}
+          progress={progress}
+          completionBusy={completionBusy}
+          onComplete={onComplete}
+        />
+        {hasReference && (
+          <details className="python-exercise-ref">
+            <summary>查看参考实现与解题思路</summary>
+            {chapter.exercise.answer?.trim() && (
+              <div>
+                <h3>参考实现</h3>
+                <pre><code>{chapter.exercise.answer}</code></pre>
+              </div>
+            )}
+            {chapter.exercise.rationale?.trim() && (
+              <div>
+                <h3>解题思路</h3>
+                <div className="self-test-text">{chapter.exercise.rationale}</div>
+              </div>
+            )}
+          </details>
+        )}
+      </section>
     );
   };
 
@@ -568,7 +800,7 @@ export function LessonPane({
             )}
           </section>
 
-          {binding?.writable && tab === "测试" && (
+          {(binding?.writable || canRunBuiltinPageTest) && tab === "测试" && (
             <div className="lesson-compact-bar">
               {workspaceControls}
               {viewTabs(true)}
@@ -585,6 +817,21 @@ export function LessonPane({
               dirty={dirty}
               busyTutor={tutorBusy}
               hidden={tab !== "测试"}
+            />
+          )}
+          {canRunBuiltinPageTest && (
+            <PageExercisePanel
+              file={course.file}
+              hasDraft={hasDraft}
+              running={Boolean(currentPageCheck?.running)}
+              result={currentPageCheck?.result}
+              error={currentPageCheck?.error ?? ""}
+              hidden={tab !== "测试"}
+              progress={progress}
+              completionBusy={completionBusy}
+              onRun={() => void runPageTest(false)}
+              onBackToEdit={() => onSelectTab("编辑")}
+              onComplete={onComplete}
             />
           )}
           {tab !== "测试" && renderCodeRegion(true)}
@@ -604,18 +851,46 @@ export function LessonPane({
               hidden={tab !== "测试"}
             />
           )}
+          {canRunBuiltinPageTest && (
+            <PageExercisePanel
+              file={course.file}
+              hasDraft={hasDraft}
+              running={Boolean(currentPageCheck?.running)}
+              result={currentPageCheck?.result}
+              error={currentPageCheck?.error ?? ""}
+              hidden={tab !== "测试"}
+              progress={progress}
+              completionBusy={completionBusy}
+              onRun={() => void runPageTest(false)}
+              onBackToEdit={() => onSelectTab("编辑")}
+              onComplete={onComplete}
+            />
+          )}
           {tab === "测试" ? null : tab === "指导" ? (
-            <article className="lesson-guide">
-              <div className="actions lesson-entry">
-                <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                {course.builtIn && !binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
-              </div>
-              <LessonReading key={lessonKey} chapterKey={lessonKey} exercise={chapter.exercise}>
-                {chapter.markdown}
-              </LessonReading>
-              {completionActions}
-              {footerMeta}
-            </article>
+            <>
+              <article className="lesson-guide">
+                <div className="actions lesson-entry">
+                  <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
+                  {course.builtIn && !binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
+                </div>
+                <LessonReading
+                  key={lessonKey}
+                  chapterKey={lessonKey}
+                  exercise={isCustomPython ? null : chapter.exercise}
+                >
+                  {chapter.markdown}
+                </LessonReading>
+                {!isCustomPython && completionActions}
+                {!isCustomPython && footerMeta}
+              </article>
+              {isCustomPython && (
+                <>
+                  {renderCustomPythonExercise()}
+                  {completionActions}
+                  {footerMeta}
+                </>
+              )}
+            </>
           ) : (
             renderCodeRegion(false)
           )}

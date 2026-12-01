@@ -116,11 +116,11 @@ try {
   };
   page.on("request", record);
   await ask("请说明当前步骤的关键点");
-  await page.getByText(/区分用户消息与助手回复，检查单次调用的消息顺序。/).waitFor();
+  await page.getByText(/明白模型本身不记事，把 user 和 assistant 两条消息按顺序记进列表/).waitFor();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   await loop.click();
   await ask("请说明当前步骤的关键点");
-  await page.getByText(/区分最终回答、工具请求与轮次上限。/).waitFor();
+  await page.getByText(/把一问一答变成循环，分清最终回答、响应耗尽和轮次上限三种结束方式/).waitFor();
   await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
   page.off("request", record);
   assert.deepEqual(submissions.map((request) => request.step), ["messages", "loop"]);
@@ -592,7 +592,7 @@ try {
   const scoped = (await scopeRequest).postDataJSON();
   assert.equal(scoped.disk.tutorMode, "guided");
   assert.match(scoped.selection, /NotImplementedError/);
-  await tutor.getByText(/等待异步结果/).waitFor();
+  await tutor.getByText(/await 拿到结果/).waitFor();
   await page.getByLabel("教学模式").selectOption("assist");
   await ask("请给我修改建议");
   await page.route("**/api/workspaces/*/changes/*", (route) => route.abort(), { times: 1 });

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import sys
+import traceback
+import types
 
 
 def exercises(code, check_id):
@@ -40,8 +42,39 @@ def exercises(code, check_id):
                 {"role": "assistant", "tool": "length", "argument": "Python"},
                 {"role": "tool", "content": "6"},
             ], "limit")
+        case "guardrails":
+            tool = code["execute_tool"]
+            run = code["run_agent"]
+            yield "工具异常转成错误文本", tool, ("to_int", "abc"), "tool_error:to_int:ValueError"
+            yield "正常工具不受影响", tool, ("to_int", "42"), "42"
+            question = {"role": "user", "content": "把 abc 转成数字"}
+            call = {"tool": "to_int", "argument": "abc"}
+            yield "出错后循环继续", run, (
+                "把 abc 转成数字", [call, {"text": "abc 不是数字"}], 3,
+            ), ([
+                question,
+                {"role": "assistant", **call},
+                {"role": "tool", "content": "tool_error:to_int:ValueError"},
+                {"role": "assistant", "content": "abc 不是数字"},
+            ], "final")
+            yield "轮次上限仍然刹车", lambda: _reason(run("把 abc 转成数字", [call, call, call], 2)), (), "limit"
+        case "context":
+            trim = code["trim_messages"]
+            history = [{"role": "user", "content": f"第 {index} 条"} for index in range(1, 7)]
+            yield "短对话原样保留", trim, (history[:2], 4), history[:2]
+            yield "保留首条任务与最近消息", trim, (list(history), 3), [history[0], history[4], history[5]]
+            yield "窗口为 1 时只留任务", trim, (list(history), 1), [history[0]]
+            original = list(history)
+            yield "不修改原列表", lambda: (trim(original, 2), original), (), (
+                [history[0], history[5]], history,
+            )
         case _:
             raise ValueError("unknown check")
+
+
+async def _reason(coroutine):
+    _, reason = await coroutine
+    return reason
 
 
 def failure_detail(error: Exception):
@@ -74,17 +107,116 @@ def evaluate(raw: bytes, check_id: str):
     return results
 
 
-def main():
-    if sys.stdin.buffer.read(1) != b"1":
-        return 3
-    check_id, filename, expected = sys.argv[1:]
+def _clip(text: str, limit: int = 100) -> str:
+    compact = " ".join(text.split())
+    if len(compact) <= limit:
+        return compact
+    return compact[: limit - 1] + "…"
+
+
+def _last_lineno(error: BaseException, filename: str) -> int | None:
+    lineno = None
+    for frame in traceback.extract_tb(error.__traceback__):
+        if frame.filename == filename:
+            lineno = frame.lineno
+    return lineno
+
+
+def custom_failure_detail(error: Exception, stage: str) -> str:
+    if isinstance(error, SyntaxError):
+        source = "测试脚本" if (error.filename == "test_exercise.py" or stage == "test") else "代码"
+        return _clip(f"{source}语法错误（第 {error.lineno} 行）" if error.lineno else f"{source}语法错误")
+    if isinstance(error, NotImplementedError):
+        return "练习尚未实现"
+    if isinstance(error, AssertionError):
+        first_line = str(error).strip().splitlines()[0].strip() if str(error).strip() else ""
+        lineno = _last_lineno(error, "test_exercise.py")
+        if first_line and lineno:
+            return _clip(f"第 {lineno} 行断言未通过：{first_line}")
+        if first_line:
+            return _clip(f"断言未通过：{first_line}")
+        if lineno:
+            return _clip(f"断言未通过（测试脚本第 {lineno} 行）")
+        return "断言未通过"
+    err_name = type(error).__name__[:40]
+    sol_line = _last_lineno(error, "solution.py")
+    if sol_line:
+        return _clip(f"运行异常：{err_name}（第 {sol_line} 行）")
+    test_line = _last_lineno(error, "test_exercise.py")
+    if test_line:
+        return _clip(f"测试异常：{err_name}（测试脚本第 {test_line} 行）")
+    return _clip(f"运行异常：{err_name}")
+
+
+def evaluate_custom(solution_raw: bytes, test_raw: bytes):
+    solution_ns = {"__name__": "__exercise__"}
+    try:
+        exec(compile(solution_raw, "solution.py", "exec"), solution_ns)
+    except Exception as error:
+        return [{"name": "加载练习代码", "passed": False, "detail": custom_failure_detail(error, "solution")}]
+    test_ns = {"__name__": "__exercise_test__"}
+    for key, value in solution_ns.items():
+        if not key.startswith("_"):
+            test_ns[key] = value
+    inherited = dict(test_ns)
+    try:
+        exec(compile(test_raw, "test_exercise.py", "exec"), test_ns)
+    except Exception as error:
+        return [{"name": "自编测试校验", "passed": False, "detail": custom_failure_detail(error, "test")}]
+    test_funcs = [
+        (key, value)
+        for key, value in test_ns.items()
+        if key.startswith("test_")
+        and isinstance(value, types.FunctionType)
+        and (key not in inherited or value is not inherited[key])
+    ][:8]
+    if not test_funcs:
+        return [{"name": "自编测试校验", "passed": True, "detail": None}]
+    results = []
+    for key, callback in test_funcs:
+        try:
+            outcome = callback()
+            if asyncio.iscoroutine(outcome):
+                asyncio.run(outcome)
+            passed = True
+            detail = None
+        except Exception as error:
+            passed = False
+            detail = custom_failure_detail(error, "test")
+        results.append({"name": key[:80], "passed": passed, "detail": detail})
+    return results
+
+
+def _read_verified(filename: str, expected: str) -> bytes | None:
     snapshot = Path(filename)
     raw = snapshot.read_bytes()
     if hashlib.sha256(raw).hexdigest() != expected:
-        return 4
+        return None
     snapshot.unlink()
-    with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
-        results = evaluate(raw, check_id)
+    return raw
+
+
+def main():
+    if sys.stdin.buffer.read(1) != b"1":
+        return 3
+    args = sys.argv[1:]
+    if len(args) == 5 and args[0] == "custom-python":
+        _, sol_file, sol_expected, test_file, test_expected = args
+        sol_raw = _read_verified(sol_file, sol_expected)
+        test_raw = _read_verified(test_file, test_expected)
+        if sol_raw is None or test_raw is None:
+            return 4
+        with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
+            results = evaluate_custom(sol_raw, test_raw)
+    elif len(args) == 3:
+        check_id, filename, expected = args
+        raw = _read_verified(filename, expected)
+        if raw is None:
+            return 4
+        with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
+            results = evaluate(raw, check_id)
+    else:
+        return 5
     print(json.dumps(results, ensure_ascii=True), flush=True)
     return 0
 
