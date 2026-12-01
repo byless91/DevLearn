@@ -148,12 +148,13 @@ type Props = {
   onContextChange?: (context: GraphMentorContext | undefined) => void;
   onCloneZone?: (sourceId: string) => Promise<void>;
   onZoneUpdated?: (updated: Knowledge) => void;
+  onOpenNode?: (packId: string, nodeId: string) => void;
   zoneCourses?: { id: string; title: string }[];
 };
 
 export function Graph({
   data, open, target, openTaggedGraph, explaining, explain, onContextChange,
-  onCloneZone, onZoneUpdated, zoneCourses = [],
+  onCloneZone, onZoneUpdated, onOpenNode, zoneCourses = [],
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<cytoscape.Core | null>(null);
@@ -182,6 +183,10 @@ export function Graph({
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const tagsOpenRef = useRef(false);
   tagsOpenRef.current = tagsOpen;
+  const editingRef = useRef(false);
+  editingRef.current = editing;
+  const onOpenNodeRef = useRef(onOpenNode);
+  onOpenNodeRef.current = onOpenNode;
   const mountedFullscreen = useRef(false);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
@@ -381,6 +386,10 @@ export function Graph({
       setRelation("");
       setLocateNotice("");
       setDetailOpen(true);
+    });
+    cy.on("dbltap", "node", (event) => {
+      if (editingRef.current) return;
+      onOpenNodeRef.current?.(data.packId, event.target.id());
     });
     cy.on("tap", "edge", (event) => {
       const source = event.target.source().id();
@@ -713,6 +722,17 @@ export function Graph({
           </header>
           <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
           <p>{node.summary}</p>
+          {onOpenNode && (
+            <div className="graph-detail-primary">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => onOpenNode(data.packId, node.id)}
+              >
+                打开知识点学习
+              </button>
+            </div>
+          )}
           {tags && nodeTags ? <NodeTags key={node.id} groups={tags} names={nodeTags} busy={tagBusy}
             change={(name, action) => changeTag(node.id, name, action)} /> : tagsError && <div>
             <p role="alert">{tagsError}</p>

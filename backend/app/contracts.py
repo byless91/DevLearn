@@ -63,6 +63,21 @@ class ProjectDigestBrief(BaseModel):
     totalBytes: int
 
 
+class NodeRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    packId: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    nodeId: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+
+
+class NodeContextBrief(BaseModel):
+    packId: str
+    packTitle: str
+    nodeId: str
+    title: str
+    type: str
+
+
 class Context(BaseModel):
     project: str
     workspace: str
@@ -78,6 +93,7 @@ class Context(BaseModel):
     disk: DiskContext | None = None
     check: CheckContext | None = None
     projectDigest: ProjectDigestBrief | None = None
+    node: NodeContextBrief | None = None
 
 
 class Metrics(BaseModel):

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { GraphMentorContext } from "./Graph";
+import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 
@@ -20,6 +21,7 @@ export interface TutorThreadProps {
   turns: TutorTurn[];
   showingGraph: boolean;
   graphContext?: GraphMentorContext;
+  nodeContext?: NodeMentorContext;
   offlineOnly: boolean;
   projectDigest?: ProjectDigest | null;
   courseQuestion?: string;
@@ -38,6 +40,7 @@ function buildQuickPrompts(
   courseQuestion: string | undefined,
   offlineOnly: boolean,
   projectDigest?: ProjectDigest | null,
+  nodeContext?: NodeMentorContext,
 ): string[] {
   const candidates: string[] = [];
   if (projectDigest && projectDigest.files.length > 0) {
@@ -46,11 +49,19 @@ function buildQuickPrompts(
       "这个项目最关键的配置或模块边界在哪里？",
     );
   }
+  if (nodeContext) {
+    candidates.push(
+      `用大白话讲清「${nodeContext.title}」解决什么问题`,
+      `「${nodeContext.title}」在工程实践里最容易踩哪些坑？`,
+    );
+  }
   if (courseQuestion?.trim()) candidates.push(courseQuestion.trim());
-  candidates.push(
-    offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
-    offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
-  );
+  if (!nodeContext) {
+    candidates.push(
+      offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
+      offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
+    );
+  }
   return Array.from(new Set(candidates)).slice(0, 3);
 }
 
@@ -59,6 +70,7 @@ export function TutorThread({
   turns,
   showingGraph,
   graphContext,
+  nodeContext,
   offlineOnly,
   projectDigest,
   courseQuestion,
@@ -86,7 +98,7 @@ export function TutorThread({
   }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending]);
 
   const earlierTurns = turns.length > 1 ? turns.slice(0, -1) : [];
-  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, projectDigest);
+  const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, projectDigest, nodeContext);
 
   function renderTurn(turn: TutorTurn, isLatest: boolean) {
     const visible = turn.reply;
@@ -230,7 +242,11 @@ export function TutorThread({
         <section className="tutor-quick-prompts" aria-label="快捷提问">
           <small className="tutor-graph-eyebrow">快速开始</small>
           <p className="tutor-graph-hint">
-            {offlineOnly ? "可选中原稿片段后提问，或直接点下面任一问题：" : "可选中代码后提问，或先从一个问题开始："}
+            {nodeContext
+              ? "围绕当前知识点自由提问，或先点下面任一问题："
+              : offlineOnly
+                ? "可选中原稿片段后提问，或直接点下面任一问题："
+                : "可选中代码后提问，或先从一个问题开始："}
           </p>
           <div className="tutor-graph-actions">
             {quickPrompts.map((item) => (
@@ -264,6 +280,7 @@ export interface TutorContextBarProps {
   chapterNumber?: number;
   title?: string;
   selection: string;
+  nodeContext?: NodeMentorContext;
   projectDigest?: ProjectDigest | null;
   onClearSelection?: () => void;
 }
@@ -273,6 +290,7 @@ export function TutorContextBar({
   chapterNumber,
   title,
   selection,
+  nodeContext,
   projectDigest,
   onClearSelection,
 }: TutorContextBarProps) {
@@ -286,7 +304,11 @@ export function TutorContextBar({
 
   return (
     <div className="tutor-context-bar" aria-label="当前提问上下文">
-      {trimmed ? (
+      {nodeContext ? (
+        <span className="tutor-context-chip">
+          知识点 · {nodeContext.title}
+        </span>
+      ) : trimmed ? (
         <span className="tutor-context-chip is-selection">
           <span>{fileLabel} · 已选 {lines} 行（{chars} 字）</span>
           {onClearSelection && (

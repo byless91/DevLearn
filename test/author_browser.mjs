@@ -1093,6 +1093,66 @@ async function verifyWorkbench(service) {
   await zoneSelect.selectOption("agent-development");
   await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
 
+  // P11-B: open a knowledge node study page from the graph, navigate neighbors, edit & save in-place, sync local digest, and ask tutor.
+  await button(page, "知识关系图谱").click();
+  await page.locator(".graph-heading").getByText("Agent 开发 · 1.0.0").waitFor();
+  await page.getByLabel("搜索知识").fill("工具调用");
+  await page.locator(".graph-results").getByRole("button", { name: "工具调用", exact: true }).click();
+  await button(page, "打开知识点学习").click();
+  const nodeRail = page.getByRole("region", { name: "知识点导航" });
+  const nodeStudyPane = page.getByRole("region", { name: "知识点学习：工具调用" });
+  await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await nodeRail.getByRole("heading", { name: "工具调用", exact: true, level: 2 }).waitFor();
+  await page.locator(".app-header-crumb").filter({ hasText: "知识点 · 工具调用" }).waitFor();
+  const firstNeighbor = nodeRail.getByRole("list", { name: "关联知识点" }).getByRole("button").first();
+  const neighborTitle = (await firstNeighbor.locator(".node-rail-neighbor-title").textContent())?.trim() ?? "";
+  assert.ok(neighborTitle.length > 0);
+  await firstNeighbor.click();
+  await nodeRail.getByRole("heading", { name: neighborTitle, exact: true, level: 2 }).waitFor();
+  await nodeRail.getByRole("list", { name: "关联知识点" }).getByRole("button", { name: /工具调用/ }).first().click();
+  await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+
+  await button(nodeStudyPane, "编辑内容").click();
+  await nodeStudyPane.getByLabel("知识点正文").fill("## 我的通俗理解\n\n模型只输出调用参数，程序执行工具并把结果塞回上下文。");
+  const nodeLinksEditor = nodeStudyPane.getByRole("region", { name: "知识点学习链接" });
+  await button(nodeLinksEditor, "+ 添加学习链接").click();
+  await nodeLinksEditor.getByLabel("链接标题").fill("工具调用示例");
+  await nodeLinksEditor.getByLabel("链接地址（HTTPS）").fill("https://github.com/octocat/hello-world");
+  await button(nodeLinksEditor, "确认添加链接").click();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p11b-node-edit.png") });
+  await button(nodeStudyPane, "保存内容").click();
+  await nodeStudyPane.getByText("知识点内容已保存。", { exact: true }).waitFor();
+  await nodeStudyPane.getByRole("heading", { name: "我的通俗理解", exact: true }).waitFor();
+  await nodeStudyPane.locator(".resource-strip .resource-pill").filter({ hasText: "工具调用示例" }).waitFor();
+
+  const nodeDigestBar = nodeStudyPane.getByRole("region", { name: "Agent 项目读码" });
+  await button(nodeDigestBar, "读取本机目录 / 自定义链接").click();
+  await button(nodeDigestBar, "本机只读目录").click();
+  await nodeDigestBar.getByLabel("本机只读目录路径").fill(sampleProject);
+  await button(nodeDigestBar, "开始读取项目").click();
+  await nodeDigestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await nodeDigestBar.locator(".project-digest-details > summary").click();
+  await nodeDigestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
+
+  await tutorPane.locator(".tutor-context-bar").getByText("知识点 · 工具调用", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目已读 · 2 文件", { exact: true }).waitFor();
+  const nodePrompt = tutorPane.getByLabel("导师问题");
+  await nodePrompt.fill("用大白话结合源码说明工具调用");
+  await nodePrompt.press("Control+Enter");
+  await tutorPane.locator(".tutor-response").getByText(/工具调用/).first().waitFor();
+  await tutorPane.locator(".tutor-response").getByText(/README\.md/).first().waitFor();
+  await tutorPane.locator(".tutor-response").getByText(/src\/main\.py/).first().waitFor();
+  assert.equal(await nodePrompt.inputValue(), "");
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
+
+  await button(nodeStudyPane, "恢复默认").click();
+  await nodeStudyPane.getByText("已恢复默认知识点摘要。", { exact: true }).waitFor();
+  await nodeRail.getByRole("button", { name: "← 返回知识图谱" }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await button(page, "返回课程").click();
+
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");
   await button(page, "导师设置").press("Enter");

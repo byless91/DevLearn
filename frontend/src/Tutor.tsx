@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { api } from "./api";
 import type { GraphMentorContext } from "./Graph";
+import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import { TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
@@ -9,6 +10,7 @@ export interface TutorProps {
   ref?: Ref<TutorControls>;
   showingGraph: boolean;
   graphContext?: GraphMentorContext;
+  nodeContext?: NodeMentorContext;
   onBusy: (busy: boolean) => void;
   workspace: string;
   project: string;
@@ -65,15 +67,18 @@ export function Tutor(props: TutorProps) {
   const [busy, setBusy] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const notifiedRuns = useRef(new Set<string>());
-  const group = props.project + "/" + props.workspace;
-  const selected = group + "/" + props.step;
+  const isNode = Boolean(props.nodeContext);
+  const group = props.nodeContext
+    ? `node/${props.nodeContext.packId}/${props.nodeContext.nodeId}`
+    : props.project + "/" + props.workspace;
+  const selected = props.nodeContext ? group : group + "/" + props.step;
   const realBlocked = credentialConfigured === false;
-  const actualMode = props.disk ? "simulated" : (mode === "real" && realBlocked ? "simulated" : mode);
+  const actualMode = props.disk && !isNode ? "simulated" : (mode === "real" && realBlocked ? "simulated" : mode);
   const prompt = drafts[group] ?? "";
   const error = failure?.group === group ? failure.message : "";
-  const canSend = Boolean(
-    props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))),
-  );
+  const canSend = isNode
+    ? true
+    : Boolean(props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))));
 
   useEffect(() => {
     let active = true;
@@ -95,7 +100,7 @@ export function Tutor(props: TutorProps) {
   useEffect(() => onBusy(busy), [busy, onBusy]);
 
   useEffect(() => {
-    if (!props.packVersion) return;
+    if (isNode || !props.packVersion) return;
     let current = true;
     void api("/history?workspace=" + props.workspace + "&step=" + props.step +
       (props.project === "mini-agent" ? "" : "&project=" + props.project))
@@ -112,12 +117,14 @@ export function Tutor(props: TutorProps) {
     return () => {
       current = false;
     };
-  }, [selected, props.workspace, props.step, props.project, props.packVersion]);
+  }, [isNode, selected, props.workspace, props.step, props.project, props.packVersion]);
 
   function remember(run: TutorReply, question?: string) {
     show(run);
-    const { workspace, step, relation } = run.context;
-    const key = run.context.project + "/" + workspace + "/" + (relation ? "graph" : step);
+    const { workspace, step, relation, node } = run.context;
+    const key = node
+      ? `node/${node.packId}/${node.nodeId}`
+      : run.context.project + "/" + workspace + "/" + (relation ? "graph" : step);
     setThreads((previous) => {
       const list = previous[key] ?? [];
       const idx = list.findIndex((entry) => entry.runId === run.runId);
@@ -128,7 +135,7 @@ export function Tutor(props: TutorProps) {
       }
       return { ...previous, [key]: [...list, { runId: run.runId, question, reply: run }] };
     });
-    if (!relation && run.status === "completed") props.onCompleted(run.context);
+    if (!relation && !node && run.status === "completed") props.onCompleted(run.context);
   }
 
   async function attach(run: TutorReply, live = false, question?: string) {
@@ -240,26 +247,34 @@ export function Tutor(props: TutorProps) {
   async function send(relation?: RelationRef, overrideQuestion?: string) {
     const outgoing = (overrideQuestion ?? prompt).trim();
     const fromInput = !relation && overrideQuestion === undefined;
-    if (busy || !props.packVersion || (!relation && !outgoing)) return;
-    if (!relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
+    if (busy || (!isNode && !props.packVersion) || (!relation && !outgoing)) return;
+    if (!isNode && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
     fail("");
     try {
-      const created: TutorReply = await api("/runs", {
-        workspace: props.workspace,
-        step: props.step,
-        ...(props.project === "mini-agent" ? {} : { project: props.project }),
-        packVersion: props.packVersion,
-        key: crypto.randomUUID(),
-        ...(relation ? { relation } : {
-          selection: props.selection,
-          version: props.version,
+      const payload = props.nodeContext && !relation
+        ? {
+          key: crypto.randomUUID(),
           mode: actualMode,
-          exercise: props.disk || props.offlineOnly ? false : exercise,
           question: outgoing,
-          ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
-        }),
-      });
+          node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
+        }
+        : {
+          workspace: props.workspace,
+          step: props.step,
+          ...(props.project === "mini-agent" ? {} : { project: props.project }),
+          packVersion: props.packVersion,
+          key: crypto.randomUUID(),
+          ...(relation ? { relation } : {
+            selection: props.selection,
+            version: props.version,
+            mode: actualMode,
+            exercise: props.disk || props.offlineOnly ? false : exercise,
+            question: outgoing,
+            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
+          }),
+        };
+      const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
         setDrafts((previous) => ({ ...previous, [group]: "" }));
       }
@@ -284,7 +299,13 @@ export function Tutor(props: TutorProps) {
       <header>
         <h2>AI 学习导师</h2>
         <small>
-          {props.showingGraph ? "图谱提问 · 离线模拟" : props.title ? "已关联 · " + props.title : "正在等待课程"}
+          {props.showingGraph
+            ? "图谱提问 · 离线模拟"
+            : props.nodeContext
+              ? "已关联 · 知识点：" + props.nodeContext.title
+              : props.title
+                ? "已关联 · " + props.title
+                : "正在等待课程"}
         </small>
       </header>
       <TutorThread
@@ -292,10 +313,11 @@ export function Tutor(props: TutorProps) {
         turns={turns}
         showingGraph={props.showingGraph}
         graphContext={props.graphContext}
-        offlineOnly={props.offlineOnly}
+        nodeContext={props.nodeContext}
+        offlineOnly={isNode || props.offlineOnly}
         projectDigest={props.projectDigest}
-        courseQuestion={props.courseQuestion}
-        chapterObjective={props.chapterObjective}
+        courseQuestion={props.nodeContext ? undefined : props.courseQuestion}
+        chapterObjective={props.nodeContext ? undefined : props.chapterObjective}
         busy={busy}
         canSend={canSend}
         labels={labels}
@@ -320,12 +342,13 @@ export function Tutor(props: TutorProps) {
               file={props.file}
               chapterNumber={props.chapterNumber}
               title={props.title}
-              selection={props.selection}
+              selection={isNode ? "" : props.selection}
+              nodeContext={props.nodeContext}
               projectDigest={props.projectDigest}
-              onClearSelection={props.onClearSelection}
+              onClearSelection={isNode ? undefined : props.onClearSelection}
             />
             <div className="tutor-toolbar">
-              {props.disk ? (
+              {props.disk && !isNode ? (
                 <label className="tutor-tool-field">
                   <span>教学模式</span>
                   <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
@@ -344,7 +367,7 @@ export function Tutor(props: TutorProps) {
                       </option>
                     </select>
                   </label>
-                  {!props.offlineOnly && (
+                  {!isNode && !props.offlineOnly && (
                     <label className="tutor-tool-check">
                       <input
                         type="checkbox"
@@ -361,7 +384,11 @@ export function Tutor(props: TutorProps) {
             <textarea
               aria-label="导师问题"
               value={prompt}
-              placeholder={props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）"}
+              placeholder={
+                props.nodeContext
+                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
+                  : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
+              }
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                   e.preventDefault();
@@ -376,7 +403,7 @@ export function Tutor(props: TutorProps) {
             <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
               发送提问
             </button>
-            {props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
+            {!isNode && props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
           </>
         )}
         {busy && reply && (

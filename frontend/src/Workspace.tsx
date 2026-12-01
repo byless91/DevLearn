@@ -6,6 +6,7 @@ import { Tutor, type TutorControls } from "./Tutor";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
+import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
 import {
@@ -111,6 +112,11 @@ export function Workspace() {
   const [graphRetry, setGraphRetry] = useState(0);
   const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean }>();
   const [graphContext, setGraphContext] = useState<GraphMentorContext>();
+  const [nodeStudyTarget, setNodeStudyTarget] = useState<{ packId: string; nodeId: string } | null>(null);
+  const [nodeStudy, setNodeStudy] = useState<NodeStudyData | null>(null);
+  const [nodeStudyLoading, setNodeStudyLoading] = useState(false);
+  const [nodeStudyError, setNodeStudyError] = useState("");
+  const [nodeStudyRetry, setNodeStudyRetry] = useState(0);
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const tutor = useRef<TutorControls>(null);
@@ -141,7 +147,7 @@ export function Workspace() {
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const chapterNumber = course?.lessons.findIndex((lesson) => lesson.id === step);
   const chapterTrack = useRef<HTMLDivElement>(null);
-  const activeChapter = !graphVisible && !contentVisible ? step : "";
+  const activeChapter = !graphVisible && !contentVisible && !nodeStudyTarget ? step : "";
   useChapterMarker(chapterTrack, activeChapter, course?.lessons.map((lesson) => lesson.id).join("/") ?? "");
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
@@ -390,6 +396,45 @@ export function Workspace() {
     return () => { current = false; };
   }, [graphPack, graphRetry]);
 
+  useEffect(() => {
+    if (!nodeStudyTarget) {
+      setNodeStudy(null);
+      setNodeStudyError("");
+      setNodeStudyLoading(false);
+      return;
+    }
+    let active = true;
+    setNodeStudyLoading(true);
+    setNodeStudyError("");
+    void api(`/knowledge/nodes/${nodeStudyTarget.packId}/${nodeStudyTarget.nodeId}`)
+      .then((loaded: NodeStudyData) => {
+        if (active) setNodeStudy(loaded);
+      })
+      .catch((error: Error) => {
+        if (active) {
+          setNodeStudy(null);
+          setNodeStudyError(error.message);
+        }
+      })
+      .finally(() => {
+        if (active) setNodeStudyLoading(false);
+      });
+    return () => { active = false; };
+  }, [nodeStudyTarget, nodeStudyRetry]);
+
+  function openNodeStudy(packId: string, nodeId: string) {
+    setNodeStudyTarget({ packId, nodeId });
+    setGraphVisible(false);
+    setContentVisible(false);
+    setPanel("学习");
+  }
+
+  function returnToGraphFromNode() {
+    const last = nodeStudyTarget;
+    setNodeStudyTarget(null);
+    showGraph(last?.nodeId, last?.packId ?? activeZone);
+  }
+
   function showGraph(id?: string, pack?: string, fromTag = false) {
     if (!fromTag) {
       const focused = document.activeElement;
@@ -403,6 +448,7 @@ export function Workspace() {
       setGraphContext(undefined);
       if (!id) setGraphTarget(undefined);
     }
+    setNodeStudyTarget(null);
     setContentVisible(false);
     setGraphOpened(true);
     setGraphVisible(true);
@@ -432,6 +478,7 @@ export function Workspace() {
   }
 
   function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[] }) {
+    setNodeStudyTarget(null);
     setActiveZone(nextZoneId);
     writeStoredZone(nextZoneId);
     setZoneDraftError("");
@@ -648,6 +695,7 @@ export function Workspace() {
     }
     setLinkVersion(version);
     setSelected({ key: "", selection: "", version: 1 });
+    setNodeStudyTarget(null);
     setGraphVisible(false);
     setContentVisible(false);
     setPanel("学习");
@@ -737,15 +785,18 @@ export function Workspace() {
     }
   }
 
+  const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
   const headerContext = contentVisible
     ? "课程与内容"
     : graphVisible
       ? (knowledge ? `知识关系图谱 · ${knowledge.title}` : "知识关系图谱")
-      : course
-        ? `${domain}　/　${course.title}`
-        : activeZoneInfo
-          ? `${activeZoneInfo.title}　/　暂无课程`
-          : "工程学习空间";
+      : nodeStudyTarget
+        ? `${nodeStudy?.packTitle ?? activeZoneInfo?.title ?? activeZone}　/　知识点 · ${nodeStudy?.title ?? nodeStudyTarget.nodeId}`
+        : course
+          ? `${domain}　/　${course.title}`
+          : activeZoneInfo
+            ? `${activeZoneInfo.title}　/　暂无课程`
+            : "工程学习空间";
 
   const zoneSwitcher = zones.length > 0 ? (
     <div className="app-header-zone">
@@ -774,12 +825,12 @@ export function Workspace() {
       <AppHeader
         zoneSlot={zoneSwitcher}
         contextLabel={headerContext}
-        actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : undefined}
+        actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
         actionRef={contentVisible ? contentBack : undefined}
         onAction={contentVisible ? () => {
           setContentVisible(false);
           requestAnimationFrame(() => contentTrigger.current?.focus());
-        } : graphVisible ? returnToCourse : undefined}
+        } : graphVisible ? returnToCourse : nodeStudyTarget ? returnToGraphFromNode : undefined}
       />
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         <div className="mobilebar-tabs">
@@ -790,23 +841,33 @@ export function Workspace() {
             </button>
           ))}
         </div>
-        {course && <span className="mobilebar-course" title={course.title}>{course.title}</span>}
+        {(nodeStudyActive && nodeStudy)
+          ? <span className="mobilebar-course" title={nodeStudy.title}>{nodeStudy.title}</span>
+          : course && <span className="mobilebar-course" title={course.title}>{course.title}</span>}
       </div>
       <div className="shell-body">
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="rail-nav" role="navigation" aria-label="主导航">
           <button
             className="rail-link"
-            aria-pressed={!graphVisible && !contentVisible}
-            onClick={() => { setContentVisible(false); setGraphVisible(false); setPanel("学习"); }}
+            aria-pressed={!graphVisible && !contentVisible && !nodeStudyTarget}
+            onClick={() => { setNodeStudyTarget(null); setContentVisible(false); setGraphVisible(false); setPanel("学习"); }}
           >
             学习
           </button>
-          <button className="rail-link" aria-pressed={graphVisible} onClick={() => showGraph()}>知识关系图谱</button>
+          <button className="rail-link" aria-pressed={graphVisible || nodeStudyActive} onClick={() => showGraph()}>知识关系图谱</button>
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
             onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
         </div>
-        {course && (() => {
+        {nodeStudyActive ? (
+          <NodeStudyRail
+            node={nodeStudy}
+            loading={nodeStudyLoading}
+            onBackToGraph={returnToGraphFromNode}
+            onSelectNeighbor={(nextId) => nodeStudyTarget && openNodeStudy(nodeStudyTarget.packId, nextId)}
+            onOpenLesson={(id, owner, version) => openProject(owner, id, version)}
+          />
+        ) : course && (() => {
           const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
           const totalCount = course.lessons.length;
           const pct = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;
@@ -925,6 +986,7 @@ export function Workspace() {
             onContextChange={setGraphContext}
             onCloneZone={cloneZone}
             onZoneUpdated={handleZoneUpdated}
+            onOpenNode={openNodeStudy}
             zoneCourses={allProjectPacks
               .filter((item) => (item.knowledgePack ?? defaultZone) === knowledge.packId)
               .map((item) => ({ id: item.id, title: item.title }))}
@@ -933,7 +995,17 @@ export function Workspace() {
               tutor.current?.explain(relation);
             }} />}
         </div>
-        <div className="workbench-chapter" hidden={graphVisible} data-tab={tab}>
+        {nodeStudyActive && (
+          <NodeStudyMain
+            node={nodeStudy}
+            loading={nodeStudyLoading}
+            error={nodeStudyError}
+            onRetry={() => setNodeStudyRetry((value) => value + 1)}
+            onUpdated={setNodeStudy}
+            onDigestChange={(digest) => setNodeStudy((previous) => previous ? { ...previous, digest } : previous)}
+          />
+        )}
+        <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>
         {!project && (
           <section className="zone-empty-card" aria-label="当前专区暂无课程">
             <small>{activeZoneInfo?.title ?? activeZone}</small>
@@ -1010,9 +1082,16 @@ export function Workspace() {
         onKeyDown={(event) => keyResize("right", event)} />
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
+          nodeContext={nodeStudyActive && nodeStudy ? {
+            packId: nodeStudy.packId,
+            packTitle: nodeStudy.packTitle,
+            nodeId: nodeStudy.nodeId,
+            title: nodeStudy.title,
+            type: nodeStudy.type,
+          } : undefined}
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
-          projectDigest={projectDigest}
+          projectDigest={nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest}
           step={step} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}

@@ -1,0 +1,330 @@
+import json
+import sqlite3
+import uuid
+
+from fastapi.testclient import TestClient
+
+from backend.app import knowledge_notes, project_sources
+from backend.app.main import app
+from test_runs import outcome
+from test_security import BASE
+from test_workspaces import pair
+
+
+def test_db_v9_to_v10_migration_and_default_doc_loader(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    with sqlite3.connect(profile / "learning.db") as db:
+        db.executescript("""
+        PRAGMA user_version=9;
+        CREATE TABLE progress (workspace TEXT, step TEXT, status TEXT NOT NULL, PRIMARY KEY(workspace,step));
+        CREATE TABLE project_digests (
+            scope TEXT PRIMARY KEY, source_type TEXT NOT NULL, source_ref TEXT NOT NULL,
+            fetched_at TEXT NOT NULL, manifest TEXT NOT NULL, payload TEXT NOT NULL
+        );
+        INSERT INTO progress VALUES('practice-a','tools','completed');
+        """)
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    # Test load_default_node_doc with an isolated DOCS_ROOT fixture + traversal guard.
+    docs_root = tmp_path / "knowledge-docs"
+    (docs_root / "agent-development").mkdir(parents=True)
+    (docs_root / "agent-development" / "tools.md").write_text(
+        '<!-- devlearn-resources: [{"title":"工具文档","url":"https://docs.python.org/3/","kind":"doc","note":"参考"}] -->\n'
+        "## 大白话解释\n\n工具调用让模型通过结构化参数请求外部能力。\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(knowledge_notes, "DOCS_ROOT", docs_root)
+    assert knowledge_notes.load_default_node_doc("../etc", "passwd") == (None, [])
+    assert knowledge_notes.load_default_node_doc("agent-development", "../tools") == (None, [])
+
+    with TestClient(app, base_url=BASE) as client:
+        assert client.get("/api/knowledge/nodes/agent-development/tools").status_code == 403
+        pair(client)
+        res = client.get("/api/knowledge/nodes/agent-development/tools")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["packId"] == "agent-development"
+        assert data["nodeId"] == "tools"
+        assert data["title"] == "工具调用"
+        assert data["hasDefault"] is True
+        assert data["hasOverride"] is False
+        assert "大白话解释" in data["markdown"]
+        assert len(data["resources"]) == 1 and data["resources"][0]["title"] == "工具文档"
+        assert len(data["neighbors"]) >= 1
+        assert any(item["project"] == "mini-agent" for item in data["lessons"])
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (10,)
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_notes'"
+        ).fetchone() == ("knowledge_notes",)
+        assert db.execute(
+            "SELECT status FROM progress WHERE workspace='practice-a' AND step='tools'"
+        ).fetchone() == ("completed",)
+
+
+def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    sample = tmp_path / "node-repo"
+    (sample / "src").mkdir(parents=True)
+    (sample / "README.md").write_text("# Tool Calling Demo\nNotes.\n", encoding="utf-8")
+    (sample / "src" / "main.py").write_text("def call_tool(name):\n    return name\n", encoding="utf-8")
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        # Missing node / pack -> 404
+        assert client.get("/api/knowledge/nodes/agent-development/nonexistent").status_code == 404
+        assert client.get("/api/knowledge/nodes/nonexistent-pack/tools").status_code == 404
+
+        # Validation failures -> 422 / 403
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": "ok", "resources": []},
+            headers={"X-CSRF-Token": "invalid"},
+        ).status_code == 403
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": "a\x00b", "resources": []},
+        ).status_code == 422
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": "x" * 32_001, "resources": []},
+        ).status_code == 422
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={
+                "markdown": "bad link",
+                "resources": [{"title": "bad", "url": "http://example.com", "kind": "doc", "note": ""}],
+            },
+        ).status_code == 422
+
+        # Save personal override immediately (no draft/publish step)
+        saved = client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={
+                "markdown": "## 我的实战总结\n\n把工具当成带参数 schema 的外部函数。",
+                "resources": [
+                    {
+                        "title": "示例工具仓库",
+                        "url": "https://github.com/octocat/hello-world",
+                        "kind": "github",
+                        "note": "看 dispatch 部分",
+                    }
+                ],
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        view = saved.json()
+        assert view["hasOverride"] is True
+        assert view["updatedAt"] is not None
+        assert "我的实战总结" in view["markdown"]
+        assert len(view["resources"]) == 1
+
+        # Sync local read-only project digest to this node
+        synced = client.post(
+            "/api/knowledge/nodes/agent-development/tools/digest/sync",
+            json={"kind": "local", "target": str(sample)},
+        )
+        assert synced.status_code == 200, synced.text
+        digest = synced.json()
+        assert digest["scope"] == "node:agent-development:tools"
+        assert [f["path"] for f in digest["files"]] == ["README.md", "src/main.py"]
+
+        # Sync mock GitHub digest to another node
+        responses = {
+            "https://api.github.com/repos/demo/tools": json.dumps({"default_branch": "main"}).encode("utf-8"),
+            "https://api.github.com/repos/demo/tools/git/trees/main?recursive=1": json.dumps({
+                "tree": [{"path": "README.md", "type": "blob", "size": 25}]
+            }).encode("utf-8"),
+            "https://raw.githubusercontent.com/demo/tools/main/README.md": b"# Remote Tools\n",
+        }
+        monkeypatch.setattr(
+            project_sources,
+            "github_fetch",
+            lambda url, **_k: responses[url],
+        )
+        gh_sync = client.post(
+            "/api/knowledge/nodes/agent-development/loop/digest/sync",
+            json={"kind": "github", "target": "https://github.com/demo/tools"},
+        )
+        assert gh_sync.status_code == 200, gh_sync.text
+        assert gh_sync.json()["sourceType"] == "github"
+
+    # Restart persistence check + DELETE reset & digest cleanup
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        reloaded = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert reloaded["hasOverride"] is True
+        assert "我的实战总结" in reloaded["markdown"]
+        assert reloaded["digest"]["files"][0]["path"] == "README.md"
+
+        restored = client.delete("/api/knowledge/nodes/agent-development/tools")
+        assert restored.status_code == 200
+        assert restored.json()["hasOverride"] is False
+        assert "我的实战总结" not in restored.json()["markdown"]
+
+        cleared = client.delete("/api/knowledge/nodes/agent-development/tools/digest")
+        assert cleared.status_code == 200 and cleared.json() == {"removed": True}
+        assert client.get("/api/knowledge/nodes/agent-development/tools/digest").json() is None
+
+
+def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    sample = tmp_path / "zone-sample"
+    sample.mkdir()
+    (sample / "README.md").write_text("# Zone Sample\n", encoding="utf-8")
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post("/api/zones", json={"title": "系统设计笔记"}).json()
+        zone_id = created["packId"]
+        rev = created["revision"]
+        # Add a second node "cache"
+        updated = client.put(
+            f"/api/zones/{zone_id}",
+            json={
+                "revision": rev,
+                "title": "系统设计笔记",
+                "summary": "",
+                "sources": {},
+                "nodes": [
+                    *created["nodes"],
+                    {"id": "cache", "title": "缓存策略", "type": "concept", "summary": "多级缓存与失效。", "evidence": [], "projectId": None},
+                ],
+                "edges": [],
+            },
+        ).json()
+        rev = updated["revision"]
+
+        # Save notes + digest on both root and cache
+        for nid in ("root", "cache"):
+            assert client.put(
+                f"/api/knowledge/nodes/{zone_id}/{nid}",
+                json={"markdown": f"note for {nid}", "resources": []},
+            ).status_code == 200
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/{nid}/digest/sync",
+                json={"kind": "local", "target": str(sample)},
+            ).status_code == 200
+
+        # Delete node "cache" -> cleans only cache's note & digest
+        after_node_del = client.put(
+            f"/api/zones/{zone_id}",
+            json={
+                "revision": rev,
+                "title": "系统设计笔记",
+                "summary": "",
+                "sources": {},
+                "nodes": [created["nodes"][0]],
+                "edges": [],
+            },
+        ).json()
+        rev = after_node_del["revision"]
+
+        with sqlite3.connect(profile / "learning.db") as db:
+            assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=? AND node_id='cache'", (zone_id,)).fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope=?", (f"node:{zone_id}:cache",)).fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=? AND node_id='root'", (zone_id,)).fetchone() == (1,)
+            assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope=?", (f"node:{zone_id}:root",)).fetchone() == (1,)
+
+        # Delete entire custom zone -> cleans remaining root note & digest
+        assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": rev}).status_code == 200
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=?", (zone_id,)).fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",)).fetchone() == (0,)
+
+
+def test_tutor_node_context_offline_real_and_progress_isolation(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    sample = tmp_path / "tutor-node-repo"
+    (sample / "src").mkdir(parents=True)
+    (sample / "README.md").write_text("# Node Repo\n", encoding="utf-8")
+    (sample / "src" / "main.py").write_text("def run():\n    return True\n", encoding="utf-8")
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        long_markdown = "## 长文档\n\n" + ("上下文管理核心要点。" * 600)
+        assert len(long_markdown.encode("utf-8")) > 8192
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": long_markdown, "resources": []},
+        ).status_code == 200
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/digest/sync",
+            json={"kind": "local", "target": str(sample)},
+        ).status_code == 200
+
+        # 1. Offline simulated node tutor run cites node title & synced files, does not touch course progress.
+        sim = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "mode": "simulated",
+                "question": "工具调用和普通函数调用有什么区别？",
+                "node": {"packId": "agent-development", "nodeId": "tools"},
+            },
+        )
+        assert sim.status_code == 200, sim.text
+        state, _ = outcome(client, sim.json()["runId"])
+        assert state["status"] == "completed"
+        assert state["sessionId"] == "node/agent-development/tools"
+        assert state["context"]["node"]["title"] == "工具调用"
+        assert state["context"]["projectDigest"]["fileCount"] == 2
+        assert "工具调用" in state["text"]
+        assert "README.md" in state["text"] and "src/main.py" in state["text"]
+
+        # 2. Real mode intercepted via worker.send: zero external calls, markdown truncated <= 8 KiB, readOnlyCourse=True.
+        manager = app.state.manager
+        starts = []
+        original_send = manager.worker.send
+
+        async def capture_send(kind, **fields):
+            if kind == "start":
+                starts.append(fields)
+                return
+            return await original_send(kind, **fields)
+
+        monkeypatch.setattr(manager.worker, "send", capture_send)
+        real_resp = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "question": "请结合源码讲清楚工具调用机制",
+                "node": {"packId": "agent-development", "nodeId": "tools"},
+            },
+        )
+        assert real_resp.status_code == 200, real_resp.text
+        rid = real_resp.json()["runId"]
+        assert len(starts) == 1
+        assert starts[0]["mode"] == "real"
+        assert starts[0]["readOnlyCourse"] is True
+        assert starts[0]["nodeContext"]["nodeId"] == "tools"
+        assert len(starts[0]["nodeContext"]["markdown"].encode("utf-8")) <= 8192
+        assert [f["path"] for f in starts[0]["projectContext"]["files"]] == ["README.md", "src/main.py"]
+        client.portal.call(
+            lambda: manager.receive({"runId": rid, "type": "completed", "payload": {}})
+        )
+        outcome(client, rid)
+        monkeypatch.setattr(manager.worker, "send", original_send)
+
+        # 3. Mutual exclusion -> 422
+        node_ref = {"node": {"packId": "agent-development", "nodeId": "tools"}}
+        for bad in (
+            {**node_ref, "exercise": True},
+            {**node_ref, "testToken": str(uuid.uuid4())},
+            {**node_ref, "disk": {"revision": "0" * 64, "tutorMode": "guided"}},
+            {**node_ref, "relation": {"id": "agent.contains.loop", "graphVersion": "1.0.0"}},
+        ):
+            assert client.post("/api/runs", json={"key": str(uuid.uuid4()), **bad}).status_code == 422
+
+        # 4. Progress table was NEVER polluted by node runs.
+        assert client.get("/api/projects/mini-agent?workspace=practice-a").json()["progress"]["tools"] == "new"
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("SELECT COUNT(*) FROM progress").fetchone() == (0,)

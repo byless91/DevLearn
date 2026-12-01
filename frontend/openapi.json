@@ -1762,6 +1762,328 @@
         }
       }
     },
+    "/api/knowledge/nodes/{pack_id}/{node_id}": {
+      "get": {
+        "summary": "Get Node Study",
+        "operationId": "get_node_study_api_knowledge_nodes__pack_id___node_id__get",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStudyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Node Study",
+        "operationId": "save_node_study_api_knowledge_nodes__pack_id___node_id__put",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeStudyUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStudyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Reset Node Study",
+        "operationId": "reset_node_study_api_knowledge_nodes__pack_id___node_id__delete",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStudyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest": {
+      "get": {
+        "summary": "Get Node Digest",
+        "operationId": "get_node_digest_api_knowledge_nodes__pack_id___node_id__digest_get",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectDigestView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Node Digest Api Knowledge Nodes  Pack Id   Node Id  Digest Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Node Digest",
+        "operationId": "delete_node_digest_api_knowledge_nodes__pack_id___node_id__digest_delete",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/sync": {
+      "post": {
+        "summary": "Sync Node Digest",
+        "operationId": "sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDigestSync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -2974,6 +3296,16 @@
                 "type": "null"
               }
             ]
+          },
+          "node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeContextBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -4041,6 +4373,261 @@
         ],
         "title": "ModelStatus"
       },
+      "NodeContextBrief": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "title": "Packid"
+          },
+          "packTitle": {
+            "type": "string",
+            "title": "Packtitle"
+          },
+          "nodeId": {
+            "type": "string",
+            "title": "Nodeid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "packId",
+          "packTitle",
+          "nodeId",
+          "title",
+          "type"
+        ],
+        "title": "NodeContextBrief"
+      },
+      "NodeNeighbor": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "concept",
+              "framework",
+              "library",
+              "architecture",
+              "pattern",
+              "tool",
+              "project"
+            ],
+            "title": "Type"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming"
+            ],
+            "title": "Direction"
+          },
+          "edgeKind": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "requires",
+              "uses",
+              "implements",
+              "extends",
+              "alternative_to",
+              "teaches",
+              "related_to"
+            ],
+            "title": "Edgekind"
+          },
+          "edgeLabel": {
+            "type": "string",
+            "title": "Edgelabel"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "type",
+          "direction",
+          "edgeKind",
+          "edgeLabel",
+          "reason"
+        ],
+        "title": "NodeNeighbor"
+      },
+      "NodeRef": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Packid"
+          },
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Nodeid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "packId",
+          "nodeId"
+        ],
+        "title": "NodeRef"
+      },
+      "NodeStudyUpdate": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "maxLength": 32000,
+            "title": "Markdown"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Resources"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "markdown"
+        ],
+        "title": "NodeStudyUpdate"
+      },
+      "NodeStudyView": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Packid"
+          },
+          "packTitle": {
+            "type": "string",
+            "title": "Packtitle"
+          },
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Nodeid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "concept",
+              "framework",
+              "library",
+              "architecture",
+              "pattern",
+              "tool",
+              "project"
+            ],
+            "title": "Type"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "title": "Resources"
+          },
+          "hasOverride": {
+            "type": "boolean",
+            "title": "Hasoverride"
+          },
+          "hasDefault": {
+            "type": "boolean",
+            "title": "Hasdefault"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          },
+          "neighbors": {
+            "items": {
+              "$ref": "#/components/schemas/NodeNeighbor"
+            },
+            "type": "array",
+            "title": "Neighbors"
+          },
+          "lessons": {
+            "items": {
+              "$ref": "#/components/schemas/LessonLink"
+            },
+            "type": "array",
+            "title": "Lessons"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDigestView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "packId",
+          "packTitle",
+          "nodeId",
+          "title",
+          "type",
+          "summary",
+          "markdown",
+          "resources",
+          "hasOverride",
+          "hasDefault",
+          "neighbors",
+          "lessons"
+        ],
+        "title": "NodeStudyView"
+      },
       "PackConfirmation": {
         "properties": {
           "token": {
@@ -4939,6 +5526,16 @@
               }
             ],
             "title": "Project"
+          },
+          "node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

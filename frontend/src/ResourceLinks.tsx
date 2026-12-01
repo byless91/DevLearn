@@ -170,6 +170,7 @@ export function ResourceLinksEditor({ label, resources, disabled = false, onChan
 
 export interface ProjectResourcesPanelProps {
   projectId: string;
+  digestBasePath?: string;
   resources: CourseResource[];
   digest: ProjectDigest | null;
   onDigestChange: (digest: ProjectDigest | null) => void;
@@ -177,10 +178,12 @@ export interface ProjectResourcesPanelProps {
 
 export function ProjectResourcesPanel({
   projectId,
+  digestBasePath,
   resources,
   digest,
   onDigestChange,
 }: ProjectResourcesPanelProps) {
+  const basePath = digestBasePath ?? `/projects/${projectId}`;
   const firstGithub = resources.find((item) => item.kind === "github")?.url ?? "";
   const [panelOpen, setPanelOpen] = useState(false);
   const [syncKind, setSyncKind] = useState<"github" | "local">(firstGithub ? "github" : "local");
@@ -200,7 +203,7 @@ export function ProjectResourcesPanel({
     setError("");
     setNotice("");
     try {
-      const updated: ProjectDigest = await api(`/projects/${projectId}/digest/sync`, {
+      const updated: ProjectDigest = await api(`${basePath}/digest/sync`, {
         kind,
         target: clean,
       });
@@ -237,7 +240,7 @@ export function ProjectResourcesPanel({
     setError("");
     setNotice("");
     try {
-      await api(`/projects/${projectId}/digest`, {}, "DELETE");
+      await api(`${basePath}/digest`, {}, "DELETE");
       onDigestChange(null);
       setNotice("已清除本项目源码读取缓存。");
     } catch (cause) {

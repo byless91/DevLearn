@@ -6,7 +6,7 @@
 3. **补强高质量“说人话”学习内容**：为 Agent 专区全部 22 个知识点编写通俗实战内容，并将 `Mini Agent` 扩写为 5 章递进式真实学习流程；
 4. **解放代码练习自测**：支持在页面编辑器代码上免绑定本机目录直接一键跑测，并让自编课程支持 Python 单文件代码练习题测试。
 
-**状态**　**2026-11-30：P11-A（体验减法与编码区解放）已独立验收并获用户批准提交推送；用户已批准实施 P11-B（图谱知识点可打开学习页），P11-C/D 待逐批验收后确认**（按 `P11-A → P11-B → P11-C → P11-D` 四个独立小批次逐批批准、实施、验收与提交）。阶段起始提交 `f9380b4`（P10-B 已推送至 `origin/main`）。
+**状态**　**2026-12-01：P11-A（`ab0e296`）与 P11-B（图谱知识点可打开学习页）均已独立验收并获用户批准提交推送；P11-C/D 待按交接文档逐批实施与验收**（按 `P11-A → P11-B → P11-C → P11-D` 四个独立小批次逐批批准、实施、验收与提交）。阶段起始提交 `f9380b4`（P10-B 已推送至 `origin/main`）。
 
 > **适度与克制承诺（遵循 D-01–D-08）**：
 > - **零新增运行依赖**：前后端不引入任何新第三方运行库或 Docker/多语言判题依赖；
@@ -144,4 +144,8 @@
   - 用户批准提交推送 P10-B（提交 `f9380b4`），并确认 P11 全部需求方向后批准实施 **P11-A（体验减法与编码区解放）**。
   - 变更范围：零数据库迁移、零新增依赖、零新增源码文件；后端更新 `runs.py`（移除 `Mini Agent` 真实模式固定问题/512 字选区硬锁）、`packs.py`、`author.py`（支持已发布自编课原地修改、自动递增补丁版本号再发布并保留原章节 `progress` 进度）；Agent 更新 `agent/src/session.ts` 并重建 `agent/dist`；前端更新 `Tutor.tsx`、`TutorThread.tsx`（去除 `readOnly`、默认空白 + `placeholder` + 发后清空 + `Ctrl+Enter`）、`LessonPane.tsx`、`style.css`（撑满中栏、高度提升、一键「全屏编码 / `Esc` 退出」、底边拖拽调高把手、未绑定时隐藏冗余 `练习 A/B` 切换）、`Author.tsx`、`LocalContent.tsx`（原地修订更新发布 + 保留另存为新课）；同步测试 7 份（`test_runs.py`、`test_course.py`、`test_author.py`、`session.test.mjs`、`author_browser.mjs`、`course_browser.mjs`、`browser.mjs`）。
   - 独立验证：`openapi-typescript --check` 与 `tsc --noEmit` 退出 `0`；CSS Token 审计 0 违规；`agent/dist` 与 `frontend/dist` 干净重建（`index-CpSgA8sw.js` / `index-HMf-XBav.css` 核对一致）；离线 Node 单测 **12/12 通过**；全量离线后端 `pytest test --ignore=test/test_launcher.py -q` **70 passed, 2 skipped**；主会话全部 4 组隔离端口 Edge 回归（`author_browser.mjs --workbench-visual`、`--visual`、`--assistant`、`course_browser.mjs`）全部退出 `0`；人工目视审计 3 张新版截图（`p11a-editor-fullscreen.png`、`desktop-first-lesson.png`、`dark-diff.png`）全部达标。未实跑占用固定 `8765` 端口的 `test_launcher.py` / `browser.mjs` / `launcher_browser.mjs`，未触发真实付费模型调用。
-  - 2026-11-30 用户批准提交推送 P11-A，并批准实施 **P11-B（图谱知识点可打开学习页）**。
+  - 2026-11-30 用户批准提交推送 P11-A（提交 `ab0e296`），并批准实施 **P11-B（图谱知识点可打开学习页）**。
+- **2026-12-01 · P11-B 实施与独立验收**：
+  - 变更范围：零新运行依赖；后端升级 SQLite `user_version 9 → 10`（新增 `knowledge_notes` 表），扩展 `storage.py`、`zones.py`（删节点/删专区同事务清理 `knowledge_notes` 与 `project_digests`）、`contracts.py`、`runs.py`、`main.py` 并新增 `backend/app/knowledge_notes.py`（按需加载 `content/knowledge-docs/<pack>/<node>.md` 默认文档 + `GET/PUT/DELETE /api/knowledge/nodes/{pack}/{node}` 即改即存与恢复默认 + 100% 复用 `project_sources.py` 的节点级读码 API）；Agent 更新 `agent/src/index.ts`、`session.ts`（重建 `agent/dist`，`<knowledge_node_context>` 与 `<external_project_context>` 双重不可信数据隔离及离线模拟指引）；前端新增 `frontend/src/NodeStudy.tsx`，更新 `Graph.tsx`（详情抽屉主按钮 + 画布双击打开）、`ResourceLinks.tsx`（支持 `digestBasePath` 零重复复用）、`Workspace.tsx`、`Tutor.tsx`、`TutorThread.tsx`、`style.css`；同步 `frontend/openapi.json`、`frontend/src/schema.d.ts` 及测试 8 份（新增 `test/test_knowledge_notes.py`）。
+  - 独立验证：`scripts/export_api.py` + `openapi-typescript --check` 与 `tsc --noEmit` 退出 `0`；CSS Token 审计 0 违规；`agent/dist` 与 `frontend/dist` 干净重建（`index-BLW3KwcE.js` / `index-CChUGfx2.css` 核对一致）；离线 Node 单测 **13/13 通过**；全量离线后端 `pytest test --ignore=test/test_launcher.py -q` **74 passed, 2 skipped**；主会话全部 4 组隔离端口 Edge 回归（`author_browser.mjs --workbench-visual`、`--visual`、`--assistant`、`course_browser.mjs`）全部退出 `0`；人工目视审计 3 张新版截图（`p11b-node-study.png`、`p11b-node-edit.png`、`graph-desktop.png`）全部达标。未实跑占用固定 `8765` 端口的 `test_launcher.py` / `browser.mjs` / `launcher_browser.mjs`，未触发真实付费外部模型或公网 GitHub 请求。
+  - 2026-12-01 用户批准提交推送 P11-B，并要求生成 P11-C / P11-D 执行交接文档移交新会话继续实施，完成后交回主会话验收与签核。

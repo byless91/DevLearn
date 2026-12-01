@@ -339,9 +339,19 @@ def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
                     )
 
                 placeholders = ",".join("?" for _ in removed_ids)
+                sorted_removed = sorted(removed_ids)
                 db.execute(
                     f"DELETE FROM knowledge_tags WHERE pack_id=? AND node_id IN ({placeholders})",
-                    (zone_id, *sorted(removed_ids)),
+                    (zone_id, *sorted_removed),
+                )
+                db.execute(
+                    f"DELETE FROM knowledge_notes WHERE pack_id=? AND node_id IN ({placeholders})",
+                    (zone_id, *sorted_removed),
+                )
+                digest_scopes = [f"node:{zone_id}:{nid}" for nid in sorted_removed]
+                db.execute(
+                    f"DELETE FROM project_digests WHERE scope IN ({placeholders})",
+                    tuple(digest_scopes),
                 )
 
             updated = db.execute(
@@ -386,6 +396,8 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
             if removed.rowcount != 1:
                 raise HTTPException(409, "专区修订已变更，请刷新后重试")
             db.execute("DELETE FROM knowledge_tags WHERE pack_id=?", (zone_id,))
+            db.execute("DELETE FROM knowledge_notes WHERE pack_id=?", (zone_id,))
+            db.execute("DELETE FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",))
     except HTTPException:
         raise
     except sqlite3.Error as exc:

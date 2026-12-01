@@ -638,6 +638,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/nodes/{pack_id}/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Node Study */
+        get: operations["get_node_study_api_knowledge_nodes__pack_id___node_id__get"];
+        /** Save Node Study */
+        put: operations["save_node_study_api_knowledge_nodes__pack_id___node_id__put"];
+        post?: never;
+        /** Reset Node Study */
+        delete: operations["reset_node_study_api_knowledge_nodes__pack_id___node_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Node Digest */
+        get: operations["get_node_digest_api_knowledge_nodes__pack_id___node_id__digest_get"];
+        put?: never;
+        post?: never;
+        /** Delete Node Digest */
+        delete: operations["delete_node_digest_api_knowledge_nodes__pack_id___node_id__digest_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Node Digest */
+        post: operations["sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -1069,6 +1123,7 @@ export interface components {
             disk?: components["schemas"]["DiskContext"] | null;
             check?: components["schemas"]["CheckContext"] | null;
             projectDigest?: components["schemas"]["ProjectDigestBrief"] | null;
+            node?: components["schemas"]["NodeContextBrief"] | null;
         };
         /** CourseResource */
         CourseResource: {
@@ -1472,6 +1527,92 @@ export interface components {
              */
             gateway: "untested";
         };
+        /** NodeContextBrief */
+        NodeContextBrief: {
+            /** Packid */
+            packId: string;
+            /** Packtitle */
+            packTitle: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+        };
+        /** NodeNeighbor */
+        NodeNeighbor: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "outgoing" | "incoming";
+            /**
+             * Edgekind
+             * @enum {string}
+             */
+            edgeKind: "contains" | "requires" | "uses" | "implements" | "extends" | "alternative_to" | "teaches" | "related_to";
+            /** Edgelabel */
+            edgeLabel: string;
+            /** Reason */
+            reason: string;
+        };
+        /** NodeRef */
+        NodeRef: {
+            /** Packid */
+            packId: string;
+            /** Nodeid */
+            nodeId: string;
+        };
+        /** NodeStudyUpdate */
+        NodeStudyUpdate: {
+            /** Markdown */
+            markdown: string;
+            /** Resources */
+            resources?: components["schemas"]["CourseResource"][];
+        };
+        /** NodeStudyView */
+        NodeStudyView: {
+            /** Packid */
+            packId: string;
+            /** Packtitle */
+            packTitle: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
+            /** Summary */
+            summary: string;
+            /** Markdown */
+            markdown: string;
+            /** Resources */
+            resources: components["schemas"]["CourseResource"][];
+            /** Hasoverride */
+            hasOverride: boolean;
+            /** Hasdefault */
+            hasDefault: boolean;
+            /** Updatedat */
+            updatedAt?: string | null;
+            /** Neighbors */
+            neighbors: components["schemas"]["NodeNeighbor"][];
+            /** Lessons */
+            lessons: components["schemas"]["LessonLink"][];
+            digest?: components["schemas"]["ProjectDigestView"] | null;
+        };
         /** PackConfirmation */
         PackConfirmation: {
             /**
@@ -1815,6 +1956,7 @@ export interface components {
             testToken?: string | null;
             /** Project */
             project?: string | null;
+            node?: components["schemas"]["NodeRef"] | null;
         };
         /** State */
         State: {
@@ -3477,6 +3619,206 @@ export interface operations {
             header?: never;
             path: {
                 project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDigestSync"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_study_api_knowledge_nodes__pack_id___node_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStudyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_node_study_api_knowledge_nodes__pack_id___node_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeStudyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStudyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_node_study_api_knowledge_nodes__pack_id___node_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStudyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_digest_api_knowledge_nodes__pack_id___node_id__digest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestView"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_node_digest_api_knowledge_nodes__pack_id___node_id__digest_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
             };
             cookie?: never;
         };

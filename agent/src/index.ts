@@ -11,6 +11,16 @@ export interface ProjectContext {
   files: { path: string; reason: string; content: string }[];
 }
 
+export interface NodeContext {
+  packId: string;
+  packTitle: string;
+  nodeId: string;
+  title: string;
+  type: string;
+  summary: string;
+  markdown: string;
+}
+
 export interface Snapshot {
   project: string;
   packVersion?: string;
@@ -27,6 +37,13 @@ export interface Snapshot {
     sourceRef: string;
     fileCount: number;
     totalBytes: number;
+  };
+  node?: {
+    packId: string;
+    packTitle: string;
+    nodeId: string;
+    title: string;
+    type: string;
   };
   disk?: {
     revision: string;
@@ -61,6 +78,7 @@ export interface Start {
   skillVersion?: string;
   author?: AuthorPrompt;
   projectContext?: ProjectContext;
+  nodeContext?: NodeContext;
   readOnlyCourse?: boolean;
 }
 
@@ -189,11 +207,18 @@ async function execute(cmd: Start, signal: AbortSignal) {
     }
     if (cmd.mode === "real") {
       const { teach } = await import("./session.js");
-      if (cmd.readOnlyCourse || cmd.projectContext) {
+      if (cmd.readOnlyCourse || cmd.projectContext || cmd.nodeContext) {
         await teach(cmd, signal, emit, []);
       } else {
         const { lessonTools } = await import("./tools.js");
         await teach(cmd, signal, emit, lessonTools(cmd, signal, emit));
+      }
+    } else if (cmd.nodeContext) {
+      const { simulateNodeGuidance } = await import("./session.js");
+      const chunks = [simulateNodeGuidance(cmd.nodeContext, cmd.projectContext), ...skillHint];
+      for (const text of chunks) {
+        await delay(35, undefined, { signal });
+        await emit("delta", { text });
       }
     } else {
       if (cmd.exercise) {

@@ -32,7 +32,7 @@ def test_db_v8_to_v9_migration_and_github_parser(tmp_path, monkeypatch):
         assert client.get("/api/projects/vibe-coding-starter/digest").json() is None
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (9,)
+        assert db.execute("PRAGMA user_version").fetchone() == (10,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='project_digests'"
         ).fetchone() == ("project_digests",)

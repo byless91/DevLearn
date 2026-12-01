@@ -20,7 +20,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         interrupted = []
@@ -53,7 +53,11 @@ class History:
             self.db.execute("""CREATE TABLE IF NOT EXISTS project_digests (
                 scope TEXT PRIMARY KEY, source_type TEXT NOT NULL, source_ref TEXT NOT NULL,
                 fetched_at TEXT NOT NULL, manifest TEXT NOT NULL, payload TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=9")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS knowledge_notes (
+                pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL,
+                resources TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY(pack_id, node_id))""")
+            self.db.execute("PRAGMA user_version=10")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -105,7 +109,12 @@ class History:
                 "UPDATE runs SET view=? WHERE id=?",
                 (json.dumps(view, ensure_ascii=False), run.id),
             )
-            if run.status == "completed" and run.body.relation is None and run.body.testToken is None:
+            if (
+                run.status == "completed"
+                and run.body.relation is None
+                and run.body.testToken is None
+                and getattr(run.body, "node", None) is None
+            ):
                 self.db.execute(
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.storage_scope, run.body.step, "learning"),
@@ -132,6 +141,7 @@ class History:
                 "author" if session_id.startswith("author/")
                 else "check" if context.get("check")
                 else "relation" if context.get("relation")
+                else "node" if context.get("node")
                 else "tutor"
             ),
             "status": view["status"],
@@ -183,6 +193,7 @@ class History:
         row = self.db.execute(
             "SELECT view FROM runs WHERE workspace=? AND step=? "
             "AND json_extract(view,'$.context.relation') IS NULL "
+            "AND json_extract(view,'$.context.node') IS NULL "
             "AND json_extract(view,'$.context.check') IS NULL ORDER BY rowid DESC LIMIT 1",
             (workspace, step),
         ).fetchone()
