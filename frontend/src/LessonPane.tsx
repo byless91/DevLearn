@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { api } from "./api";
-import { CheckResultCard, ExercisePanel, PageExercisePanel, type CheckResult } from "./ExercisePanel";
+import { CheckResultCard, ExercisePanel, type CheckCase, type CheckResult } from "./ExercisePanel";
 import { extractProgressiveHints, LessonReading } from "./LessonReading";
+import type { NodeStudyData } from "./NodeStudy";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
 import type { Knowledge } from "./Graph";
 import type { components } from "./schema";
@@ -80,7 +81,87 @@ const knowledgeTypeColors: Record<Knowledge["nodes"][number]["type"], string> = 
   project: "#c2410c",
 };
 
+const knowledgeTypeLabels: Record<Knowledge["nodes"][number]["type"], string> = {
+  domain: "领域",
+  concept: "概念",
+  framework: "框架",
+  library: "库",
+  architecture: "架构",
+  pattern: "模式",
+  tool: "工具与语言",
+  project: "项目",
+};
+
 const trimPeriod = (value: string) => value.trim().replace(/[。.]+$/u, "");
+
+function extractLeadParagraph(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  const collected: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      if (collected.length > 0) break;
+      continue;
+    }
+    if (inFence) continue;
+    if (!line) {
+      if (collected.length > 0) break;
+      continue;
+    }
+    if (/^#{1,6}\s/.test(line) || /^---+$/.test(line)) {
+      if (collected.length > 0) break;
+      continue;
+    }
+    collected.push(line.replace(/^>\s?/, "").replace(/^[-*+]\s+/, ""));
+  }
+  const plain = collected
+    .join(" ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > 220 ? plain.slice(0, 219) + "…" : plain;
+}
+
+function extractTroubleshootingSnippet(code: string, focusPattern?: string, maxChars = 2048): string {
+  const normalized = code.trim();
+  if (!normalized) return "";
+  if (focusPattern) {
+    const lines = code.split(/\r?\n/);
+    const hit = lines.findIndex((line) => line.includes(focusPattern));
+    if (hit >= 0) {
+      let start = Math.max(0, hit - 10);
+      for (let i = hit; i >= Math.max(0, hit - 25); i--) {
+        if (/^(?:async\s+)?def\s+/.test(lines[i])) {
+          start = i;
+          break;
+        }
+      }
+      let end = Math.min(lines.length, hit + 25);
+      for (let i = hit + 1; i < Math.min(lines.length, start + 45); i++) {
+        if (/^(?:async\s+)?def\s+|^if\s+__name__\s*==/.test(lines[i])) {
+          end = i;
+          break;
+        }
+      }
+      const snippet = lines.slice(start, end).join("\n").trim();
+      if (snippet) return snippet.slice(0, maxChars);
+    }
+  }
+  return normalized.slice(0, maxChars);
+}
+
+function buildTroubleshootQuestion(failedCase: CheckCase, stepTitle: string): string {
+  const parts = [`我在「${stepTitle}」运行测试时，用例「${failedCase.name}」未通过`];
+  if (failedCase.detail) parts.push(`原因：${failedCase.detail}`);
+  if (failedCase.expected != null) parts.push(`期望：${failedCase.expected}`);
+  if (failedCase.actual != null) parts.push(`实际：${failedCase.actual}`);
+  parts.push("请结合我当前的代码帮我排查哪里出了问题，先给我关键排查思路。");
+  const text = parts.join("；");
+  return text.length <= 500 ? text : text.slice(0, 499) + "…";
+}
 
 export interface LessonPaneProps {
   course: Course;
@@ -120,6 +201,8 @@ export interface LessonPaneProps {
   onResetScratch: () => void;
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
+  onOpenNodeStudy: (packId: string, nodeId: string) => void;
+  onAskTutor: (question: string, selectionOverride?: string) => void;
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;
   onComplete: () => void;
@@ -168,6 +251,8 @@ export function LessonPane({
   onResetScratch,
   onSelectTab,
   onShowGraph,
+  onOpenNodeStudy,
+  onAskTutor,
   onChooseWorkspace,
   onOpenBindingDialog,
   onComplete,
@@ -185,10 +270,25 @@ export function LessonPane({
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
   const [resizingCode, setResizingCode] = useState(false);
   const [pageChecks, setPageChecks] = useState<Record<string, { running: boolean; result?: CheckResult; error: string }>>({});
+  const [testDrawerOpenByLesson, setTestDrawerOpenByLesson] = useState<Record<string, boolean>>({});
   const [customConfirmOpen, setCustomConfirmOpen] = useState(false);
   const [customResetTick, setCustomResetTick] = useState(0);
   const [revealedHintsByLesson, setRevealedHintsByLesson] = useState<Record<string, number>>({});
+  const [quickConcept, setQuickConcept] = useState<{
+    packId: string;
+    nodeId: string;
+    fallbackTitle: string;
+    fallbackType?: Knowledge["nodes"][number]["type"];
+    fallbackSummary?: string;
+    loading: boolean;
+    data?: NodeStudyData;
+    error?: string;
+  } | null>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
+  const testDrawerRef = useRef<HTMLElement | null>(null);
+  const quickConceptSeqRef = useRef(0);
+  const quickConceptTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const quickConceptCardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
@@ -201,7 +301,33 @@ export function LessonPane({
   useEffect(() => {
     setTaskExpanded(false);
     setCustomConfirmOpen(false);
+    setQuickConcept(null);
   }, [lessonKey, tab]);
+
+  useEffect(() => {
+    if (!quickConcept) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !codeFullscreen) {
+        event.preventDefault();
+        setQuickConcept(null);
+        requestAnimationFrame(() => quickConceptTriggerRef.current?.focus({ preventScroll: true }));
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (quickConceptCardRef.current?.contains(target)) return;
+      if (quickConceptTriggerRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest(".knowledge-links")) return;
+      setQuickConcept(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [quickConcept, codeFullscreen]);
 
   useEffect(() => {
     if (tab === "测试") setCodeFullscreen(false);
@@ -261,7 +387,10 @@ export function LessonPane({
     : undefined;
   const customHasDraft = Boolean(customDraft && customDraft.text !== customStarter);
   const currentPageCheck = pageChecks[lessonKey];
+  const hasPageCheckActivity = Boolean(currentPageCheck?.running || currentPageCheck?.result || currentPageCheck?.error);
+  const testDrawerOpen = testDrawerOpenByLesson[lessonKey] ?? hasPageCheckActivity;
   const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
+  const builtinFocusPattern = course.builtIn ? `TODO ${String(chapterNumber + 1).padStart(2, "0")}` : undefined;
   const parsedHints = extractProgressiveHints(chapter.markdown);
   const totalHints = parsedHints?.hints.length ?? 0;
   const revealedHints = Math.min(totalHints, revealedHintsByLesson[lessonKey] ?? 0);
@@ -272,32 +401,85 @@ export function LessonPane({
     }));
   };
 
+  function openQuickConcept(
+    nodeId: string,
+    trigger: HTMLButtonElement,
+    item?: Knowledge["nodes"][number],
+  ) {
+    const packId = course.knowledgePack;
+    if (quickConcept && quickConcept.packId === packId && quickConcept.nodeId === nodeId) {
+      setQuickConcept(null);
+      return;
+    }
+    quickConceptTriggerRef.current = trigger;
+    const seq = ++quickConceptSeqRef.current;
+    setQuickConcept({
+      packId,
+      nodeId,
+      fallbackTitle: item?.title ?? nodeId,
+      fallbackType: item?.type,
+      fallbackSummary: item?.summary,
+      loading: true,
+    });
+    void api(`/knowledge/nodes/${packId}/${nodeId}`)
+      .then((loaded: NodeStudyData) => {
+        if (quickConceptSeqRef.current !== seq) return;
+        setQuickConcept((prev) => (prev && prev.packId === packId && prev.nodeId === nodeId
+          ? { ...prev, loading: false, data: loaded, error: undefined }
+          : prev));
+      })
+      .catch((cause: Error) => {
+        if (quickConceptSeqRef.current !== seq) return;
+        setQuickConcept((prev) => (prev && prev.packId === packId && prev.nodeId === nodeId
+          ? { ...prev, loading: false, error: cause.message || "暂时无法读取知识点详情" }
+          : prev));
+      });
+  }
+
+  function handleAskTutorForCase(failedCase: CheckCase, mode: "builtin" | "custom" | "disk") {
+    if (tutorBusy) return;
+    const code = mode === "builtin"
+      ? ensureScratchBuffer(buffers, bufferKey, course.starter).text
+      : mode === "custom"
+        ? ensureScratchBuffer(buffers, customPythonKey, customStarter).text
+        : (buffers.get(bufferKey)?.text ?? diskFile?.text ?? "");
+    const snippet = extractTroubleshootingSnippet(
+      code,
+      mode === "custom" ? undefined : builtinFocusPattern,
+    );
+    const question = buildTroubleshootQuestion(failedCase, chapter.title);
+    onAskTutor(question, snippet);
+  }
+
   async function runPageTest(trusted = false) {
     if (currentPageCheck?.running) return;
+    const scrollDrawerIntoView = () => {
+      requestAnimationFrame(() => {
+        testDrawerRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
+      });
+    };
+    const targetLessonKey = lessonKey;
     if (isCustomPython && !trusted && !trustedCustomCourse) {
-      setCodeFullscreen(false);
       setCustomConfirmOpen(true);
+      setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
+      scrollDrawerIntoView();
       return;
     }
     if (isCustomPython && trusted) {
       onTrustCustomCourse();
       setCustomConfirmOpen(false);
     }
-    const targetLessonKey = lessonKey;
     const code = canRunBuiltinPageTest
       ? ensureScratchBuffer(buffers, bufferKey, course.starter).text
       : ensureScratchBuffer(buffers, customPythonKey, customStarter).text;
+    setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
     if (!code.trim()) {
       setPageChecks((prev) => ({
         ...prev,
         [targetLessonKey]: { running: false, result: undefined, error: "当前代码为空，请先填写代码再运行测试。" },
       }));
+      scrollDrawerIntoView();
       return;
-    }
-    if (canRunBuiltinPageTest && tab !== "测试") {
-      onSelectTab("测试");
-    } else if (isCustomPython) {
-      setCodeFullscreen(false);
     }
     setPageChecks((prev) => ({
       ...prev,
@@ -314,6 +496,7 @@ export function LessonPane({
         ...prev,
         [targetLessonKey]: { running: false, result, error: "" },
       }));
+      scrollDrawerIntoView();
     } catch (cause) {
       setPageChecks((prev) => ({
         ...prev,
@@ -323,6 +506,7 @@ export function LessonPane({
           error: cause instanceof Error ? cause.message : "测试运行失败，请重试。",
         },
       }));
+      scrollDrawerIntoView();
     }
   }
 
@@ -418,6 +602,112 @@ export function LessonPane({
     </div>
   ) : null;
 
+  const renderInlineTestDrawer = (mode: "builtin" | "custom") => {
+    const showTrust = mode === "custom" && customConfirmOpen && !trustedCustomCourse;
+    if (!hasPageCheckActivity && !showTrust) return null;
+    const result = currentPageCheck?.result;
+    const running = Boolean(currentPageCheck?.running);
+    const error = currentPageCheck?.error ?? "";
+    const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
+    const totalCount = result?.cases.length ?? 0;
+    const drawerState = showTrust
+      ? "pending"
+      : running
+        ? "active"
+        : error
+          ? "fail"
+          : result?.passed
+            ? "pass"
+            : "fail";
+    const summaryText = showTrust
+      ? "待确认运行自编测试"
+      : running
+        ? "正在运行测试…"
+        : error
+          ? "测试未能完成"
+          : result?.passed
+            ? `全部通过 · ${passedCount} / ${totalCount}`
+            : `未通过 · ${passedCount} / ${totalCount}`;
+    const expanded = testDrawerOpen || showTrust;
+    return (
+      <section
+        ref={testDrawerRef}
+        className="code-test-drawer"
+        aria-label="本步测试"
+        data-state={drawerState}
+        data-open={expanded ? "true" : "false"}
+      >
+        <div className="code-test-drawer-bar">
+          <div className="code-test-drawer-title">
+            <span className="code-test-drawer-dot" aria-hidden="true" />
+            <strong>{summaryText}</strong>
+            {result && !running && !showTrust && (
+              <small className="code-test-drawer-meta">
+                {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
+                {" · "}
+                {result.revision.slice(0, 8)}
+              </small>
+            )}
+          </div>
+          <div className="code-test-drawer-actions">
+            {!showTrust && (
+              <button
+                type="button"
+                disabled={running}
+                title="快捷键 Ctrl+Enter"
+                onClick={() => void runPageTest(false)}
+              >
+                重新运行
+              </button>
+            )}
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => {
+                if (showTrust) {
+                  setCustomConfirmOpen(false);
+                } else {
+                  setTestDrawerOpenByLesson((prev) => ({ ...prev, [lessonKey]: !testDrawerOpen }));
+                }
+              }}
+            >
+              {expanded ? "收起测试" : "展开测试"}
+            </button>
+          </div>
+        </div>
+        {expanded && (
+          <div className="code-test-drawer-body">
+            {showTrust ? (
+              <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
+                <p>将使用本机 Python 在 5 秒限时临时目录运行本课自编测试代码，请确认来源可信。</p>
+                <div className="actions">
+                  <button type="button" className="primary" onClick={() => void runPageTest(true)}>
+                    确认并运行
+                  </button>
+                  <button type="button" onClick={() => setCustomConfirmOpen(false)}>取消</button>
+                </div>
+              </div>
+            ) : (
+              <CheckResultCard
+                variant="drawer"
+                result={result}
+                running={running}
+                error={error}
+                progress={progress}
+                completionBusy={completionBusy}
+                busyTutor={tutorBusy}
+                nextChapterNumber={nextLesson ? chapterNumber + 2 : undefined}
+                onComplete={onComplete}
+                onNextChapter={nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
+                onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, mode)}
+              />
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   const renderCodeRegion = (includeCompactTabs: boolean) => {
     if (binding && (diskError || !diskFile)) {
       return (
@@ -443,9 +733,7 @@ export function LessonPane({
     const editorReadOnly = !course.builtIn || Boolean(pending || (binding && !binding.writable));
     const editorDiff = tab === "Diff";
     const persistBuiltinScratch = Boolean(course.builtIn && !binding && !editorReadOnly && !editorDiff && !pending);
-    const focusPattern = course.builtIn && !pending && !editorDiff
-      ? `TODO ${String(chapterNumber + 1).padStart(2, "0")}`
-      : undefined;
+    const focusPattern = course.builtIn && !pending && !editorDiff ? builtinFocusPattern : undefined;
 
     const editorNode = (
       <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
@@ -462,6 +750,7 @@ export function LessonPane({
           focusPattern={focusPattern}
           buffers={pending ? previews : buffers}
           onTextChange={persistBuiltinScratch ? (text) => writeScratch(bufferKey, text, course.starter) : undefined}
+          onRunShortcut={canRunBuiltinPageTest && !pending && !editorDiff ? () => void runPageTest(false) : undefined}
           onSelection={(selection, version) => {
             if (!pending) onSelection(selection, version);
           }}
@@ -592,6 +881,7 @@ export function LessonPane({
                 </div>
               </div>
               {editorNode}
+              {canRunBuiltinPageTest && !pending && !editorDiff && renderInlineTestDrawer("builtin")}
               {!codeFullscreen && (
                 <div
                   className="code-resize-handle"
@@ -703,9 +993,11 @@ export function LessonPane({
               readOnly={false}
               buffers={buffers}
               onTextChange={(text) => writeScratch(customPythonKey, text, customStarter)}
+              onRunShortcut={() => void runPageTest(false)}
               onSelection={onSelection}
             />
           </Suspense>
+          {renderInlineTestDrawer("custom")}
           {!codeFullscreen && (
             <div
               className="code-resize-handle"
@@ -734,25 +1026,6 @@ export function LessonPane({
             />
           )}
         </div>
-        {customConfirmOpen && !trustedCustomCourse && (
-          <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
-            <p>将使用本机 Python 在 5 秒限时临时目录运行本课自编测试代码，请确认来源可信。</p>
-            <div className="actions">
-              <button type="button" className="primary" onClick={() => void runPageTest(true)}>
-                确认并运行
-              </button>
-              <button type="button" onClick={() => setCustomConfirmOpen(false)}>取消</button>
-            </div>
-          </div>
-        )}
-        <CheckResultCard
-          result={currentPageCheck?.result}
-          running={Boolean(currentPageCheck?.running)}
-          error={currentPageCheck?.error ?? ""}
-          progress={progress}
-          completionBusy={completionBusy}
-          onComplete={onComplete}
-        />
         {hasReference && (
           <details className="python-exercise-ref">
             <summary>查看参考实现与解题思路</summary>
@@ -811,7 +1084,10 @@ export function LessonPane({
                   key={id}
                   type="button"
                   className="knowledge-pill"
-                  onClick={() => onShowGraph(id, course.knowledgePack)}
+                  aria-expanded={Boolean(
+                    quickConcept && quickConcept.packId === course.knowledgePack && quickConcept.nodeId === id,
+                  )}
+                  onClick={(event) => openQuickConcept(id, event.currentTarget, item)}
                 >
                   <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
                   知识：{item?.title ?? id}
@@ -821,6 +1097,76 @@ export function LessonPane({
           </div>
         }
       />
+
+      {quickConcept && (() => {
+        const typeKey = quickConcept.data?.type ?? quickConcept.fallbackType;
+        const dotColor = typeKey ? knowledgeTypeColors[typeKey] : "#0f766e";
+        const typeLabel = typeKey ? knowledgeTypeLabels[typeKey] : "知识点";
+        const title = quickConcept.data?.title ?? quickConcept.fallbackTitle;
+        const summary = quickConcept.data?.summary ?? quickConcept.fallbackSummary ?? "";
+        const excerpt = quickConcept.data?.markdown ? extractLeadParagraph(quickConcept.data.markdown) : "";
+        return (
+          <div
+            ref={quickConceptCardRef}
+            className="concept-quick-card"
+            role="dialog"
+            aria-label={`知识点速览：${title}`}
+          >
+            <div className="concept-quick-head">
+              <span className="concept-quick-type">
+                <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
+                <span>{typeLabel}</span>
+              </span>
+              <button
+                type="button"
+                className="btn-ghost concept-quick-close"
+                aria-label="关闭速览"
+                onClick={() => {
+                  setQuickConcept(null);
+                  requestAnimationFrame(() => quickConceptTriggerRef.current?.focus({ preventScroll: true }));
+                }}
+              >
+                关闭
+              </button>
+            </div>
+            <h3>{title}</h3>
+            {summary && <p className="concept-quick-summary">{summary}</p>}
+            {quickConcept.loading ? (
+              <p className="concept-quick-status" role="status">正在加载知识点速览…</p>
+            ) : quickConcept.error ? (
+              <p className="concept-quick-status" role="alert">{quickConcept.error}</p>
+            ) : excerpt && excerpt !== summary ? (
+              <p className="concept-quick-excerpt">{excerpt}</p>
+            ) : null}
+            <div className="concept-quick-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const targetPack = quickConcept.packId;
+                  const targetNode = quickConcept.nodeId;
+                  setQuickConcept(null);
+                  onOpenNodeStudy(targetPack, targetNode);
+                }}
+              >
+                打开完整微课
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetPack = quickConcept.packId;
+                  const targetNode = quickConcept.nodeId;
+                  quickConceptTriggerRef.current?.focus({ preventScroll: true });
+                  setQuickConcept(null);
+                  onShowGraph(targetNode, targetPack);
+                }}
+              >
+                在图谱中定位
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {!sameScreen && viewTabs(false)}
 
@@ -909,12 +1255,6 @@ export function LessonPane({
             )}
           </section>
 
-          {(binding?.writable || canRunBuiltinPageTest) && tab === "测试" && (
-            <div className="lesson-compact-bar">
-              {workspaceControls}
-              {viewTabs(true)}
-            </div>
-          )}
           {binding?.writable && (
             <ExercisePanel
               key={lessonKey}
@@ -926,21 +1266,13 @@ export function LessonPane({
               dirty={dirty}
               busyTutor={tutorBusy}
               hidden={tab !== "测试"}
-            />
-          )}
-          {canRunBuiltinPageTest && (
-            <PageExercisePanel
-              file={course.file}
-              hasDraft={hasDraft}
-              running={Boolean(currentPageCheck?.running)}
-              result={currentPageCheck?.result}
-              error={currentPageCheck?.error ?? ""}
-              hidden={tab !== "测试"}
-              progress={progress}
-              completionBusy={completionBusy}
-              onRun={() => void runPageTest(false)}
-              onBackToEdit={() => onSelectTab("编辑")}
-              onComplete={onComplete}
+              headerControls={
+                <>
+                  {workspaceControls}
+                  {viewTabs(false)}
+                </>
+              }
+              onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
             />
           )}
           {tab !== "测试" && renderCodeRegion(true)}
@@ -958,21 +1290,7 @@ export function LessonPane({
               dirty={dirty}
               busyTutor={tutorBusy}
               hidden={tab !== "测试"}
-            />
-          )}
-          {canRunBuiltinPageTest && (
-            <PageExercisePanel
-              file={course.file}
-              hasDraft={hasDraft}
-              running={Boolean(currentPageCheck?.running)}
-              result={currentPageCheck?.result}
-              error={currentPageCheck?.error ?? ""}
-              hidden={tab !== "测试"}
-              progress={progress}
-              completionBusy={completionBusy}
-              onRun={() => void runPageTest(false)}
-              onBackToEdit={() => onSelectTab("编辑")}
-              onComplete={onComplete}
+              onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
             />
           )}
           {tab === "测试" ? null : tab === "指导" ? (
@@ -990,6 +1308,15 @@ export function LessonPane({
                 >
                   {chapter.markdown}
                 </LessonReading>
+                {!course.builtIn && course.starter.trim() && (
+                  <details key={`source-${lessonKey}`} className="reading-source-panel">
+                    <summary>
+                      <span className="reading-source-title">对照原稿</span>
+                      <code className="reading-source-file">{course.file}</code>
+                    </summary>
+                    <pre className="reading-source-pre"><code>{course.starter}</code></pre>
+                  </details>
+                )}
                 {!isCustomPython && completionActions}
                 {!isCustomPython && footerMeta}
               </article>

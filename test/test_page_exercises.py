@@ -31,7 +31,7 @@ def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path
             headers={"X-CSRF-Token": "invalid"},
         ).status_code == 403
 
-        # Unbound Mini Agent starter fails step 1 checks.
+        # Unbound Mini Agent starter fails step 1 checks with structured expected/actual diff.
         failed = client.post(
             "/api/exercises/run",
             json={"project": "mini-agent", "step": "messages", "code": starter},
@@ -42,6 +42,12 @@ def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path
         assert failed_body["passed"] is False
         assert len(failed_body["cases"]) == 2
         assert all(case["passed"] is False for case in failed_body["cases"])
+        for case in failed_body["cases"]:
+            assert case["detail"] == "实际结果与本步预期不一致"
+            assert isinstance(case["expected"], str) and 0 < len(case["expected"]) <= 200
+            assert isinstance(case["actual"], str) and 0 < len(case["actual"]) <= 200
+            assert "assistant" in case["expected"]
+            assert "assistant" not in case["actual"]
 
         # Completing TODO 01 passes step 1 directly from page code without binding any folder.
         passed = client.post(
@@ -53,9 +59,12 @@ def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path
         assert passed_body["checkId"] == "messages"
         assert passed_body["passed"] is True
         assert len(passed_body["cases"]) == 2
-        assert all(case["passed"] is True for case in passed_body["cases"])
+        assert all(
+            case["passed"] is True and case["expected"] is None and case["actual"] is None
+            for case in passed_body["cases"]
+        )
 
-        # Syntax error returns structured failure case with Chinese detail.
+        # Syntax error returns structured failure case with Chinese detail and no expected/actual.
         bad_syntax = client.post(
             "/api/exercises/run",
             json={"project": "mini-agent", "step": "messages", "code": "def build_messages(:\n    pass\n"},
@@ -63,6 +72,8 @@ def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path
         assert bad_syntax.status_code == 200, bad_syntax.text
         assert bad_syntax.json()["passed"] is False
         assert "语法错误" in (bad_syntax.json()["cases"][0]["detail"] or "")
+        assert bad_syntax.json()["cases"][0]["expected"] is None
+        assert bad_syntax.json()["cases"][0]["actual"] is None
 
         # Reject null bytes, invalid step, unknown project, and read-only non-python course.
         assert client.post(
@@ -183,7 +194,13 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         )
         assert assert_pass.status_code == 200, assert_pass.text
         assert assert_pass.json()["passed"] is True
-        assert assert_pass.json()["cases"] == [{"name": "自编测试校验", "passed": True, "detail": None}]
+        assert assert_pass.json()["cases"] == [{
+            "name": "自编测试校验",
+            "passed": True,
+            "detail": None,
+            "expected": None,
+            "actual": None,
+        }]
 
         assert_fail = client.post(
             path + "/test-python",
@@ -285,3 +302,38 @@ def test_short_answer_backward_compatibility(tmp_path, monkeypatch):
             "/api/exercises/run",
             json={"project": draft_id, "step": chapter["id"], "code": "print(1)", "trustedCustomTest": True},
         ).status_code == 422
+
+
+def test_check_case_expected_actual_truncation_and_openapi_contract():
+    import json
+    from pathlib import Path
+    from backend.app import exercise_checks
+
+    # Long ASCII and CJK return values stay bounded <= 200 chars, single-line, and within OUTPUT_LIMIT.
+    for expr in ('"A" * 500 + "\\n" + "B" * 500', '"中" * 500'):
+        code = f"def build_messages(q, r):\n    return {expr}\n".encode("utf-8")
+        cases = exercise_checks.evaluate(code, "messages")
+        assert len(cases) == 2
+        payload = json.dumps(cases, ensure_ascii=True)
+        assert len(payload.encode("ascii")) < exercise_runner.OUTPUT_LIMIT
+        for case in cases:
+            assert case["passed"] is False
+            assert case["detail"] == "实际结果与本步预期不一致"
+            assert case["actual"] is not None
+            assert len(case["actual"]) <= 200 and case["actual"].endswith("…")
+            assert "\n" not in case["actual"] and "\r" not in case["actual"]
+
+    # Objects with broken __repr__ fall back safely without crashing evaluation.
+    broken_repr = (
+        "class Bad:\n"
+        "    def __repr__(self):\n"
+        "        raise RuntimeError('boom')\n"
+        "def build_messages(q, r):\n"
+        "    return Bad()\n"
+    ).encode("utf-8")
+    broken_cases = exercise_checks.evaluate(broken_repr, "messages")
+    assert all(case["actual"] == "<无法格式化>" for case in broken_cases)
+
+    # OpenAPI CheckCase contract in frontend/openapi.json matches FastAPI app.openapi().
+    exported = json.loads((Path(__file__).resolve().parents[1] / "frontend/openapi.json").read_text(encoding="utf-8"))
+    assert exported["components"]["schemas"]["CheckCase"] == app.openapi()["components"]["schemas"]["CheckCase"]

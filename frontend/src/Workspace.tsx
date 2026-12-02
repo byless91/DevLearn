@@ -171,9 +171,9 @@ export function Workspace() {
   const status = completion?.key === lessonKey ? completion : undefined;
   const lessonTabs: LessonTab[] = !course?.builtIn
     ? ["指导", "编辑"]
-    : binding && !binding.writable
-      ? ["指导", "编辑", "Diff"]
-      : ["指导", "编辑", "Diff", "测试"];
+    : binding?.writable
+      ? ["指导", "编辑", "Diff", "测试"]
+      : ["指导", "编辑", "Diff"];
   const allProjectPacks = packs.filter((item) => item.kind === "project");
   const availableCourses = allProjectPacks.filter(
     (item) => (item.knowledgePack ?? defaultZone) === activeZone,
@@ -186,6 +186,11 @@ export function Workspace() {
   useEffect(() => { if (appliedHere) appliedStatus.current?.focus(); }, [appliedHere]);
   useEffect(() => { if (pending) diffHeading.current?.focus(); }, [pending]);
   useEffect(() => { if (panel === "导师") setTutorUnread(false); }, [panel]);
+  useEffect(() => {
+    if (tab === "测试" && !binding?.writable) {
+      setTab(course?.builtIn ? "编辑" : "指导");
+    }
+  }, [tab, binding?.writable, course?.builtIn]);
   useEffect(() => {
     if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
   }, [rail, right]);
@@ -1105,6 +1110,11 @@ export function Workspace() {
             onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
+            onOpenNodeStudy={openNodeStudy}
+            onAskTutor={(question, selectionOverride) => {
+              setPanel("导师");
+              tutor.current?.ask(question, selectionOverride);
+            }}
             onChooseWorkspace={chooseWorkspace}
             onOpenBindingDialog={openBindingDialog}
             onComplete={() => void complete()}

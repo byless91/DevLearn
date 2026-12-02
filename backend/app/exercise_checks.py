@@ -85,25 +85,63 @@ def failure_detail(error: Exception):
     return "练习抛出异常：" + type(error).__name__[:60]
 
 
+def _format_value(value, limit: int = 200, ascii_limit: int = 360) -> str:
+    try:
+        text = repr(value)
+    except Exception:
+        return "<无法格式化>"
+    compact = " ".join(text.split())
+    if len(compact) > limit:
+        compact = compact[: limit - 1] + "…"
+    if len(json.dumps(compact, ensure_ascii=True)) <= ascii_limit:
+        return compact
+    out = []
+    used = 2 + 6  # surrounding quotes + trailing \u2026
+    for ch in compact:
+        step = len(json.dumps(ch, ensure_ascii=True)) - 2
+        if used + step > ascii_limit or len(out) + 1 >= limit:
+            break
+        out.append(ch)
+        used += step
+    return "".join(out) + "…"
+
+
 def evaluate(raw: bytes, check_id: str):
     code = {"__name__": "__exercise__"}
     try:
         exec(compile(raw, "loop.py", "exec"), code)
         cases = list(exercises(code, check_id))
     except Exception as error:
-        return [{"name": "加载练习与检查入口", "passed": False, "detail": failure_detail(error)}]
+        return [{
+            "name": "加载练习与检查入口",
+            "passed": False,
+            "detail": failure_detail(error),
+            "expected": None,
+            "actual": None,
+        }]
     results = []
     for name, callback, args, expected_value in cases:
+        expected_text = None
+        actual_text = None
         try:
             value = callback(*args)
             if asyncio.iscoroutine(value):
                 value = asyncio.run(value)
             passed = bool(value == expected_value)
             detail = None if passed else "实际结果与本步预期不一致"
+            if not passed:
+                expected_text = _format_value(expected_value)
+                actual_text = _format_value(value)
         except Exception as error:
             passed = False
             detail = failure_detail(error)
-        results.append({"name": name, "passed": passed, "detail": detail})
+        results.append({
+            "name": name,
+            "passed": passed,
+            "detail": detail,
+            "expected": expected_text,
+            "actual": actual_text,
+        })
     return results
 
 

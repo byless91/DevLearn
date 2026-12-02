@@ -1068,6 +1068,10 @@ export interface components {
             passed: boolean;
             /** Detail */
             detail: string | null;
+            /** Expected */
+            expected?: string | null;
+            /** Actual */
+            actual?: string | null;
         };
         /** CheckContext */
         CheckContext: {
@@ -2253,11 +2257,8 @@ export interface components {
         Decision: {
             /** Callid */
             callId: string;
-            /**
-             * Action
-             * @default null
-             */
-            action: "exercise_feedback" | null;
+            /** Action */
+            action?: "exercise_feedback" | null;
         };
         /** DecisionFrame */
         DecisionFrame: {
@@ -2301,11 +2302,8 @@ export interface components {
         };
         /** Result */
         Result: {
-            /**
-             * Reason
-             * @default null
-             */
-            reason: string | null;
+            /** Reason */
+            reason?: string | null;
         };
         /** Session */
         Session: {
@@ -2371,11 +2369,8 @@ export interface components {
              * @enum {string}
              */
             stage: "tool_execution_start" | "tool_execution_end";
-            /**
-             * Callid
-             * @default null
-             */
-            callId: string | null;
+            /** Callid */
+            callId?: string | null;
         };
         /** ToolFrame */
         ToolFrame: {

@@ -5,7 +5,7 @@
 2. **P12-B（打通「写代码 → 看差异 → 问导师」核心闭环）**：内置检查失败返回结构化 `期望 / 实际` 对比，页面测试下沉为代码舱底部内联抽屉并支持 `Ctrl+Enter` 原地跑测，失败用例支持一键带入代码与报错向导师排查；课程内点击知识胶囊改为原地「概念速览浮卡」；阅读课支持同屏展开原稿对照；
 3. **P12-C（宽屏“活的知识蓝图”与创作手感打磨）**：图谱页默认隐藏最右导师栏释放近 70% 宽画布、点击「解释关系 / 问导师」按需滑出；左上工具条收束为单行不遮节点；图谱节点随课程完成度与个人笔记“点亮”；优化内置图谱语义排布；补齐编课 `Ctrl+S` 保存与代码框 `Tab` 缩进，并顺手清理 `style.css` 历史废弃规则。
 
-**状态**　**2026-12-02：`P12-A` 已完成独立验收并获用户签核提交；已批准启动实施 `P12-B`**（按 `P12-A → P12-B → P12-C` 三批逐批实施、验收与签核）。阶段起始提交 `f7952d3`（已推送至 `origin/main`）。
+**状态**　**2026-12-02：`P12-A`（提交 `36bff97`）与 `P12-B` 均已完成独立验收并获用户签核提交；已批准启动收官批次 `P12-C`**（按 `P12-A → P12-B → P12-C` 三批逐批实施、验收与签核）。阶段起始提交 `f7952d3`（已推送至 `origin/main`）。
 
 > **设计克制与工程护栏（遵循 D-01–D-08）**：
 > - **零新增运行依赖**：前后端不引入任何新第三方 npm/Python 运行库、UI 组件库、图标库或动效库；
@@ -180,4 +180,15 @@
     - 隔离端口 Edge 回归：`author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；
     - 视觉截图审计 6 张最新截图（桌面 `1440×900` 编码课、Monaco 全屏、移动 `390×844`、图谱页、节点微课页、本地内容目录），修复底栏三行堆叠后复检全数通过。
   - **未验证项与遗留说明**：本地 `127.0.0.1:8765` 由用户自启服务占用，故跳过依赖固定 8765 端口的 `test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`test/browser.mjs` 已同步更新选择器）；未运行真实外部收费模型调用。
-  - **用户签核与下一步批准**：用户正式签核 `P12-A` 并批准提交推送至 `origin/main`，同时批准启动 **`P12-B`**。
+  - **用户签核与下一步批准**：用户正式签核 `P12-A` 并批准提交推送至 `origin/main`（交付提交 `36bff97`），同时批准启动 **`P12-B`**。
+- **2026-12-02 · `P12-B` 独立验证、用户签核与 `P12-C` 批准启动**：
+  - **交付范围**：零新增运行依赖、零 DB 迁移、0 新增源码文件；修改 16 个文件（`backend/app/contracts.py`、`backend/app/exercise_checks.py`、`scripts/export_api.py`、`frontend/openapi.json`、`frontend/src/schema.d.ts`、`frontend/src/Workspace.tsx`、`frontend/src/Editor.tsx`、`frontend/src/Tutor.tsx`、`frontend/src/ExercisePanel.tsx`、`frontend/src/LessonPane.tsx`、`frontend/src/style.css`、`content/project-packs/vibe-coding-starter/lessons/spec-first.md`、`test/test_exercise_runner.py`、`test/test_page_exercises.py`、`test/author_browser.mjs`、`test/browser.mjs`）。
+  - **独立验证证据**（产物 `index-DNKKgU72.js` / `index-CFSj2fPj.css` / `Editor-DAZP1C6s.js`）：
+    - `scripts/export_api.py` + `openapi-typescript --check`：通过（`exit 0`）；
+    - `tsc -p frontend/tsconfig.json --noEmit` & `pnpm --filter devlearn-web build`：通过（`exit 0`）；
+    - Node 离线单测（含 `dev-proxy`）：14 / 14 通过；
+    - 后端离线 `pytest test --ignore=test/test_launcher.py -q`：79 passed, 2 skipped（`exit 0`）；
+    - 隔离端口 Edge 回归：`author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；
+    - 视觉截图审计 7 张截图（`p12b-concept-quick-card.png`、`p12b-inline-test-fail.png`、`p11d-page-test.png`、`p11d-custom-python.png`、`zone-vibe.png`、`desktop-first-lesson.png`、`mobile-first-lesson.png`），移除 `.lesson-task-card.is-collapsed` 的 `sticky` 遮挡并补齐抽屉自动滚入可视区后复检通过。
+  - **未验证项与遗留说明**：本地 `127.0.0.1:8765` 由用户自启服务占用，故跳过依赖固定 8765 端口的 `test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`test/browser.mjs` 已同步更新）；未调用真实收费外部模型 API。
+  - **用户签核与下一步批准**：用户正式签核 `P12-B` 并批准提交推送至 `origin/main`，同时批准启动收官批次 **`P12-C`**。

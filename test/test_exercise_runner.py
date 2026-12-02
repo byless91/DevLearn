@@ -149,6 +149,19 @@ def test_handwritten_answers_logic_failure_and_exceptions(tmp_path, monkeypatch)
             assert "private-fix-fixture" not in str(result) and "private-print-fixture" not in str(result)
             if expected:
                 assert any(expected in (case["detail"] or "") for case in result["checkResult"]["cases"])
+            if expected == "实际结果与本步预期不一致":
+                mismatch = [case for case in result["checkResult"]["cases"] if case["detail"] == expected]
+                assert mismatch
+                for case in mismatch:
+                    assert isinstance(case["expected"], str) and 0 < len(case["expected"]) <= 200
+                    assert isinstance(case["actual"], str) and 0 < len(case["actual"]) <= 200
+                first_case = next(c for c in mismatch if c["name"] == "等待已登记的异步工具")
+                assert first_case["expected"] == "'6'" and first_case["actual"] == "'1'"
+            else:
+                assert all(
+                    case["expected"] is None and case["actual"] is None
+                    for case in result["checkResult"]["cases"]
+                )
 
 
 def wait_for_pids(file: Path):

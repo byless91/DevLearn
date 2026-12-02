@@ -693,6 +693,30 @@ async function verifyWorkbench(service) {
   assert.equal(await page.locator(".resource-strip").count(), 0);
   assert.equal(await page.locator(".project-digest-bar").count(), 0);
   assert.equal(await button(page, "配置练习目录").count(), 0);
+  // P12-B: unbound Mini Agent hides standalone 测试 tab; knowledge pill opens in-place quick card.
+  assert.equal(await button(page, "测试").count(), 0);
+  const firstKnowledgePill = page.locator(".knowledge-links .knowledge-pill").first();
+  await firstKnowledgePill.click();
+  const quickConceptCard = page.locator(".concept-quick-card");
+  await quickConceptCard.waitFor();
+  await quickConceptCard.getByRole("button", { name: "打开完整微课", exact: true }).waitFor();
+  await quickConceptCard.getByRole("button", { name: "在图谱中定位", exact: true }).waitFor();
+  await page.screenshot({ path: join(screenshots, "p12b-concept-quick-card.png") });
+  await page.keyboard.press("Escape");
+  await quickConceptCard.waitFor({ state: "hidden" });
+  assert.ok(await firstKnowledgePill.evaluate((node) => node === document.activeElement));
+  await firstKnowledgePill.click();
+  await quickConceptCard.waitFor();
+  await quickConceptCard.getByRole("button", { name: "打开完整微课", exact: true }).click();
+  await page.locator(".node-study").waitFor();
+  await button(page, "学习").click();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await firstKnowledgePill.click();
+  await quickConceptCard.waitFor();
+  await quickConceptCard.getByRole("button", { name: "在图谱中定位", exact: true }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await button(page, "返回课程").click();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
   const first = button(page, "01　消息与单次调用");
   const second = button(page, "02　Agent Loop");
   await second.click();
@@ -1015,6 +1039,17 @@ async function verifyWorkbench(service) {
   const zoneSelect = page.getByRole("banner").getByLabel("切换学习专区");
   await zoneSelect.selectOption("vibe-coding");
   await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+  // P12-B: spec-first.md wording fix + in-place collapsible 对照原稿 panel on reading lessons.
+  await page.locator(".lesson-guide").getByText(/对照下方原稿/).waitFor();
+  assert.equal(await page.locator(".lesson-guide").getByText(/对照右侧原稿/).count(), 0);
+  const readingSourcePanel = page.locator(".reading-source-panel");
+  await readingSourcePanel.waitFor();
+  assert.equal(await readingSourcePanel.getAttribute("open"), null);
+  await readingSourcePanel.locator("summary").click();
+  assert.notEqual(await readingSourcePanel.getAttribute("open"), null);
+  await readingSourcePanel.locator(".reading-source-pre").waitFor();
+  await readingSourcePanel.locator("summary").click();
+  assert.equal(await readingSourcePanel.getAttribute("open"), null);
   const vibeResourcesTrigger = page.locator(".lesson-meta-triggers").getByRole("button", { name: /^参考资源 \(/ });
   await vibeResourcesTrigger.click();
   assert.equal(await vibeResourcesTrigger.getAttribute("aria-expanded"), "true");
@@ -1235,7 +1270,8 @@ async function verifyWorkbench(service) {
       target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
     }, code.replaceAll("\r\n", "\n"));
   };
-  // P12-A: chapter switch auto-focuses TODO 05 in Monaco, scratch persists across reload, and 重置代码 restores starter.
+  // P12-A + P12-B: chapter switch auto-focuses TODO 05, inline test drawer with expected/actual diff + ask tutor, Ctrl+Enter, scratch persistence, and 重置代码.
+  assert.equal(await button(page, "测试").count(), 0);
   await button(page, "05　裁剪上下文窗口").click();
   await page.getByRole("heading", { name: "裁剪上下文窗口", exact: true }).waitFor();
   await button(page, "编辑").click();
@@ -1248,6 +1284,26 @@ async function verifyWorkbench(service) {
   await button(page, "编辑").click();
   await miniEditor.waitFor();
   const miniStarter = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
+  // Reset to clean starter first (earlier test inserted a comment line) and run failing inline check.
+  await replaceMonacoCode(miniEditor, miniStarter);
+  await button(page, "运行测试").click();
+  const pageTestPanel = page.getByRole("region", { name: "本步测试" });
+  await pageTestPanel.getByText("未通过 · 0 / 2", { exact: true }).waitFor();
+  assert.ok(await miniEditor.isVisible(), "Monaco editor must remain visible above inline test drawer");
+  await pageTestPanel.locator(".check-case-diff .is-expected").first().waitFor();
+  await pageTestPanel.locator(".check-case-diff .is-actual").first().waitFor();
+  const askTroubleshootRequest = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
+  await pageTestPanel.getByRole("button", { name: "问导师排查", exact: true }).first().click();
+  const troubleshootPayload = (await askTroubleshootRequest).postDataJSON();
+  assert.match(troubleshootPayload.question, /保持角色与顺序/);
+  assert.match(troubleshootPayload.question, /期望：/);
+  assert.ok(troubleshootPayload.selection.length > 0 && troubleshootPayload.selection.length <= 2048);
+  await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText(/保持角色与顺序/).waitFor();
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p12b-inline-test-fail.png") });
   const miniSolved = miniStarter.replace(
     "# TODO 01：把助手回复追加到消息列表。",
     'messages.append({"role": "assistant", "content": reply})',
@@ -1266,14 +1322,18 @@ async function verifyWorkbench(service) {
   await miniEditor.waitFor();
   await miniEditor.locator(".view-lines").getByText(/messages\.append\(\{"role":\s+"assistant"/).waitFor();
   await button(page, "重置代码").waitFor();
-  await button(page, "运行测试").click();
-  const pageTestPanel = page.getByRole("region", { name: "本步测试" });
+  // Trigger in-place test execution via Ctrl+Enter inside Monaco editor.
+  await miniEditor.locator(".view-lines").click();
+  await page.keyboard.press("Control+Enter");
   await pageTestPanel.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
+  assert.ok(await miniEditor.isVisible(), "Monaco editor must stay visible after Ctrl+Enter test run");
   await pageTestPanel.getByText("通过 · 保持角色与顺序", { exact: true }).waitFor();
   await pageTestPanel.getByText("通过 · 使用实际传入的内容", { exact: true }).waitFor();
+  await pageTestPanel.getByRole("button", { name: "进入第 2 章", exact: true }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-page-test.png") });
-  await button(page, "编辑").click();
+  await button(pageTestPanel, "收起测试").click();
+  await button(pageTestPanel, "展开测试").waitFor();
   await button(page, "重置代码").click();
   assert.equal(await button(page, "重置代码").count(), 0);
   await miniEditor.locator(".view-lines").getByText(/TODO\s+01/).waitFor();
@@ -1332,9 +1392,12 @@ async function verifyWorkbench(service) {
   const learnerTrust = customPySection.getByRole("region", { name: "确认运行自编 Python 测试" });
   await learnerTrust.waitFor();
   await button(learnerTrust, "确认并运行").click();
-  await customPySection.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
-  await customPySection.getByText("通过 · test_basic", { exact: true }).waitFor();
-  await customPySection.getByText("通过 · test_negative", { exact: true }).waitFor();
+  const customDrawer = customPySection.getByRole("region", { name: "本步测试" });
+  await customDrawer.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
+  assert.ok(await customEditor.isVisible(), "Custom Python editor must stay visible above inline test drawer");
+  await customDrawer.getByText("通过 · test_basic", { exact: true }).waitFor();
+  await customDrawer.getByText("通过 · test_negative", { exact: true }).waitFor();
+  await customDrawer.getByRole("button", { name: "标记本章完成", exact: true }).waitFor();
   await customPySection.scrollIntoViewIfNeeded();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-custom-python.png") });
@@ -1521,6 +1584,9 @@ try {
   await reopened.getByRole("heading", { name: "核对返回", exact: true }).waitFor();
   assert.equal(await reopened.getByText("返回 B 属于第二次请求", { exact: true }).count(), 0);
   await button(reopened, "知识：工具调用").press("Enter");
+  const reopenedQuickCard = reopened.getByRole("dialog", { name: "知识点速览：工具调用" });
+  await reopenedQuickCard.waitFor();
+  await button(reopenedQuickCard, "在图谱中定位").press("Enter");
   await button(reopened, "工具调用阅读课／学习：核对返回").press("Enter");
   await button(reopened, "查看参考答案").press("Enter");
   await reopened.getByText("返回 B 属于第二次请求", { exact: true }).waitFor();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
@@ -6,6 +6,7 @@ type CheckRun = components["schemas"]["State"];
 type CheckPreview = components["schemas"]["CheckPreview"];
 type Step = components["schemas"]["Lesson"]["id"];
 export type CheckResult = components["schemas"]["CheckResult"];
+export type CheckCase = CheckResult["cases"][number];
 type Progress = "new" | "learning" | "completed";
 type Props = {
   workspace: string;
@@ -16,7 +17,29 @@ type Props = {
   dirty: boolean;
   busyTutor: boolean;
   hidden: boolean;
+  headerControls?: ReactNode;
+  onAskTutor?: (item: CheckCase) => void;
 };
+
+function CheckCaseDiff({ item }: { item: CheckCase }) {
+  if (item.passed || (item.expected == null && item.actual == null)) return null;
+  return (
+    <dl className="check-case-diff">
+      {item.expected != null && (
+        <div className="check-diff-row is-expected">
+          <dt>期望</dt>
+          <dd><code>{item.expected}</code></dd>
+        </div>
+      )}
+      {item.actual != null && (
+        <div className="check-diff-row is-actual">
+          <dt>实际</dt>
+          <dd><code>{item.actual}</code></dd>
+        </div>
+      )}
+    </dl>
+  );
+}
 
 export function CheckResultCard({
   result,
@@ -24,39 +47,58 @@ export function CheckResultCard({
   error = "",
   progress,
   completionBusy = false,
+  busyTutor = false,
+  variant = "card",
+  nextChapterNumber,
   onComplete,
+  onNextChapter,
+  onAskTutor,
 }: {
   result?: CheckResult;
   running?: boolean;
   error?: string;
   progress?: Progress;
   completionBusy?: boolean;
+  busyTutor?: boolean;
+  variant?: "card" | "drawer";
+  nextChapterNumber?: number;
   onComplete?: () => void;
+  onNextChapter?: () => void;
+  onAskTutor?: (item: CheckCase) => void;
 }) {
   if (!running && !error && !result) return null;
   const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
   const totalCount = result?.cases.length ?? 0;
   const state = running ? "active" : error ? "fail" : result?.passed ? "pass" : "fail";
+  const showCompleteBar = Boolean(
+    result?.passed && !running && ((onComplete && progress !== "completed") || (nextChapterNumber !== undefined && onNextChapter)),
+  );
   return (
-    <div className="exercise-result page-check-result" aria-live="polite" data-result={state}>
-      <div className="page-check-head">
-        <strong>
-          {running
-            ? "正在运行测试…"
-            : error
-              ? "测试未能完成"
-              : result?.passed
-                ? `全部通过 · ${passedCount} / ${totalCount}`
-                : `未通过 · ${passedCount} / ${totalCount}`}
-        </strong>
-        {result && !running && (
-          <small className="page-check-meta">
-            {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
-            {" · "}
-            {result.revision.slice(0, 8)}
-          </small>
-        )}
-      </div>
+    <div
+      className={"exercise-result page-check-result" + (variant === "drawer" ? " is-drawer" : "")}
+      aria-live="polite"
+      data-result={state}
+    >
+      {variant !== "drawer" && (
+        <div className="page-check-head">
+          <strong>
+            {running
+              ? "正在运行测试…"
+              : error
+                ? "测试未能完成"
+                : result?.passed
+                  ? `全部通过 · ${passedCount} / ${totalCount}`
+                  : `未通过 · ${passedCount} / ${totalCount}`}
+          </strong>
+          {result && !running && (
+            <small className="page-check-meta">
+              {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
+              {" · "}
+              {result.revision.slice(0, 8)}
+            </small>
+          )}
+        </div>
+      )}
       {error && <p className="page-check-error" role="alert">{error}</p>}
       {result && !running && (
         <ul className="page-check-cases">
@@ -66,77 +108,52 @@ export function CheckResultCard({
                 {item.passed ? "✓" : "✕"}
               </span>
               <span className="page-check-case-body">
-                <span className="page-check-case-name">
-                  {item.passed ? "通过" : "未通过"} · {item.name}
+                <span className="page-check-case-top">
+                  <span className="page-check-case-name">
+                    {item.passed ? "通过" : "未通过"} · {item.name}
+                  </span>
+                  {!item.passed && onAskTutor && (
+                    <button
+                      type="button"
+                      className="check-ask-tutor-btn"
+                      disabled={busyTutor}
+                      onClick={() => onAskTutor(item)}
+                    >
+                      问导师排查
+                    </button>
+                  )}
                 </span>
                 {item.detail && <small className="page-check-case-detail">{item.detail}</small>}
+                <CheckCaseDiff item={item} />
               </span>
             </li>
           ))}
         </ul>
       )}
-      {result?.passed && !running && onComplete && progress !== "completed" && (
+      {showCompleteBar && (
         <div className="page-check-complete-hint" role="status">
-          <span>全部用例已通过，可以标记本章完成。</span>
-          <button type="button" disabled={completionBusy} onClick={onComplete}>
-            {completionBusy ? "正在保存…" : "标记本章完成"}
-          </button>
+          <span>
+            {progress === "completed" ? "本章测试已全部通过。" : "全部用例已通过，可以标记本章完成。"}
+          </span>
+          <div className="page-check-complete-actions">
+            {onComplete && progress !== "completed" && (
+              <button type="button" className="primary" disabled={completionBusy} onClick={onComplete}>
+                {completionBusy ? "正在保存…" : "标记本章完成"}
+              </button>
+            )}
+            {nextChapterNumber !== undefined && onNextChapter && (
+              <button
+                type="button"
+                className={progress === "completed" ? "primary" : undefined}
+                onClick={onNextChapter}
+              >
+                进入第 {nextChapterNumber} 章
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
-  );
-}
-
-export function PageExercisePanel({
-  file,
-  hasDraft,
-  running,
-  result,
-  error,
-  hidden,
-  progress,
-  completionBusy,
-  onRun,
-  onBackToEdit,
-  onComplete,
-}: {
-  file: string;
-  hasDraft: boolean;
-  running: boolean;
-  result?: CheckResult;
-  error: string;
-  hidden: boolean;
-  progress?: Progress;
-  completionBusy?: boolean;
-  onRun: () => void;
-  onBackToEdit: () => void;
-  onComplete?: () => void;
-}) {
-  return (
-    <section className="exercise-panel page-exercise-panel" aria-label="本步测试" hidden={hidden}>
-      <div className="page-exercise-head">
-        <div>
-          <h2>本步检查</h2>
-          <p className="muted">
-            {file} · {hasDraft ? "页面暂存（已修改）" : "页面暂存（原稿）"} · 5 秒限时临时目录直接跑测，无需绑定本机文件夹
-          </p>
-        </div>
-        <div className="actions page-exercise-actions">
-          <button className="primary" type="button" disabled={running} onClick={onRun}>
-            {running ? "运行中…" : "运行测试"}
-          </button>
-          <button type="button" onClick={onBackToEdit}>返回编辑代码</button>
-        </div>
-      </div>
-      <CheckResultCard
-        result={result}
-        running={running}
-        error={error}
-        progress={progress}
-        completionBusy={completionBusy}
-        onComplete={onComplete}
-      />
-    </section>
   );
 }
 
@@ -230,6 +247,7 @@ export function ExercisePanel(props: Props) {
   }
 
   return <section className="exercise-panel" aria-label="练习测试" hidden={props.hidden}>
+    {props.headerControls && <div className="exercise-panel-nav">{props.headerControls}</div>}
     <h2>本步检查</h2>
     <p>{props.file} · {revision ? "磁盘版本 " + revision.slice(0, 12) : "文件不可用"}</p>
     {dirty && <p>请先保存或处理草稿，再运行测试。</p>}
@@ -252,9 +270,26 @@ export function ExercisePanel(props: Props) {
         : run.status === "failed" ? errors[run.reason ?? ""] ?? "无法完成测试，请重试。"
         : run.checkResult?.passed ? "检查通过" : "检查未通过"}</strong>
       {detail && <p>检查器 {detail.checkerVersion} · 版本 {detail.revision.slice(0, 12)}{stale && " · 旧版本结果"}</p>}
-      {run.checkResult && <ul>{run.checkResult.cases.map((item) =>
-        <li key={item.name}>{item.passed ? "通过" : "未通过"} · {item.name}
-          {item.detail && <small> · {item.detail}</small>}</li>)}</ul>}
+      {run.checkResult && <ul className="exercise-case-list">{run.checkResult.cases.map((item) =>
+        <li key={item.name} className="exercise-case-item">
+          <div className="page-check-case-top">
+            <span>
+              {item.passed ? "通过" : "未通过"} · {item.name}
+              {item.detail && <small> · {item.detail}</small>}
+            </span>
+            {!item.passed && props.onAskTutor && (
+              <button
+                type="button"
+                className="check-ask-tutor-btn"
+                disabled={busyTutor}
+                onClick={() => props.onAskTutor!(item)}
+              >
+                问导师排查
+              </button>
+            )}
+          </div>
+          <CheckCaseDiff item={item} />
+        </li>)}</ul>}
     </div>}
     {error && !run && <button type="button" onClick={() => { setError(""); setRetry(retry + 1); }}>重新读取记录</button>}
   </section>;

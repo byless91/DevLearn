@@ -36,6 +36,8 @@ class CheckCase(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     passed: bool
     detail: str | None = Field(max_length=100)
+    expected: str | None = Field(default=None, max_length=200)
+    actual: str | None = Field(default=None, max_length=200)
 
 
 class CheckResult(CheckContext):

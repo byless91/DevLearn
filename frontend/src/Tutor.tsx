@@ -35,6 +35,7 @@ export interface TutorProps {
 type RelationRef = components["schemas"]["RelationRef"];
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
+  ask: (question: string, selectionOverride?: string) => void;
 }
 
 const terminal = (s: string) => ["completed", "failed", "cancelled"].includes(s);
@@ -267,8 +268,9 @@ export function Tutor(props: TutorProps) {
     };
   }, []);
 
-  async function send(relation?: RelationRef, overrideQuestion?: string) {
-    const outgoing = (overrideQuestion ?? prompt).trim();
+  async function send(relation?: RelationRef, overrideQuestion?: string, selectionOverride?: string) {
+    const outgoing = (overrideQuestion ?? prompt).trim().slice(0, 500);
+    const outgoingSelection = selectionOverride !== undefined ? selectionOverride.slice(0, 2048) : props.selection;
     const fromInput = !relation && overrideQuestion === undefined;
     if (busy || (!isNode && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
@@ -289,7 +291,7 @@ export function Tutor(props: TutorProps) {
           packVersion: props.packVersion,
           key: crypto.randomUUID(),
           ...(relation ? { relation } : {
-            selection: props.selection,
+            selection: outgoingSelection,
             version: props.version,
             mode: actualMode,
             exercise: props.disk || props.offlineOnly ? false : exercise,
@@ -312,7 +314,10 @@ export function Tutor(props: TutorProps) {
     }
   }
 
-  useImperativeHandle(props.ref, () => ({ explain: (relation) => { void send(relation); } }));
+  useImperativeHandle(props.ref, () => ({
+    explain: (relation) => { void send(relation); },
+    ask: (question, selectionOverride) => { void send(undefined, question, selectionOverride); },
+  }));
 
   const threadKey = props.showingGraph ? group + "/graph" : selected;
   const turns = threads[threadKey] ?? [];

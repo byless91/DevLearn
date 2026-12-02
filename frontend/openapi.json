@@ -3084,38 +3084,62 @@
         "title": "CheckBrief"
       },
       "CheckCase": {
-        "additionalProperties": false,
         "properties": {
           "name": {
+            "type": "string",
             "maxLength": 80,
             "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "title": "Name"
           },
           "passed": {
-            "title": "Passed",
-            "type": "boolean"
+            "type": "boolean",
+            "title": "Passed"
           },
           "detail": {
             "anyOf": [
               {
-                "maxLength": 100,
-                "type": "string"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
               }
             ],
             "title": "Detail"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
+          "actual": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
           }
         },
+        "additionalProperties": false,
+        "type": "object",
         "required": [
           "name",
           "passed",
           "detail"
         ],
-        "title": "CheckCase",
-        "type": "object"
+        "title": "CheckCase"
       },
       "CheckContext": {
         "properties": {
@@ -3195,6 +3219,7 @@
       "CheckResult": {
         "properties": {
           "checkId": {
+            "type": "string",
             "enum": [
               "messages",
               "loop",
@@ -3203,31 +3228,31 @@
               "context",
               "custom-python"
             ],
-            "title": "Checkid",
-            "type": "string"
+            "title": "Checkid"
           },
           "checkerVersion": {
-            "title": "Checkerversion",
-            "type": "string"
+            "type": "string",
+            "title": "Checkerversion"
           },
           "revision": {
-            "title": "Revision",
-            "type": "string"
+            "type": "string",
+            "title": "Revision"
           },
           "passed": {
-            "title": "Passed",
-            "type": "boolean"
+            "type": "boolean",
+            "title": "Passed"
           },
           "cases": {
             "items": {
               "$ref": "#/components/schemas/CheckCase"
             },
+            "type": "array",
             "maxItems": 8,
             "minItems": 1,
-            "title": "Cases",
-            "type": "array"
+            "title": "Cases"
           }
         },
+        "type": "object",
         "required": [
           "checkId",
           "checkerVersion",
@@ -3235,8 +3260,7 @@
           "passed",
           "cases"
         ],
-        "title": "CheckResult",
-        "type": "object"
+        "title": "CheckResult"
       },
       "Completion": {
         "properties": {
@@ -6301,7 +6325,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Action"
           }
         },
@@ -6421,7 +6444,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Reason"
           }
         },
@@ -6579,7 +6601,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Callid"
           }
         },

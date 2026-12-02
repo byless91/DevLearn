@@ -37,6 +37,7 @@ interface Props {
   focusPattern?: string;
   buffers: Map<string, BufferState>;
   onTextChange?: (text: string) => void;
+  onRunShortcut?: () => void;
   onSelection: (text: string, version: number) => void;
 }
 export function Editor({
@@ -51,6 +52,7 @@ export function Editor({
   focusPattern,
   buffers,
   onTextChange,
+  onRunShortcut,
   onSelection,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -58,6 +60,8 @@ export function Editor({
   notify.current = onSelection;
   const textChangeRef = useRef(onTextChange);
   textChangeRef.current = onTextChange;
+  const runShortcutRef = useRef(onRunShortcut);
+  runShortcutRef.current = onRunShortcut;
   const focusPatternRef = useRef(focusPattern);
   focusPatternRef.current = focusPattern;
   const instanceRef = useRef<{
@@ -147,6 +151,9 @@ export function Editor({
       : monaco.editor.create(host.current, { ...options, model });
     if (!compare) {
       const standalone = editor as monaco.editor.IStandaloneCodeEditor;
+      standalone.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        runShortcutRef.current?.();
+      });
       instanceRef.current = {
         editor: standalone,
         model,

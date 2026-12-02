@@ -421,6 +421,9 @@ try {
   await page.getByRole("button", { name: "返回课程" }).click();
   const knowledgeTag = page.getByRole("button", { name: "知识：异步等待" });
   await knowledgeTag.click();
+  const quickCard = page.getByRole("dialog", { name: "知识点速览：异步等待" });
+  await quickCard.waitFor();
+  await quickCard.getByRole("button", { name: "在图谱中定位", exact: true }).click();
   await graphDetails.getByRole("heading", { name: "异步等待", exact: true }).waitFor();
   await page.getByRole("button", { name: "返回课程" }).click();
   assert.ok(await knowledgeTag.evaluate((el) => el === document.activeElement));
