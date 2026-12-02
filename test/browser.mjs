@@ -100,13 +100,15 @@ try {
   const railSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
   const resetLayoutBtn = page.getByRole("button", { name: "重置布局", exact: true });
   const originalWidth = Number(await railSplitter.getAttribute("aria-valuenow"));
-  assert.equal(await resetLayoutBtn.isDisabled(), true);
+  assert.equal(await resetLayoutBtn.count(), 0);
   await railSplitter.focus();
   await railSplitter.press("ArrowRight");
   assert.ok(Number(await railSplitter.getAttribute("aria-valuenow")) > originalWidth);
+  await resetLayoutBtn.waitFor();
   assert.equal(await resetLayoutBtn.isEnabled(), true);
   await resetLayoutBtn.press("Enter");
   assert.equal(Number(await railSplitter.getAttribute("aria-valuenow")), originalWidth);
+  assert.equal(await resetLayoutBtn.count(), 0);
 
   const submissions = [];
   const record = (request) => {
@@ -138,7 +140,7 @@ try {
   await complete.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
   await ask("完成后的追问");
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await loop.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
@@ -375,7 +377,7 @@ try {
     releaseEvents();
   }
   await graphButton.click();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   await tutor.getByText(/Agent Loop · 使用 → 工具调用。/).waitFor();
   function viewport() {
     return canvas.evaluate((element) => {
@@ -394,7 +396,7 @@ try {
   await page.getByRole("button", { name: "打开 loop.py" }).click();
   const codeStatus = page.locator(".code-surface-status");
   await codeStatus.waitFor();
-  assert.equal(await codeStatus.getAttribute("title"), "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。");
+  assert.equal(await codeStatus.getAttribute("title"), "代码修改自动暂存在当前浏览器，刷新后会保留，可随时重置。");
   const editor = page.locator(".monaco-editor").first();
   await editor.waitFor();
   await editor.click();
@@ -457,32 +459,33 @@ try {
   assert.equal(await page.evaluate(() => sessionStorage.getItem("devlearn.last")), beforeReload);
   assert.equal(resubmitted, 0);
   page.off("request", countSubmissions);
+  const latestTurn = page.locator('.tutor-turn[data-latest="true"]');
   await page.getByRole("button", { name: "允许一次" }).click();
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await page.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
   const exercise = page.getByLabel("获取本步反馈");
   const approve = page.getByRole("button", { name: "允许一次" });
-  const interrupted = page.getByText("工具 · exercise_feedback · 已中断", { exact: true });
+  const interrupted = latestTurn.getByText("工具 · exercise_feedback · 已中断", { exact: true });
   await exercise.check();
   await ask("测试取消执行");
   await approve.waitFor();
   await page.getByRole("button", { name: "取消执行" }).click();
-  await page.getByText("模拟 · 已取消", { exact: true }).waitFor();
+  await latestTurn.getByText("模拟 · 已取消", { exact: true }).waitFor();
   await interrupted.waitFor();
   await page.screenshot({ path: join(dir, "tool-cancelled.png") });
 
   await ask("测试中断恢复");
   await approve.waitFor();
   process.kill(workerPid);
-  await page.getByText("模拟 · 失败", { exact: true }).waitFor();
+  await latestTurn.getByText("模拟 · 失败", { exact: true }).waitFor();
   await interrupted.waitFor();
   await page.screenshot({ path: join(dir, "tool-interrupted.png") });
 
   await ask("测试重新执行");
   await approve.waitFor();
   await approve.click();
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await page.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "tool-recovered.png") });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".monaco-editor").first().waitFor();
@@ -652,8 +655,10 @@ try {
     await zoomPage.getByRole("button", { name: "03　实现工具调用" }).press("Enter");
     await zoomPage.getByRole("button", { name: "打开 loop.py" }).press("Enter");
     await zoomPage.locator(".monaco-editor:visible").waitFor();
-    assert.ok(await zoomPage.getByText("调用方式", { exact: true }).evaluate((label) =>
-      label.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(label).lineHeight) + 1));
+    assert.ok(await zoomPage.getByLabel("调用方式").evaluate((select) => {
+      const rect = select.getBoundingClientRect();
+      return rect.width > 0 && rect.height <= 36;
+    }));
     assert.deepEqual(await zoomPage.evaluate(() => ({
       zoom: devicePixelRatio, css: getComputedStyle(document.body).zoom,
       fits: document.documentElement.scrollWidth <= innerWidth,
@@ -940,8 +945,8 @@ try {
   await page.keyboard.press("Escape");
   await settingsPanel.waitFor({ state: "hidden" });
   await ask("启用分级提示后的问题");
-  await tutor.getByText(/先验证一个可观察结果/).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText(/先验证一个可观察结果/).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await settingsButton.click();
   assert.equal(await modelSetting.inputValue(), "glm-5.3-flashx");
@@ -957,8 +962,8 @@ try {
     response.request().method() === "GET" && /\/api\/runs\/[0-9a-f]{32}$/.test(response.url()));
   await ask("关闭分级提示后的问题");
   assert.equal((await finished).status(), 200);
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  assert.equal(await tutor.getByText(/先验证一个可观察结果/).count(), 0);
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.equal(await tutor.locator('.tutor-turn[data-latest="true"]').getByText(/先验证一个可观察结果/).count(), 0);
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(
     "P4_BROWSER_SECRET_MARKER",
   ));

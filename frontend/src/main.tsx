@@ -28,6 +28,12 @@ function App() {
   useEffect(() => { void checkConnection(); }, []);
 
   useEffect(() => {
+    if (screen === "pairing") {
+      requestAnimationFrame(() => codeInput.current?.focus());
+    }
+  }, [screen]);
+
+  useEffect(() => {
     if (screen !== "connected" || expired) return;
     let checking = false;
     let active = true;
@@ -89,7 +95,7 @@ function App() {
             <label htmlFor="pair-code-input">一次性配对码</label>
             <span className="pair-count" data-ready={codeValue.length === 16 || undefined}>{codeValue.length} / 16</span>
           </div>
-          <input id="pair-code-input" ref={codeInput} className="pair-code-input" name="code" required
+          <input id="pair-code-input" ref={codeInput} className="pair-code-input" name="code" required autoFocus
             autoComplete="off" autoCapitalize="none" spellCheck={false} value={codeValue}
             aria-describedby="pair-help pair-status" aria-invalid={message ? true : undefined}
             readOnly={pairing} onChange={(event) => {

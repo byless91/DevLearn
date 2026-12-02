@@ -54,10 +54,28 @@ const failures: Record<string, string> = {
   skill_unavailable: "教学 Skill 无法加载，请检查安装内容。",
 };
 
+const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
+
+function readStoredTutorMode(): "simulated" | "real" {
+  try {
+    return localStorage.getItem(TUTOR_MODE_STORAGE_KEY) === "real" ? "real" : "simulated";
+  } catch {
+    return "simulated";
+  }
+}
+
+function writeStoredTutorMode(next: "simulated" | "real") {
+  try {
+    localStorage.setItem(TUTOR_MODE_STORAGE_KEY, next);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
 export function Tutor(props: TutorProps) {
   const [reply, show] = useState<TutorReply>();
   const [threads, setThreads] = useState<Record<string, TutorTurn[]>>({});
-  const [mode, setMode] = useState("simulated");
+  const [mode, setMode] = useState<"simulated" | "real">(() => readStoredTutorMode());
   const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
   const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
@@ -72,8 +90,13 @@ export function Tutor(props: TutorProps) {
     ? `node/${props.nodeContext.packId}/${props.nodeContext.nodeId}`
     : props.project + "/" + props.workspace;
   const selected = props.nodeContext ? group : group + "/" + props.step;
+  const realAllowed = credentialConfigured === true;
   const realBlocked = credentialConfigured === false;
-  const actualMode = props.disk && !isNode ? "simulated" : (mode === "real" && realBlocked ? "simulated" : mode);
+  const actualMode: "simulated" | "real" = props.disk && !isNode
+    ? "simulated"
+    : mode === "real" && realAllowed
+      ? "real"
+      : "simulated";
   const prompt = drafts[group] ?? "";
   const error = failure?.group === group ? failure.message : "";
   const canSend = isNode
@@ -293,6 +316,7 @@ export function Tutor(props: TutorProps) {
 
   const threadKey = props.showingGraph ? group + "/graph" : selected;
   const turns = threads[threadKey] ?? [];
+  const showComposer = !props.showingGraph || Boolean(busy && reply) || Boolean(error);
 
   return (
     <aside className="tutor">
@@ -329,95 +353,111 @@ export function Tutor(props: TutorProps) {
         }}
         onProposal={props.onProposal}
       />
-      <form
-        className="tutor-composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        {!props.showingGraph && (
-          <>
-            <TutorContextBar
-              file={props.file}
-              chapterNumber={props.chapterNumber}
-              title={props.title}
-              selection={isNode ? "" : props.selection}
-              nodeContext={props.nodeContext}
-              projectDigest={props.projectDigest}
-              onClearSelection={isNode ? undefined : props.onClearSelection}
-            />
-            <div className="tutor-toolbar">
-              {props.disk && !isNode ? (
-                <label className="tutor-tool-field">
-                  <span>教学模式</span>
-                  <select value={tutorMode} onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
-                    <option value="guided">Guided · 分级提示</option>
-                    <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
-                  </select>
-                </label>
-              ) : (
-                <>
-                  <label className="tutor-tool-field">
-                    <span>调用方式</span>
-                    <select value={actualMode} onChange={(e) => setMode(e.target.value)}>
-                      <option value="simulated">离线模拟</option>
-                      <option value="real" disabled={realBlocked}>
-                        {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
-                      </option>
-                    </select>
-                  </label>
-                  {!isNode && !props.offlineOnly && (
-                    <label className="tutor-tool-check">
-                      <input
-                        type="checkbox"
-                        checked={exercise}
-                        onChange={(e) => setExercise(e.target.checked)}
-                      />
-                      获取本步反馈
-                    </label>
-                  )}
-                </>
+      {showComposer && (
+        <form
+          className="tutor-composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          {!props.showingGraph && (
+            <>
+              <TutorContextBar
+                file={props.file}
+                chapterNumber={props.chapterNumber}
+                title={props.title}
+                selection={isNode ? "" : props.selection}
+                nodeContext={props.nodeContext}
+                projectDigest={props.projectDigest}
+                onClearSelection={isNode ? undefined : props.onClearSelection}
+              />
+              <div className="tutor-composer-box">
+                <textarea
+                  aria-label="导师问题"
+                  value={prompt}
+                  placeholder={
+                    props.nodeContext
+                      ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
+                      : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
+                  }
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setDrafts((previous) => ({ ...previous, [group]: text }));
+                  }}
+                />
+                <div className="tutor-composer-foot">
+                  <div className="tutor-composer-controls">
+                    {props.disk && !isNode ? (
+                      <select
+                        className="tutor-mode-select"
+                        aria-label="教学模式"
+                        value={tutorMode}
+                        onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
+                      >
+                        <option value="guided">Guided · 分级提示</option>
+                        <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
+                      </select>
+                    ) : (
+                      <>
+                        <select
+                          className="tutor-mode-select"
+                          aria-label="调用方式"
+                          value={actualMode}
+                          onChange={(e) => {
+                            const next = e.target.value === "real" ? "real" : "simulated";
+                            setMode(next);
+                            writeStoredTutorMode(next);
+                          }}
+                        >
+                          <option value="simulated">离线演示（模板）</option>
+                          <option value="real" disabled={!realAllowed}>
+                            {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
+                          </option>
+                        </select>
+                        {!isNode && !props.offlineOnly && (
+                          <label className="tutor-tool-check">
+                            <input
+                              type="checkbox"
+                              checked={exercise}
+                              onChange={(e) => setExercise(e.target.checked)}
+                            />
+                            获取本步反馈
+                          </label>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
+                    发送提问
+                  </button>
+                </div>
+              </div>
+              {realBlocked && <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线演示。</small>}
+              {!isNode && props.disk?.dirty && tutorMode === "assist" && (
+                <small className="tutor-tool-note">保存或处理草稿后可请求修改提案。</small>
               )}
-            </div>
-            {realBlocked && <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线模拟。</small>}
-            <textarea
-              aria-label="导师问题"
-              value={prompt}
-              placeholder={
-                props.nodeContext
-                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
-                  : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
+            </>
+          )}
+          {busy && reply && (
+            <button
+              type="button"
+              onClick={() =>
+                void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
               }
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-              onChange={(e) => {
-                const text = e.target.value;
-                setDrafts((previous) => ({ ...previous, [group]: text }));
-              }}
-            />
-            <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
-              发送提问
+            >
+              取消执行
             </button>
-            {!isNode && props.disk?.dirty && tutorMode === "assist" && <small>保存或处理草稿后可请求修改提案。</small>}
-          </>
-        )}
-        {busy && reply && (
-          <button
-            type="button"
-            onClick={() =>
-              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
-            }
-          >
-            取消执行
-          </button>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </form>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </form>
+      )}
     </aside>
   );
 }

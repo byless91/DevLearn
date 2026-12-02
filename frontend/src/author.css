@@ -668,6 +668,18 @@
 .author-question-empty-actions {
   margin: 6px 0 0;
 }
+.author .author-question-empty-actions button {
+  background: var(--surface);
+  border-color: var(--field-line);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  box-shadow: 0 1px 1px rgba(24, 24, 27, 0.04);
+}
+.author .author-question-empty-actions button:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
 .author-code-textarea {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);

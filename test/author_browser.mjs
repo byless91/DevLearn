@@ -587,6 +587,7 @@ async function verifyWorkbench(service) {
     await button(page, "重试连接").press("Enter");
     const code = page.getByLabel("一次性配对码");
     await code.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "pair-code-input");
     assert.equal(await page.locator(".pair-count").textContent(), "0 / 16");
     await capture("pairing", ".pair", "rgb(255, 255, 255)");
     await code.fill("12345");
@@ -686,6 +687,12 @@ async function verifyWorkbench(service) {
   assert.match(typographyCheck.fontMono, /JetBrains Mono/, JSON.stringify(typographyCheck));
   assert.equal(typographyCheck.h1Size, "28px", JSON.stringify(typographyCheck));
   assert.ok(typographyCheck.pillDots >= 1, JSON.stringify(typographyCheck));
+  // P12-A: compact single-row Meta Strip and deduplicated workspace binding CTA.
+  const metaStripHeight = await page.locator(".project-resources-area").evaluate((node) => Math.round(node.getBoundingClientRect().height));
+  assert.ok(metaStripHeight <= 56, `Expected compact Meta Strip <= 56px, got ${metaStripHeight}`);
+  assert.equal(await page.locator(".resource-strip").count(), 0);
+  assert.equal(await page.locator(".project-digest-bar").count(), 0);
+  assert.equal(await button(page, "配置练习目录").count(), 0);
   const first = button(page, "01　消息与单次调用");
   const second = button(page, "02　Agent Loop");
   await second.click();
@@ -748,22 +755,34 @@ async function verifyWorkbench(service) {
   const rightSplitter = page.getByRole("separator", { name: "调整导师栏宽度" });
   assert.ok(await leftSplitter.isVisible() && await rightSplitter.isVisible());
   const beforeRail = Number(await leftSplitter.getAttribute("aria-valuenow"));
+  assert.equal(await button(page, "重置布局").count(), 0);
   await leftSplitter.focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail + 12);
   assert.equal(await page.locator(".rail").evaluate((node) => Math.round(node.getBoundingClientRect().width)), beforeRail + 12);
+  await button(page, "重置布局").waitFor();
   await button(page, "重置布局").click();
   assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail);
+  assert.equal(await button(page, "重置布局").count(), 0);
   await leftSplitter.focus();
   await page.keyboard.press("ArrowRight");
   await leftSplitter.dblclick();
   assert.equal(Number(await leftSplitter.getAttribute("aria-valuenow")), beforeRail);
   await button(page, "打开 loop.py").press("Enter");
-  await page.locator('.lesson-task-card[data-collapsed="true"]').waitFor();
+  const collapsedTaskCard = page.locator('.lesson-task-card[data-collapsed="true"]');
+  await collapsedTaskCard.waitFor();
+  assert.equal(await collapsedTaskCard.locator(".lesson-task-brief").count(), 0);
+  assert.equal((await collapsedTaskCard.textContent())?.includes("明白模型本身不记事"), false);
+  await button(collapsedTaskCard, "提示 (0/3)").click();
+  await page.locator('.lesson-task-card[data-collapsed="false"]').waitFor();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 1);
+  await button(page, "收起讲解").click();
+  await collapsedTaskCard.waitFor();
+  await button(collapsedTaskCard, "提示 (1/3)").waitFor();
   await button(page, "展开完整讲解").click();
   await button(page, "收起讲解").waitFor();
   await button(page, "收起讲解").click();
-  await page.locator('.lesson-task-card[data-collapsed="true"]').waitFor();
+  await collapsedTaskCard.waitFor();
   const editor = page.locator(".editor .monaco-editor").first();
   await editor.waitFor();
   // P11-A: enlarged editor height, resize handle, and fullscreen coding toggle with Esc focus return.
@@ -852,12 +871,10 @@ async function verifyWorkbench(service) {
   await tutorPrompt.fill("帮我拆解这一步的检查思路");
   await tutorPrompt.press("Control+Enter");
   await tutor.locator(".tutor-user-bubble").getByText("帮我拆解这一步的检查思路", { exact: true }).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutorPrompt.inputValue(), "");
-  const earlierToggle = tutor.getByRole("button", { name: "查看较早的 1 轮对话", exact: true });
-  await earlierToggle.waitFor();
-  await earlierToggle.click();
-  await tutor.getByRole("button", { name: "收起较早对话", exact: true }).click();
+  assert.equal(await tutor.locator(".tutor-turn").count(), 2);
+  assert.equal(await tutor.locator(".tutor-earlier-toggle").count(), 0);
   await button(page, "标记完成").click();
   await button(page, "已完成").waitFor();
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
@@ -904,6 +921,7 @@ async function verifyWorkbench(service) {
   const graphPrompts = tutor.getByRole("region", { name: "当前节点推荐关系提问" });
   await graphPrompts.waitFor();
   assert.ok(await graphPrompts.getByRole("button", { name: /^向导师询问：/ }).count() > 0);
+  assert.equal(await tutor.locator(".tutor-composer").count(), 0);
   await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
   const conceptChip = page.locator(".graph-legend-chip").filter({ hasText: "概念" });
   await conceptChip.click();
@@ -917,6 +935,10 @@ async function verifyWorkbench(service) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("heading", { name: "知识关系图谱" }).scrollIntoViewIfNeeded();
+  const visibleMobileDividers = await page.locator(".app-header-divider").evaluateAll(
+    (nodes) => nodes.filter((node) => getComputedStyle(node).display !== "none").length,
+  );
+  assert.equal(visibleMobileDividers, 1, `Expected 1 visible mobile header divider, got ${visibleMobileDividers}`);
   assert.ok(await viewportFits());
   await capture("graph-mobile", ".graph", "rgb(255, 255, 255)");
   const drawerButton = button(page, "我的标签");
@@ -990,9 +1012,12 @@ async function verifyWorkbench(service) {
   await page.waitForFunction(() => document.activeElement?.textContent === "课程与内容");
 
   // P10-A: switch to Vibe Coding zone, verify external resources, clone zone, edit graph CRUD, and create course draft.
-  const zoneSelect = page.getByRole("banner").getByLabel("学习专区");
+  const zoneSelect = page.getByRole("banner").getByLabel("切换学习专区");
   await zoneSelect.selectOption("vibe-coding");
   await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+  const vibeResourcesTrigger = page.locator(".lesson-meta-triggers").getByRole("button", { name: /^参考资源 \(/ });
+  await vibeResourcesTrigger.click();
+  assert.equal(await vibeResourcesTrigger.getAttribute("aria-expanded"), "true");
   const resourceLinks = page.locator(".resource-strip .resource-pill");
   assert.ok(await resourceLinks.count() >= 2);
   assert.equal(await resourceLinks.first().getAttribute("target"), "_blank");
@@ -1076,6 +1101,13 @@ async function verifyWorkbench(service) {
   await chapterLinks.getByLabel("链接地址（HTTPS）").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await chapterLinks.getByLabel("备注或视频要点（可选）").fill("前 5 分钟梳理目录结构");
   await button(chapterLinks, "确认添加链接").click();
+  const emptyQuestionBtnStyle = await button(page, "添加自测题").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { bg: style.backgroundColor, borderColor: style.borderTopColor, borderWidth: style.borderTopWidth };
+  });
+  assert.equal(emptyQuestionBtnStyle.bg, "rgb(255, 255, 255)", JSON.stringify(emptyQuestionBtnStyle));
+  assert.equal(emptyQuestionBtnStyle.borderWidth, "1px", JSON.stringify(emptyQuestionBtnStyle));
+  assert.notEqual(emptyQuestionBtnStyle.borderColor, "rgba(0, 0, 0, 0)", JSON.stringify(emptyQuestionBtnStyle));
   await button(page, "添加自测题").click();
   await page.getByLabel("题干").fill("同步项目后应先阅读哪类文件？");
   await page.getByLabel("参考答案").fill("先读 README.md，再看核心入口文件。");
@@ -1091,6 +1123,7 @@ async function verifyWorkbench(service) {
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
   await button(page, "开始学习").click();
   await page.getByRole("heading", { name: "定位核心入口", exact: true }).waitFor();
+  await page.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (2)" }).click();
   assert.equal(await page.locator(".resource-strip .resource-pill").count(), 2);
   assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
 
@@ -1099,12 +1132,14 @@ async function verifyWorkbench(service) {
   await writeFile(join(sampleProject, "README.md"), "# Sample Project\nCore loop overview.\n", "utf8");
   await writeFile(join(sampleProject, "src", "main.py"), "def main():\n    return 'ok'\n", "utf8");
 
+  await page.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const digestBar = page.getByRole("region", { name: "Agent 项目读码" });
   await button(digestBar, "读取本机目录 / 自定义链接").click();
   await button(digestBar, "本机只读目录").click();
   await digestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(digestBar, "开始读取项目").click();
   await digestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await page.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
   await digestBar.locator(".project-digest-details > summary").click();
   await digestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
   const tutorPane = page.locator(".tutor");
@@ -1152,14 +1187,17 @@ async function verifyWorkbench(service) {
   await button(nodeStudyPane, "保存内容").click();
   await nodeStudyPane.getByText("知识点内容已保存。", { exact: true }).waitFor();
   await nodeStudyPane.getByRole("heading", { name: "我的通俗理解", exact: true }).waitFor();
+  await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (4)" }).click();
   await nodeStudyPane.locator(".resource-strip .resource-pill").filter({ hasText: "工具调用示例" }).waitFor();
 
+  await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const nodeDigestBar = nodeStudyPane.getByRole("region", { name: "Agent 项目读码" });
   await button(nodeDigestBar, "读取本机目录 / 自定义链接").click();
   await button(nodeDigestBar, "本机只读目录").click();
   await nodeDigestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(nodeDigestBar, "开始读取项目").click();
   await nodeDigestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
   await nodeDigestBar.locator(".project-digest-details > summary").click();
   await nodeDigestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
 
@@ -1178,7 +1216,8 @@ async function verifyWorkbench(service) {
   await button(nodeStudyPane, "恢复默认").click();
   await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
   await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
-  await nodeRail.getByRole("button", { name: "← 返回知识图谱" }).click();
+  assert.equal(await nodeRail.getByRole("button", { name: /返回知识图谱/ }).count(), 0);
+  await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   await button(page, "返回课程").click();
 
@@ -1196,9 +1235,17 @@ async function verifyWorkbench(service) {
       target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
     }, code.replaceAll("\r\n", "\n"));
   };
-  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  // P12-A: chapter switch auto-focuses TODO 05 in Monaco, scratch persists across reload, and 重置代码 restores starter.
+  await button(page, "05　裁剪上下文窗口").click();
+  await page.getByRole("heading", { name: "裁剪上下文窗口", exact: true }).waitFor();
   await button(page, "编辑").click();
   const miniEditor = page.locator(".editor .monaco-editor").first();
+  await miniEditor.waitFor();
+  await miniEditor.locator(".view-lines").getByText(/TODO\s+05/).waitFor();
+  assert.equal(await miniEditor.locator(".unicode-highlight").count(), 0);
+  await button(page, "01　消息与单次调用").click();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await button(page, "编辑").click();
   await miniEditor.waitFor();
   const miniStarter = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
   const miniSolved = miniStarter.replace(
@@ -1206,6 +1253,19 @@ async function verifyWorkbench(service) {
     'messages.append({"role": "assistant", "content": reply})',
   );
   await replaceMonacoCode(miniEditor, miniSolved);
+  await button(page, "重置代码").waitFor();
+  await page.getByLabel("调用方式").selectOption("real");
+  await page.reload();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const select = document.querySelector('select[aria-label="调用方式"]');
+    return select instanceof HTMLSelectElement && select.value === "real";
+  });
+  await page.getByLabel("调用方式").selectOption("simulated");
+  await button(page, "编辑").click();
+  await miniEditor.waitFor();
+  await miniEditor.locator(".view-lines").getByText(/messages\.append\(\{"role":\s+"assistant"/).waitFor();
+  await button(page, "重置代码").waitFor();
   await button(page, "运行测试").click();
   const pageTestPanel = page.getByRole("region", { name: "本步测试" });
   await pageTestPanel.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
@@ -1213,6 +1273,14 @@ async function verifyWorkbench(service) {
   await pageTestPanel.getByText("通过 · 使用实际传入的内容", { exact: true }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-page-test.png") });
+  await button(page, "编辑").click();
+  await button(page, "重置代码").click();
+  assert.equal(await button(page, "重置代码").count(), 0);
+  await miniEditor.locator(".view-lines").getByText(/TODO\s+01/).waitFor();
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("devlearn.scratch.mini-agent/1.0.0/practice-a")),
+    null,
+  );
 
   // P11-D (2): Author a custom Python code exercise -> dry-run test -> publish -> solve in page editor & run tests.
   await button(page, "课程与内容").click();

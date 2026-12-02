@@ -235,9 +235,6 @@ export function LocalContent({
           >
             新建阅读课
           </button>
-          <button type="button" disabled={busy} onClick={onOpenCreateZone}>
-            + 新建专区
-          </button>
           <button
             type="button"
             ref={importTrigger}
@@ -459,10 +456,15 @@ export function LocalContent({
         </section>
       )}
 
-      <section className="content-group" aria-label="学习专区">
+      <section className="content-group" aria-label="学习专区列表">
         <div className="content-group-head">
-          <h2>学习专区</h2>
-          <small>{zones.length} 个</small>
+          <div className="content-group-title">
+            <h2>学习专区</h2>
+            <small>{zones.length} 个</small>
+          </div>
+          <button type="button" className="content-group-action" disabled={busy} onClick={onOpenCreateZone}>
+            + 新建专区
+          </button>
         </div>
         <ul className="pack-list content-cards">
           {zones.map((zone) => {

@@ -1,12 +1,54 @@
 import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { api } from "./api";
 import { CheckResultCard, ExercisePanel, PageExercisePanel, type CheckResult } from "./ExercisePanel";
-import { LessonReading } from "./LessonReading";
+import { extractProgressiveHints, LessonReading } from "./LessonReading";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
 import type { Knowledge } from "./Graph";
 import type { components } from "./schema";
 
 const Editor = lazy(() => import("./Editor").then((m) => ({ default: m.Editor })));
+const SCRATCH_PREFIX = "devlearn.scratch.";
+
+export function readScratch(scope: string): string | null {
+  try {
+    return localStorage.getItem(SCRATCH_PREFIX + scope);
+  } catch {
+    return null;
+  }
+}
+
+export function writeScratch(scope: string, text: string, starter: string): void {
+  try {
+    if (text === starter) {
+      localStorage.removeItem(SCRATCH_PREFIX + scope);
+    } else {
+      localStorage.setItem(SCRATCH_PREFIX + scope, text);
+    }
+  } catch {
+    // Ignore QuotaExceededError or restricted browser storage.
+  }
+}
+
+export function clearScratch(scope: string): void {
+  try {
+    localStorage.removeItem(SCRATCH_PREFIX + scope);
+  } catch {
+    // Ignore restricted browser storage.
+  }
+}
+
+export function ensureScratchBuffer(
+  buffers: Map<string, BufferDraft>,
+  scope: string,
+  starter: string,
+): BufferDraft {
+  const existing = buffers.get(scope);
+  if (existing) return existing;
+  const saved = readScratch(scope);
+  const initial: BufferDraft = { text: saved !== null ? saved : starter, version: 1 };
+  buffers.set(scope, initial);
+  return initial;
+}
 
 export type Course = components["schemas"]["CourseView"];
 export type { CourseResource, ProjectDigest };
@@ -64,6 +106,7 @@ export interface LessonPaneProps {
   bufferKey: string;
   buffers: Map<string, BufferDraft>;
   previews: Map<string, BufferDraft>;
+  scratchResetTick: number;
   pending?: { lesson: string; view: Change; version: number };
   appliedHere?: { id: string; lesson: string; file: string; revision: string };
   appliedStatusRef: RefObject<HTMLDivElement | null>;
@@ -74,6 +117,7 @@ export interface LessonPaneProps {
   trustedCustomCourse: boolean;
   onTrustCustomCourse: () => void;
   onProjectDigestChange: (digest: ProjectDigest | null) => void;
+  onResetScratch: () => void;
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
   onChooseWorkspace: (id: string) => void;
@@ -110,6 +154,7 @@ export function LessonPane({
   bufferKey,
   buffers,
   previews,
+  scratchResetTick,
   pending,
   appliedHere,
   appliedStatusRef,
@@ -120,6 +165,7 @@ export function LessonPane({
   trustedCustomCourse,
   onTrustCustomCourse,
   onProjectDigestChange,
+  onResetScratch,
   onSelectTab,
   onShowGraph,
   onChooseWorkspace,
@@ -141,6 +187,7 @@ export function LessonPane({
   const [pageChecks, setPageChecks] = useState<Record<string, { running: boolean; result?: CheckResult; error: string }>>({});
   const [customConfirmOpen, setCustomConfirmOpen] = useState(false);
   const [customResetTick, setCustomResetTick] = useState(0);
+  const [revealedHintsByLesson, setRevealedHintsByLesson] = useState<Record<string, number>>({});
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -209,10 +256,21 @@ export function LessonPane({
   const isCustomPython = Boolean(!course.builtIn && chapter.exercise?.kind === "python_code");
   const customPythonKey = `custom-py/${course.id}/${course.version}/${chapter.id}`;
   const customStarter = chapter.exercise?.starterCode ?? "";
-  const customDraft = buffers.get(customPythonKey);
+  const customDraft = isCustomPython
+    ? ensureScratchBuffer(buffers, customPythonKey, customStarter)
+    : undefined;
   const customHasDraft = Boolean(customDraft && customDraft.text !== customStarter);
   const currentPageCheck = pageChecks[lessonKey];
   const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
+  const parsedHints = extractProgressiveHints(chapter.markdown);
+  const totalHints = parsedHints?.hints.length ?? 0;
+  const revealedHints = Math.min(totalHints, revealedHintsByLesson[lessonKey] ?? 0);
+  const updateRevealedHints = (next: number) => {
+    setRevealedHintsByLesson((prev) => ({
+      ...prev,
+      [lessonKey]: Math.max(0, Math.min(totalHints, next)),
+    }));
+  };
 
   async function runPageTest(trusted = false) {
     if (currentPageCheck?.running) return;
@@ -227,8 +285,8 @@ export function LessonPane({
     }
     const targetLessonKey = lessonKey;
     const code = canRunBuiltinPageTest
-      ? (buffers.get(bufferKey)?.text ?? course.starter)
-      : (buffers.get(customPythonKey)?.text ?? customStarter);
+      ? ensureScratchBuffer(buffers, bufferKey, course.starter).text
+      : ensureScratchBuffer(buffers, customPythonKey, customStarter).text;
     if (!code.trim()) {
       setPageChecks((prev) => ({
         ...prev,
@@ -268,7 +326,18 @@ export function LessonPane({
     }
   }
 
+  function resetBuiltinCode() {
+    onResetScratch();
+    setPageChecks((prev) => {
+      if (!(lessonKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[lessonKey];
+      return next;
+    });
+  }
+
   function resetCustomCode() {
+    clearScratch(customPythonKey);
     buffers.delete(customPythonKey);
     setCustomResetTick((value) => value + 1);
     setPageChecks((prev) => {
@@ -285,7 +354,7 @@ export function LessonPane({
     : course.builtIn ? (hasDraft ? "页面暂存 · 已修改" : "页面暂存") : "只读原稿";
   const statusDetail = binding
     ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ") + rev12 + (dirty ? " · 有未保存草稿" : " · 已保存")
-    : course.builtIn ? "代码编辑仅保留在当前页面，刷新会清除。学习进度会保存。" : "导入原稿 · 只读";
+    : course.builtIn ? "代码修改自动暂存在当前浏览器，刷新后会保留，可随时重置。" : "导入原稿 · 只读";
 
   const completionActions = (
     <>
@@ -371,18 +440,28 @@ export function LessonPane({
       );
     }
 
+    const editorReadOnly = !course.builtIn || Boolean(pending || (binding && !binding.writable));
+    const editorDiff = tab === "Diff";
+    const persistBuiltinScratch = Boolean(course.builtIn && !binding && !editorReadOnly && !editorDiff && !pending);
+    const focusPattern = course.builtIn && !pending && !editorDiff
+      ? `TODO ${String(chapterNumber + 1).padStart(2, "0")}`
+      : undefined;
+
     const editorNode = (
       <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
         <Editor
+          key={pending ? "preview/" + pending.view.id : `${bufferKey}/${scratchResetTick}`}
           scope={pending ? "preview/" + pending.view.id : bufferKey}
           file={course.file}
           starter={pending?.view.after ?? diskFile?.text ?? course.starter}
           fileRevision={diskFile?.revision}
           compareTo={pending?.view.before}
-          readOnly={!course.builtIn || Boolean(pending || (binding && !binding.writable))}
-          diff={tab === "Diff"}
+          readOnly={editorReadOnly}
+          diff={editorDiff}
           revealChanges={Boolean(pending)}
+          focusPattern={focusPattern}
           buffers={pending ? previews : buffers}
+          onTextChange={persistBuiltinScratch ? (text) => writeScratch(bufferKey, text, course.starter) : undefined}
           onSelection={(selection, version) => {
             if (!pending) onSelection(selection, version);
           }}
@@ -481,14 +560,25 @@ export function LessonPane({
                   {includeCompactTabs && viewTabs(true)}
                   {bindingActions}
                   {canRunBuiltinPageTest && !pending && (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={currentPageCheck?.running}
-                      onClick={() => void runPageTest(false)}
-                    >
-                      {currentPageCheck?.running ? "运行中…" : "运行测试"}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={currentPageCheck?.running}
+                        onClick={() => void runPageTest(false)}
+                      >
+                        {currentPageCheck?.running ? "运行中…" : "运行测试"}
+                      </button>
+                      {hasDraft && (
+                        <button
+                          type="button"
+                          disabled={currentPageCheck?.running}
+                          onClick={resetBuiltinCode}
+                        >
+                          重置代码
+                        </button>
+                      )}
+                    </>
                   )}
                   <button
                     ref={fullscreenButtonRef}
@@ -571,7 +661,7 @@ export function LessonPane({
               <span
                 className="code-surface-status"
                 data-dirty={customHasDraft || undefined}
-                title="代码编辑保留在当前页面会话，刷新会恢复初始代码。"
+                title="代码修改自动暂存在当前浏览器，刷新后会保留，可随时重置。"
               >
                 {customHasDraft ? "页面暂存 · 已修改" : "页面暂存"}
               </span>
@@ -612,6 +702,7 @@ export function LessonPane({
               diff={false}
               readOnly={false}
               buffers={buffers}
+              onTextChange={(text) => writeScratch(customPythonKey, text, customStarter)}
               onSelection={onSelection}
             />
           </Suspense>
@@ -702,31 +793,33 @@ export function LessonPane({
         <h1>{chapter.title}</h1>
         <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
       </header>
-      <div className="actions knowledge-links" aria-label="本章知识">
-        {chapter.knowledgeIds.map((id) => {
-          const item = knowledge?.packId === course.knowledgePack
-            ? knowledge.nodes.find((entry) => entry.id === id)
-            : undefined;
-          const dotColor = item ? knowledgeTypeColors[item.type] : "#0f766e";
-          return (
-            <button
-              key={id}
-              type="button"
-              className="knowledge-pill"
-              onClick={() => onShowGraph(id, course.knowledgePack)}
-            >
-              <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
-              知识：{item?.title ?? id}
-            </button>
-          );
-        })}
-      </div>
       <ProjectResourcesPanel
         key={course.id}
         projectId={course.id}
         resources={mergedResources}
         digest={projectDigest}
         onDigestChange={onProjectDigestChange}
+        leading={
+          <div className="knowledge-links" aria-label="本章知识">
+            {chapter.knowledgeIds.map((id) => {
+              const item = knowledge?.packId === course.knowledgePack
+                ? knowledge.nodes.find((entry) => entry.id === id)
+                : undefined;
+              const dotColor = item ? knowledgeTypeColors[item.type] : "#0f766e";
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="knowledge-pill"
+                  onClick={() => onShowGraph(id, course.knowledgePack)}
+                >
+                  <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
+                  知识：{item?.title ?? id}
+                </button>
+              );
+            })}
+          </div>
+        }
       />
 
       {!sameScreen && viewTabs(false)}
@@ -758,9 +851,20 @@ export function LessonPane({
           >
             {taskCollapsed ? (
               <div className="lesson-task-summary">
-                <span className="lesson-task-pill">本步任务</span>
-                <p className="lesson-task-brief">{chapter.objective}</p>
+                <span className="lesson-task-pill">本步讲解与分级提示</span>
                 <div className="lesson-task-summary-actions">
+                  {totalHints > 0 && (
+                    <button
+                      type="button"
+                      className="lesson-task-hint-btn"
+                      onClick={() => {
+                        if (revealedHints < totalHints) updateRevealedHints(revealedHints + 1);
+                        setTaskExpanded(true);
+                      }}
+                    >
+                      提示 ({revealedHints}/{totalHints})
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="lesson-task-toggle"
@@ -774,12 +878,11 @@ export function LessonPane({
             ) : (
               <article className="lesson-guide">
                 <div className="lesson-task-bar">
-                  <div className="actions lesson-entry">
-                    {tab === "指导" && (
+                  {tab === "指导" && (
+                    <div className="actions lesson-entry">
                       <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                    )}
-                    {!binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
-                  </div>
+                    </div>
+                  )}
                   {tab !== "指导" && (
                     <button
                       type="button"
@@ -791,7 +894,13 @@ export function LessonPane({
                     </button>
                   )}
                 </div>
-                <LessonReading key={lessonKey} chapterKey={lessonKey} exercise={chapter.exercise}>
+                <LessonReading
+                  key={lessonKey}
+                  chapterKey={lessonKey}
+                  exercise={chapter.exercise}
+                  revealedHints={revealedHints}
+                  onRevealedHintsChange={updateRevealedHints}
+                >
                   {chapter.markdown}
                 </LessonReading>
                 {completionActions}
@@ -871,12 +980,13 @@ export function LessonPane({
               <article className="lesson-guide">
                 <div className="actions lesson-entry">
                   <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                  {course.builtIn && !binding && <button onClick={onOpenBindingDialog}>配置练习目录</button>}
                 </div>
                 <LessonReading
                   key={lessonKey}
                   chapterKey={lessonKey}
                   exercise={isCustomPython ? null : chapter.exercise}
+                  revealedHints={revealedHints}
+                  onRevealedHintsChange={updateRevealedHints}
                 >
                   {chapter.markdown}
                 </LessonReading>

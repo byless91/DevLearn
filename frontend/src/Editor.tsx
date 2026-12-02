@@ -34,14 +34,83 @@ interface Props {
   diff: boolean;
   revealChanges?: boolean;
   readOnly?: boolean;
+  focusPattern?: string;
   buffers: Map<string, BufferState>;
+  onTextChange?: (text: string) => void;
   onSelection: (text: string, version: number) => void;
 }
-export function Editor({ scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly = false, buffers, onSelection }: Props) {
+export function Editor({
+  scope,
+  file,
+  starter,
+  compareTo,
+  fileRevision,
+  diff,
+  revealChanges,
+  readOnly = false,
+  focusPattern,
+  buffers,
+  onTextChange,
+  onSelection,
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const notify = useRef(onSelection);
   notify.current = onSelection;
+  const textChangeRef = useRef(onTextChange);
+  textChangeRef.current = onTextChange;
+  const focusPatternRef = useRef(focusPattern);
+  focusPatternRef.current = focusPattern;
+  const instanceRef = useRef<{
+    editor: monaco.editor.IStandaloneCodeEditor;
+    model: monaco.editor.ITextModel;
+    decorations: monaco.editor.IEditorDecorationsCollection;
+    timer?: number;
+    raf?: number;
+  } | null>(null);
   const reading = readOnly && !file.endsWith(".py") && !diff;
+
+  function applyFocusPattern(pattern: string | undefined) {
+    const active = instanceRef.current;
+    if (!active) return;
+    if (active.timer !== undefined) {
+      window.clearTimeout(active.timer);
+      active.timer = undefined;
+    }
+    if (active.raf !== undefined) {
+      window.cancelAnimationFrame(active.raf);
+      active.raf = undefined;
+    }
+    if (!pattern) {
+      active.decorations.clear();
+      return;
+    }
+    const matches = active.model.findMatches(pattern, true, false, false, null, false, 1);
+    if (matches.length === 0) {
+      active.decorations.clear();
+      return;
+    }
+    const lineNumber = matches[0].range.startLineNumber;
+    active.raf = window.requestAnimationFrame(() => {
+      active.raf = undefined;
+      if (instanceRef.current !== active) return;
+      active.editor.layout();
+      active.editor.revealLineInCenter(lineNumber, monaco.editor.ScrollType.Immediate);
+    });
+    active.decorations.set([
+      {
+        range: new monaco.Range(lineNumber, 1, lineNumber, 1),
+        options: {
+          isWholeLine: true,
+          className: "code-editor-focus-line",
+        },
+      },
+    ]);
+    active.timer = window.setTimeout(() => {
+      active.decorations.clear();
+      active.timer = undefined;
+    }, 2200);
+  }
+
   useEffect(() => {
     if (!host.current) return;
     const buffer = buffers.get(scope) ?? { text: starter, version: 1 };
@@ -53,6 +122,7 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       automaticLayout: true,
       theme: reading ? "devlearn-reading" : "devlearn",
       occurrencesHighlight: "off",
+      unicodeHighlight: { ambiguousCharacters: false },
       minimap: { enabled: false },
       fontSize: 14,
       fontFamily: '"JetBrains Mono", Consolas, monospace',
@@ -75,6 +145,17 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
     const editor = compare
       ? compare.getModifiedEditor()
       : monaco.editor.create(host.current, { ...options, model });
+    if (!compare) {
+      const standalone = editor as monaco.editor.IStandaloneCodeEditor;
+      instanceRef.current = {
+        editor: standalone,
+        model,
+        decorations: standalone.createDecorationsCollection(),
+      };
+      if (focusPatternRef.current) {
+        applyFocusPattern(focusPatternRef.current);
+      }
+    }
     function selection() {
       const range = editor.getSelection();
       notify.current(range ? model.getValueInRange(range) : "", buffer.version);
@@ -82,11 +163,22 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
     const changed = model.onDidChangeContent(() => {
       buffer.text = model.getValue();
       buffer.version++;
+      textChangeRef.current?.(buffer.text);
       selection();
     });
     const selected = editor.onDidChangeCursorSelection(selection);
     selection();
     return () => {
+      if (instanceRef.current) {
+        if (instanceRef.current.timer !== undefined) {
+          window.clearTimeout(instanceRef.current.timer);
+        }
+        if (instanceRef.current.raf !== undefined) {
+          window.cancelAnimationFrame(instanceRef.current.raf);
+        }
+        instanceRef.current.decorations.clear();
+        instanceRef.current = null;
+      }
       changed.dispose();
       selected.dispose();
       if (compare) {
@@ -100,6 +192,11 @@ export function Editor({ scope, file, starter, compareTo, fileRevision, diff, re
       original?.dispose();
     };
   }, [scope, file, starter, compareTo, fileRevision, diff, revealChanges, readOnly, reading, buffers]);
+
+  useEffect(() => {
+    if (!diff) applyFocusPattern(focusPattern);
+  }, [focusPattern, diff]);
+
   return (
     <div
       className="editor code-editor"

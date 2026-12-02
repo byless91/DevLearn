@@ -97,7 +97,9 @@ export function TutorThread({
     el.scrollTop = el.scrollHeight;
   }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending]);
 
-  const earlierTurns = turns.length > 1 ? turns.slice(0, -1) : [];
+  const RECENT_VISIBLE_TURNS = 6;
+  const earlierTurns = turns.length > RECENT_VISIBLE_TURNS ? turns.slice(0, -RECENT_VISIBLE_TURNS) : [];
+  const recentTurns = turns.length > RECENT_VISIBLE_TURNS ? turns.slice(-RECENT_VISIBLE_TURNS) : turns;
   const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, projectDigest, nodeContext);
 
   function renderTurn(turn: TutorTurn, isLatest: boolean) {
@@ -213,7 +215,7 @@ export function TutorThread({
               )}
             </div>
           )}
-          {renderTurn(latest, true)}
+          {recentTurns.map((turn, idx) => renderTurn(turn, idx === recentTurns.length - 1))}
         </div>
       ) : showingGraph && graphContext && graphContext.relations.length > 0 ? (
         <section className="tutor-graph-prompts" aria-label="当前节点推荐关系提问">

@@ -10,6 +10,8 @@ import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
 import {
+  clearScratch,
+  ensureScratchBuffer,
   LessonPane,
   type Binding,
   type BufferDraft as Draft,
@@ -131,6 +133,7 @@ export function Workspace() {
   const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
   const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
+  const [scratchResetTick, setScratchResetTick] = useState(0);
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
@@ -152,7 +155,9 @@ export function Workspace() {
   useChapterMarker(chapterTrack, activeChapter, course?.lessons.map((lesson) => lesson.id).join("/") ?? "");
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
-  const draft = buffers.current.get(bufferKey);
+  const draft = course?.builtIn && !binding
+    ? ensureScratchBuffer(buffers.current, bufferKey, course.starter)
+    : buffers.current.get(bufferKey);
   const dirty = Boolean(binding && draft && draft.text !== draft.baseText);
   const hasDraft = Boolean(course?.builtIn && draft && (binding ? dirty : draft.text !== course.starter));
   const stale = Boolean(dirty && diskFile && draft?.baseRevision !== diskFile.revision);
@@ -184,6 +189,11 @@ export function Workspace() {
   useEffect(() => {
     if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
   }, [rail, right]);
+  useEffect(() => {
+    if (!layoutResetNotice) return;
+    const timer = window.setTimeout(() => setLayoutResetNotice(""), 3500);
+    return () => window.clearTimeout(timer);
+  }, [layoutResetNotice]);
 
   async function refreshPacks() {
     const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
@@ -332,6 +342,14 @@ export function Workspace() {
   function reloadFile() {
     setChange(undefined);
     setDiskRetry((value) => value + 1);
+  }
+
+  function resetScratch() {
+    if (!course?.builtIn || binding) return;
+    clearScratch(bufferKey);
+    buffers.current.delete(bufferKey);
+    setSelected({ key: "", selection: "", version: 1 });
+    setScratchResetTick((value) => value + 1);
   }
 
   function openBindingDialog() {
@@ -806,7 +824,7 @@ export function Workspace() {
     <div className="app-header-zone">
       <select
         className="app-zone-select"
-        aria-label="学习专区"
+        aria-label="切换学习专区"
         value={activeZone}
         onChange={(event) => selectZone(event.target.value)}
       >
@@ -867,7 +885,6 @@ export function Workspace() {
           <NodeStudyRail
             node={nodeStudy}
             loading={nodeStudyLoading}
-            onBackToGraph={returnToGraphFromNode}
             onSelectNeighbor={(nextId) => nodeStudyTarget && openNodeStudy(nodeStudyTarget.packId, nextId)}
             onOpenLesson={(id, owner, version) => openProject(owner, id, version)}
           />
@@ -893,7 +910,7 @@ export function Workspace() {
                 {availableCourses.map((item) =>
                   <option key={item.id} value={item.id}>{item.title} · {item.interactive ? "代码练习" : "阅读课"}</option>)}
               </select>
-              {hasDraft && <small id="course-draft">切换时，本页保留草稿。刷新会清除。</small>}
+              {hasDraft && <small id="course-draft">本页草稿已自动暂存在当前浏览器。</small>}
             </label>}
             <div ref={chapterTrack} className="chapter-track">{course.lessons.map((lesson, index) => {
               const state = course.progress[lesson.id] ?? "new";
@@ -919,20 +936,41 @@ export function Workspace() {
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen(true)}
           >
-            <span aria-hidden="true">⚙</span> 导师设置
+            <svg
+              className="rail-footer-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="2.3" />
+              <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
+            </svg>
+            <span>导师设置</span>
           </button>
-          <div className="rail-layout-footer">
-            <button type="button" className="rail-reset-layout"
-              disabled={rail === RAIL_DEFAULT && right === RIGHT_DEFAULT}
-              onClick={() => {
-                setRail(RAIL_DEFAULT);
-                setRight(RIGHT_DEFAULT);
-                setLayoutResetNotice("已恢复默认栏宽。");
-              }}>
-              重置布局
-            </button>
-            {layoutResetNotice && <small className="rail-reset-status" role="status">{layoutResetNotice}</small>}
-          </div>
+          {(rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT || layoutResetNotice) && (
+            <div className="rail-layout-footer">
+              {(rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) && (
+                <button
+                  type="button"
+                  className="rail-reset-layout"
+                  onClick={() => {
+                    setRail(RAIL_DEFAULT);
+                    setRight(RIGHT_DEFAULT);
+                    setLayoutResetNotice("已恢复默认栏宽。");
+                  }}
+                >
+                  重置布局
+                </button>
+              )}
+              {layoutResetNotice && <small className="rail-reset-status" role="status">{layoutResetNotice}</small>}
+            </div>
+          )}
         </div>
       </nav>
       <div className="pane-splitter pane-splitter-left" role="separator" tabIndex={0}
@@ -1051,6 +1089,7 @@ export function Workspace() {
             bufferKey={bufferKey}
             buffers={buffers.current}
             previews={previews.current}
+            scratchResetTick={scratchResetTick}
             pending={pending}
             appliedHere={appliedHere}
             appliedStatusRef={appliedStatus}
@@ -1063,6 +1102,7 @@ export function Workspace() {
               setTrustedCustomCourses((previous) => (previous.includes(course.id) ? previous : [...previous, course.id]))
             }
             onProjectDigestChange={setProjectDigest}
+            onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onChooseWorkspace={chooseWorkspace}

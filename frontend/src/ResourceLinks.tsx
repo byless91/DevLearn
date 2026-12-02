@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 
@@ -173,6 +173,7 @@ export interface ProjectResourcesPanelProps {
   digestBasePath?: string;
   resources: CourseResource[];
   digest: ProjectDigest | null;
+  leading?: ReactNode;
   onDigestChange: (digest: ProjectDigest | null) => void;
 }
 
@@ -181,10 +182,13 @@ export function ProjectResourcesPanel({
   digestBasePath,
   resources,
   digest,
+  leading,
   onDigestChange,
 }: ProjectResourcesPanelProps) {
   const basePath = digestBasePath ?? `/projects/${projectId}`;
   const firstGithub = resources.find((item) => item.kind === "github")?.url ?? "";
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [digestOpen, setDigestOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [syncKind, setSyncKind] = useState<"github" | "local">(firstGithub ? "github" : "local");
   const [target, setTarget] = useState(firstGithub);
@@ -209,6 +213,7 @@ export function ProjectResourcesPanel({
       });
       onDigestChange(updated);
       setPanelOpen(false);
+      setDigestOpen(true);
       setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），现在可以结合源码向导师提问。`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取项目失败，请重试");
@@ -257,7 +262,43 @@ export function ProjectResourcesPanel({
 
   return (
     <div className="project-resources-area">
-      {resources.length > 0 && (
+      <div className="lesson-meta-strip">
+        {leading}
+        <div className="lesson-meta-triggers">
+          {resources.length > 0 && (
+            <button
+              type="button"
+              className="meta-strip-trigger"
+              aria-expanded={resourcesOpen}
+              onClick={() => setResourcesOpen((value) => !value)}
+            >
+              <span>参考资源 ({resources.length})</span>
+              <span className="meta-strip-caret" aria-hidden="true">{resourcesOpen ? "▴" : "▾"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={"meta-strip-trigger" + (digest ? " is-synced" : "")}
+            aria-expanded={digestOpen}
+            onClick={() => {
+              setDigestOpen((value) => !value);
+              setError("");
+            }}
+          >
+            {digest ? (
+              <>
+                <i className="meta-strip-dot" aria-hidden="true" />
+                <span>已读 {digest.files.length} 文件</span>
+              </>
+            ) : (
+              <span>项目读码</span>
+            )}
+            <span className="meta-strip-caret" aria-hidden="true">{digestOpen ? "▴" : "▾"}</span>
+          </button>
+        </div>
+      </div>
+
+      {resourcesOpen && resources.length > 0 && (
         <div className="resource-strip" role="region" aria-label="外部参考资源">
           {resources.map((item) => (
             <a
@@ -276,162 +317,164 @@ export function ProjectResourcesPanel({
         </div>
       )}
 
-      <div className="project-digest-bar" role="region" aria-label="Agent 项目读码">
-        <div className="project-digest-row">
-          {digest ? (
-            <>
-              <span className="project-digest-badge">
-                Agent 已读取 {digest.files.length} 个文件 · {formatKb(digest.totalBytes)}
-              </span>
-              <span className="project-digest-ref" title={digest.sourceRef}>
-                {digest.sourceType === "github" ? "GitHub" : "本机只读"} · {digest.sourceRef}
-              </span>
-              <div className="project-digest-actions">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    const retryTarget = digest.sourceType === "github"
-                      ? (target.startsWith("https://github.com/")
-                        ? target
-                        : firstGithub || `https://github.com/${digest.sourceRef}`)
-                      : digest.sourceRef;
-                    void runSync(digest.sourceType, retryTarget);
-                  }}
-                >
-                  {busy ? "正在同步…" : "重新同步"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-expanded={panelOpen}
-                  disabled={busy}
-                  onClick={() => { setPanelOpen((value) => !value); setError(""); }}
-                >
-                  切换来源
-                </button>
-                <button type="button" className="danger-ghost" disabled={busy} onClick={() => void clearDigest()}>
-                  清除缓存
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="project-digest-actions">
-                {firstGithub ? (
+      {digestOpen && (
+        <div className="project-digest-bar" role="region" aria-label="Agent 项目读码">
+          <div className="project-digest-row">
+            {digest ? (
+              <>
+                <span className="project-digest-badge">
+                  Agent 已读取 {digest.files.length} 个文件 · {formatKb(digest.totalBytes)}
+                </span>
+                <span className="project-digest-ref" title={digest.sourceRef}>
+                  {digest.sourceType === "github" ? "GitHub" : "本机只读"} · {digest.sourceRef}
+                </span>
+                <div className="project-digest-actions">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void runSync("github", firstGithub)}
+                    onClick={() => {
+                      const retryTarget = digest.sourceType === "github"
+                        ? (target.startsWith("https://github.com/")
+                          ? target
+                          : firstGithub || `https://github.com/${digest.sourceRef}`)
+                        : digest.sourceRef;
+                      void runSync(digest.sourceType, retryTarget);
+                    }}
                   >
-                    {busy ? "正在读取项目…" : "让 Agent 读取项目"}
+                    {busy ? "正在同步…" : "重新同步"}
                   </button>
-                ) : (
                   <button
                     type="button"
+                    className="btn-ghost"
                     aria-expanded={panelOpen}
                     disabled={busy}
                     onClick={() => { setPanelOpen((value) => !value); setError(""); }}
                   >
-                    让 Agent 读取项目
+                    切换来源
                   </button>
-                )}
+                  <button type="button" className="danger-ghost" disabled={busy} onClick={() => void clearDigest()}>
+                    清除缓存
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="project-digest-actions">
+                  {firstGithub ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runSync("github", firstGithub)}
+                    >
+                      {busy ? "正在读取项目…" : "让 Agent 读取项目"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={panelOpen}
+                      disabled={busy}
+                      onClick={() => { setPanelOpen((value) => !value); setError(""); }}
+                    >
+                      让 Agent 读取项目
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    aria-expanded={panelOpen}
+                    disabled={busy}
+                    onClick={() => {
+                      setPanelOpen((value) => !value);
+                      if (!panelOpen && !target && firstGithub) {
+                        setSyncKind("github");
+                        setTarget(firstGithub);
+                      }
+                      setError("");
+                    }}
+                  >
+                    {panelOpen ? "收起项目来源" : "读取本机目录 / 自定义链接"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {panelOpen && (
+            <form className="project-digest-form" onSubmit={submitForm}>
+              <div className="project-digest-kind" role="group" aria-label="项目来源方式">
                 <button
                   type="button"
-                  className="btn-ghost"
-                  aria-expanded={panelOpen}
-                  disabled={busy}
+                  aria-pressed={syncKind === "github"}
                   onClick={() => {
-                    setPanelOpen((value) => !value);
-                    if (!panelOpen && !target && firstGithub) {
-                      setSyncKind("github");
-                      setTarget(firstGithub);
-                    }
+                    setSyncKind("github");
+                    if (!target && firstGithub) setTarget(firstGithub);
                     setError("");
                   }}
                 >
-                  {panelOpen ? "收起项目来源" : "读取本机目录 / 自定义链接"}
+                  GitHub 公开链接
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={syncKind === "local"}
+                  onClick={() => {
+                    setSyncKind("local");
+                    if (target.startsWith("https://")) setTarget("");
+                    setError("");
+                  }}
+                >
+                  本机只读目录
                 </button>
               </div>
-            </>
-          )}
-        </div>
-
-        {panelOpen && (
-          <form className="project-digest-form" onSubmit={submitForm}>
-            <div className="project-digest-kind" role="group" aria-label="项目来源方式">
-              <button
-                type="button"
-                aria-pressed={syncKind === "github"}
-                onClick={() => {
-                  setSyncKind("github");
-                  if (!target && firstGithub) setTarget(firstGithub);
-                  setError("");
-                }}
-              >
-                GitHub 公开链接
-              </button>
-              <button
-                type="button"
-                aria-pressed={syncKind === "local"}
-                onClick={() => {
-                  setSyncKind("local");
-                  if (target.startsWith("https://")) setTarget("");
-                  setError("");
-                }}
-              >
-                本机只读目录
-              </button>
-            </div>
-            <label>
-              {syncKind === "github" ? "GitHub 项目或子目录链接" : "本机只读目录路径"}
-              <div className="binding-path-row">
-                <input
-                  required
-                  disabled={busy}
-                  value={target}
-                  placeholder={syncKind === "github" ? "https://github.com/owner/repo" : "例如 D:\\projects\\demo"}
-                  onChange={(e) => { setTarget(e.target.value); setError(""); }}
-                />
-                {syncKind === "local" && (
-                  <button type="button" disabled={busy || picking} onClick={() => void pickLocalFolder()}>
-                    {picking ? "正在打开…" : "选择文件夹"}
-                  </button>
-                )}
+              <label>
+                {syncKind === "github" ? "GitHub 项目或子目录链接" : "本机只读目录路径"}
+                <div className="binding-path-row">
+                  <input
+                    required
+                    disabled={busy}
+                    value={target}
+                    placeholder={syncKind === "github" ? "https://github.com/owner/repo" : "例如 D:\\projects\\demo"}
+                    onChange={(e) => { setTarget(e.target.value); setError(""); }}
+                  />
+                  {syncKind === "local" && (
+                    <button type="button" disabled={busy || picking} onClick={() => void pickLocalFolder()}>
+                      {picking ? "正在打开…" : "选择文件夹"}
+                    </button>
+                  )}
+                </div>
+              </label>
+              <div className="actions">
+                <button type="submit" className="primary" disabled={busy}>
+                  {busy ? "正在精选核心文件…" : "开始读取项目"}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setPanelOpen(false)}>取消</button>
               </div>
-            </label>
-            <div className="actions">
-              <button type="submit" className="primary" disabled={busy}>
-                {busy ? "正在精选核心文件…" : "开始读取项目"}
-              </button>
-              <button type="button" disabled={busy} onClick={() => setPanelOpen(false)}>取消</button>
-            </div>
-          </form>
-        )}
+            </form>
+          )}
 
-        {digest && (
-          <details className="project-digest-details">
-            <summary>查看已读文件清单（{digest.files.length} 个文件 · 同步于 {digest.fetchedAt.replace("T", " ").replace("Z", " UTC")}）</summary>
-            <ul className="project-digest-files">
-              {digest.files.map((item) => (
-                <li key={item.path}>
-                  <code>{item.path}</code>
-                  <span className="project-digest-meta">{item.reason} · {formatKb(item.bytes)}</span>
-                </li>
-              ))}
-            </ul>
-            {digest.tree && (
-              <details className="project-digest-tree">
-                <summary>精简目录树</summary>
-                <pre>{digest.tree}</pre>
-              </details>
-            )}
-          </details>
-        )}
+          {digest && (
+            <details className="project-digest-details">
+              <summary>查看已读文件清单（{digest.files.length} 个文件 · 同步于 {digest.fetchedAt.replace("T", " ").replace("Z", " UTC")}）</summary>
+              <ul className="project-digest-files">
+                {digest.files.map((item) => (
+                  <li key={item.path}>
+                    <code>{item.path}</code>
+                    <span className="project-digest-meta">{item.reason} · {formatKb(item.bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+              {digest.tree && (
+                <details className="project-digest-tree">
+                  <summary>精简目录树</summary>
+                  <pre>{digest.tree}</pre>
+                </details>
+              )}
+            </details>
+          )}
 
-        {notice && <p className="hint" role="status">{notice}</p>}
-        {error && <p role="alert">{error}</p>}
-      </div>
+          {notice && <p className="hint" role="status">{notice}</p>}
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
     </div>
   );
 }

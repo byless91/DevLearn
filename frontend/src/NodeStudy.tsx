@@ -26,7 +26,6 @@ const nodeTypeMeta: Record<NodeStudyData["type"], { label: string; color: string
 export interface NodeStudyRailProps {
   node: NodeStudyData | null;
   loading: boolean;
-  onBackToGraph: () => void;
   onSelectNeighbor: (nodeId: string) => void;
   onOpenLesson: (step: string, project: string, packVersion: string) => void;
 }
@@ -34,7 +33,6 @@ export interface NodeStudyRailProps {
 export function NodeStudyRail({
   node,
   loading,
-  onBackToGraph,
   onSelectNeighbor,
   onOpenLesson,
 }: NodeStudyRailProps) {
@@ -42,10 +40,6 @@ export function NodeStudyRail({
 
   return (
     <section className="node-rail" aria-label="知识点导航">
-      <button type="button" className="node-rail-back" onClick={onBackToGraph}>
-        ← 返回知识图谱
-      </button>
-
       {loading && !node ? (
         <p className="hint" role="status">正在加载知识点…</p>
       ) : node ? (

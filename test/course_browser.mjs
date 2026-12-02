@@ -160,6 +160,9 @@ try {
   await select.selectOption("mini-agent");
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();
   assert.equal(await button(page, "编辑").getAttribute("aria-pressed"), "true");
+  await page.locator(".monaco-editor:visible").waitFor();
+  await page.locator(".monaco-editor:visible").click();
+  await page.keyboard.press("Control+Home");
   await miniDraft.waitFor();
   assert.equal(await prompt.inputValue(), "");
   await button(page, "知识关系图谱").press("Enter");

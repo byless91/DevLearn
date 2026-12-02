@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import type { components } from "./schema";
 
@@ -93,14 +93,33 @@ function readingSections() {
   };
 }
 
-export function LessonReading({ children, exercise, editorial = false, chapterKey }: {
-  children: string; exercise?: Question | null; editorial?: boolean; chapterKey?: string;
-}) {
+export interface LessonReadingProps {
+  children: string;
+  exercise?: Question | null;
+  editorial?: boolean;
+  chapterKey?: string;
+  revealedHints?: number;
+  onRevealedHintsChange?: (next: number) => void;
+}
+
+export function LessonReading({
+  children,
+  exercise,
+  editorial = false,
+  chapterKey,
+  revealedHints,
+  onRevealedHintsChange,
+}: LessonReadingProps) {
   const parsed = editorial ? null : extractProgressiveHints(children);
   return <>
     {parsed ? <>
       {parsed.before && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.before}</Markdown>}
-      <ProgressiveHints hints={parsed.hints} chapterKey={chapterKey} />
+      <ProgressiveHints
+        hints={parsed.hints}
+        chapterKey={chapterKey}
+        revealed={revealedHints}
+        onRevealedChange={onRevealedHintsChange}
+      />
       {parsed.after && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.after}</Markdown>}
     </> : <Markdown skipHtml remarkPlugins={editorial ? [readingSections] : undefined}
       allowedElements={editorial ? [...markdownElements, "aside", "details", "summary", "h4", "h5", "h6"] : markdownElements}
@@ -109,13 +128,40 @@ export function LessonReading({ children, exercise, editorial = false, chapterKe
   </>;
 }
 
-function ProgressiveHints({ hints, chapterKey }: { hints: string[]; chapterKey?: string }) {
-  const [revealed, setRevealed] = useState(0);
-  const [viewed, setViewed] = useState(() => (chapterKey ? viewedHintsByLesson.get(chapterKey) ?? 0 : 0));
+function ProgressiveHints({
+  hints,
+  chapterKey,
+  revealed: controlledRevealed,
+  onRevealedChange,
+}: {
+  hints: string[];
+  chapterKey?: string;
+  revealed?: number;
+  onRevealedChange?: (next: number) => void;
+}) {
+  const [uncontrolledRevealed, setUncontrolledRevealed] = useState(0);
+  const revealed = controlledRevealed !== undefined
+    ? Math.max(0, Math.min(hints.length, controlledRevealed))
+    : uncontrolledRevealed;
+  const [viewed, setViewed] = useState(() =>
+    Math.max(chapterKey ? viewedHintsByLesson.get(chapterKey) ?? 0 : 0, revealed),
+  );
+
+  useEffect(() => {
+    if (revealed > viewed) {
+      setViewed(revealed);
+      if (chapterKey) viewedHintsByLesson.set(chapterKey, revealed);
+    }
+  }, [revealed, viewed, chapterKey]);
+
+  function updateRevealed(next: number) {
+    if (onRevealedChange) onRevealedChange(next);
+    else setUncontrolledRevealed(next);
+  }
 
   function revealNext() {
     const next = Math.min(hints.length, revealed + 1);
-    setRevealed(next);
+    updateRevealed(next);
     setViewed((prev) => {
       const updated = Math.max(prev, next);
       if (chapterKey) viewedHintsByLesson.set(chapterKey, updated);
@@ -142,7 +188,7 @@ function ProgressiveHints({ hints, chapterKey }: { hints: string[]; chapterKey?:
         <span className="progressive-hints-done" role="status">已查看全部 {hints.length} 级提示</span>
       )}
       {revealed > 0 && (
-        <button type="button" className="progressive-hints-collapse" onClick={() => setRevealed(0)}>收起提示</button>
+        <button type="button" className="progressive-hints-collapse" onClick={() => updateRevealed(0)}>收起提示</button>
       )}
     </div>
   </section>;
