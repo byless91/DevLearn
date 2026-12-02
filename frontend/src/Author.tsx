@@ -36,6 +36,61 @@ const hasExerciseInput = (question?: Question | null) =>
   Boolean(question && [question.prompt, question.answer, question.rationale, question.starterCode ?? "", question.testCode ?? ""]
     .some((value) => value.trim()));
 
+function handleCodeTabKey(
+  event: React.KeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  maxLength: number,
+  apply: (next: string) => void,
+) {
+  if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  const textarea = event.currentTarget;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const indent = "    ";
+
+  if (!event.shiftKey && start === end) {
+    const next = value.slice(0, start) + indent + value.slice(end);
+    if (next.length > maxLength) return;
+    apply(next);
+    const caret = start + indent.length;
+    requestAnimationFrame(() => textarea.setSelectionRange(caret, caret));
+    return;
+  }
+
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  const nextNewline = value.indexOf("\n", blockEnd);
+  const lineEnd = nextNewline === -1 ? value.length : nextNewline;
+  const lines = value.slice(lineStart, lineEnd).split("\n");
+
+  if (!event.shiftKey) {
+    const updated = lines.map((line) => indent + line);
+    const next = value.slice(0, lineStart) + updated.join("\n") + value.slice(lineEnd);
+    if (next.length > maxLength) return;
+    const nextStart = start + indent.length;
+    const nextEnd = end + updated.length * indent.length;
+    apply(next);
+    requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
+    return;
+  }
+
+  const removedCounts: number[] = [];
+  const updated = lines.map((line) => {
+    const match = line.match(/^(?: {1,4}|\t)/);
+    const count = match ? match[0].length : 0;
+    removedCounts.push(count);
+    return count > 0 ? line.slice(count) : line;
+  });
+  const totalRemoved = removedCounts.reduce((sum, count) => sum + count, 0);
+  if (totalRemoved === 0) return;
+  const next = value.slice(0, lineStart) + updated.join("\n") + value.slice(lineEnd);
+  const nextStart = Math.max(lineStart, start - removedCounts[0]);
+  const nextEnd = Math.max(nextStart, end - totalRemoved);
+  apply(next);
+  requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
+}
+
 export function Author({ initial, packs, close, learn }: {
   initial: Draft; packs: Pack[]; close: () => void; learn: (id: string) => Promise<void>;
 }) {
@@ -99,6 +154,7 @@ export function Author({ initial, packs, close, learn }: {
   const titleInput = useRef<HTMLInputElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const saveShortcut = useRef<() => void>(() => {});
   const dirty = document !== saved.document;
   const realBlocked = assistantMode === "real" && tutorConfig.credentialConfigured !== true;
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
@@ -148,6 +204,16 @@ export function Author({ initial, packs, close, learn }: {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   useEffect(() => { if (picking) searchInput.current?.focus(); }, [picking !== undefined]);
+  useEffect(() => {
+    function handleSaveShortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveShortcut.current();
+      }
+    }
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, []);
 
   function patch(data: Partial<Document>) {
     setDocument((previous) => ({ ...previous, ...data }));
@@ -264,6 +330,9 @@ export function Author({ initial, packs, close, learn }: {
       setBusy(false);
     }
   }
+  saveShortcut.current = () => {
+    if (!trial && dirty && !busy) void persist();
+  };
 
   async function checkLatest() {
     try { setLatest(await api(`${draftsPath}/${saved.id}`)); }
@@ -784,6 +853,12 @@ export function Author({ initial, packs, close, learn }: {
                       spellCheck={false}
                       value={chapter.exercise.starterCode ?? ""}
                       placeholder={"def add(a, b):\n    # 请补全实现\n    raise NotImplementedError\n"}
+                      onKeyDown={(event) => handleCodeTabKey(
+                        event,
+                        chapter.exercise?.starterCode ?? "",
+                        16000,
+                        (next) => patchExercise({ starterCode: next }),
+                      )}
                       onChange={(event) => patchExercise({ starterCode: event.target.value })}
                     />
                   </label>
@@ -797,6 +872,12 @@ export function Author({ initial, packs, close, learn }: {
                       spellCheck={false}
                       value={chapter.exercise.testCode ?? ""}
                       placeholder={"def test_basic():\n    assert add(1, 2) == 3\n"}
+                      onKeyDown={(event) => handleCodeTabKey(
+                        event,
+                        chapter.exercise?.testCode ?? "",
+                        16000,
+                        (next) => patchExercise({ testCode: next }),
+                      )}
                       onChange={(event) => patchExercise({ testCode: event.target.value })}
                     />
                   </label>
@@ -810,6 +891,12 @@ export function Author({ initial, packs, close, learn }: {
                       spellCheck={false}
                       value={chapter.exercise.answer}
                       placeholder={"def add(a, b):\n    return a + b\n"}
+                      onKeyDown={(event) => handleCodeTabKey(
+                        event,
+                        chapter.exercise?.answer ?? "",
+                        2000,
+                        (next) => patchExercise({ answer: next }),
+                      )}
                       onChange={(event) => patchExercise({ answer: event.target.value })}
                     />
                   </label>

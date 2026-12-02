@@ -28,9 +28,11 @@ def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatc
         by_id = {item["id"]: item for item in zones}
         assert {"agent-development", "vibe-coding"} <= by_id.keys()
         assert by_id["agent-development"]["zoneKind"] == "builtin"
-        assert by_id["agent-development"]["editable"] is False
+        assert by_id["agent-development"]["editable"] is True
+        assert by_id["agent-development"]["revision"] == 1
         assert by_id["vibe-coding"]["zoneKind"] == "builtin"
-        assert by_id["vibe-coding"]["editable"] is False
+        assert by_id["vibe-coding"]["editable"] is True
+        assert by_id["vibe-coding"]["revision"] == 1
         assert by_id["vibe-coding"]["nodeCount"] >= 12
         assert by_id["vibe-coding"]["courseCount"] == 1
 
@@ -38,8 +40,11 @@ def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatc
         vibe_graph = client.get("/api/knowledge/graph?pack=vibe-coding").json()
         assert vibe_graph["packId"] == "vibe-coding"
         assert vibe_graph["zoneKind"] == "builtin"
-        assert vibe_graph["editable"] is False
+        assert vibe_graph["editable"] is True
+        assert vibe_graph["revision"] == 1
         assert len(vibe_graph["nodes"]) >= 12
+        assert set(vibe_graph["lockedNodeIds"]) == {n["id"] for n in vibe_graph["nodes"]}
+        assert set(vibe_graph["lockedEdgeIds"]) == {e["id"] for e in vibe_graph["edges"]}
         assert any(link["project"] == "vibe-coding-starter" for link in vibe_graph["lessons"]["vibe-coding-starter"])
 
         vibe_course = client.get("/api/projects/vibe-coding-starter?workspace=practice-a").json()
@@ -314,3 +319,191 @@ def test_custom_zone_crud_clone_ref_protection_and_restart(tmp_path, monkeypatch
         assert removed.status_code == 200, removed.text
         assert removed.json() == {"removed": True, "id": zone_id}
         assert client.get(f"/api/knowledge/graph?pack={zone_id}").status_code == 404
+
+
+def test_builtin_zone_incremental_edit_lock_and_persistence(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        vibe = client.get("/api/knowledge/graph?pack=vibe-coding").json()
+        base_node_count = len(vibe["nodes"])
+        base_edge_count = len(vibe["edges"])
+        assert vibe["editable"] is True
+        assert vibe["revision"] == 1
+        assert len(vibe["lockedNodeIds"]) == base_node_count
+        assert len(vibe["lockedEdgeIds"]) == base_edge_count
+
+        agent = client.get("/api/knowledge/graph?pack=agent-development").json()
+        assert agent["editable"] is True
+        assert agent["revision"] == 1
+        assert len(agent["lockedNodeIds"]) == len(agent["nodes"])
+        assert len(agent["lockedEdgeIds"]) == len(agent["edges"])
+
+        def payload_from(graph, **overrides):
+            base = {
+                "revision": graph["revision"],
+                "title": graph["title"],
+                "summary": graph["summary"],
+                "sources": graph["sources"],
+                "nodes": graph["nodes"],
+                "edges": graph["edges"],
+            }
+            base.update(overrides)
+            return base
+
+        # 1. Rejections on built-in locks: title/summary tamper, delete/edit built-in node, delete/edit built-in edge, edge between two built-in nodes, and delete zone.
+        assert client.put("/api/zones/vibe-coding", json=payload_from(vibe, title="改名内置")).status_code == 409
+        assert client.put("/api/zones/vibe-coding", json=payload_from(vibe, summary="改简介")).status_code == 409
+
+        dropped_node_id = vibe["nodes"][-1]["id"]
+        assert client.put(
+            "/api/zones/vibe-coding",
+            json=payload_from(
+                vibe,
+                nodes=[n for n in vibe["nodes"] if n["id"] != dropped_node_id],
+                edges=[e for e in vibe["edges"] if e["source"] != dropped_node_id and e["target"] != dropped_node_id],
+            ),
+        ).status_code == 409
+
+        edited_nodes = [dict(n) for n in vibe["nodes"]]
+        edited_nodes[0]["title"] = "被篡改的节点名"
+        assert client.put("/api/zones/vibe-coding", json=payload_from(vibe, nodes=edited_nodes)).status_code == 409
+
+        assert client.put("/api/zones/vibe-coding", json=payload_from(vibe, edges=vibe["edges"][1:])).status_code == 409
+
+        edited_edges = [dict(e) for e in vibe["edges"]]
+        edited_edges[0]["reason"] = "被篡改的关系理由"
+        assert client.put("/api/zones/vibe-coding", json=payload_from(vibe, edges=edited_edges)).status_code == 409
+
+        builtin_a, builtin_b = vibe["nodes"][0]["id"], vibe["nodes"][1]["id"]
+        forbidden_edge = {
+            "id": f"{builtin_a}.alternative_to.{builtin_b}",
+            "source": builtin_a,
+            "target": builtin_b,
+            "kind": "alternative_to",
+            "reason": "试图更改内置节点之间的关系",
+            "evidence": [],
+        }
+        assert client.put(
+            "/api/zones/vibe-coding",
+            json=payload_from(vibe, edges=[*vibe["edges"], forbidden_edge]),
+        ).status_code == 409
+
+        assert client.post("/api/zones/vibe-coding/remove", json={"revision": 1}).status_code == 409
+
+        # 2. Valid incremental addition on both vibe-coding and agent-development.
+        custom_node = {
+            "id": "my-idea",
+            "title": "我的提示词清单",
+            "type": "pattern",
+            "summary": "沉淀个人高频 AI 协作检查清单。",
+            "evidence": [],
+            "projectId": None,
+        }
+        custom_edge = {
+            "id": "my-idea.related_to.vibe-coding",
+            "source": "my-idea",
+            "target": "vibe-coding",
+            "kind": "related_to",
+            "reason": "个人协作清单直接服务于 Vibe Coding 主线。",
+            "evidence": [],
+        }
+        saved_resp = client.put(
+            "/api/zones/vibe-coding",
+            json=payload_from(
+                vibe,
+                nodes=[*vibe["nodes"], custom_node],
+                edges=[*vibe["edges"], custom_edge],
+            ),
+        )
+        assert saved_resp.status_code == 200, saved_resp.text
+        saved = saved_resp.json()
+        assert saved["revision"] == 2
+        assert len(saved["nodes"]) == base_node_count + 1
+        assert len(saved["edges"]) == base_edge_count + 1
+        assert "my-idea" not in saved["lockedNodeIds"]
+        assert custom_edge["id"] not in saved["lockedEdgeIds"]
+
+        # Incremental addition on agent-development (22 -> 23 nodes) also works.
+        agent_node = {
+            "id": "my-eval",
+            "title": "个人评测集",
+            "type": "pattern",
+            "summary": "记录自己的 Agent 回归样本。",
+            "evidence": [],
+            "projectId": None,
+        }
+        agent_edge = {
+            "id": "my-eval.related_to.tools",
+            "source": "my-eval",
+            "target": "tools",
+            "kind": "related_to",
+            "reason": "针对工具调用链路做回归评测。",
+            "evidence": [],
+        }
+        agent_saved = client.put(
+            "/api/zones/agent-development",
+            json=payload_from(
+                agent,
+                nodes=[*agent["nodes"], agent_node],
+                edges=[*agent["edges"], agent_edge],
+            ),
+        )
+        assert agent_saved.status_code == 200, agent_saved.text
+        assert agent_saved.json()["revision"] == 2
+        assert len(agent_saved.json()["nodes"]) == len(agent["nodes"]) + 1
+
+        # list_zones does not duplicate built-in zones and reflects updated nodeCount & revision.
+        zones = client.get("/api/zones").json()
+        vibe_entries = [z for z in zones if z["id"] == "vibe-coding"]
+        assert len(vibe_entries) == 1
+        assert vibe_entries[0]["zoneKind"] == "builtin"
+        assert vibe_entries[0]["editable"] is True
+        assert vibe_entries[0]["revision"] == 2
+        assert vibe_entries[0]["nodeCount"] == base_node_count + 1
+
+        # Newly added node works in NodeStudy & personal notes + tags.
+        node_study = client.get("/api/knowledge/nodes/vibe-coding/my-idea")
+        assert node_study.status_code == 200, node_study.text
+        assert node_study.json()["title"] == "我的提示词清单"
+        assert client.put(
+            "/api/knowledge/nodes/vibe-coding/my-idea",
+            json={"markdown": "## 我的笔记\n\n每次改动前先写验收标准。", "resources": []},
+        ).status_code == 200
+        assert client.post(
+            "/api/knowledge/tags",
+            json={"packId": "vibe-coding", "packVersion": "1.0.0", "nodeId": "my-idea", "name": "个人想法", "action": "add"},
+        ).status_code == 200
+
+    # 3. Restart persistence + deleting user-added custom node cleans up notes and tags.
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        restored = client.get("/api/knowledge/graph?pack=vibe-coding").json()
+        assert restored["revision"] == 2
+        assert any(n["id"] == "my-idea" for n in restored["nodes"])
+        assert restored["notedNodeIds"] == ["my-idea"]
+
+        cleaned_resp = client.put(
+            "/api/zones/vibe-coding",
+            json={
+                "revision": 2,
+                "title": restored["title"],
+                "summary": restored["summary"],
+                "sources": restored["sources"],
+                "nodes": [n for n in restored["nodes"] if n["id"] != "my-idea"],
+                "edges": [e for e in restored["edges"] if e["source"] != "my-idea" and e["target"] != "my-idea"],
+            },
+        )
+        assert cleaned_resp.status_code == 200, cleaned_resp.text
+        cleaned = cleaned_resp.json()
+        assert cleaned["revision"] == 3
+        assert len(cleaned["nodes"]) == base_node_count
+        assert cleaned["notedNodeIds"] == []
+        assert client.get("/api/knowledge/tags").json() == []
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (10,)
+

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import type { Knowledge } from "./Graph";
 import type { components } from "./schema";
@@ -49,6 +49,8 @@ export interface GraphEditorProps {
   zoneCourses: { id: string; title: string }[];
   onSelectNode: (id: string) => void;
   onSaved: (updated: Knowledge) => void;
+  onCloneZone?: () => void;
+  cloning?: boolean;
   onClose: () => void;
 }
 
@@ -58,6 +60,8 @@ export function GraphEditor({
   zoneCourses,
   onSelectNode,
   onSaved,
+  onCloneZone,
+  cloning = false,
   onClose,
 }: GraphEditorProps) {
   const [title, setTitle] = useState(data.title);
@@ -102,8 +106,16 @@ export function GraphEditor({
     }
   }, [selectedNodeId, nodes]);
 
+  const lockedNodeSet = useMemo(() => new Set(data.lockedNodeIds ?? []), [data.lockedNodeIds]);
+  const lockedEdgeSet = useMemo(() => new Set(data.lockedEdgeIds ?? []), [data.lockedEdgeIds]);
+  const isBuiltinLocked = data.zoneKind === "builtin" || lockedNodeSet.size > 0;
   const activeNode = nodes.find((item) => item.id === editingId) ?? nodes[0];
+  const activeNodeLocked = Boolean(activeNode && lockedNodeSet.has(activeNode.id));
   const nodeTitle = (id: string) => nodes.find((item) => item.id === id)?.title ?? id;
+  const nodeOptionLabel = (item: EditableNode, withId = false) => {
+    const suffix = isBuiltinLocked && !lockedNodeSet.has(item.id) ? "（新增）" : "";
+    return withId ? `${item.title}${suffix}（${item.id}）` : `${item.title}${suffix}`;
+  };
 
   useEffect(() => {
     const firstKey = activeNode?.evidence?.[0];
@@ -113,6 +125,7 @@ export function GraphEditor({
   }, [activeNode?.id]);
 
   function updateNodeField<K extends keyof EditableNode>(id: string, key: K, value: EditableNode[K]) {
+    if (lockedNodeSet.has(id)) return;
     setNodes((prev) => prev.map((item) => {
       if (item.id !== id) return item;
       const next = { ...item, [key]: value };
@@ -125,7 +138,7 @@ export function GraphEditor({
   }
 
   function applyNodeSource() {
-    if (!activeNode) return;
+    if (!activeNode || lockedNodeSet.has(activeNode.id)) return;
     const url = sourceUrlInput.trim();
     const label = sourceTitleInput.trim() || activeNode.title;
     if (!url) {
@@ -190,6 +203,10 @@ export function GraphEditor({
   }
 
   function handleDeleteNode(id: string) {
+    if (lockedNodeSet.has(id)) {
+      setError("内置知识点不可删除或修改。");
+      return;
+    }
     if (nodes.length <= 1) {
       setError("专区图谱至少需要保留 1 个知识点。");
       return;
@@ -213,6 +230,10 @@ export function GraphEditor({
       setError("请选择两个不同的节点建立关系。");
       return;
     }
+    if (lockedNodeSet.has(src) && lockedNodeSet.has(tgt)) {
+      setError("内置知识点之间不可新增或更改关系，请至少选择一个你新增的知识点。");
+      return;
+    }
     if (!reason) {
       setError("请填写这条关系的简要理由。");
       return;
@@ -229,6 +250,10 @@ export function GraphEditor({
   }
 
   function handleDeleteEdge(id: string) {
+    if (lockedEdgeSet.has(id)) {
+      setError("内置知识关系不可删除或修改。");
+      return;
+    }
     setEdges((prev) => prev.filter((edge) => edge.id !== id));
     setError("");
     setNotice("已移除该关系，点击「保存图谱」生效。");
@@ -298,14 +323,25 @@ export function GraphEditor({
         </button>
       </header>
 
+      {isBuiltinLocked && (
+        <div className="graph-editor-lock-banner" role="note" aria-label="内置专区增量编辑说明">
+          <p>当前为内置专区：已有知识点与原有关系已锁定；你可以自由新增个人知识点，并将其关联到任意已有或新增节点。</p>
+          {onCloneZone && (
+            <button type="button" disabled={cloning || busy} onClick={onCloneZone}>
+              {cloning ? "正在复制…" : "复制为我的专区"}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="graph-editor-section">
         <label>
           专区名称
-          <input value={title} maxLength={64} onChange={(e) => setTitle(e.target.value)} />
+          <input value={title} maxLength={64} disabled={isBuiltinLocked || busy} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label>
           专区简介
-          <textarea rows={2} value={summary} maxLength={240} onChange={(e) => setSummary(e.target.value)} />
+          <textarea rows={2} value={summary} maxLength={240} disabled={isBuiltinLocked || busy} onChange={(e) => setSummary(e.target.value)} />
         </label>
       </div>
 
@@ -372,17 +408,24 @@ export function GraphEditor({
             value={activeNode?.id ?? ""}
             onChange={(e) => { setEditingId(e.target.value); onSelectNode(e.target.value); }}
           >
-            {nodes.map((item) => <option key={item.id} value={item.id}>{item.title}（{item.id}）</option>)}
+            {nodes.map((item) => <option key={item.id} value={item.id}>{nodeOptionLabel(item, true)}</option>)}
           </select>
         </label>
 
         {activeNode && (
           <div className="graph-editor-subform">
+            {activeNodeLocked && (
+              <div className="graph-editor-lock-head">
+                <span className="graph-editor-lock-badge">内置锁定</span>
+                <span className="graph-editor-lock-note">这是内置知识点，不可删除或修改；可点击上方「+ 新增节点」添加你的想法。</span>
+              </div>
+            )}
             <label>
               节点名称
               <input
                 value={activeNode.title}
                 maxLength={64}
+                disabled={activeNodeLocked || busy}
                 onChange={(e) => updateNodeField(activeNode.id, "title", e.target.value)}
               />
             </label>
@@ -390,6 +433,7 @@ export function GraphEditor({
               节点类型
               <select
                 value={activeNode.type}
+                disabled={activeNodeLocked || busy}
                 onChange={(e) => updateNodeField(activeNode.id, "type", e.target.value as NodeType)}
               >
                 {nodeTypeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -401,6 +445,7 @@ export function GraphEditor({
                 rows={2}
                 value={activeNode.summary}
                 maxLength={200}
+                disabled={activeNodeLocked || busy}
                 onChange={(e) => updateNodeField(activeNode.id, "summary", e.target.value)}
               />
             </label>
@@ -409,6 +454,7 @@ export function GraphEditor({
                 绑定课程（可选）
                 <select
                   value={activeNode.projectId ?? ""}
+                  disabled={activeNodeLocked || busy}
                   onChange={(e) => updateNodeField(activeNode.id, "projectId", e.target.value || null)}
                 >
                   <option value="">暂不绑定课程</option>
@@ -422,6 +468,7 @@ export function GraphEditor({
                 type="url"
                 value={sourceUrlInput}
                 placeholder="https://..."
+                disabled={activeNodeLocked || busy}
                 onChange={(e) => setSourceUrlInput(e.target.value)}
                 onBlur={applyNodeSource}
               />
@@ -432,21 +479,24 @@ export function GraphEditor({
                 <input
                   value={sourceTitleInput}
                   placeholder="来源标题"
+                  disabled={activeNodeLocked || busy}
                   onChange={(e) => setSourceTitleInput(e.target.value)}
                   onBlur={applyNodeSource}
                 />
               </label>
             )}
-            <div className="actions">
-              <button
-                type="button"
-                className="danger-ghost"
-                disabled={nodes.length <= 1 || busy}
-                onClick={() => handleDeleteNode(activeNode.id)}
-              >
-                删除当前节点
-              </button>
-            </div>
+            {!activeNodeLocked && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="danger-ghost"
+                  disabled={nodes.length <= 1 || busy}
+                  onClick={() => handleDeleteNode(activeNode.id)}
+                >
+                  删除当前节点
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -459,7 +509,7 @@ export function GraphEditor({
           <label>
             起点节点
             <select value={edgeSource} onChange={(e) => setEdgeSource(e.target.value)}>
-              {nodes.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+              {nodes.map((item) => <option key={item.id} value={item.id}>{nodeOptionLabel(item)}</option>)}
             </select>
           </label>
           <label>
@@ -471,7 +521,7 @@ export function GraphEditor({
           <label>
             终点节点
             <select value={edgeTarget} onChange={(e) => setEdgeTarget(e.target.value)}>
-              {nodes.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+              {nodes.map((item) => <option key={item.id} value={item.id}>{nodeOptionLabel(item)}</option>)}
             </select>
           </label>
           <label>
@@ -487,17 +537,22 @@ export function GraphEditor({
           <ul className="graph-editor-edges">
             {edges.map((edge) => {
               const label = edgeKindOptions.find(([k]) => k === edge.kind)?.[1] ?? edge.kind;
+              const edgeLocked = lockedEdgeSet.has(edge.id);
               return (
                 <li key={edge.id}>
                   <span>{nodeTitle(edge.source)} · {label} → {nodeTitle(edge.target)}</span>
-                  <button
-                    type="button"
-                    className="danger-ghost"
-                    aria-label={`删除关系 ${nodeTitle(edge.source)} 到 ${nodeTitle(edge.target)}`}
-                    onClick={() => handleDeleteEdge(edge.id)}
-                  >
-                    删除
-                  </button>
+                  {edgeLocked ? (
+                    <span className="graph-editor-lock-badge">内置锁定</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="danger-ghost"
+                      aria-label={`删除关系 ${nodeTitle(edge.source)} 到 ${nodeTitle(edge.target)}`}
+                      onClick={() => handleDeleteEdge(edge.id)}
+                    >
+                      删除
+                    </button>
+                  )}
                 </li>
               );
             })}

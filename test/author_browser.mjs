@@ -942,11 +942,36 @@ async function verifyWorkbench(service) {
   assert.ok(await viewportFits());
   await page.keyboard.press("Escape");
   await page.locator('.graph-stage[data-fullscreen="false"]').waitFor();
+  // P12-C: desktop graph defaults to wide two-column canvas with hidden tutor and single-line top toolbar.
+  assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
+  assert.equal(await tutor.isVisible(), false, "Right tutor pane should default hidden on desktop graph");
+  const topToolbar = page.locator(".graph-canvas-top");
+  const topToolbarBox = await topToolbar.boundingBox();
+  assert.ok(topToolbarBox && topToolbarBox.height <= 46, `Expected single-line .graph-canvas-top, got height=${topToolbarBox?.height}`);
+  const wideStageBox = await page.locator(".graph-stage").boundingBox();
+  const wideCanvasBox = await graph.boundingBox();
+  assert.ok(wideStageBox && wideStageBox.width >= 1000, `Expected wide graph stage >= 1000px, got ${wideStageBox?.width}`);
+  assert.ok(wideCanvasBox && wideCanvasBox.width >= 700, `Expected wide graph canvas >= 700px, got ${wideCanvasBox?.width}`);
+  await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
+  await button(page, "打开图谱导师").click();
+  assert.equal(await page.locator(".shell").getAttribute("data-view"), null);
   const graphPrompts = tutor.getByRole("region", { name: "当前节点推荐关系提问" });
   await graphPrompts.waitFor();
   assert.ok(await graphPrompts.getByRole("button", { name: /^向导师询问：/ }).count() > 0);
   assert.equal(await tutor.locator(".tutor-composer").count(), 0);
-  await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
+  const narrowCanvasBox = await graph.boundingBox();
+  assert.ok(
+    narrowCanvasBox && wideCanvasBox && narrowCanvasBox.width < wideCanvasBox.width - 150,
+    `Expected graph canvas to narrow when tutor opens (${wideCanvasBox?.width} -> ${narrowCanvasBox?.width})`,
+  );
+  assert.equal(await topToolbar.getByRole("button", { name: "收起导师" }).count(), 0);
+  const openToolbarFits = await topToolbar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  assert.ok(openToolbarFits, "Expected .graph-canvas-top to fit without horizontal clipping when tutor is open");
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p12c-graph-mentor-open.png") });
+  await button(tutor, "收起导师").click();
+  assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
+  assert.equal(await tutor.isVisible(), false, "Right tutor pane should collapse back to wide graph");
   const conceptChip = page.locator(".graph-legend-chip").filter({ hasText: "概念" });
   await conceptChip.click();
   assert.equal(await conceptChip.getAttribute("aria-pressed"), "true");
@@ -1051,6 +1076,7 @@ async function verifyWorkbench(service) {
   await readingSourcePanel.locator("summary").click();
   assert.equal(await readingSourcePanel.getAttribute("open"), null);
   const vibeResourcesTrigger = page.locator(".lesson-meta-triggers").getByRole("button", { name: /^参考资源 \(/ });
+  assert.equal(await page.locator(".lesson-meta-triggers .meta-strip-icon").count(), 2);
   await vibeResourcesTrigger.click();
   assert.equal(await vibeResourcesTrigger.getAttribute("aria-expanded"), "true");
   const resourceLinks = page.locator(".resource-strip .resource-pill");
@@ -1061,8 +1087,32 @@ async function verifyWorkbench(service) {
   await page.screenshot({ path: join(screenshots, "zone-vibe.png") });
   await button(page, "知识关系图谱").press("Enter");
   await page.locator(".graph-heading").getByText("Vibe Coding · 1.0.0").waitFor();
-  await button(page, "复制为我的专区").click();
+  // P12-C refinement: built-in zone supports incremental editing with locked built-in nodes/edges.
   await button(page, "编辑图谱").waitFor();
+  await button(page, "编辑图谱").click();
+  const builtinEditor = page.locator(".graph-editor");
+  await builtinEditor.waitFor();
+  const lockBanner = builtinEditor.getByRole("note", { name: "内置专区增量编辑说明" });
+  await lockBanner.waitFor();
+  assert.equal(await builtinEditor.getByLabel("专区名称").isDisabled(), true);
+  assert.equal(await builtinEditor.getByLabel("节点名称").isDisabled(), true);
+  assert.equal(await button(builtinEditor, "删除当前节点").count(), 0);
+  await builtinEditor.getByLabel("关系理由").fill("尝试在两个内置节点间新增关系");
+  await button(builtinEditor, "添加关系").click();
+  await builtinEditor.getByRole("alert").filter({ hasText: /内置知识点之间不可新增或更改关系/ }).waitFor();
+  await button(builtinEditor, "+ 新增节点").click();
+  await builtinEditor.getByLabel("新节点名称").fill("我的协作清单");
+  await builtinEditor.getByLabel("新节点简介").fill("记录个人在 Vibe Coding 中的前置核对步骤。");
+  await button(builtinEditor, "加入画布").click();
+  await builtinEditor.getByLabel("起点节点").selectOption("vibe-coding");
+  await builtinEditor.getByLabel("关系类型").selectOption("related_to");
+  await builtinEditor.getByLabel("关系理由").fill("把个人清单挂接到 Vibe Coding 主领域。");
+  await button(builtinEditor, "添加关系").click();
+  await button(builtinEditor, "保存图谱").click();
+  await builtinEditor.getByRole("status").filter({ hasText: "图谱已保存。" }).waitFor();
+  assert.equal(await button(builtinEditor, "删除当前节点").isVisible(), true);
+  await button(lockBanner, "复制为我的专区").click();
+  await page.locator(".graph-heading").getByText(/Vibe Coding（我的副本）/).waitFor();
   await button(page, "编辑图谱").click();
   const graphEditor = page.locator(".graph-editor");
   await graphEditor.waitFor();
@@ -1248,12 +1298,29 @@ async function verifyWorkbench(service) {
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
 
-  await button(nodeStudyPane, "恢复默认").click();
-  await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
-  await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
+  // P12-C: verify noted node lights up on the graph immediately, then clears after 恢复默认.
   assert.equal(await nodeRail.getByRole("button", { name: /返回知识图谱/ }).count(), 0);
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.locator(".graph-detail").getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  await page.locator('.graph-detail [data-noted="true"]').getByText("已记个人笔记", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("noted")),
+    true,
+  );
+  await button(page, "打开知识点学习").click();
+  await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await button(nodeStudyPane, "恢复默认").click();
+  await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
+  await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
+  await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.locator(".graph-detail").getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  assert.equal(await page.locator('.graph-detail [data-noted="true"]').count(), 0);
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("noted")),
+    false,
+  );
   await button(page, "返回课程").click();
 
   // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
@@ -1363,7 +1430,17 @@ async function verifyWorkbench(service) {
   await button(page, "添加 Python 代码题").click();
   const questionSection = page.getByRole("region", { name: "编辑本章自测" });
   await questionSection.getByLabel("题目说明").fill("实现 sum_two(a, b)，返回两数之和。");
-  await questionSection.getByLabel("初始代码").fill("def sum_two(a, b):\n    raise NotImplementedError\n");
+  // P12-C: verify Tab / Shift+Tab 4-space indentation inside Python code textarea.
+  const starterField = questionSection.getByLabel("初始代码");
+  await starterField.fill("def sum_two(a, b):\nraise NotImplementedError\n");
+  await starterField.focus();
+  await starterField.evaluate((el) => el.setSelectionRange(19, 19));
+  await starterField.press("Tab");
+  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\n    raise NotImplementedError\n");
+  await starterField.press("Shift+Tab");
+  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\nraise NotImplementedError\n");
+  await starterField.press("Tab");
+  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\n    raise NotImplementedError\n");
   await questionSection.getByLabel("测试脚本").fill("def test_basic():\n    assert sum_two(2, 3) == 5\n\ndef test_negative():\n    assert sum_two(-1, 4) == 3\n");
   await questionSection.getByLabel("参考实现（可选，试跑时优先使用）").fill("def sum_two(a, b):\n    return a + b\n");
   await questionSection.getByLabel("解题思路（可选）").fill("直接返回 a + b。");
@@ -1377,7 +1454,8 @@ async function verifyWorkbench(service) {
   await button(page, "试学本章").click();
   await page.getByRole("region", { name: "Python 代码练习" }).getByText("solution.py", { exact: true }).waitFor();
   await button(page, "返回编辑").click();
-  await button(page, "保存草稿").click();
+  // P12-C: verify global Ctrl+S saves dirty authoring draft.
+  await page.keyboard.press("Control+s");
   await page.getByText("草稿已保存。", { exact: true }).waitFor();
   await button(page, "发布到本机").click();
   await button(page, "确认发布").click();
@@ -1397,10 +1475,24 @@ async function verifyWorkbench(service) {
   assert.ok(await customEditor.isVisible(), "Custom Python editor must stay visible above inline test drawer");
   await customDrawer.getByText("通过 · test_basic", { exact: true }).waitFor();
   await customDrawer.getByText("通过 · test_negative", { exact: true }).waitFor();
-  await customDrawer.getByRole("button", { name: "标记本章完成", exact: true }).waitFor();
+  const completeCustomBtn = customDrawer.getByRole("button", { name: "标记本章完成", exact: true });
+  await completeCustomBtn.waitFor();
   await customPySection.scrollIntoViewIfNeeded();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-custom-python.png") });
+  // P12-C: complete linked custom chapter and verify the linked knowledge node lights up as mastered on the graph.
+  await completeCustomBtn.click();
+  await button(page, "已完成").waitFor();
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.getByLabel("搜索知识").fill("Agent 开发");
+  await page.locator(".graph-results").getByRole("button", { name: "Agent 开发", exact: true }).click();
+  await page.locator(".graph-detail").getByRole("heading", { name: "Agent 开发", exact: true }).waitFor();
+  await page.locator('.graph-detail [data-mastered="true"]').getByText("已学完关联章节", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("agent").hasClass("mastered")),
+    true,
+  );
 
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");

@@ -186,8 +186,8 @@ class CustomZoneDocument(BaseModel):
     title: str = Field(min_length=1, max_length=64)
     summary: str = Field(default="", max_length=240)
     sources: dict[str, FlexibleSource] = Field(default_factory=dict, max_length=60)
-    nodes: list[FlexibleNode] = Field(min_length=1, max_length=40)
-    edges: list[FlexibleEdge] = Field(default_factory=list, max_length=160)
+    nodes: list[FlexibleNode] = Field(min_length=1, max_length=60)
+    edges: list[FlexibleEdge] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def valid_graph(self):
@@ -215,6 +215,9 @@ class GraphView(BaseModel):
     editable: bool = False
     revision: int | None = None
     zoneKind: ZoneKind = "builtin"
+    notedNodeIds: list[str] = Field(default_factory=list)
+    lockedNodeIds: list[str] = Field(default_factory=list)
+    lockedEdgeIds: list[str] = Field(default_factory=list)
 
 
 class ImportedKnowledge(KnowledgePack):
@@ -265,6 +268,9 @@ def graph_view(
     revision: int | None = None,
     zone_kind: ZoneKind = "builtin",
     summary: str = "",
+    noted_node_ids: list[str] | None = None,
+    locked_node_ids: list[str] | None = None,
+    locked_edge_ids: list[str] | None = None,
 ) -> GraphView:
     links: dict[str, list[LessonLink]] = {node.id: [] for node in pack.nodes}
     for course in courses:
@@ -289,6 +295,11 @@ def graph_view(
     raw_nodes = [node.model_dump() for node in pack.nodes]
     raw_edges = [edge.model_dump() for edge in pack.edges]
     resolved_summary = summary or getattr(pack, "summary", "")
+    valid_node_ids = links.keys()
+    valid_edge_ids = {edge.id for edge in pack.edges}
+    noted = sorted({node_id for node_id in (noted_node_ids or []) if node_id in valid_node_ids})
+    locked_nodes = [node_id for node_id in (locked_node_ids or []) if node_id in valid_node_ids]
+    locked_edges = [edge_id for edge_id in (locked_edge_ids or []) if edge_id in valid_edge_ids]
     return GraphView(
         version=pack.version,
         title=pack.title,
@@ -301,6 +312,9 @@ def graph_view(
         editable=editable,
         revision=revision,
         zoneKind=zone_kind,
+        notedNodeIds=noted,
+        lockedNodeIds=locked_nodes,
+        lockedEdgeIds=locked_edges,
     )
 
 
@@ -323,10 +337,12 @@ def load_knowledge(course: Course) -> GraphView:
         BUILTIN_GRAPH,
         pack,
         [course],
-        editable=False,
-        revision=None,
+        editable=True,
+        revision=1,
         zone_kind="builtin",
         summary=BUILTIN_GRAPH_META[BUILTIN_GRAPH][2],
+        locked_node_ids=[node.id for node in pack.nodes],
+        locked_edge_ids=[edge.id for edge in pack.edges],
     )
 
 
@@ -338,41 +354,79 @@ def custom_zone_entry(db, pack_id: str) -> tuple[CustomZoneDocument, int] | None
     return CustomZoneDocument.model_validate_json(raw), revision
 
 
+def merge_builtin_with_overlay(
+    pack_id: str,
+    base_pack: KnowledgePack,
+    overlay: CustomZoneDocument | None,
+) -> KnowledgePack | CustomZoneDocument:
+    if overlay is None:
+        return base_pack
+    base_node_ids = {node.id for node in base_pack.nodes}
+    base_edge_ids = {edge.id for edge in base_pack.edges}
+    merged_sources: dict[str, FlexibleSource] = {
+        key: FlexibleSource.model_validate(value.model_dump())
+        for key, value in base_pack.sources.items()
+    }
+    for key, value in overlay.sources.items():
+        if key not in merged_sources:
+            merged_sources[key] = value
+    merged_nodes = [
+        FlexibleNode.model_validate(node.model_dump())
+        for node in base_pack.nodes
+    ]
+    merged_nodes.extend(node for node in overlay.nodes if node.id not in base_node_ids)
+    merged_edges = [
+        FlexibleEdge.model_validate(edge.model_dump())
+        for edge in base_pack.edges
+    ]
+    merged_edges.extend(
+        edge
+        for edge in overlay.edges
+        if edge.id not in base_edge_ids
+        and not (edge.source in base_node_ids and edge.target in base_node_ids)
+    )
+    return CustomZoneDocument(
+        version=base_pack.version,
+        title=base_pack.title,
+        summary=BUILTIN_GRAPH_META[pack_id][2],
+        sources=merged_sources,
+        nodes=merged_nodes,
+        edges=merged_edges,
+    )
+
+
 def resolve_knowledge_pack(manager, pack_id: str):
     if pack_id in BUILTIN_GRAPHS:
         cache = getattr(manager, "knowledge_cache", None)
         if cache is None:
             cache = {}
             manager.knowledge_cache = cache
-        if pack_id == BUILTIN_GRAPH and manager.knowledge is not None:
-            pack = manager.knowledge
-        elif pack_id in cache:
-            pack = cache[pack_id]
+        if pack_id in cache:
+            base_pack = cache[pack_id]
         else:
-            pack = load_builtin_knowledge(pack_id)
-            cache[pack_id] = pack
-            if pack_id == BUILTIN_GRAPH:
-                manager.knowledge = graph_view(
-                    BUILTIN_GRAPH,
-                    pack,
-                    [manager.course],
-                    editable=False,
-                    revision=None,
-                    zone_kind="builtin",
-                    summary=BUILTIN_GRAPH_META[BUILTIN_GRAPH][2],
-                )
-        return pack, "builtin", False, None, BUILTIN_GRAPH_META[pack_id][2]
+            base_pack = load_builtin_knowledge(pack_id)
+            cache[pack_id] = base_pack
+        locked_node_ids = [node.id for node in base_pack.nodes]
+        locked_edge_ids = [edge.id for edge in base_pack.edges]
+        overlay = custom_zone_entry(manager.history.db, pack_id)
+        if overlay is not None:
+            overlay_doc, revision = overlay
+            merged = merge_builtin_with_overlay(pack_id, base_pack, overlay_doc)
+        else:
+            merged = base_pack
+            revision = 1
+        return merged, "builtin", True, revision, BUILTIN_GRAPH_META[pack_id][2], locked_node_ids, locked_edge_ids
     custom = custom_zone_entry(manager.history.db, pack_id)
     if custom is not None:
         doc, revision = custom
-        return doc, "custom", True, revision, doc.summary
+        return doc, "custom", True, revision, doc.summary, [], []
     imported = manager.packs.knowledge(pack_id)
-    return imported, "imported", False, None, imported.source
+    return imported, "imported", False, None, imported.source, [], []
 
 
 def knowledge_pack_for(manager, pack_id):
     try:
-        pack, _, _, _, _ = resolve_knowledge_pack(manager, pack_id)
+        pack, _, _, _, _, _, _ = resolve_knowledge_pack(manager, pack_id)
         return pack
     except HTTPException:
         raise
@@ -382,7 +436,9 @@ def knowledge_pack_for(manager, pack_id):
 
 def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
     try:
-        pack, zone_kind, editable, revision, summary = resolve_knowledge_pack(manager, pack_id)
+        pack, zone_kind, editable, revision, summary, locked_node_ids, locked_edge_ids = resolve_knowledge_pack(
+            manager, pack_id
+        )
         return graph_view(
             pack_id,
             pack,
@@ -391,6 +447,9 @@ def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
             revision=revision,
             zone_kind=zone_kind,
             summary=summary,
+            noted_node_ids=manager.history.noted_nodes(pack_id),
+            locked_node_ids=locked_node_ids,
+            locked_edge_ids=locked_edge_ids,
         )
     except HTTPException:
         raise

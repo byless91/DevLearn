@@ -4330,6 +4330,27 @@
             ],
             "title": "Zonekind",
             "default": "builtin"
+          },
+          "notedNodeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notednodeids"
+          },
+          "lockedNodeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lockednodeids"
+          },
+          "lockedEdgeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lockededgeids"
           }
         },
         "type": "object",
@@ -6248,7 +6269,7 @@
               "$ref": "#/components/schemas/FlexibleNode"
             },
             "type": "array",
-            "maxItems": 40,
+            "maxItems": 60,
             "minItems": 1,
             "title": "Nodes"
           },
@@ -6257,7 +6278,7 @@
               "$ref": "#/components/schemas/FlexibleEdge"
             },
             "type": "array",
-            "maxItems": 160,
+            "maxItems": 200,
             "title": "Edges"
           },
           "pruneDraftRefs": {

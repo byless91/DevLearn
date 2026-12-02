@@ -30,6 +30,7 @@ export interface TutorProps {
   onProposal: (id: string) => void;
   onCompleted: (context: TutorReply["context"]) => void;
   onReplyArrived?: (runId: string) => void;
+  onCloseGraphTutor?: () => void;
 }
 
 type RelationRef = components["schemas"]["RelationRef"];
@@ -325,17 +326,28 @@ export function Tutor(props: TutorProps) {
 
   return (
     <aside className="tutor">
-      <header>
-        <h2>AI 学习导师</h2>
-        <small>
-          {props.showingGraph
-            ? "图谱提问 · 离线模拟"
-            : props.nodeContext
-              ? "已关联 · 知识点：" + props.nodeContext.title
-              : props.title
-                ? "已关联 · " + props.title
-                : "正在等待课程"}
-        </small>
+      <header className="tutor-header">
+        <div className="tutor-header-copy">
+          <h2>AI 学习导师</h2>
+          <small>
+            {props.showingGraph
+              ? "图谱提问 · 离线模拟"
+              : props.nodeContext
+                ? "已关联 · 知识点：" + props.nodeContext.title
+                : props.title
+                  ? "已关联 · " + props.title
+                  : "正在等待课程"}
+          </small>
+        </div>
+        {props.onCloseGraphTutor && (
+          <button
+            type="button"
+            className="tutor-header-close"
+            onClick={props.onCloseGraphTutor}
+          >
+            收起导师
+          </button>
+        )}
       </header>
       <TutorThread
         threadKey={threadKey}

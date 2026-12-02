@@ -22,6 +22,8 @@ from .knowledge import (
     custom_zone_entry,
     graph_for,
     knowledge_pack_for,
+    load_builtin_knowledge,
+    resolve_knowledge_pack,
 )
 
 router = APIRouter(prefix="/api/zones")
@@ -65,8 +67,8 @@ class ZoneUpdate(ZoneModel):
     title: str = Field(min_length=1, max_length=64)
     summary: str = Field(default="", max_length=240)
     sources: dict[str, FlexibleSource] = Field(default_factory=dict, max_length=60)
-    nodes: list[FlexibleNode] = Field(min_length=1, max_length=40)
-    edges: list[FlexibleEdge] = Field(default_factory=list, max_length=160)
+    nodes: list[FlexibleNode] = Field(min_length=1, max_length=60)
+    edges: list[FlexibleEdge] = Field(default_factory=list, max_length=200)
     pruneDraftRefs: bool = False
 
 
@@ -125,22 +127,24 @@ def list_zones(manager) -> list[ZoneSummary]:
     items: list[ZoneSummary] = []
 
     for graph_id in BUILTIN_GRAPHS:
-        pack = knowledge_pack_for(manager, graph_id)
+        pack, _, editable, revision, summary, _, _ = resolve_knowledge_pack(manager, graph_id)
         items.append(
             ZoneSummary(
                 id=graph_id,
                 title=pack.title,
-                summary=BUILTIN_GRAPH_META[graph_id][2],
+                summary=summary,
                 version=pack.version,
                 zoneKind="builtin",
-                editable=False,
-                revision=None,
+                editable=editable,
+                revision=revision,
                 nodeCount=len(pack.nodes),
                 courseCount=counts.get(graph_id, 0),
             )
         )
 
     for zone_id, revision, raw in db.execute("SELECT id, revision, document FROM custom_zones ORDER BY rowid"):
+        if zone_id in BUILTIN_GRAPHS:
+            continue
         doc = CustomZoneDocument.model_validate_json(raw)
         items.append(
             ZoneSummary(
@@ -179,7 +183,13 @@ def list_zones(manager) -> list[ZoneSummary]:
 def create_zone(manager, body: ZoneCreate) -> GraphView:
     db = manager.history.db
     try:
-        if db.execute("SELECT COUNT(*) FROM custom_zones").fetchone()[0] >= MAX_CUSTOM_ZONES:
+        builtin_ids = sorted(BUILTIN_GRAPHS)
+        placeholders = ",".join("?" for _ in builtin_ids)
+        custom_count = db.execute(
+            f"SELECT COUNT(*) FROM custom_zones WHERE id NOT IN ({placeholders})",
+            tuple(builtin_ids),
+        ).fetchone()[0]
+        if custom_count >= MAX_CUSTOM_ZONES:
             raise HTTPException(409, f"最多创建 {MAX_CUSTOM_ZONES} 个自定义专区")
         if body.cloneFrom:
             source = knowledge_pack_for(manager, body.cloneFrom)
@@ -263,16 +273,77 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
     return graph_for(manager, zone_id)
 
 
+def _validate_builtin_incremental_update(zone_id: str, document: CustomZoneDocument):
+    base_pack = load_builtin_knowledge(zone_id)
+    expected_summary = BUILTIN_GRAPH_META[zone_id][2]
+    if document.title != base_pack.title or document.summary != expected_summary:
+        raise HTTPException(409, "内置专区的名称与简介不可修改")
+
+    locked_nodes = {node.id: node for node in base_pack.nodes}
+    doc_nodes = {node.id: node for node in document.nodes}
+    for node_id, base_node in locked_nodes.items():
+        candidate = doc_nodes.get(node_id)
+        if candidate is None or (
+            candidate.title != base_node.title
+            or candidate.type != base_node.type
+            or candidate.summary != base_node.summary
+            or candidate.projectId != base_node.projectId
+            or list(candidate.evidence) != list(base_node.evidence)
+        ):
+            raise HTTPException(409, "内置知识点不可删除或修改")
+
+    referenced_base_sources = {
+        key for node in base_pack.nodes for key in node.evidence
+    } | {
+        key for edge in base_pack.edges for key in edge.evidence
+    }
+    for src_key in referenced_base_sources:
+        base_src = base_pack.sources.get(src_key)
+        if base_src is None:
+            continue
+        candidate_src = document.sources.get(src_key)
+        expected_src = FlexibleSource.model_validate(base_src.model_dump())
+        if candidate_src is None or candidate_src.model_dump() != expected_src.model_dump():
+            raise HTTPException(409, "内置知识点不可删除或修改")
+
+    locked_edges = {edge.id: edge for edge in base_pack.edges}
+    doc_edges = {edge.id: edge for edge in document.edges}
+    for edge_id, base_edge in locked_edges.items():
+        candidate = doc_edges.get(edge_id)
+        if candidate is None or (
+            candidate.source != base_edge.source
+            or candidate.target != base_edge.target
+            or candidate.kind != base_edge.kind
+            or candidate.reason != base_edge.reason
+            or list(candidate.evidence) != list(base_edge.evidence)
+        ):
+            raise HTTPException(409, "内置知识关系不可删除或修改")
+
+    for edge in document.edges:
+        if edge.id not in locked_edges and edge.source in locked_nodes and edge.target in locked_nodes:
+            raise HTTPException(409, "内置知识点之间不可新增或更改关系，请至少关联一个新增知识点")
+
+    return base_pack
+
+
 def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
     db = manager.history.db
-    if zone_id in BUILTIN_GRAPHS:
-        raise HTTPException(409, "内置专区不可直接编辑，请先复制为我的专区")
-    if db.execute("SELECT 1 FROM installed_packs WHERE kind='knowledge' AND id=?", (zone_id,)).fetchone():
+    is_builtin = zone_id in BUILTIN_GRAPHS
+    if not is_builtin and db.execute("SELECT 1 FROM installed_packs WHERE kind='knowledge' AND id=?", (zone_id,)).fetchone():
         raise HTTPException(409, "已导入知识包不可直接编辑，请先复制为我的专区")
+
+    base_pack = None
+    doc_version = "1.0.0"
+    if is_builtin:
+        try:
+            base_pack = load_builtin_knowledge(zone_id)
+            doc_version = base_pack.version
+        except (OSError, ValueError) as exc:
+            raise HTTPException(503, "知识图谱暂不可用，请检查已安装内容后重试") from exc
 
     try:
         document = CustomZoneDocument(
-            version="1.0.0",
+            version=doc_version,
             title=body.title,
             summary=body.summary,
             sources=body.sources,
@@ -286,12 +357,22 @@ def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
         if node.projectId is not None and not _course_exists(manager, node.projectId):
             raise HTTPException(422, f"节点「{node.title}」绑定的课程 {node.projectId} 不存在")
 
+    if is_builtin:
+        _validate_builtin_incremental_update(zone_id, document)
+
     try:
         with db:
             entry = custom_zone_entry(db, zone_id)
-            if entry is None:
-                raise HTTPException(404, "自定义专区不存在")
-            existing_doc, current_rev = entry
+            if is_builtin:
+                if entry is None:
+                    existing_doc, current_rev = base_pack, 1
+                else:
+                    existing_doc, current_rev = entry
+            else:
+                if entry is None:
+                    raise HTTPException(404, "自定义专区不存在")
+                existing_doc, current_rev = entry
+
             if current_rev != body.revision:
                 raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试")
 
@@ -354,12 +435,21 @@ def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
                     tuple(digest_scopes),
                 )
 
-            updated = db.execute(
-                "UPDATE custom_zones SET revision=revision+1, document=? WHERE id=? AND revision=?",
-                (document.model_dump_json(), zone_id, body.revision),
-            )
-            if updated.rowcount != 1:
-                raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试")
+            if is_builtin and entry is None:
+                try:
+                    db.execute(
+                        "INSERT INTO custom_zones VALUES(?,2,?)",
+                        (zone_id, document.model_dump_json()),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试") from exc
+            else:
+                updated = db.execute(
+                    "UPDATE custom_zones SET revision=revision+1, document=? WHERE id=? AND revision=?",
+                    (document.model_dump_json(), zone_id, body.revision),
+                )
+                if updated.rowcount != 1:
+                    raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试")
     except HTTPException:
         raise
     except sqlite3.Error as exc:

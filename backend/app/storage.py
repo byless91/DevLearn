@@ -79,6 +79,13 @@ class History:
         return self.db.execute("""SELECT name,pack_id,pack_version,node_id FROM knowledge_tags
             ORDER BY name,pack_id,pack_version,node_id""")
 
+    def noted_nodes(self, pack_id: str) -> list[str]:
+        rows = self.db.execute(
+            "SELECT node_id FROM knowledge_notes WHERE pack_id=? ORDER BY node_id",
+            (pack_id,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
     def change_knowledge_tag(self, name, pack_id, pack_version, node_id, *, add):
         values = (name, pack_id, pack_version, node_id)
         if add:

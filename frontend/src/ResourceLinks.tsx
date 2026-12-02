@@ -272,6 +272,22 @@ export function ProjectResourcesPanel({
               aria-expanded={resourcesOpen}
               onClick={() => setResourcesOpen((value) => !value)}
             >
+              <svg
+                className="meta-strip-icon"
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3.2 2.4h6.6l3 3v8.2H3.2z" />
+                <path d="M9.8 2.4v3h3" />
+                <path d="M5.6 8.6h4.8M5.6 11h3.2" />
+              </svg>
               <span>参考资源 ({resources.length})</span>
               <span className="meta-strip-caret" aria-hidden="true">{resourcesOpen ? "▴" : "▾"}</span>
             </button>
@@ -291,7 +307,25 @@ export function ProjectResourcesPanel({
                 <span>已读 {digest.files.length} 文件</span>
               </>
             ) : (
-              <span>项目读码</span>
+              <>
+                <svg
+                  className="meta-strip-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5.4 5 2.4 8l3 3" />
+                  <path d="M10.6 5 13.6 8l-3 3" />
+                  <path d="M8.8 3.6 7.2 12.4" />
+                </svg>
+                <span>项目读码</span>
+              </>
             )}
             <span className="meta-strip-caret" aria-hidden="true">{digestOpen ? "▴" : "▾"}</span>
           </button>

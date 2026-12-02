@@ -1529,6 +1529,12 @@ export interface components {
              * @enum {string}
              */
             zoneKind: "builtin" | "custom" | "imported";
+            /** Notednodeids */
+            notedNodeIds?: string[];
+            /** Lockednodeids */
+            lockedNodeIds?: string[];
+            /** Lockededgeids */
+            lockedEdgeIds?: string[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {

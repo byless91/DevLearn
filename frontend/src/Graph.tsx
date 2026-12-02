@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -79,17 +80,162 @@ const directions: Record<Edge["kind"], string> = {
 const matchesTitle = (item: Node, value: string) =>
   item.title.toLowerCase().includes(value.trim().toLowerCase());
 
-function defaultPositions(nodes: Node[]) {
-  const outerCount = Math.max(1, nodes.length - 9);
-  return new Map(nodes.map((item, index) => {
-    if (index === 0) return [item.id, { x: 0, y: 0 }];
-    const inner = index < 9;
-    const angle = inner
-      ? ((index - 1) * Math.PI * 2) / 8 - Math.PI / 2
-      : ((index - 9) * Math.PI * 2) / outerCount - Math.PI / 2 + (Math.PI / outerCount) * 1.45;
-    const radius = inner ? 176 : 345;
-    return [item.id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.72 }];
-  }));
+const typeOrder: Node["type"][] = [
+  "domain",
+  "concept",
+  "architecture",
+  "pattern",
+  "framework",
+  "library",
+  "tool",
+  "project",
+];
+
+function wrapAngleDiff(target: number, base: number) {
+  let diff = target - base;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function defaultPositions(nodes: Node[], edges: Edge[] = []) {
+  const positions = new Map<string, cytoscape.Position>();
+  if (nodes.length === 0) return positions;
+  const indexById = new Map(nodes.map((item, idx) => [item.id, idx]));
+  const center = nodes.find((item) => item.type === "domain") ?? nodes[0];
+  positions.set(center.id, { x: 0, y: 0 });
+  const rest = nodes.filter((item) => item.id !== center.id);
+  if (rest.length === 0) return positions;
+
+  const adj = new Map<string, Set<string>>();
+  for (const item of nodes) adj.set(item.id, new Set());
+  for (const edge of edges) {
+    if (!adj.has(edge.source) || !adj.has(edge.target) || edge.source === edge.target) continue;
+    adj.get(edge.source)!.add(edge.target);
+    adj.get(edge.target)!.add(edge.source);
+  }
+
+  const centerNeighbors = adj.get(center.id)!;
+  let innerRaw = rest.filter((item) => centerNeighbors.has(item.id));
+  if (innerRaw.length === 0) {
+    innerRaw = rest.slice(0, Math.min(6, rest.length));
+  }
+  const innerSet = new Set(innerRaw.map((item) => item.id));
+  const outerRaw = rest.filter((item) => !innerSet.has(item.id));
+
+  // Order inner-ring nodes by mutual adjacency so connected inner nodes sit side by side.
+  const innerOrdered: Node[] = [];
+  const remainingInner = new Set(innerRaw.map((item) => item.id));
+  const innerById = new Map(innerRaw.map((item) => [item.id, item]));
+  const innerDegree = (id: string) =>
+    [...(adj.get(id) ?? [])].filter((neighbor) => remainingInner.has(neighbor)).length;
+
+  while (remainingInner.size > 0) {
+    let pickId: string | undefined;
+    const prev = innerOrdered[innerOrdered.length - 1];
+    if (prev) {
+      const candidates = [...(adj.get(prev.id) ?? [])].filter((neighbor) => remainingInner.has(neighbor));
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => innerDegree(a) - innerDegree(b) || (indexById.get(a) ?? 0) - (indexById.get(b) ?? 0));
+        pickId = candidates[0];
+      }
+    }
+    if (!pickId) {
+      const allLeft = [...remainingInner];
+      allLeft.sort((a, b) => {
+        const degDiff = innerDegree(a) - innerDegree(b);
+        if (degDiff !== 0) return degDiff;
+        return (indexById.get(a) ?? 0) - (indexById.get(b) ?? 0);
+      });
+      pickId = allLeft[0];
+    }
+    remainingInner.delete(pickId);
+    innerOrdered.push(innerById.get(pickId)!);
+  }
+
+  const innerAngles = new Map<string, number>();
+  const innerRadiusX = Math.max(148, Math.min(182, 130 + innerOrdered.length * 9));
+  const innerRadiusY = innerRadiusX * 0.66;
+  innerOrdered.forEach((item, idx) => {
+    const angle = (idx * Math.PI * 2) / innerOrdered.length - Math.PI / 2;
+    innerAngles.set(item.id, angle);
+    positions.set(item.id, {
+      x: Math.round(Math.cos(angle) * innerRadiusX),
+      y: Math.round(Math.sin(angle) * innerRadiusY),
+    });
+  });
+
+  if (outerRaw.length === 0) return positions;
+
+  // Group outer nodes around the circular mean angle of their parent inner node(s).
+  const outerWithTarget = outerRaw.map((item) => {
+    const directParents = [...(adj.get(item.id) ?? [])].filter((neighbor) => innerAngles.has(neighbor));
+    const parentIds = directParents.length > 0
+      ? directParents
+      : [...new Set(
+        [...(adj.get(item.id) ?? [])].flatMap((neighbor) =>
+          [...(adj.get(neighbor) ?? [])].filter((hop2) => innerAngles.has(hop2)),
+        ),
+      )];
+    let targetAngle: number;
+    if (parentIds.length > 0) {
+      let sumSin = 0;
+      let sumCos = 0;
+      for (const pid of parentIds) {
+        const ang = innerAngles.get(pid)!;
+        sumSin += Math.sin(ang);
+        sumCos += Math.cos(ang);
+      }
+      targetAngle = Math.hypot(sumSin, sumCos) > 1e-4
+        ? Math.atan2(sumSin, sumCos)
+        : innerAngles.get(parentIds[0])!;
+    } else {
+      const rank = Math.max(0, typeOrder.indexOf(item.type));
+      targetAngle = (rank * Math.PI * 2) / typeOrder.length - Math.PI / 2;
+    }
+    const normalized = ((targetAngle + Math.PI / 2) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    return {
+      item,
+      targetAngle,
+      normalized,
+      typeRank: Math.max(0, typeOrder.indexOf(item.type)),
+      originalIndex: indexById.get(item.id) ?? 0,
+    };
+  });
+
+  outerWithTarget.sort((a, b) => {
+    if (Math.abs(a.normalized - b.normalized) > 1e-4) return a.normalized - b.normalized;
+    if (a.typeRank !== b.typeRank) return a.typeRank - b.typeRank;
+    return a.originalIndex - b.originalIndex;
+  });
+
+  const count = outerWithTarget.length;
+  const step = (Math.PI * 2) / count;
+  let shiftSin = 0;
+  let shiftCos = 0;
+  outerWithTarget.forEach((entry, idx) => {
+    const diff = entry.targetAngle - idx * step;
+    shiftSin += Math.sin(diff);
+    shiftCos += Math.cos(diff);
+  });
+  const baseOffset = Math.hypot(shiftSin, shiftCos) > 1e-4
+    ? Math.atan2(shiftSin, shiftCos)
+    : -Math.PI / 2;
+
+  const outerRadiusX = Math.max(290, Math.min(350, 226 + count * 7.5));
+  const outerRadiusY = outerRadiusX * 0.64;
+  outerWithTarget.forEach((entry, idx) => {
+    const slotAngle = baseOffset + idx * step;
+    const nudge = Math.max(-step * 0.24, Math.min(step * 0.24, wrapAngleDiff(entry.targetAngle, slotAngle) * 0.45));
+    const angle = slotAngle + nudge;
+    const radialScale = count >= 12 ? (idx % 2 === 0 ? 0.94 : 1.04) : 1;
+    positions.set(entry.item.id, {
+      x: Math.round(Math.cos(angle) * outerRadiusX * radialScale),
+      y: Math.round(Math.sin(angle) * outerRadiusY * radialScale),
+    });
+  });
+
+  return positions;
 }
 
 function savedPositions(key: string, nodes: Node[]) {
@@ -175,6 +321,9 @@ function NodeTags({ groups, names, busy, change }: {
 
 type Props = {
   data: Knowledge;
+  completedLessons?: Set<string>;
+  tutorOpen?: boolean;
+  onToggleTutor?: () => void;
   open: (step: string, project: string, packVersion: string) => void;
   target?: { id: string; fromTag?: boolean };
   openTaggedGraph: (pack: string, id: string) => void;
@@ -188,7 +337,7 @@ type Props = {
 };
 
 export function Graph({
-  data, open, target, openTaggedGraph, explaining, explain, onContextChange,
+  data, completedLessons, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
   onCloneZone, onZoneUpdated, onOpenNode, zoneCourses = [],
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -230,8 +379,21 @@ export function Graph({
   const onOpenNodeRef = useRef(onOpenNode);
   onOpenNodeRef.current = onOpenNode;
   const mountedFullscreen = useRef(false);
+  const mountedTutorOpen = useRef(false);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
+  const masteredIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!completedLessons || completedLessons.size === 0) return ids;
+    for (const item of data.nodes) {
+      const linked = data.lessons[item.id] ?? [];
+      if (linked.length > 0 && linked.every((lesson) => completedLessons.has(`${lesson.project}::${lesson.id}`))) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [data.nodes, data.lessons, completedLessons]);
+  const notedIds = useMemo(() => new Set(data.notedNodeIds ?? []), [data.notedNodeIds]);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
   const neighbors = new Set([selected, ...edges.flatMap((edge) => [edge.source, edge.target])]);
   const matches = data.nodes.filter((item) =>
@@ -239,6 +401,8 @@ export function Graph({
     && matchesTitle(item, query),
   );
   const node = matches.find((item) => item.id === selected);
+  const selectedMastered = Boolean(node && masteredIds.has(node.id));
+  const selectedNoted = Boolean(node && notedIds.has(node.id));
   const current = node && edges.find((edge) => edge.id === relation);
   const editorVisible = Boolean(data.editable && editing && !tagsOpen);
   const detailVisible = Boolean(editorVisible || (matches.length > 0 && !tagsOpen && detailOpen && node));
@@ -277,7 +441,7 @@ export function Graph({
     const element = container.current;
     if (!element) return;
     const key = `devlearn.graph.positions.${data.packId}.${data.version}`;
-    const defaults = defaultPositions(data.nodes);
+    const defaults = defaultPositions(data.nodes, data.edges);
     const saved = savedPositions(key, data.nodes);
     const theme = getComputedStyle(element);
     const color = (token: string) => theme.getPropertyValue(token).trim();
@@ -286,6 +450,8 @@ export function Graph({
     const accent = color("--accent");
     const emphasis = color("--accent-strong");
     const edgeColor = color("--graph-edge");
+    const masteredColor = color("--graph-mastered") || "#059669";
+    const notedColor = color("--graph-noted") || "#d97706";
     setHasPositions(saved.size > 0);
     setLayoutStatus("");
     const cy = cytoscape({
@@ -316,16 +482,32 @@ export function Graph({
           width: 28, height: 28, shape: "round-rectangle", "font-weight": 600,
         } },
         { selector: "node.tagged", style: {
-          "border-width": 2.5, "border-color": accent, "border-opacity": 0.68, "border-position": "outside",
+          "border-width": 2.5, "border-color": accent, "border-opacity": 0.65, "border-position": "outside",
+        } },
+        { selector: "node.noted", style: {
+          "border-width": 2.5, "border-color": notedColor, "border-opacity": 0.9, "border-position": "outside",
+          "underlay-color": notedColor, "underlay-padding": 5, "underlay-opacity": 0.14, "underlay-shape": "ellipse",
+        } },
+        { selector: "node.mastered", style: {
+          "border-width": 3, "border-color": masteredColor, "border-opacity": 0.96, "border-position": "outside",
+          "underlay-color": masteredColor, "underlay-padding": 7, "underlay-opacity": 0.18, "underlay-shape": "ellipse",
+        } },
+        { selector: "node.mastered.noted", style: {
+          "border-width": 3, "border-color": masteredColor, "border-opacity": 0.96, "border-position": "outside",
+          "underlay-color": notedColor, "underlay-padding": 8, "underlay-opacity": 0.22, "underlay-shape": "ellipse",
         } },
         { selector: "edge", style: {
           width: 1.25, "line-color": edgeColor, "target-arrow-color": edgeColor,
           "target-arrow-shape": "triangle", "arrow-scale": 0.85, "curve-style": "bezier",
         } },
         { selector: "node.focus", style: {
-          "border-width": 2.5, "border-color": emphasis, "border-opacity": 1, "border-position": "outside",
+          "border-width": 2.8, "border-color": emphasis, "border-opacity": 1, "border-position": "outside",
           "font-weight": 700,
-          "underlay-color": accent, "underlay-padding": 9, "underlay-opacity": 0.18, "underlay-shape": "ellipse",
+          "underlay-color": accent, "underlay-padding": 9, "underlay-opacity": 0.2, "underlay-shape": "ellipse",
+        } },
+        { selector: "node.focus.mastered", style: {
+          "border-width": 3.2, "border-color": masteredColor, "border-opacity": 1,
+          "underlay-color": masteredColor, "underlay-padding": 10, "underlay-opacity": 0.24, "underlay-shape": "ellipse",
         } },
         { selector: "edge.near", style: {
           "line-color": accent, "target-arrow-color": accent,
@@ -347,13 +529,14 @@ export function Graph({
           "text-border-width": 1, "text-border-color": emphasis, "text-border-opacity": 0.9,
           "z-index": 10,
         } },
-        { selector: "node.dim", style: {
-          "background-opacity": 0.48,
-          "border-opacity": 0.48,
-          "text-opacity": 0.85,
-          color: "#3f3f46",
+        { selector: "node.dim, node.hover-dim", style: {
+          "background-opacity": 0.45,
+          "border-opacity": 0.45,
+          "underlay-opacity": 0,
+          "text-opacity": 0.72,
+          color: "#52525b",
         } },
-        { selector: "edge.dim", style: { opacity: 0.22 } },
+        { selector: "edge.dim, edge.hover-dim", style: { opacity: 0.14 } },
         { selector: ".filtered", style: { display: "none" } },
       ],
     });
@@ -364,7 +547,7 @@ export function Graph({
     const autoFit = (elements?: cytoscape.CollectionReturnValue) => {
       autoFitting = true;
       try {
-        cy.fit(elements, element.clientWidth < 620 ? 14 : 28);
+        cy.fit(elements, element.clientWidth < 620 ? 22 : 34);
       } finally {
         autoFitting = false;
       }
@@ -378,11 +561,18 @@ export function Graph({
     });
     cy.on("mouseover", "node", (event) => {
       element.style.cursor = "grab";
-      event.target.connectedEdges().not(".filtered").addClass("hovered");
+      const targetNode = event.target;
+      const connected = targetNode.connectedEdges().not(".filtered");
+      connected.addClass("hovered");
+      if (cy.$("node.focus").length === 0) {
+        const direct = targetNode.closedNeighborhood();
+        cy.elements().not(direct).not(".filtered").addClass("hover-dim");
+      }
     });
     cy.on("mouseout", "node", (event) => {
       element.style.cursor = "";
       event.target.connectedEdges().removeClass("hovered");
+      cy.elements(".hover-dim").removeClass("hover-dim");
     });
     cy.on("mouseover", "edge", (event) => {
       element.style.cursor = "pointer";
@@ -508,6 +698,20 @@ export function Graph({
   }, [fullscreen]);
 
   useEffect(() => {
+    if (!mountedTutorOpen.current) {
+      mountedTutorOpen.current = true;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const cy = graph.current;
+      if (!cy) return;
+      cy.resize();
+      fitViewport.current?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [tutorOpen]);
+
+  useEffect(() => {
     if (!tagsOpen && !fullscreen) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -542,9 +746,15 @@ export function Graph({
       }
     }
     cy.batch(() => {
-      cy.elements().removeClass("focus near chosen dim filtered tagged");
+      cy.elements().removeClass("focus near chosen dim filtered tagged mastered noted");
       if (taggedIds.size > 0) {
         cy.nodes().filter((item) => taggedIds.has(item.id())).addClass("tagged");
+      }
+      if (notedIds.size > 0) {
+        cy.nodes().filter((item) => notedIds.has(item.id())).addClass("noted");
+      }
+      if (masteredIds.size > 0) {
+        cy.nodes().filter((item) => masteredIds.has(item.id())).addClass("mastered");
       }
       if (node) {
         cy.nodes().filter((item) => !neighbors.has(item.id())).addClass("dim");
@@ -757,7 +967,7 @@ export function Graph({
           <button type="button" disabled={!selected && !local} aria-pressed={local} onClick={() => setLocal(!local)}>
             局部探索
           </button>
-          <button type="button" onClick={clear}>清除筛选与选择</button>
+          <button type="button" aria-label="清除筛选与选择" title="清除筛选与选择" onClick={clear}>清除</button>
           {data.editable ? (
             <button
               type="button"
@@ -790,6 +1000,15 @@ export function Graph({
           >
             我的标签{tags && <span className="graph-tag-count" aria-hidden="true">{tags.length}</span>}
           </button>
+          {onToggleTutor && !tutorOpen && (
+            <button
+              type="button"
+              className="graph-tutor-toggle"
+              onClick={onToggleTutor}
+            >
+              打开图谱导师
+            </button>
+          )}
         </div>
         {matches.length === 0 && <p className="graph-empty-notice" role="status">无匹配知识点，请调整筛选。</p>}
         <div hidden={matches.length === 0} className="graph" ref={container} role="img"
@@ -844,6 +1063,8 @@ export function Graph({
                 setRelation("");
               }
             }}
+            onCloneZone={data.zoneKind === "builtin" && onCloneZone ? () => void handleClone() : undefined}
+            cloning={cloning}
             onClose={() => setEditing(false)}
           />
         ) : node && <>
@@ -854,6 +1075,16 @@ export function Graph({
             </button>
           </header>
           <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
+          {(selectedMastered || selectedNoted) && (
+            <div className="graph-detail-badges" role="group" aria-label="知识点学习状态">
+              {selectedMastered && (
+                <span className="graph-status-badge is-mastered" data-mastered="true">已学完关联章节</span>
+              )}
+              {selectedNoted && (
+                <span className="graph-status-badge is-noted" data-noted="true">已记个人笔记</span>
+              )}
+            </div>
+          )}
           <p>{node.summary}</p>
           {onOpenNode && (
             <div className="graph-detail-primary">
@@ -936,6 +1167,16 @@ export function Graph({
           <small aria-hidden="true">{count}</small>
         </button>;
       })}
+      {masteredIds.size > 0 && (
+        <span className="graph-legend-status is-mastered">
+          <i aria-hidden="true" />已学完 ({masteredIds.size})
+        </span>
+      )}
+      {notedIds.size > 0 && (
+        <span className="graph-legend-status is-noted">
+          <i aria-hidden="true" />个人笔记 ({notedIds.size})
+        </span>
+      )}
       <span className="graph-legend-note">箭头指向关系终点</span>
       {node && (query || type) && <span className="graph-legend-note">画布同时显示所选知识的直接邻居</span>}
     </div>

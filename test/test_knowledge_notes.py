@@ -348,3 +348,40 @@ def test_all_22_agent_knowledge_docs_load_with_valid_resources(tmp_path, monkeyp
                 assert link["url"].startswith("https://"), (node["id"], link)
                 assert link["kind"] in {"github", "video", "doc"}, (node["id"], link)
 
+
+def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        initial = client.get("/api/knowledge/graph?pack=agent-development")
+        assert initial.status_code == 200
+        assert initial.json()["notedNodeIds"] == []
+
+        saved = client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": "## 工具笔记\n\n记录一条个人笔记。", "resources": []},
+        )
+        assert saved.status_code == 200, saved.text
+
+        after_save = client.get("/api/knowledge/graph?pack=agent-development")
+        assert after_save.status_code == 200
+        assert after_save.json()["notedNodeIds"] == ["tools"]
+
+        # Unrelated pack does not leak agent-development notes.
+        other_pack = client.get("/api/knowledge/graph?pack=vibe-coding")
+        assert other_pack.status_code == 200
+        assert other_pack.json()["notedNodeIds"] == []
+
+        reset = client.delete("/api/knowledge/nodes/agent-development/tools")
+        assert reset.status_code == 200, reset.text
+
+        after_reset = client.get("/api/knowledge/graph?pack=agent-development")
+        assert after_reset.status_code == 200
+        assert after_reset.json()["notedNodeIds"] == []
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (10,)
+
+

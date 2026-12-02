@@ -377,6 +377,8 @@ try {
     releaseEvents();
   }
   await graphButton.click();
+  assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
+  await page.getByRole("button", { name: "打开图谱导师" }).click();
   await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   await tutor.getByText(/Agent Loop · 使用 → 工具调用。/).waitFor();
   function viewport() {

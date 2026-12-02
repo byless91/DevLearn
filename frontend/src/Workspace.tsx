@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
@@ -108,6 +108,7 @@ export function Workspace() {
   const [tab, setTab] = useState<LessonTab>("指导");
   const [graphOpened, setGraphOpened] = useState(false);
   const [graphVisible, setGraphVisible] = useState(false);
+  const [graphTutorOpen, setGraphTutorOpen] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
   const [graphPack, setGraphPack] = useState(initialZone);
   const [graphError, setGraphError] = useState("");
@@ -477,6 +478,7 @@ export function Workspace() {
     }
     setNodeStudyTarget(null);
     setContentVisible(false);
+    if (!fromTag) setGraphTutorOpen(false);
     setGraphOpened(true);
     setGraphVisible(true);
     setPanel("学习");
@@ -506,6 +508,7 @@ export function Workspace() {
 
   function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[] }) {
     setNodeStudyTarget(null);
+    setGraphTutorOpen(false);
     setActiveZone(nextZoneId);
     writeStoredZone(nextZoneId);
     setZoneDraftError("");
@@ -812,7 +815,20 @@ export function Workspace() {
     }
   }
 
+  const completedLessons = useMemo(() => {
+    const completed = new Set<string>();
+    for (const view of Object.values(views)) {
+      if (!view) continue;
+      for (const [lessonId, state] of Object.entries(view.progress)) {
+        if (state === "completed") completed.add(`${view.id}::${lessonId}`);
+      }
+    }
+    return completed;
+  }, [views]);
+
   const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
+  const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
+  const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
   const headerContext = contentVisible
     ? "课程与内容"
     : graphVisible
@@ -846,7 +862,7 @@ export function Workspace() {
   ) : null;
 
   return (<>
-    <div className="shell" hidden={Boolean(author)} data-view={contentVisible ? "content" : undefined}
+    <div className="shell" hidden={Boolean(author)} data-view={shellView}
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <AppHeader
@@ -1028,6 +1044,16 @@ export function Workspace() {
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
           {graphOpened && knowledge && <Graph key={knowledge.packId} data={knowledge}
+            completedLessons={completedLessons}
+            tutorOpen={graphTutorOpen}
+            onToggleTutor={() => {
+              setGraphTutorOpen((open) => {
+                const next = !open;
+                if (next) setPanel("导师");
+                else if (panelRef.current === "导师") setPanel("学习");
+                return next;
+              });
+            }}
             open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
             openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
             onContextChange={setGraphContext}
@@ -1038,6 +1064,7 @@ export function Workspace() {
               .filter((item) => (item.knowledgePack ?? defaultZone) === knowledge.packId)
               .map((item) => ({ id: item.id, title: item.title }))}
             explaining={tutorBusy || !course} explain={(relation) => {
+              setGraphTutorOpen(true);
               setPanel("导师");
               tutor.current?.explain(relation);
             }} />}
@@ -1048,7 +1075,21 @@ export function Workspace() {
             loading={nodeStudyLoading}
             error={nodeStudyError}
             onRetry={() => setNodeStudyRetry((value) => value + 1)}
-            onUpdated={setNodeStudy}
+            onUpdated={(next) => {
+              setNodeStudy(next);
+              setKnowledge((previous) => {
+                if (!previous || previous.packId !== next.packId) return previous;
+                const currentIds = previous.notedNodeIds ?? [];
+                const exists = currentIds.includes(next.nodeId);
+                if (next.hasOverride && !exists) {
+                  return { ...previous, notedNodeIds: [...currentIds, next.nodeId].sort() };
+                }
+                if (!next.hasOverride && exists) {
+                  return { ...previous, notedNodeIds: currentIds.filter((id) => id !== next.nodeId) };
+                }
+                return previous;
+              });
+            }}
             onDigestChange={(digest) => setNodeStudy((previous) => previous ? { ...previous, digest } : previous)}
           />
         )}
@@ -1140,6 +1181,10 @@ export function Workspace() {
         onKeyDown={(event) => keyResize("right", event)} />
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
         <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
+          onCloseGraphTutor={graphVisible && graphTutorOpen ? () => {
+            setGraphTutorOpen(false);
+            if (panelRef.current === "导师") setPanel("学习");
+          } : undefined}
           nodeContext={nodeStudyActive && nodeStudy ? {
             packId: nodeStudy.packId,
             packTitle: nodeStudy.packTitle,

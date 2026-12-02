@@ -5,7 +5,7 @@
 2. **P12-B（打通「写代码 → 看差异 → 问导师」核心闭环）**：内置检查失败返回结构化 `期望 / 实际` 对比，页面测试下沉为代码舱底部内联抽屉并支持 `Ctrl+Enter` 原地跑测，失败用例支持一键带入代码与报错向导师排查；课程内点击知识胶囊改为原地「概念速览浮卡」；阅读课支持同屏展开原稿对照；
 3. **P12-C（宽屏“活的知识蓝图”与创作手感打磨）**：图谱页默认隐藏最右导师栏释放近 70% 宽画布、点击「解释关系 / 问导师」按需滑出；左上工具条收束为单行不遮节点；图谱节点随课程完成度与个人笔记“点亮”；优化内置图谱语义排布；补齐编课 `Ctrl+S` 保存与代码框 `Tab` 缩进，并顺手清理 `style.css` 历史废弃规则。
 
-**状态**　**2026-12-02：`P12-A`（提交 `36bff97`）与 `P12-B` 均已完成独立验收并获用户签核提交；已批准启动收官批次 `P12-C`**（按 `P12-A → P12-B → P12-C` 三批逐批实施、验收与签核）。阶段起始提交 `f7952d3`（已推送至 `origin/main`）。
+**状态**　**2026-12-02：`P12-A`（提交 `36bff97`）、`P12-B`（提交 `caf3f6d`）与 `P12-C`（含三项审阅收口）均已完成独立验收并获用户正式签核提交，`P12` 阶段全部收官**。阶段起始提交 `f7952d3`（已推送至 `origin/main`）。
 
 > **设计克制与工程护栏（遵循 D-01–D-08）**：
 > - **零新增运行依赖**：前后端不引入任何新第三方 npm/Python 运行库、UI 组件库、图标库或动效库；
@@ -191,4 +191,22 @@
     - 隔离端口 Edge 回归：`author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；
     - 视觉截图审计 7 张截图（`p12b-concept-quick-card.png`、`p12b-inline-test-fail.png`、`p11d-page-test.png`、`p11d-custom-python.png`、`zone-vibe.png`、`desktop-first-lesson.png`、`mobile-first-lesson.png`），移除 `.lesson-task-card.is-collapsed` 的 `sticky` 遮挡并补齐抽屉自动滚入可视区后复检通过。
   - **未验证项与遗留说明**：本地 `127.0.0.1:8765` 由用户自启服务占用，故跳过依赖固定 8765 端口的 `test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`test/browser.mjs` 已同步更新）；未调用真实收费外部模型 API。
-  - **用户签核与下一步批准**：用户正式签核 `P12-B` 并批准提交推送至 `origin/main`，同时批准启动收官批次 **`P12-C`**。
+  - **用户签核与下一步批准**：用户正式签核 `P12-B` 并批准提交推送至 `origin/main`（交付提交 `caf3f6d`），同时批准启动收官批次 **`P12-C`**。
+- **2026-12-02 · `P12-C` 审阅反馈与三项收口补充（零新依赖、零 DB 迁移）**：
+  - **原因**：用户审阅 `P12-C` 截图与功能后，确认主体已达预期，并提出三项体验精修需求：
+    1. 去除知识图谱退隐节点背后的浅灰小正方形阴影（根因：`node.dim, node.hover-dim` 设置了 `underlay-opacity: 0.05`，触发了 Cytoscape 默认圆角矩形 underlay）；
+    2. 提升课程顶部 Meta Strip 右侧 `参考资源 (N)` 与 `项目读码` 两个功能入口的视觉辨识度（克制 13px 极细几何内联 SVG 微图标 + 协调浅青/描边层次，避免被忽视且图标不大）；
+    3. 开放两个内置专区（`Agent 开发`、`Vibe Coding`）的增量「编辑图谱」能力，允许用户在现有专区自由添加个人节点并与已有节点/新节点建立关联，同时前后端双重锁定内置节点与原有内置关系不可被删除或修改（也不允许在两个内置节点之间篡改/新增关系）。
+  - **决定**：保留原 `P12-C` 全部批准内容，纳入上述三项补充并在复验与截图复审通过后再请用户最终签核 `P12-C`（复用既有 `custom_zones` 表存储内置专区增量覆盖，保持 `PRAGMA user_version = 10` 零迁移；`GraphView` 增量返回 `lockedNodeIds` / `lockedEdgeIds`）。
+- **2026-12-02 · `P12-C` 最终独立验证、用户签核与阶段收官**：
+  - **交付范围**：零新增运行依赖、零 DB 迁移（`PRAGMA user_version = 10`）、0 新增源码文件；修改 16 个文件（`backend/app/knowledge.py`、`backend/app/storage.py`、`backend/app/zones.py`、`frontend/openapi.json`、`frontend/src/Author.tsx`、`frontend/src/Graph.tsx`、`frontend/src/GraphEditor.tsx`、`frontend/src/ResourceLinks.tsx`、`frontend/src/Tutor.tsx`、`frontend/src/Workspace.tsx`、`frontend/src/schema.d.ts`、`frontend/src/style.css`、`test/author_browser.mjs`、`test/browser.mjs`、`test/test_knowledge_notes.py`、`test/test_zones.py`）。
+  - **独立验证证据**（产物 `index-DKQ0tmQV.js` / `index-B3gZ9BBu.css` / `Editor-CqU-gcIK.js`）：
+    - `scripts/export_api.py` + `openapi-typescript --check`：通过（`exit 0`）；
+    - `tsc -p frontend/tsconfig.json --noEmit` & `pnpm --filter devlearn-web build`：通过（`exit 0`）；
+    - P9-D CSS Token 审计（`style.css` + `author.css`）：0 违规，并清理 8 组零引用废弃规则；
+    - Node 离线单测（含 `dev-proxy`）：14 / 14 通过；
+    - 后端离线 `pytest test --ignore=test/test_launcher.py -q`：81 passed, 2 skipped（`exit 0`，含 `notedNodeIds` 与 7 类内置专区锁定 `409` 拒绝/重启持久化验证）；
+    - 隔离端口 Edge 回归：`author_browser.mjs --workbench-visual`、`--visual`、`--assistant` 与 `course_browser.mjs` 全部退出 `0`；
+    - 视觉截图复审 6 张截图（`graph-desktop.png`、`p12c-graph-mentor-open.png`、`desktop-first-lesson.png`、`zone-vibe.png`、`zone-graph-edit.png`、`mobile-first-lesson.png`），确认退隐节点正方形阴影彻底消失、`参考资源`/`项目读码` 入口微图标与浅青配色清晰协调、内置专区增量编辑与锁定保护正常、三栏/两栏及移动端零裁切溢出。
+  - **未验证项与遗留说明**：本地 `127.0.0.1:8765` 由用户自启服务占用，故跳过依赖固定 8765 端口的 `test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`test/browser.mjs` 已同步更新）；未调用真实收费外部模型 API。
+  - **用户签核决定**：用户正式签核 **`P12-C` 暨整个 `P12` 阶段** 并批准提交推送至 `origin/main`。
