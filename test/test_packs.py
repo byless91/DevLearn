@@ -56,7 +56,8 @@ def test_import_second_project_graph_and_restart(tmp_path, monkeypatch):
         assert client.post("/api/runs", json={**request, "exercise": True}).status_code == 422
         assert client.post("/api/runs", json={**request, "disk": {"revision": "0" * 64, "tutorMode": "assist"}}).status_code == 422
         assert client.post("/api/progress", json={key: request[key] for key in ("project", "step", "workspace", "packVersion")}).status_code == 200
-        assert client.get(history).json() == {"last": None, "progress": "new"}
+        hist = client.get(history).json()
+        assert hist["last"] is None and hist["progress"] == "new" and hist["turns"] == []
         (root / "lessons/tools.md").write_text("External mutation", encoding="utf8")
         assert client.get(projects).json()["lessons"] == course["lessons"]
         assert preview(client, root).status_code == 409
@@ -135,7 +136,8 @@ def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, 
         graph = client.get("/api/knowledge/graph").json()
         entries = {(link["projectTitle"], link["id"]) for link in graph["lessons"]["tools"]}
         assert ("Mini Agent", "tools") in entries and (course["title"], "tools") in entries
-        assert client.get(trace_history).json() == {"last": None, "progress": "new"}
+        trace_hist = client.get(trace_history).json()
+        assert trace_hist["last"] is None and trace_hist["progress"] == "new" and trace_hist["turns"] == []
 
         for unavailable in (
             {"exercise": True}, {"testToken": str(uuid.uuid4())},
@@ -143,7 +145,8 @@ def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, 
         ):
             denied = client.post("/api/runs", json={**trace, "key": str(uuid.uuid4()), **unavailable})
             assert denied.status_code == 422
-        assert client.get(trace_history).json() == {"last": None, "progress": "new"}
+        trace_hist = client.get(trace_history).json()
+        assert trace_hist["last"] is None and trace_hist["progress"] == "new" and trace_hist["turns"] == []
         response = client.post("/api/runs", json={**trace, "key": str(uuid.uuid4())})
         assert response.status_code == 200
         trace_state, _ = outcome(client, response.json()["runId"])
@@ -169,8 +172,12 @@ def test_bundled_trace_course_and_mini_agent_keep_independent_records(tmp_path, 
 
     with TestClient(app, base_url=BASE) as client:
         pair(client)
-        assert client.get(mini_history).json() == {"last": mini_state, "progress": "completed"}
-        assert client.get(trace_history).json() == {"last": trace_state, "progress": "completed"}
+        mini_hist = client.get(mini_history).json()
+        assert mini_hist["last"] == mini_state and mini_hist["progress"] == "completed"
+        assert [t["runId"] for t in mini_hist["turns"]] == [mini_state["runId"]]
+        trace_hist = client.get(trace_history).json()
+        assert trace_hist["last"] == trace_state and trace_hist["progress"] == "completed"
+        assert [t["runId"] for t in trace_hist["turns"]] == [trace_state["runId"]]
 
 
 def test_remove_installed_project_and_knowledge_packs(tmp_path, monkeypatch):

@@ -4,11 +4,12 @@ import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
-import { TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
+import { TutorBadgeIcon, TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
 
 export interface TutorProps {
   ref?: Ref<TutorControls>;
   showingGraph: boolean;
+  graphPackId?: string;
   graphContext?: GraphMentorContext;
   nodeContext?: NodeMentorContext;
   onBusy: (busy: boolean) => void;
@@ -17,16 +18,23 @@ export interface TutorProps {
   offlineOnly: boolean;
   projectDigest?: ProjectDigest | null;
   step: string;
+  lessons?: { id: string; title: string }[];
   file?: string;
   chapterNumber?: number;
   chapterObjective?: string;
   selection: string;
+  autoCodeContext?: string;
+  autoCodePath?: string;
+  testSummary?: string;
+  testPassed?: boolean;
   onClearSelection?: () => void;
   version: number;
   title?: string;
   packVersion?: string;
   courseQuestion?: string;
   disk?: { revision?: string; writable: boolean; dirty: boolean };
+  settingsVersion?: number;
+  onOpenSettings?: () => void;
   onProposal: (id: string) => void;
   onCompleted: (context: TutorReply["context"]) => void;
   onReplyArrived?: (runId: string) => void;
@@ -34,11 +42,16 @@ export interface TutorProps {
 }
 
 type RelationRef = components["schemas"]["RelationRef"];
+type HistoryView = components["schemas"]["HistoryView"];
+type SessionResetResponse = components["schemas"]["SessionResetResponse"];
+
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
   ask: (question: string, selectionOverride?: string) => void;
 }
 
+const MAX_MEMORY_TURNS = 40;
+const MAX_QUESTION_CHARS = 1500;
 const terminal = (s: string) => ["completed", "failed", "cancelled"].includes(s);
 const labels: Record<TutorReply["status"], string> = {
   starting: "正在启动",
@@ -58,6 +71,12 @@ const failures: Record<string, string> = {
 
 const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
 
+function shortModelName(modelId: string | null): string {
+  if (modelId === "deepseek-v4.1-flash") return "DeepSeek Flash";
+  if (modelId === "glm-5.3-flashx") return "GLM FlashX";
+  return modelId || "DoCode";
+}
+
 function readStoredTutorMode(): "simulated" | "real" {
   try {
     return localStorage.getItem(TUTOR_MODE_STORAGE_KEY) === "real" ? "real" : "simulated";
@@ -74,24 +93,42 @@ function writeStoredTutorMode(next: "simulated" | "real") {
   }
 }
 
+function scopeForRun(run: TutorReply): string {
+  if (run.scope) return run.scope;
+  const { workspace, relation, node, project, packVersion } = run.context;
+  if (node) return `node:${node.packId}:${node.nodeId}`;
+  if (relation) return `graph:${relation.graphId || "agent-development"}`;
+  return `course:${project}:${packVersion || "1.0.0"}:${workspace}`;
+}
+
 export function Tutor(props: TutorProps) {
   const [reply, show] = useState<TutorReply>();
   const [threads, setThreads] = useState<Record<string, TutorTurn[]>>({});
   const [mode, setMode] = useState<"simulated" | "real">(() => readStoredTutorMode());
   const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
+  const [configuredModel, setConfiguredModel] = useState<string | null>(null);
+  const [teachingStyle, setTeachingStyle] = useState<"guided" | "direct">("guided");
   const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
-  const [failure, setFailure] = useState<{ group: string; message: string }>();
+  const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
+  const [failure, setFailure] = useState<{ scope: string; message: string }>();
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const notifiedRuns = useRef(new Set<string>());
+  const scopeEpochs = useRef<Record<string, number>>({});
   const isNode = Boolean(props.nodeContext);
-  const group = props.nodeContext
-    ? `node/${props.nodeContext.packId}/${props.nodeContext.nodeId}`
-    : props.project + "/" + props.workspace;
-  const selected = props.nodeContext ? group : group + "/" + props.step;
+  const graphPackId = props.graphPackId || "agent-development";
+  const canonicalScope = props.showingGraph
+    ? `graph:${graphPackId}`
+    : props.nodeContext
+      ? `node:${props.nodeContext.packId}:${props.nodeContext.nodeId}`
+      : props.packVersion
+        ? `course:${props.project}:${props.packVersion}:${props.workspace}`
+        : `course:${props.project}:pending:${props.workspace}`;
+  const lessonContextKey = `${canonicalScope}/${props.step}`;
   const realAllowed = credentialConfigured === true;
   const realBlocked = credentialConfigured === false;
   const actualMode: "simulated" | "real" = props.disk && !isNode
@@ -99,68 +136,127 @@ export function Tutor(props: TutorProps) {
     : mode === "real" && realAllowed
       ? "real"
       : "simulated";
-  const prompt = drafts[group] ?? "";
-  const error = failure?.group === group ? failure.message : "";
+  const prompt = drafts[canonicalScope] ?? "";
+  const error = failure?.scope === canonicalScope ? failure.message : "";
   const canSend = isNode
     ? true
     : Boolean(props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))));
+  const canReset = props.showingGraph
+    ? Boolean(graphPackId)
+    : isNode
+      ? true
+      : Boolean(props.packVersion);
+  const autoCodeActive = Boolean(
+    !isNode && !props.showingGraph && !props.selection.trim()
+    && props.autoCodeContext?.trim() && !dismissedAutoCode[lessonContextKey],
+  );
 
   useEffect(() => {
     let active = true;
     void api("/settings/tutor")
       .then((loaded: components["schemas"]["TutorSettings"]) => {
-        if (active) setCredentialConfigured(loaded.credentialConfigured);
+        if (!active) return;
+        setCredentialConfigured(loaded.credentialConfigured);
+        setConfiguredModel(loaded.preferences.modelId);
+        setTeachingStyle(loaded.preferences.skillEnabled ? "guided" : "direct");
       })
       .catch(() => {
         if (active) setCredentialConfigured(null);
       });
     return () => { active = false; };
-  }, []);
+  }, [props.settingsVersion]);
 
-  function fail(message: string) {
-    setFailure(message ? { group, message } : undefined);
+  function fail(message: string, targetScope = canonicalScope) {
+    setFailure(message ? { scope: targetScope, message } : undefined);
   }
 
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
 
   useEffect(() => {
-    if (isNode || !props.packVersion) return;
+    if (!props.showingGraph && !isNode && !props.packVersion) return;
     let current = true;
-    void api("/history?workspace=" + props.workspace + "&step=" + props.step +
-      (props.project === "mini-agent" ? "" : "&project=" + props.project))
-      .then(({ last }: { last?: TutorReply | null }) => {
-        if (current && last) {
-          setThreads((previous) =>
-            previous[selected]?.length ? previous : { ...previous, [selected]: [{ runId: last.runId, reply: last }] },
-          );
-        }
+    const query = props.showingGraph
+      ? `/history?kind=graph&packId=${encodeURIComponent(graphPackId)}`
+      : props.nodeContext
+        ? `/history?kind=node&packId=${encodeURIComponent(props.nodeContext.packId)}&nodeId=${encodeURIComponent(props.nodeContext.nodeId)}`
+        : `/history?workspace=${encodeURIComponent(props.workspace)}&step=${encodeURIComponent(props.step)}`
+          + (props.project === "mini-agent" ? "" : `&project=${encodeURIComponent(props.project)}`);
+
+    void api(query)
+      .then((loaded: HistoryView) => {
+        if (!current) return;
+        const resolvedScope = loaded.scope || canonicalScope;
+        const epoch = loaded.sessionEpoch ?? 0;
+        scopeEpochs.current[resolvedScope] = epoch;
+        const serverTurns: TutorTurn[] = (loaded.turns ?? []).map((item) => ({
+          runId: item.runId,
+          question: item.question ?? undefined,
+          reply: item,
+        }));
+        setThreads((previous) => {
+          const existing = previous[resolvedScope] ?? [];
+          const byId = new Map<string, TutorTurn>();
+          for (const entry of serverTurns) {
+            byId.set(entry.runId, entry);
+          }
+          for (const entry of existing) {
+            const entryEpoch = entry.reply.sessionEpoch ?? 0;
+            if (entryEpoch !== epoch) continue;
+            if (!byId.has(entry.runId) || !terminal(entry.reply.status)) {
+              byId.set(entry.runId, entry);
+            }
+          }
+          const merged = Array.from(byId.values()).slice(-MAX_MEMORY_TURNS);
+          return { ...previous, [resolvedScope]: merged };
+        });
       })
       .catch((e) => {
-        if (current) fail(String(e));
+        if (current) fail(String(e), canonicalScope);
       });
     return () => {
       current = false;
     };
-  }, [isNode, selected, props.workspace, props.step, props.project, props.packVersion]);
+  }, [
+    props.showingGraph,
+    graphPackId,
+    isNode,
+    props.nodeContext?.packId,
+    props.nodeContext?.nodeId,
+    props.workspace,
+    props.step,
+    props.project,
+    props.packVersion,
+    canonicalScope,
+  ]);
 
   function remember(run: TutorReply, question?: string) {
     show(run);
-    const { workspace, step, relation, node } = run.context;
-    const key = node
-      ? `node/${node.packId}/${node.nodeId}`
-      : run.context.project + "/" + workspace + "/" + (relation ? "graph" : step);
+    const key = scopeForRun(run);
+    const runEpoch = run.sessionEpoch ?? 0;
+    const currentEpoch = scopeEpochs.current[key];
+    if (currentEpoch !== undefined && runEpoch < currentEpoch) {
+      return;
+    }
     setThreads((previous) => {
       const list = previous[key] ?? [];
       const idx = list.findIndex((entry) => entry.runId === run.runId);
+      const resolvedQuestion = question || run.question || undefined;
       if (idx >= 0) {
         const next = [...list];
-        next[idx] = { ...next[idx], reply: run, ...(question && !next[idx].question ? { question } : {}) };
-        return { ...previous, [key]: next };
+        next[idx] = {
+          ...next[idx],
+          reply: run,
+          ...(resolvedQuestion && !next[idx].question ? { question: resolvedQuestion } : {}),
+        };
+        return { ...previous, [key]: next.slice(-MAX_MEMORY_TURNS) };
       }
-      return { ...previous, [key]: [...list, { runId: run.runId, question, reply: run }] };
+      return {
+        ...previous,
+        [key]: [...list, { runId: run.runId, question: resolvedQuestion, reply: run }].slice(-MAX_MEMORY_TURNS),
+      };
     });
-    if (!relation && !node && run.status === "completed") props.onCompleted(run.context);
+    if (!run.context.relation && !run.context.node && run.status === "completed") props.onCompleted(run.context);
   }
 
   async function attach(run: TutorReply, live = false, question?: string) {
@@ -256,8 +352,11 @@ export function Tutor(props: TutorProps) {
     const last = sessionStorage.getItem("devlearn.last");
     if (last) {
       void api("/runs/" + last)
-        .then((r) => {
-          if (mounted) void attach(r);
+        .then((r: TutorReply) => {
+          if (!mounted) return;
+          if (!terminal(r.status)) {
+            void attach(r);
+          }
         })
         .catch(() => {
           sessionStorage.removeItem("devlearn.last");
@@ -269,8 +368,37 @@ export function Tutor(props: TutorProps) {
     };
   }, []);
 
+  async function resetCurrentSession() {
+    if (busy || resetting || !canReset) return;
+    setResetting(true);
+    fail("");
+    try {
+      const body = props.showingGraph
+        ? { kind: "graph", packId: graphPackId }
+        : props.nodeContext
+          ? { kind: "node", packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId }
+          : {
+              kind: "course",
+              workspace: props.workspace,
+              ...(props.project === "mini-agent" ? {} : { project: props.project }),
+            };
+      const result: SessionResetResponse = await api("/sessions/reset", body);
+      scopeEpochs.current[result.scope] = result.sessionEpoch;
+      setThreads((previous) => ({ ...previous, [result.scope]: [] }));
+      setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
+      if (reply && scopeForRun(reply) === result.scope) {
+        show(undefined);
+        sessionStorage.removeItem("devlearn.last");
+      }
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      setResetting(false);
+    }
+  }
+
   async function send(relation?: RelationRef, overrideQuestion?: string, selectionOverride?: string) {
-    const outgoing = (overrideQuestion ?? prompt).trim().slice(0, 500);
+    const outgoing = (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
     const outgoingSelection = selectionOverride !== undefined ? selectionOverride.slice(0, 2048) : props.selection;
     const fromInput = !relation && overrideQuestion === undefined;
     if (busy || (!isNode && !props.packVersion) || (!relation && !outgoing)) return;
@@ -278,11 +406,16 @@ export function Tutor(props: TutorProps) {
     setBusy(true);
     fail("");
     try {
+      const attachAutoCode = Boolean(
+        !relation && !isNode && !outgoingSelection.trim() && autoCodeActive && props.autoCodeContext?.trim(),
+      );
+      const attachTestSummary = Boolean(!relation && !isNode && props.testSummary?.trim());
       const payload = props.nodeContext && !relation
         ? {
           key: crypto.randomUUID(),
           mode: actualMode,
           question: outgoing,
+          teachingStyle,
           node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
         }
         : {
@@ -297,12 +430,17 @@ export function Tutor(props: TutorProps) {
             mode: actualMode,
             exercise: props.disk || props.offlineOnly ? false : exercise,
             question: outgoing,
-            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : {}),
+            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : { teachingStyle }),
+            ...(attachAutoCode ? {
+              codeContext: props.autoCodeContext!.slice(0, 2048),
+              ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
+            } : {}),
+            ...(attachTestSummary ? { testSummary: props.testSummary!.slice(0, 1200) } : {}),
           }),
         };
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
-        setDrafts((previous) => ({ ...previous, [group]: "" }));
+        setDrafts((previous) => ({ ...previous, [canonicalScope]: "" }));
       }
       await attach(
         created,
@@ -320,37 +458,70 @@ export function Tutor(props: TutorProps) {
     ask: (question, selectionOverride) => { void send(undefined, question, selectionOverride); },
   }));
 
-  const threadKey = props.showingGraph ? group + "/graph" : selected;
-  const turns = threads[threadKey] ?? [];
+  const turns = threads[canonicalScope] ?? [];
   const showComposer = !props.showingGraph || Boolean(busy && reply) || Boolean(error);
+  const liveModelActive = !props.showingGraph && actualMode === "real" && realAllowed;
+  const statusPillLabel = liveModelActive ? shortModelName(configuredModel) : "离线演示";
+  const statusPillTitle = liveModelActive
+    ? `当前使用 ${configuredModel ?? "DoCode"} · 点击打开导师设置`
+    : realBlocked
+      ? "未配置 DoCode 密钥 · 点击打开导师设置"
+      : "当前为离线演示模式 · 点击打开导师设置";
 
   return (
     <aside className="tutor">
       <header className="tutor-header">
-        <div className="tutor-header-copy">
-          <h2>AI 学习导师</h2>
-          <small>
-            {props.showingGraph
-              ? "图谱提问 · 离线模拟"
-              : props.nodeContext
-                ? "已关联 · 知识点：" + props.nodeContext.title
-                : props.title
-                  ? "已关联 · " + props.title
-                  : "正在等待课程"}
-          </small>
+        <div className="tutor-header-main">
+          <span className="tutor-brand-badge" aria-hidden="true">
+            <TutorBadgeIcon size={14} />
+          </span>
+          <div className="tutor-header-copy">
+            <h2>AI 学习导师</h2>
+            <small>
+              {props.showingGraph
+                ? "图谱提问 · 离线模拟"
+                : props.nodeContext
+                  ? "已关联 · 知识点：" + props.nodeContext.title
+                  : props.title
+                    ? "已关联 · " + props.title
+                    : "正在等待课程"}
+            </small>
+          </div>
         </div>
-        {props.onCloseGraphTutor && (
+        <div className="tutor-header-actions">
           <button
             type="button"
-            className="tutor-header-close"
-            onClick={props.onCloseGraphTutor}
+            className="tutor-status-pill"
+            data-live={liveModelActive ? "true" : "false"}
+            title={statusPillTitle}
+            aria-label={`导师状态：${statusPillLabel}，点击打开导师设置`}
+            onClick={() => props.onOpenSettings?.()}
           >
-            收起导师
+            <span className="tutor-status-dot" aria-hidden="true" />
+            <span>{statusPillLabel}</span>
           </button>
-        )}
+          <button
+            type="button"
+            className="tutor-reset-btn"
+            disabled={busy || resetting || !canReset}
+            title="开启当前场景的新对话（不影响其他课程或知识点）"
+            onClick={() => void resetCurrentSession()}
+          >
+            {resetting ? "重置中…" : "新对话"}
+          </button>
+          {props.onCloseGraphTutor && (
+            <button
+              type="button"
+              className="tutor-header-close"
+              onClick={props.onCloseGraphTutor}
+            >
+              收起导师
+            </button>
+          )}
+        </div>
       </header>
       <TutorThread
-        threadKey={threadKey}
+        threadKey={canonicalScope}
         turns={turns}
         showingGraph={props.showingGraph}
         graphContext={props.graphContext}
@@ -359,6 +530,13 @@ export function Tutor(props: TutorProps) {
         projectDigest={props.projectDigest}
         courseQuestion={props.nodeContext ? undefined : props.courseQuestion}
         chapterObjective={props.nodeContext ? undefined : props.chapterObjective}
+        chapterNumber={props.nodeContext ? undefined : props.chapterNumber}
+        title={props.nodeContext ? undefined : props.title}
+        currentStep={props.nodeContext || props.showingGraph ? undefined : props.step}
+        lessons={props.nodeContext || props.showingGraph ? undefined : props.lessons}
+        file={props.nodeContext ? undefined : props.file}
+        autoCodePath={props.autoCodePath}
+        autoCodeActive={autoCodeActive}
         busy={busy}
         canSend={canSend}
         labels={labels}
@@ -385,6 +563,13 @@ export function Tutor(props: TutorProps) {
                 chapterNumber={props.chapterNumber}
                 title={props.title}
                 selection={isNode ? "" : props.selection}
+                autoCodePath={props.autoCodePath}
+                autoCodeActive={autoCodeActive}
+                onDismissAutoCode={() =>
+                  setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
+                }
+                testSummary={isNode ? undefined : props.testSummary}
+                testPassed={isNode ? undefined : props.testPassed}
                 nodeContext={props.nodeContext}
                 projectDigest={props.projectDigest}
                 onClearSelection={isNode ? undefined : props.onClearSelection}
@@ -392,6 +577,7 @@ export function Tutor(props: TutorProps) {
               <div className="tutor-composer-box">
                 <textarea
                   aria-label="导师问题"
+                  maxLength={MAX_QUESTION_CHARS}
                   value={prompt}
                   placeholder={
                     props.nodeContext
@@ -406,7 +592,7 @@ export function Tutor(props: TutorProps) {
                   }}
                   onChange={(e) => {
                     const text = e.target.value;
-                    setDrafts((previous) => ({ ...previous, [group]: text }));
+                    setDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
                   }}
                 />
                 <div className="tutor-composer-foot">
@@ -438,6 +624,24 @@ export function Tutor(props: TutorProps) {
                             {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
                           </option>
                         </select>
+                        <div className="tutor-style-toggle" role="group" aria-label="教学风格">
+                          <button
+                            type="button"
+                            className="tutor-style-btn"
+                            aria-pressed={teachingStyle === "guided"}
+                            onClick={() => setTeachingStyle("guided")}
+                          >
+                            分级引导
+                          </button>
+                          <button
+                            type="button"
+                            className="tutor-style-btn"
+                            aria-pressed={teachingStyle === "direct"}
+                            onClick={() => setTeachingStyle("direct")}
+                          >
+                            直接讲解
+                          </button>
+                        </div>
                         {!isNode && !props.offlineOnly && (
                           <label className="tutor-tool-check">
                             <input

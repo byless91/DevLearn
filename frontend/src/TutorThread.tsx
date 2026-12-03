@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { isValidElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
@@ -16,6 +16,109 @@ export type TutorTurn = {
   reply: TutorReply;
 };
 
+type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
+type QuickPromptItem = { text: string; intent: QuickPromptIntent };
+
+const FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+
+export function TutorBadgeIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="6" />
+      <polygon points="10.4,5.6 9.1,9.1 5.6,10.4 6.9,6.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function PromptIntentIcon({ intent }: { intent: QuickPromptIntent }) {
+  if (intent === "pitfall") {
+    return (
+      <svg className="tutor-prompt-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M8 2.4 14 13H2L8 2.4Z" />
+        <path d="M8 6.4v2.8M8 11.2h.01" />
+      </svg>
+    );
+  }
+  if (intent === "walkthrough") {
+    return (
+      <svg className="tutor-prompt-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5 13.5 8l-3 3.5M8.9 3.5l-1.8 9" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="tutor-prompt-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 4.5h10M3 8h7M3 11.5h5" />
+      <circle cx="12" cy="10.5" r="1.8" />
+    </svg>
+  );
+}
+
+function extractNodeText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return extractNodeText(node.props.children);
+  return "";
+}
+
+function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  async function handleCopy() {
+    const text = extractNodeText(children).replace(/\n$/, "");
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const helper = document.createElement("textarea");
+        helper.value = text;
+        helper.setAttribute("readonly", "");
+        helper.style.position = "fixed";
+        helper.style.opacity = "0";
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand("copy");
+        document.body.removeChild(helper);
+      }
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard may be restricted.
+    }
+  }
+
+  return (
+    <div className="tutor-code-block">
+      <button
+        type="button"
+        className="tutor-code-copy"
+        aria-label={copied ? "已复制代码" : "复制代码"}
+        onClick={() => void handleCopy()}
+      >
+        {copied ? "已复制" : "复制"}
+      </button>
+      <pre {...rest}>{children}</pre>
+    </div>
+  );
+}
+
 export interface TutorThreadProps {
   threadKey: string;
   turns: TutorTurn[];
@@ -26,6 +129,13 @@ export interface TutorThreadProps {
   projectDigest?: ProjectDigest | null;
   courseQuestion?: string;
   chapterObjective?: string;
+  chapterNumber?: number;
+  title?: string;
+  currentStep?: string;
+  lessons?: { id: string; title: string }[];
+  file?: string;
+  autoCodePath?: string;
+  autoCodeActive?: boolean;
   busy: boolean;
   canSend: boolean;
   labels: Record<TutorReply["status"], string>;
@@ -41,29 +151,53 @@ function buildQuickPrompts(
   offlineOnly: boolean,
   projectDigest?: ProjectDigest | null,
   nodeContext?: NodeMentorContext,
-): string[] {
-  const candidates: string[] = [];
+): QuickPromptItem[] {
+  const candidates: QuickPromptItem[] = [];
   if (projectDigest && projectDigest.files.length > 0) {
     candidates.push(
-      "帮我梳理这个项目的核心目录和入口调用链",
-      "这个项目最关键的配置或模块边界在哪里？",
+      { text: "帮我梳理这个项目的核心目录和入口调用链", intent: "walkthrough" },
+      { text: "这个项目最关键的配置或模块边界在哪里？", intent: "breakdown" },
     );
   }
   if (nodeContext) {
     candidates.push(
-      `用大白话讲清「${nodeContext.title}」解决什么问题`,
-      `「${nodeContext.title}」在工程实践里最容易踩哪些坑？`,
+      { text: `用大白话讲清「${nodeContext.title}」解决什么问题`, intent: "breakdown" },
+      { text: `「${nodeContext.title}」在工程实践里最容易踩哪些坑？`, intent: "pitfall" },
+      { text: `给一个能对照理解「${nodeContext.title}」的最小工程示例`, intent: "walkthrough" },
     );
   }
-  if (courseQuestion?.trim()) candidates.push(courseQuestion.trim());
+  if (courseQuestion?.trim()) {
+    candidates.push({ text: courseQuestion.trim(), intent: "walkthrough" });
+  }
   if (!nodeContext) {
     candidates.push(
-      offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的检查思路",
-      offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪一点？",
+      {
+        text: offlineOnly ? "这一章应该先核对原稿里的哪条关键信息？" : "帮我拆解这一步的实现思路",
+        intent: "breakdown",
+      },
+      {
+        text: offlineOnly ? "怎么判断我的结论有足够原文依据？" : "我的实现最容易漏掉哪些边界条件？",
+        intent: "pitfall",
+      },
+      {
+        text: offlineOnly ? "结合原稿给我梳理这一步的核心逻辑" : "带我走读这一步相关的关键代码",
+        intent: "walkthrough",
+      },
     );
   }
-  return Array.from(new Set(candidates)).slice(0, 3);
+  const seen = new Set<string>();
+  const unique: QuickPromptItem[] = [];
+  for (const item of candidates) {
+    if (seen.has(item.text)) continue;
+    seen.add(item.text);
+    unique.push(item);
+    if (unique.length >= 3) break;
+  }
+  return unique;
 }
+
+const isTerminal = (status: TutorReply["status"]) =>
+  status === "completed" || status === "failed" || status === "cancelled";
 
 export function TutorThread({
   threadKey,
@@ -74,6 +208,13 @@ export function TutorThread({
   offlineOnly,
   projectDigest,
   courseQuestion,
+  chapterNumber,
+  title,
+  currentStep,
+  lessons,
+  file,
+  autoCodePath,
+  autoCodeActive,
   busy,
   canSend,
   labels,
@@ -95,27 +236,59 @@ export function TutorThread({
     const el = logRef.current;
     if (!el || turns.length === 0) return;
     el.scrollTop = el.scrollHeight;
-  }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending]);
+  }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending, currentStep]);
 
   const RECENT_VISIBLE_TURNS = 6;
   const earlierTurns = turns.length > RECENT_VISIBLE_TURNS ? turns.slice(0, -RECENT_VISIBLE_TURNS) : [];
   const recentTurns = turns.length > RECENT_VISIBLE_TURNS ? turns.slice(-RECENT_VISIBLE_TURNS) : turns;
   const quickPrompts = buildQuickPrompts(courseQuestion, offlineOnly, projectDigest, nodeContext);
 
-  function renderTurn(turn: TutorTurn, isLatest: boolean) {
+  function describeStep(stepId: string, fallbackTitle?: string | null) {
+    const idx = lessons ? lessons.findIndex((item) => item.id === stepId) : -1;
+    const badge = idx >= 0 ? `第 ${idx + 1} 章` : stepId;
+    const resolvedTitle = fallbackTitle || (idx >= 0 ? lessons?.[idx]?.title : undefined);
+    return { badge, title: resolvedTitle };
+  }
+
+  function renderTurn(turn: TutorTurn, isLatest: boolean, prevTurn?: TutorTurn) {
     const visible = turn.reply;
     const relation = visible.context.relation;
+    const isCourseTurn = !showingGraph && !nodeContext && !relation && !visible.context.node;
+    const stepMeta = isCourseTurn
+      ? describeStep(visible.context.step, visible.stepTitle ?? visible.context.title)
+      : null;
+    const showDivider = Boolean(
+      isCourseTurn && prevTurn && !prevTurn.reply.context.relation && !prevTurn.reply.context.node
+      && prevTurn.reply.context.step !== visible.context.step,
+    );
+    const streaming = !isTerminal(visible.status);
+    const questionText = turn.question || visible.question || undefined;
+
     return (
       <div className="tutor-turn" key={turn.runId} data-latest={isLatest || undefined}>
-        {turn.question && (
-          <div className="tutor-user-bubble">
-            <span className="tutor-role">你</span>
-            <p>{turn.question}</p>
+        {showDivider && stepMeta && (
+          <div className="tutor-chapter-divider" role="separator">
+            <span>切至{stepMeta.badge}{stepMeta.title ? ` · ${stepMeta.title}` : ""}</span>
           </div>
         )}
-        <div className="tutor-card">
+        {questionText && !relation && (
+          <div className="tutor-user-bubble">
+            <div className="tutor-user-head">
+              <span className="tutor-role">你</span>
+              {stepMeta && <span className="tutor-step-badge">{stepMeta.badge}</span>}
+            </div>
+            <p>{questionText}</p>
+          </div>
+        )}
+        <div className="tutor-card" data-streaming={streaming || undefined}>
           <div className="tutor-card-head">
-            <span className="tutor-role">导师</span>
+            <span className="tutor-role-wrap">
+              <span className="tutor-turn-avatar" aria-hidden="true">
+                <TutorBadgeIcon size={11} />
+              </span>
+              <span className="tutor-role">导师</span>
+              {stepMeta && !questionText && <span className="tutor-step-badge">{stepMeta.badge}</span>}
+            </span>
             <small className="tutor-status-meta">
               {visible.mode === "real" ? "DoCode" : "模拟"} · {labels[visible.status]}
             </small>
@@ -123,15 +296,30 @@ export function TutorThread({
           {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
           {visible.text && (
             <div className="tutor-response">
-              <Markdown skipHtml unwrapDisallowed allowedElements={tutorMarkdownElements}>
+              <Markdown
+                skipHtml
+                unwrapDisallowed
+                allowedElements={tutorMarkdownElements}
+                components={{ pre: TutorCodeBlock }}
+              >
                 {visible.text}
               </Markdown>
             </div>
           )}
-          {visible.execution?.model && <small>本次模型 {visible.execution.model}</small>}
-          {visible.execution?.skillVersion && <small>分级提示 Skill {visible.execution.skillVersion}</small>}
+          {streaming && (
+            <div className="tutor-streaming-indicator" role="status" aria-label="导师正在生成回复">
+              <span className="tutor-streaming-dots" aria-hidden="true">
+                <i className="tutor-streaming-dot" />
+                <i className="tutor-streaming-dot" />
+                <i className="tutor-streaming-dot" />
+              </span>
+              <span>正在生成…</span>
+            </div>
+          )}
+          {visible.execution?.model && <small className="tutor-meta-line">本次模型 {visible.execution.model}</small>}
+          {visible.execution?.skillVersion && <small className="tutor-meta-line">分级提示 Skill {visible.execution.skillVersion}</small>}
           {visible.mode === "real" && (
-            <small>
+            <small className="tutor-meta-line">
               成本 {visible.metrics.cost ?? "未知"}
               {!visible.metrics.usage && " · 用量未知"}
             </small>
@@ -151,7 +339,7 @@ export function TutorThread({
           )}
           {visible.reason && <p className="tutor-reason">{failures[visible.reason] ?? visible.reason}</p>}
           {visible.tool && (
-            <small>
+            <small className="tutor-meta-line">
               工具 · {String(visible.tool.name)} ·{" "}
               {visible.tool.stage === "tool_execution_end"
                 ? "已结束"
@@ -176,6 +364,20 @@ export function TutorThread({
             </details>
           )}
         </div>
+        {isLatest && visible.status === "completed" && !busy && !showingGraph && canSend && (
+          <div className="tutor-followups" aria-label="快捷追问">
+            {FOLLOWUP_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="tutor-followup-chip"
+                onClick={() => onQuickAsk(chip)}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        )}
         {isLatest && visible.pending && (
           <div className="tutor-approval" role="group" aria-labelledby="tutor-approval-question">
             <p id="tutor-approval-question">允许读取本步练习反馈？</p>
@@ -194,6 +396,25 @@ export function TutorThread({
     );
   }
 
+  const showCurrentStepDivider = Boolean(
+    !showingGraph && !nodeContext && currentStep && latest
+    && !latest.reply.context.relation && !latest.reply.context.node
+    && latest.reply.context.step !== currentStep,
+  );
+  const currentStepMeta = currentStep ? describeStep(currentStep, title) : null;
+
+  const welcomeContextLine = nodeContext
+    ? `知识点微课 · ${nodeContext.title}`
+    : [
+        chapterNumber !== undefined && chapterNumber >= 0 ? `第 ${chapterNumber + 1} 章` : null,
+        title || null,
+        autoCodeActive && autoCodePath
+          ? `已感知 ${autoCodePath}`
+          : file
+            ? file
+            : null,
+      ].filter(Boolean).join(" · ");
+
   return (
     <section className="history" ref={logRef} aria-live="polite">
       {turns.length > 0 ? (
@@ -210,12 +431,23 @@ export function TutorThread({
               </button>
               {showEarlier && (
                 <div className="tutor-earlier-list">
-                  {earlierTurns.map((turn) => renderTurn(turn, false))}
+                  {earlierTurns.map((turn, idx) => renderTurn(turn, false, idx > 0 ? earlierTurns[idx - 1] : undefined))}
                 </div>
               )}
             </div>
           )}
-          {recentTurns.map((turn, idx) => renderTurn(turn, idx === recentTurns.length - 1))}
+          {recentTurns.map((turn, idx) =>
+            renderTurn(
+              turn,
+              idx === recentTurns.length - 1,
+              idx > 0 ? recentTurns[idx - 1] : earlierTurns[earlierTurns.length - 1],
+            ),
+          )}
+          {showCurrentStepDivider && currentStepMeta && (
+            <div className="tutor-chapter-divider is-current" role="separator">
+              <span>切至{currentStepMeta.badge}{currentStepMeta.title ? ` · ${currentStepMeta.title}` : ""}</span>
+            </div>
+          )}
         </div>
       ) : showingGraph && graphContext && graphContext.relations.length > 0 ? (
         <section className="tutor-graph-prompts" aria-label="当前节点推荐关系提问">
@@ -241,25 +473,37 @@ export function TutorThread({
           </div>
         </section>
       ) : !showingGraph && quickPrompts.length > 0 ? (
-        <section className="tutor-quick-prompts" aria-label="快捷提问">
-          <small className="tutor-graph-eyebrow">快速开始</small>
+        <section className="tutor-quick-prompts tutor-welcome-card" aria-label="快捷提问">
+          <div className="tutor-welcome-head">
+            <small className="tutor-graph-eyebrow">快速开始</small>
+            {welcomeContextLine && (
+              <p className="tutor-welcome-context">{welcomeContextLine}</p>
+            )}
+            {projectDigest && projectDigest.files.length > 0 && (
+              <small className="tutor-welcome-digest">已读取 {projectDigest.files.length} 个项目文件</small>
+            )}
+          </div>
           <p className="tutor-graph-hint">
             {nodeContext
               ? "围绕当前知识点自由提问，或先点下面任一问题："
-              : offlineOnly
-                ? "可选中原稿片段后提问，或直接点下面任一问题："
-                : "可选中代码后提问，或先从一个问题开始："}
+              : autoCodeActive
+                ? "已自动感知本步代码，直接发问或选一个切入点："
+                : offlineOnly
+                  ? "可选中原稿片段后提问，或直接点下面任一问题："
+                  : "可选中代码后提问，或先从一个问题开始："}
           </p>
           <div className="tutor-graph-actions">
             {quickPrompts.map((item) => (
               <button
-                key={item}
+                key={item.text}
                 type="button"
-                className="tutor-graph-prompt"
+                className="tutor-graph-prompt is-intent"
                 disabled={busy || !canSend}
-                onClick={() => onQuickAsk(item)}
+                onClick={() => onQuickAsk(item.text)}
               >
-                {item}
+                <PromptIntentIcon intent={item.intent} />
+                <span className="tutor-prompt-text">{item.text}</span>
+                <span className="tutor-prompt-arrow" aria-hidden="true">→</span>
               </button>
             ))}
           </div>
@@ -282,6 +526,11 @@ export interface TutorContextBarProps {
   chapterNumber?: number;
   title?: string;
   selection: string;
+  autoCodePath?: string;
+  autoCodeActive?: boolean;
+  onDismissAutoCode?: () => void;
+  testSummary?: string;
+  testPassed?: boolean;
   nodeContext?: NodeMentorContext;
   projectDigest?: ProjectDigest | null;
   onClearSelection?: () => void;
@@ -292,6 +541,11 @@ export function TutorContextBar({
   chapterNumber,
   title,
   selection,
+  autoCodePath,
+  autoCodeActive,
+  onDismissAutoCode,
+  testSummary,
+  testPassed,
   nodeContext,
   projectDigest,
   onClearSelection,
@@ -325,9 +579,32 @@ export function TutorContextBar({
             </button>
           )}
         </span>
+      ) : autoCodeActive && autoCodePath ? (
+        <span className="tutor-context-chip is-auto-code">
+          <span>{autoCodePath} · 已自动附带本步代码</span>
+          {onDismissAutoCode && (
+            <button
+              type="button"
+              className="tutor-context-clear"
+              aria-label="取消自动附带本步代码"
+              title="取消自动附带本步代码"
+              onClick={onDismissAutoCode}
+            >
+              ×
+            </button>
+          )}
+        </span>
       ) : (
         <span className="tutor-context-chip">
           {fileLabel} · {stepLabel}
+        </span>
+      )}
+      {!nodeContext && testSummary && (
+        <span
+          className={`tutor-context-chip ${testPassed ? "is-test-pass" : "is-test-fail"}`}
+          title={testSummary}
+        >
+          {testPassed ? "测试 · 已通过" : "测试 · 未通过"}
         </span>
       )}
       {projectDigest && (

@@ -109,7 +109,8 @@ def test_personal_tags_refuse_invalid_changes_and_recover(client):
     read_only(False)
     assert {group["name"] for group in client.post(TAG_PATH, json=another).json()} == {
         "待复习", "项目会用", "Café"}
-    assert client.get("/api/history?workspace=practice-a&step=tools").json() == {"last": None, "progress": "new"}
+    hist = client.get("/api/history?workspace=practice-a&step=tools").json()
+    assert hist["last"] is None and hist["progress"] == "new" and hist["turns"] == []
 
 
 def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path, monkeypatch):
@@ -153,5 +154,5 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
         assert [group["name"] for group in last.json()] == ["项目会用"]
         assert path.read_bytes() == original_pack
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (10,)
+        assert db.execute("PRAGMA user_version").fetchone() == (11,)
         assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)

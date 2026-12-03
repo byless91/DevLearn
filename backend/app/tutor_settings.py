@@ -46,7 +46,7 @@ class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     modelId: ModelId = "deepseek-v4.1-flash"
-    skillEnabled: bool = False
+    skillEnabled: bool = True
 
 
 class ModelStatus(BaseModel):

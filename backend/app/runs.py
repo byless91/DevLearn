@@ -10,12 +10,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import Worker
 from .storage import History
 from .contracts import DiskContext, NodeRef, State, wire
-from .course import ContentId, Course, StepId, Workspace, suggested_edit
+from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
 from .knowledge import RelationRef, relation_for
 from .knowledge_notes import resolve_node_study
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
@@ -45,6 +45,18 @@ class DiskInput(FileVersion):
     dirty: bool = False
 
 
+def canonical_course_scope(project: str, pack_version: str, workspace: str) -> str:
+    return f"course:{project}:{pack_version}:{workspace}"
+
+
+def canonical_node_scope(pack_id: str, node_id: str) -> str:
+    return f"node:{pack_id}:{node_id}"
+
+
+def canonical_graph_scope(pack_id: str) -> str:
+    return f"graph:{pack_id}"
+
+
 class Start(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: uuid.UUID
@@ -54,13 +66,43 @@ class Start(BaseModel):
     packVersion: str | None = Field(default=None, max_length=32)
     selection: str = Field(default="", max_length=2048)
     version: int = Field(default=1, ge=1)
-    question: str | None = Field(default=None, min_length=1, max_length=500)
+    question: str | None = Field(default=None, min_length=1, max_length=1500)
     exercise: bool = False
     relation: RelationRef | None = None
     disk: DiskInput | None = None
     testToken: uuid.UUID | None = None
     project: ContentId | None = None
     node: NodeRef | None = None
+    teachingStyle: Literal["guided", "direct"] | None = None
+    codeContext: str | None = Field(default=None, max_length=2048)
+    codeContextPath: str | None = Field(default=None, max_length=120)
+    testSummary: str | None = Field(default=None, max_length=1200)
+
+    @field_validator("codeContext", "testSummary")
+    @classmethod
+    def no_null_chars(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\0" in value:
+            raise ValueError("上下文文本不能包含空字符")
+        return value
+
+    @field_validator("codeContextPath")
+    @classmethod
+    def safe_relative_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().replace("\\", "/")
+        if not cleaned:
+            return None
+        if (
+            cleaned.startswith("/")
+            or ":" in cleaned
+            or ".." in cleaned.split("/")
+            or any(ord(ch) < 32 for ch in cleaned)
+        ):
+            raise ValueError("代码上下文路径必须是安全的相对路径")
+        return cleaned
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
@@ -71,7 +113,19 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
 
 
 class Run:
-    def __init__(self, body, owner, course: Course, relation=None, node_brief=None):
+    def __init__(
+        self,
+        body,
+        owner,
+        course: Course,
+        relation=None,
+        node_brief=None,
+        *,
+        canonical_scope: str | None = None,
+        session_epoch: int | None = None,
+        question_text: str | None = None,
+        step_title: str | None = None,
+    ):
         self.id = uuid.uuid4().hex
         self.owner = owner
         self.body = body
@@ -86,9 +140,19 @@ class Run:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
         self.storage_scope = course.storage_scope(body.workspace)
+        self.canonical_scope = canonical_scope or canonical_course_scope(
+            course.manifest.id, course.manifest.version, body.workspace
+        )
+        self.session_epoch = session_epoch
+        self.question_text = question_text
+        self.step_title = step_title if step_title is not None else self.context.get("title")
         if relation is not None:
             self.context["relation"] = relation.model_dump(exclude_none=True)
             self.scope += "/graph"
+            self.canonical_scope = canonical_scope or canonical_graph_scope(
+                relation.graphId or BUILTIN_GRAPH
+            )
+            self.step_title = None
         if node_brief is not None:
             self.context["node"] = node_brief
             self.context["title"] = node_brief["title"]
@@ -96,6 +160,10 @@ class Run:
             self.context["objective"] = node_brief["title"]
             self.scope = f"node/{node_brief['packId']}/{node_brief['nodeId']}"
             self.storage_scope = self.scope
+            self.canonical_scope = canonical_scope or canonical_node_scope(
+                node_brief["packId"], node_brief["nodeId"]
+            )
+            self.step_title = node_brief["title"]
         self.seq = 0
         self.events = deque()
         self.sizes = deque()
@@ -194,6 +262,10 @@ class Run:
             **({"proposal": self.proposal} if self.proposal else {}),
             **({"checkResult": self.check_result} if self.check_result else {}),
             **({"execution": self.execution} if self.execution else {}),
+            **({"question": self.question_text} if self.question_text is not None else {}),
+            **({"sessionEpoch": self.session_epoch} if self.session_epoch is not None else {}),
+            **({"scope": self.canonical_scope} if self.canonical_scope is not None and not self.author_kind and not self.context.get("check") else {}),
+            **({"stepTitle": self.step_title} if self.step_title is not None and not self.author_kind and not self.context.get("check") else {}),
         )
 
 
@@ -381,6 +453,7 @@ class Manager:
             checking = body.testToken is not None
             if body.node is not None and (
                 bound or checking or body.relation is not None or body.disk is not None or body.exercise
+                or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
             ):
                 raise HTTPException(422, "知识点学习提问不支持本机写盘、测试或关系解释参数")
             if body.node is None and not course.built_in and (bound or checking or body.exercise or body.disk):
@@ -390,6 +463,8 @@ class Manager:
             if checking and (
                 not bound or body.relation or body.disk or body.selection or body.exercise
                 or body.question is not None or body.version != 1 or body.packVersion is None
+                or body.teachingStyle is not None or body.codeContext is not None
+                or body.codeContextPath is not None or body.testSummary is not None
             ):
                 raise HTTPException(422, "测试需要本机练习和有效的单次授权")
             if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
@@ -400,8 +475,14 @@ class Manager:
                 if existing.body != body:
                     raise HTTPException(409, "提交键已用于其他参数")
                 return existing.view()
-            signature_fields = {field: True for field in ("relation", "disk", "testToken", "project", "node")
-                                if getattr(body, field) is None}
+            signature_fields = {
+                field: True
+                for field in (
+                    "relation", "disk", "testToken", "project", "node",
+                    "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                )
+                if getattr(body, field) is None
+            }
             if body.relation and body.relation.graphId is None:
                 signature_fields["relation"] = {"graphId"}
             signature = hashlib.sha256(
@@ -424,7 +505,10 @@ class Manager:
                         }
                     )
                     expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={"packVersion", "relation", "disk", "testToken", "project", "node"}).encode()
+                        legacy.model_dump_json(exclude={
+                            "packVersion", "relation", "disk", "testToken", "project", "node",
+                            "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                        }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
                     raise HTTPException(409, "提交键已用于其他参数")
@@ -459,6 +543,8 @@ class Manager:
                 if (
                     body.mode != "simulated" or body.selection or body.exercise
                     or body.question is not None or body.version != 1
+                    or body.teachingStyle is not None or body.codeContext is not None
+                    or body.codeContextPath is not None or body.testSummary is not None
                 ):
                     raise HTTPException(422, "图谱解释仅接受内置关系的离线请求")
                 relation = relation_for(self, body.relation)
@@ -493,7 +579,33 @@ class Manager:
             else:
                 await self.ensure_worker()
             self.prune_finished()
-            run = Run(body, owner, course, relation, node_brief)
+            if relation is not None:
+                canonical_scope = canonical_graph_scope(relation.graphId or BUILTIN_GRAPH)
+            elif node_brief is not None:
+                canonical_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
+            else:
+                canonical_scope = canonical_course_scope(
+                    course.manifest.id, course.manifest.version, body.workspace
+                )
+            session_epoch = None if checking else self.history.session_epoch(canonical_scope)
+            step_index = None
+            step_title = None
+            if body.node is None and relation is None and not checking:
+                lesson_ids = [lesson.id for lesson in course.lessons]
+                if body.step in lesson_ids:
+                    step_index = lesson_ids.index(body.step) + 1
+                step_title = course.steps[body.step].title
+            run = Run(
+                body,
+                owner,
+                course,
+                relation,
+                node_brief,
+                canonical_scope=canonical_scope,
+                session_epoch=session_epoch,
+                question_text=None if checking else question,
+                step_title=step_title,
+            )
             if loaded_digest:
                 digest_view = loaded_digest[0]
                 run.context["projectDigest"] = {
@@ -504,7 +616,13 @@ class Manager:
                 }
             selected = preferences(self.history.db)
             model_id = selected.modelId if body.mode == "real" else None
-            skill_version = SKILL["version"] if selected.skillEnabled and not relation and not checking else None
+            guided = (
+                body.teachingStyle == "guided"
+                if body.teachingStyle is not None
+                else selected.skillEnabled
+            )
+            effective_style = "guided" if guided else "direct"
+            skill_version = SKILL["version"] if guided and not relation and not checking else None
             if model_id or skill_version:
                 run.execution = {"provider": "do-code" if model_id else None,
                                  "requestedModel": model_id, "model": None, "skillVersion": skill_version}
@@ -518,11 +636,28 @@ class Manager:
                 result = previous.get("checkResult") if previous and previous["status"] == "completed" else None
                 if result and result["revision"] == body.disk.revision:
                     run.context["disk"]["lastCheck"] = {key: result[key] for key in ("checkId", "checkerVersion", "passed")}
+            auto_code = (
+                body.codeContext.strip()
+                if body.codeContext and not body.selection.strip() and not relation and body.node is None
+                else None
+            )
+            auto_code_path = body.codeContextPath if auto_code else None
+            test_summary = (
+                body.testSummary.strip()
+                if body.testSummary and body.testSummary.strip() and not relation and body.node is None
+                else None
+            )
             dispatch_fields = dict(
                 mode=body.mode,
                 context=run.context,
                 question=question,
                 exercise=body.exercise,
+                **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None else {}),
+                **({"teachingStyle": effective_style} if not relation and not checking else {}),
+                **({"stepIndex": step_index} if step_index is not None else {}),
+                **({"codeContext": auto_code} if auto_code else {}),
+                **({"codeContextPath": auto_code_path} if auto_code_path else {}),
+                **({"testSummary": test_summary} if test_summary else {}),
                 **({"modelId": model_id} if model_id else {}),
                 **({"skillVersion": skill_version} if skill_version else {}),
                 **({"guidance": course.steps[body.step].feedback} if (body.node is None and not course.built_in) else {}),

@@ -23,7 +23,7 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
         pair(client)
         loaded = client.get(CONFIG).json()
         assert loaded["credentialConfigured"]
-        assert loaded["preferences"] == {"modelId": FLASH, "skillEnabled": False}
+        assert loaded["preferences"] == {"modelId": FLASH, "skillEnabled": True}
         assert [item["id"] for item in loaded["models"]] == [FLASH, GLM]
         assert {item["gateway"] for item in loaded["models"]} == {"untested"}
         assert fake not in json.dumps(loaded)

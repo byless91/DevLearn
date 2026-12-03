@@ -8,9 +8,10 @@ type Preferences = components["schemas"]["Preferences"];
 export interface TutorSettingsDialogProps {
   open: boolean;
   onClose: () => void;
+  onSaved?: (settings: TutorSettings) => void;
 }
 
-export function TutorSettingsDialog({ open, onClose }: TutorSettingsDialogProps) {
+export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDialogProps) {
   const [settings, setSettings] = useState<TutorSettings>();
   const [draft, setDraft] = useState<Preferences>();
   const [busy, setBusy] = useState(false);
@@ -26,7 +27,10 @@ export function TutorSettingsDialog({ open, onClose }: TutorSettingsDialogProps)
       const current: TutorSettings = await api("/settings/tutor", save ? draft : undefined);
       setSettings(current);
       setDraft(current.preferences);
-      if (save) setNotice("导师设置已保存。");
+      if (save) {
+        setNotice("导师设置已保存。");
+        onSaved?.(current);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

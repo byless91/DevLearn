@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildTeachingPrompt, runPrompt, simulateNodeGuidance, simulateProjectGuidance } from "../agent/dist/session.js";
+import {
+  buildTeachingPrompt,
+  runPrompt,
+  simulateCourseGuidance,
+  simulateNodeGuidance,
+  simulateProjectGuidance,
+} from "../agent/dist/session.js";
 
 const command = {
   exercise: false,
@@ -223,4 +229,154 @@ test("buildTeachingPrompt and simulateNodeGuidance isolate knowledge node contex
   assert.ok(reply.includes("Agent 开发"));
   assert.ok(reply.includes("README.md"));
   assert.ok(reply.includes("src/app.py"));
+});
+
+test("learningSession isolates canonical scopes and epochs cleanly", async () => {
+  const root = await mkdtemp(join(tmpdir(), "devlearn-canonical-session-"));
+  const epoch0 = await learningSession(
+    root,
+    "mini-agent",
+    "practice-a",
+    "1.0.0",
+    undefined,
+    { scope: "course:mini-agent:1.0.0:practice-a", epoch: 0 },
+  );
+  epoch0.appendMessage({ role: "user", content: "第 1 章问题", timestamp: Date.now() });
+  epoch0.appendMessage({
+    ...assistant("stop").message,
+    provider: "fixture",
+    model: "fixture",
+    api: "openai-completions",
+    content: [{ type: "text", text: "第 1 章回复" }],
+    timestamp: Date.now(),
+  });
+  // Same canonical scope + epoch resumes even when called from another step or policyScope.
+  const resumed = await learningSession(
+    root,
+    "mini-agent",
+    "practice-a",
+    "1.0.0",
+    JSON.stringify(["glm-5.3-flashx", null]),
+    { scope: "course:mini-agent:1.0.0:practice-a", epoch: 0 },
+  );
+  assert.equal(resumed.getSessionId(), epoch0.getSessionId());
+  assert.equal(resumed.buildSessionContext().messages.length, 2);
+
+  // Incrementing epoch opens a fresh isolated session.
+  const epoch1 = await learningSession(
+    root,
+    "mini-agent",
+    "practice-a",
+    "1.0.0",
+    undefined,
+    { scope: "course:mini-agent:1.0.0:practice-a", epoch: 1 },
+  );
+  assert.notEqual(epoch1.getSessionId(), epoch0.getSessionId());
+  assert.equal(epoch1.buildSessionContext().messages.length, 0);
+
+  // Node and graph canonical scopes stay strictly isolated from course scope.
+  const nodeSession = await learningSession(
+    root,
+    "node:agent-development",
+    "tools",
+    undefined,
+    undefined,
+    { scope: "node:agent-development:tools", epoch: 0 },
+  );
+  assert.notEqual(nodeSession.getSessionId(), epoch0.getSessionId());
+  assert.equal(nodeSession.buildSessionContext().messages.length, 0);
+});
+
+test("buildTeachingPrompt injects chapter annotation, teachingStyle, auto code context, and test summary", () => {
+  const withAutoCode = buildTeachingPrompt({
+    exercise: false,
+    stepIndex: 2,
+    teachingStyle: "direct",
+    codeContext: "def run_loop(messages):\n    # TODO 02: 实现循环\n    raise NotImplementedError\n",
+    codeContextPath: "starter/loop.py",
+    testSummary: "本步测试未通过（通过 0/2）；首条失败用例「工具循环退出」；期望：返回最终文本；实际：无限循环",
+    context: {
+      step: "loop",
+      title: "Agent Loop",
+      objective: "让模型在工具调用和最终回复之间循环",
+      file: "loop.py",
+      selection: "",
+    },
+    question: "为什么我的循环停不下来？",
+  });
+  assert.ok(withAutoCode.includes("[当前步骤: 第 2 章 · Agent Loop (loop)]"));
+  assert.ok(withAutoCode.includes("本步目标：让模型在工具调用和最终回复之间循环"));
+  assert.ok(withAutoCode.includes("教学风格：直接讲解"));
+  assert.ok(withAutoCode.includes('<current_code_context path="starter/loop.py">\n'));
+  assert.ok(withAutoCode.includes("TODO 02: 实现循环"));
+  assert.ok(withAutoCode.includes("\n</current_code_context>"));
+  assert.ok(withAutoCode.includes("<recent_test_summary>\n"));
+  assert.ok(withAutoCode.includes("工具循环退出"));
+  assert.ok(withAutoCode.includes("\n</recent_test_summary>"));
+
+  // Manual selection takes precedence over auto codeContext.
+  const withSelection = buildTeachingPrompt({
+    exercise: false,
+    stepIndex: 1,
+    teachingStyle: "guided",
+    codeContext: "AUTO_SNIPPET_SHOULD_NOT_APPEAR",
+    codeContextPath: "loop.py",
+    context: {
+      step: "messages",
+      title: "消息与单次调用",
+      objective: "把用户和助手消息按顺序写入列表",
+      file: "loop.py",
+      selection: "messages.append({'role': 'user', 'content': prompt})",
+    },
+    question: "这里 role 应该怎么写？",
+  });
+  assert.ok(withSelection.includes("[当前步骤: 第 1 章 · 消息与单次调用 (messages)]"));
+  assert.ok(withSelection.includes("教学风格：分级引导"));
+  assert.ok(!withSelection.includes("<current_code_context"));
+  assert.ok(!withSelection.includes("AUTO_SNIPPET_SHOULD_NOT_APPEAR"));
+});
+
+test("simulateCourseGuidance distinguishes guided vs direct, cites failure summary, and avoids feedback leakage", () => {
+  const baseCmd = {
+    runId: "r1",
+    mode: "simulated",
+    exercise: false,
+    stepIndex: 2,
+    codeContext: "def run_loop(messages):\n    # TODO 02: 补全退出判断\n    pass\n",
+    codeContextPath: "loop.py",
+    testSummary: "本步测试未通过（通过 0/2）；首条失败用例「最终回复退出」",
+    exerciseFeedback: "RESTRICTED_EXERCISE_FEEDBACK_SECRET",
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "loop",
+      title: "Agent Loop",
+      objective: "在收到最终文本回复时结束循环",
+      file: "loop.py",
+      version: 1,
+      selection: "",
+    },
+    question: "循环退出条件哪里漏了？",
+  };
+  const guidedText = simulateCourseGuidance({
+    ...baseCmd,
+    teachingStyle: "guided",
+    skillVersion: "1.0.0",
+  }).join("");
+  assert.ok(guidedText.includes("第 2 章 · Agent Loop"));
+  assert.ok(guidedText.includes("最终回复退出"));
+  assert.ok(guidedText.includes("排查线索"));
+  assert.ok(guidedText.includes("先验证一个可观察结果"));
+  assert.ok(!guidedText.includes("直接核对清单"));
+  assert.ok(!guidedText.includes("RESTRICTED_EXERCISE_FEEDBACK_SECRET"));
+
+  const directText = simulateCourseGuidance({
+    ...baseCmd,
+    teachingStyle: "direct",
+  }).join("");
+  assert.ok(directText.includes("第 2 章 · Agent Loop"));
+  assert.ok(directText.includes("核心要点"));
+  assert.ok(directText.includes("直接核对清单"));
+  assert.ok(!directText.includes("先验证一个可观察结果"));
+  assert.ok(!directText.includes("RESTRICTED_EXERCISE_FEEDBACK_SECRET"));
 });

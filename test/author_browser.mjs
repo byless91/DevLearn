@@ -770,9 +770,28 @@ async function verifyWorkbench(service) {
   await bindingDialog.waitFor();
   await page.keyboard.press("Escape");
   await bindingDialog.waitFor({ state: "hidden" });
-  const quickPrompts = page.locator(".tutor").getByRole("region", { name: "快捷提问" });
+  const tutorPaneInit = page.locator(".tutor");
+  await tutorPaneInit.locator(".tutor-brand-badge svg").waitFor();
+  const statusPill = tutorPaneInit.locator(".tutor-status-pill");
+  await statusPill.waitFor();
+  assert.equal(await statusPill.getAttribute("data-live"), "false");
+  assert.match((await statusPill.textContent()) ?? "", /离线演示/);
+  await statusPill.click();
+  const tutorSettingsFromPill = page.getByRole("dialog", { name: "导师设置" });
+  await tutorSettingsFromPill.waitFor();
+  await page.keyboard.press("Escape");
+  await tutorSettingsFromPill.waitFor({ state: "hidden" });
+  await button(tutorPaneInit, "新对话").waitFor();
+  const quickPrompts = tutorPaneInit.getByRole("region", { name: "快捷提问" });
   await quickPrompts.waitFor();
-  assert.ok(await quickPrompts.getByRole("button").count() >= 2);
+  await quickPrompts.locator(".tutor-welcome-context").getByText(/第 1 章 · 消息与单次调用 · 已感知 loop\.py/).waitFor();
+  assert.equal(await quickPrompts.locator(".tutor-graph-prompt.is-intent").count(), 3);
+  assert.equal(await quickPrompts.locator(".tutor-prompt-icon").count(), 3);
+  assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 3);
+  await page.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p13a-welcome-desktop.png") });
+  await button(page, "取消自动附带本步代码").click();
   await page.locator(".tutor-context-bar").getByText(/loop\.py · 第 1 章/).waitFor();
   assert.equal(await page.getByRole("slider").count(), 0);
   const leftSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
@@ -878,7 +897,9 @@ async function verifyWorkbench(service) {
   assert.ok(Boolean(await tutorPrompt.getAttribute("placeholder")));
   await page.getByLabel("调用方式").selectOption("real");
   assert.equal(await tutorPrompt.evaluate((node) => /** @type {HTMLTextAreaElement} */ (node).readOnly), false);
+  await page.locator('.tutor-status-pill[data-live="true"]').getByText("DeepSeek Flash", { exact: true }).waitFor();
   await page.getByLabel("调用方式").selectOption("simulated");
+  await page.locator('.tutor-status-pill[data-live="false"]').getByText("离线演示", { exact: true }).waitFor();
   await tutorPrompt.fill("如何把助手回复放回消息列表？");
   await page.getByLabel("获取本步反馈").check();
   await button(page, "发送提问").press("Enter");
@@ -899,13 +920,53 @@ async function verifyWorkbench(service) {
   assert.equal(await tutorPrompt.inputValue(), "");
   assert.equal(await tutor.locator(".tutor-turn").count(), 2);
   assert.equal(await tutor.locator(".tutor-earlier-toggle").count(), 0);
+  await tutor.locator(".tutor-step-badge").first().getByText("第 1 章", { exact: true }).waitFor();
+  assert.equal(await tutor.locator(".tutor-followup-chip").count(), 2);
   await button(page, "标记完成").click();
   await button(page, "已完成").waitFor();
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
   await button(page, "进入第 2 章").click();
   await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
-  await first.click();
+  // P13-A: cross-chapter continuity preserves Chapter 1 turns, renders current-step divider, and auto-attaches TODO 02 code.
+  assert.equal(await tutor.locator(".tutor-turn").count(), 2);
+  await tutor.locator(".tutor-chapter-divider.is-current").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
+  await tutor.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
+  const directBtn = button(tutor, "直接讲解");
+  await directBtn.click();
+  assert.equal(await directBtn.getAttribute("aria-pressed"), "true");
+  const ch2RunRequest = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
+  await tutorPrompt.fill("第 2 章循环什么时候该停止？");
+  await tutorPrompt.press("Control+Enter");
+  const ch2Payload = (await ch2RunRequest).postDataJSON();
+  assert.equal(ch2Payload.step, "loop");
+  assert.equal(ch2Payload.teachingStyle, "direct");
+  assert.equal(ch2Payload.codeContextPath, "loop.py");
+  assert.ok(ch2Payload.codeContext && ch2Payload.codeContext.length > 0 && ch2Payload.codeContext.length <= 2048);
+  await tutor.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText("第 2 章循环什么时候该停止？", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.equal(await tutor.locator(".tutor-turn").count(), 3);
+  await tutor.locator(".tutor-chapter-divider").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"] .tutor-step-badge').getByText("第 2 章", { exact: true }).waitFor();
+  assert.ok(await viewportFits());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p13a-cross-chapter-desktop.png") });
+  // Verify P13-A Tutor panel zero horizontal overflow on 390×844 mobile viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(mobilebar, "导师").click();
+  await page.locator(".mentor.mobile-active").waitFor();
+  await tutor.locator(".tutor-turn").first().waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p13a-tutor-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  // Reload page and confirm all 3 cross-chapter turns & divider restore from /api/history.
+  await page.reload();
   await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await tutor.locator(".tutor-turn").nth(2).waitFor();
+  assert.equal(await tutor.locator(".tutor-turn").count(), 3);
+  await tutor.locator(".tutor-chapter-divider").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
   assert.ok(await viewportFits());
   const graphButton = button(page, "知识关系图谱");
   await graphButton.press("Enter");
@@ -1297,6 +1358,10 @@ async function verifyWorkbench(service) {
   assert.equal(await nodePrompt.inputValue(), "");
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
+  // P13-A: resetting node tutor session clears ONLY this node scope, leaving Mini Agent course turns intact.
+  await button(tutorPane, "新对话").click();
+  await tutorPane.getByRole("region", { name: "快捷提问" }).waitFor();
+  assert.equal(await tutorPane.locator(".tutor-turn").count(), 0);
 
   // P12-C: verify noted node lights up on the graph immediately, then clears after 恢复默认.
   assert.equal(await nodeRail.getByRole("button", { name: /返回知识图谱/ }).count(), 0);
@@ -1322,6 +1387,8 @@ async function verifyWorkbench(service) {
     false,
   );
   await button(page, "返回课程").click();
+  await tutorPane.locator(".tutor-turn").nth(2).waitFor();
+  assert.ok((await tutorPane.locator(".tutor-turn").count()) >= 3, "Course turns must remain intact after resetting node scope");
 
   // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
   const replaceMonacoCode = async (editorHost, code) => {
@@ -1356,6 +1423,7 @@ async function verifyWorkbench(service) {
   await button(page, "运行测试").click();
   const pageTestPanel = page.getByRole("region", { name: "本步测试" });
   await pageTestPanel.getByText("未通过 · 0 / 2", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-test-fail").getByText("测试 · 未通过", { exact: true }).waitFor();
   assert.ok(await miniEditor.isVisible(), "Monaco editor must remain visible above inline test drawer");
   await pageTestPanel.locator(".check-case-diff .is-expected").first().waitFor();
   await pageTestPanel.locator(".check-case-diff .is-actual").first().waitFor();
@@ -1366,6 +1434,7 @@ async function verifyWorkbench(service) {
   const troubleshootPayload = (await askTroubleshootRequest).postDataJSON();
   assert.match(troubleshootPayload.question, /保持角色与顺序/);
   assert.match(troubleshootPayload.question, /期望：/);
+  assert.match(troubleshootPayload.testSummary ?? "", /本步测试未通过/);
   assert.ok(troubleshootPayload.selection.length > 0 && troubleshootPayload.selection.length <= 2048);
   await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText(/保持角色与顺序/).waitFor();
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();

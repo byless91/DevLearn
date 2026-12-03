@@ -72,9 +72,33 @@ def test_real_accepts_custom_question_and_enforces_bounds(client, monkeypatch):
     assert sent[0]["question"] == "为什么要把工具结果追加回消息列表？"
     assert sent[0]["context"]["selection"] == custom_selection
 
+    long_question = "请排查这段报错：" + ("x" * 1490)
+    assert len(long_question) <= 1500
+    rid2 = start(
+        client,
+        mode="real",
+        question=long_question,
+        teachingStyle="direct",
+        codeContext="def execute_tool(name, argument):\n    raise NotImplementedError('练习 03')\n",
+        codeContextPath="starter/loop.py",
+        testSummary="本步测试未通过（通过 0/2）；首条失败用例「字数工具」",
+    )
+    state2, _ = outcome(client, rid2)
+    assert state2["status"] == "completed"
+    assert state2["question"] == long_question
+    assert sent[1]["teachingStyle"] == "direct"
+    assert "skillVersion" not in sent[1]
+    assert sent[1]["codeContextPath"] == "starter/loop.py"
+    assert "NotImplementedError" in sent[1]["codeContext"]
+    assert "字数工具" in sent[1]["testSummary"]
+
     for fields in (
         {"selection": "x" * 2049},
-        {"question": "q" * 501},
+        {"question": "q" * 1501},
+        {"codeContext": "c" * 2049},
+        {"codeContextPath": "../secret.py"},
+        {"codeContextPath": "/etc/passwd"},
+        {"testSummary": "t" * 1201},
         {"workspace": "../private"},
     ):
         assert (

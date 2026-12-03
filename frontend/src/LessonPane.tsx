@@ -125,7 +125,7 @@ function extractLeadParagraph(markdown: string): string {
   return plain.length > 220 ? plain.slice(0, 219) + "…" : plain;
 }
 
-function extractTroubleshootingSnippet(code: string, focusPattern?: string, maxChars = 2048): string {
+export function extractAutoCodeContext(code: string, focusPattern?: string, maxChars = 2048): string {
   const normalized = code.trim();
   if (!normalized) return "";
   if (focusPattern) {
@@ -153,6 +153,27 @@ function extractTroubleshootingSnippet(code: string, focusPattern?: string, maxC
   return normalized.slice(0, maxChars);
 }
 
+export function formatTestSummary(result: CheckResult): string {
+  const total = result.cases.length;
+  const passedCount = result.cases.filter((item) => item.passed).length;
+  if (result.passed) {
+    return `本步测试全部通过（${passedCount}/${total}）`;
+  }
+  const firstFailed = result.cases.find((item) => !item.passed);
+  if (!firstFailed) {
+    return `本步测试未通过（${passedCount}/${total}）`;
+  }
+  const parts = [
+    `本步测试未通过（通过 ${passedCount}/${total}）`,
+    `首条失败用例「${firstFailed.name}」`,
+  ];
+  if (firstFailed.detail) parts.push(`原因：${firstFailed.detail}`);
+  if (firstFailed.expected != null) parts.push(`期望：${firstFailed.expected}`);
+  if (firstFailed.actual != null) parts.push(`实际：${firstFailed.actual}`);
+  const text = parts.join("；");
+  return text.length <= 1200 ? text : text.slice(0, 1199) + "…";
+}
+
 function buildTroubleshootQuestion(failedCase: CheckCase, stepTitle: string): string {
   const parts = [`我在「${stepTitle}」运行测试时，用例「${failedCase.name}」未通过`];
   if (failedCase.detail) parts.push(`原因：${failedCase.detail}`);
@@ -160,7 +181,7 @@ function buildTroubleshootQuestion(failedCase: CheckCase, stepTitle: string): st
   if (failedCase.actual != null) parts.push(`实际：${failedCase.actual}`);
   parts.push("请结合我当前的代码帮我排查哪里出了问题，先给我关键排查思路。");
   const text = parts.join("；");
-  return text.length <= 500 ? text : text.slice(0, 499) + "…";
+  return text.length <= 1500 ? text : text.slice(0, 1499) + "…";
 }
 
 export interface LessonPaneProps {
@@ -211,6 +232,8 @@ export interface LessonPaneProps {
   onReloadFile: () => void;
   onCancelPending: () => void;
   onSelection: (selection: string, version: number) => void;
+  onCodeChange?: () => void;
+  onPageCheckChange?: (lessonKey: string, result: CheckResult | undefined) => void;
 }
 
 export function LessonPane({
@@ -261,6 +284,8 @@ export function LessonPane({
   onReloadFile,
   onCancelPending,
   onSelection,
+  onCodeChange,
+  onPageCheckChange,
 }: LessonPaneProps) {
   const [isWide, setIsWide] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1280px)").matches : true,
@@ -443,7 +468,7 @@ export function LessonPane({
       : mode === "custom"
         ? ensureScratchBuffer(buffers, customPythonKey, customStarter).text
         : (buffers.get(bufferKey)?.text ?? diskFile?.text ?? "");
-    const snippet = extractTroubleshootingSnippet(
+    const snippet = extractAutoCodeContext(
       code,
       mode === "custom" ? undefined : builtinFocusPattern,
     );
@@ -496,6 +521,7 @@ export function LessonPane({
         ...prev,
         [targetLessonKey]: { running: false, result, error: "" },
       }));
+      onPageCheckChange?.(targetLessonKey, result);
       scrollDrawerIntoView();
     } catch (cause) {
       setPageChecks((prev) => ({
@@ -506,12 +532,14 @@ export function LessonPane({
           error: cause instanceof Error ? cause.message : "测试运行失败，请重试。",
         },
       }));
+      onPageCheckChange?.(targetLessonKey, undefined);
       scrollDrawerIntoView();
     }
   }
 
   function resetBuiltinCode() {
     onResetScratch();
+    onPageCheckChange?.(lessonKey, undefined);
     setPageChecks((prev) => {
       if (!(lessonKey in prev)) return prev;
       const next = { ...prev };
@@ -524,6 +552,8 @@ export function LessonPane({
     clearScratch(customPythonKey);
     buffers.delete(customPythonKey);
     setCustomResetTick((value) => value + 1);
+    onCodeChange?.();
+    onPageCheckChange?.(lessonKey, undefined);
     setPageChecks((prev) => {
       if (!(lessonKey in prev)) return prev;
       const next = { ...prev };
@@ -749,7 +779,10 @@ export function LessonPane({
           revealChanges={Boolean(pending)}
           focusPattern={focusPattern}
           buffers={pending ? previews : buffers}
-          onTextChange={persistBuiltinScratch ? (text) => writeScratch(bufferKey, text, course.starter) : undefined}
+          onTextChange={(text) => {
+            if (persistBuiltinScratch) writeScratch(bufferKey, text, course.starter);
+            onCodeChange?.();
+          }}
           onRunShortcut={canRunBuiltinPageTest && !pending && !editorDiff ? () => void runPageTest(false) : undefined}
           onSelection={(selection, version) => {
             if (!pending) onSelection(selection, version);
@@ -992,7 +1025,10 @@ export function LessonPane({
               diff={false}
               readOnly={false}
               buffers={buffers}
-              onTextChange={(text) => writeScratch(customPythonKey, text, customStarter)}
+              onTextChange={(text) => {
+                writeScratch(customPythonKey, text, customStarter);
+                onCodeChange?.();
+              }}
               onRunShortcut={() => void runPageTest(false)}
               onSelection={onSelection}
             />

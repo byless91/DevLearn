@@ -144,7 +144,7 @@ try {
   assert.equal(await prompt.inputValue(), "");
   await prompt.fill("为什么第二个请求的结果先返回？");
   await button(page, "发送提问").press("Enter");
-  await tutor.locator(".tutor-response").getByText(/第二个请求的结果先返回/).waitFor();
+  await tutor.locator(".tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.equal(await prompt.inputValue(), "");
   await button(page, "标记完成").press("Enter");
@@ -175,7 +175,7 @@ try {
   await page.screenshot({ path: join(artifacts, "graph-links.png") });
   await button(page, traceLink).press("Enter");
   await button(page, "已完成").waitFor();
-  await tutor.locator(".tutor-response").getByText(/第二个请求的结果先返回/).waitFor();
+  await tutor.locator(".tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   await button(page, "知识关系图谱").press("Enter");
   await button(page, miniLink).press("Enter");
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();
@@ -207,7 +207,7 @@ try {
   await reopened.getByLabel("当前项目").selectOption("agent-trace");
   await button(reopened, "02　定位工具结果").press("Enter");
   await button(reopened, "已完成").waitFor();
-  await reopened.locator(".tutor").getByText(/第二个请求的结果先返回/).waitFor();
+  await reopened.locator(".tutor .tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   assert.deepEqual(await history(reopened, service, "agent-trace"), trace);
   await reopened.screenshot({ path: join(artifacts, "after-restart.png") });
   await button(reopened, "知识关系图谱").press("Enter");

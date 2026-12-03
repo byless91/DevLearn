@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import sqlite3
 import logging
@@ -20,7 +21,7 @@ class History:
         self.log_path = Path(directory) / "runs.jsonl"
         self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         interrupted = []
@@ -57,7 +58,10 @@ class History:
                 pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL,
                 resources TEXT NOT NULL, updated_at TEXT NOT NULL,
                 PRIMARY KEY(pack_id, node_id))""")
-            self.db.execute("PRAGMA user_version=10")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS tutor_sessions (
+                scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL)""")
+            self.db.execute("PRAGMA user_version=11")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -195,6 +199,92 @@ class History:
     def get(self, rid):
         row = self.db.execute("SELECT view FROM runs WHERE id=?", (rid,)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def session_epoch(self, scope: str) -> int:
+        row = self.db.execute(
+            "SELECT epoch FROM tutor_sessions WHERE scope=?", (scope,)
+        ).fetchone()
+        return int(row[0]) if row else 0
+
+    def reset_session(self, scope: str) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        with self.db:
+            self.db.execute(
+                "INSERT INTO tutor_sessions VALUES(?, 1, ?) "
+                "ON CONFLICT(scope) DO UPDATE SET epoch = epoch + 1, updated_at = excluded.updated_at",
+                (scope, now),
+            )
+            row = self.db.execute(
+                "SELECT epoch FROM tutor_sessions WHERE scope=?", (scope,)
+            ).fetchone()
+        return int(row[0])
+
+    def turns_for_scope(
+        self,
+        scope: str,
+        epoch: int,
+        *,
+        limit: int = 20,
+        legacy_workspace: str | None = None,
+        legacy_kind: str = "course",
+        legacy_graph_pack: str | None = None,
+    ) -> list[dict]:
+        clauses = ["(json_extract(view,'$.scope') = ? AND COALESCE(json_extract(view,'$.sessionEpoch'), 0) = ?)"]
+        params: list = [scope, epoch]
+        if epoch == 0:
+            if legacy_kind == "course" and legacy_workspace is not None:
+                clauses.append(
+                    "(json_extract(view,'$.scope') IS NULL AND workspace = ? "
+                    "AND json_extract(view,'$.context.relation') IS NULL "
+                    "AND json_extract(view,'$.context.node') IS NULL)"
+                )
+                params.append(legacy_workspace)
+            elif legacy_kind == "node" and legacy_workspace is not None:
+                clauses.append(
+                    "(json_extract(view,'$.scope') IS NULL AND workspace = ? "
+                    "AND json_extract(view,'$.context.node') IS NOT NULL)"
+                )
+                params.append(legacy_workspace)
+            elif legacy_kind == "graph" and legacy_graph_pack is not None:
+                clauses.append(
+                    "(json_extract(view,'$.scope') IS NULL "
+                    "AND json_extract(view,'$.context.relation') IS NOT NULL "
+                    "AND COALESCE(json_extract(view,'$.context.relation.graphId'), 'agent-development') = ?)"
+                )
+                params.append(legacy_graph_pack)
+        sql = (
+            "SELECT view FROM runs WHERE json_extract(view,'$.context.check') IS NULL "
+            f"AND ({' OR '.join(clauses)}) ORDER BY rowid DESC LIMIT ?"
+        )
+        params.append(limit)
+        rows = self.db.execute(sql, params).fetchall()
+        return [json.loads(row[0]) for row in reversed(rows)]
+
+    def recent_course(self, scope: str, epoch: int, workspace: str, step: str, *, limit: int = 20):
+        turns = self.turns_for_scope(
+            scope, epoch, limit=limit, legacy_workspace=workspace, legacy_kind="course"
+        )
+        step_row = self.db.execute(
+            "SELECT view FROM runs WHERE step=? "
+            "AND json_extract(view,'$.context.check') IS NULL "
+            "AND json_extract(view,'$.context.relation') IS NULL "
+            "AND json_extract(view,'$.context.node') IS NULL "
+            "AND ((json_extract(view,'$.scope') = ? AND COALESCE(json_extract(view,'$.sessionEpoch'), 0) = ?) "
+            "OR (? = 0 AND json_extract(view,'$.scope') IS NULL AND workspace = ?)) "
+            "ORDER BY rowid DESC LIMIT 1",
+            (step, scope, epoch, epoch, workspace),
+        ).fetchone()
+        progress = self.db.execute(
+            "SELECT status FROM progress WHERE workspace=? AND step=?",
+            (workspace, step),
+        ).fetchone()
+        return {
+            "last": json.loads(step_row[0]) if step_row else None,
+            "progress": progress[0] if progress else "new",
+            "turns": turns,
+            "scope": scope,
+            "sessionEpoch": epoch,
+        }
 
     def recent(self, workspace, step):
         row = self.db.execute(

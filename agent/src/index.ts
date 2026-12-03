@@ -74,6 +74,13 @@ export interface Start {
   exerciseFeedback?: string;
   canSuggest?: boolean;
   guidance?: string;
+  stepIndex?: number;
+  sessionScope?: string;
+  sessionEpoch?: number;
+  teachingStyle?: "guided" | "direct";
+  codeContext?: string;
+  codeContextPath?: string;
+  testSummary?: string;
   modelId?: string;
   skillVersion?: string;
   author?: AuthorPrompt;
@@ -215,7 +222,14 @@ async function execute(cmd: Start, signal: AbortSignal) {
       }
     } else if (cmd.nodeContext) {
       const { simulateNodeGuidance } = await import("./session.js");
-      const chunks = [simulateNodeGuidance(cmd.nodeContext, cmd.projectContext), ...skillHint];
+      const chunks = [
+        simulateNodeGuidance(cmd.nodeContext, cmd.projectContext, {
+          question: cmd.question,
+          teachingStyle: cmd.teachingStyle,
+          skillVersion: cmd.skillVersion,
+        }),
+        ...skillHint,
+      ];
       for (const text of chunks) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
@@ -234,18 +248,8 @@ async function execute(cmd: Start, signal: AbortSignal) {
         });
         await emit("delta", { text });
       }
-      const projectHints: string[] = [];
-      if (cmd.projectContext && cmd.projectContext.files.length > 0) {
-        const { simulateProjectGuidance } = await import("./session.js");
-        projectHints.push("\n" + simulateProjectGuidance(cmd.projectContext));
-      }
-      for (const text of [
-        "当前学习目标是",
-        cmd.context.objective,
-        cmd.guidance ? "。" + cmd.guidance : "。请先说明你的思路。",
-        ...projectHints,
-        ...skillHint,
-      ]) {
+      const { simulateCourseGuidance } = await import("./session.js");
+      for (const text of simulateCourseGuidance(cmd)) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
       }

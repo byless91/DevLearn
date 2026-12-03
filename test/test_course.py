@@ -120,7 +120,7 @@ def test_snapshot_reaches_pi_without_restricted_feedback(client, monkeypatch, tm
             (422, {"step": "invalid"}),
             (422, {"workspace": "../a"}),
             (422, {"mode": "real", "selection": "x" * 2049}),
-            (422, {"mode": "real", "question": "q" * 501}),
+            (422, {"mode": "real", "question": "q" * 1501}),
             (409, {"packVersion": "0.1.0"}),
         ]
         for status, fields in rejects:
@@ -204,7 +204,10 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
     }
     signature = hashlib.sha256(
         Start(key=key, step="loop", question="请用两句话解释当前步骤中的 await。")
-        .model_dump_json(exclude={"packVersion", "relation", "disk", "testToken", "project", "node"})
+        .model_dump_json(exclude={
+            "packVersion", "relation", "disk", "testToken", "project", "node",
+            "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+        })
         .encode()
     ).hexdigest()
 

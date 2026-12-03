@@ -131,6 +131,18 @@ class State(BaseModel):
     proposal: str | None = None
     checkResult: CheckResult | None = None
     execution: Execution | None = None
+    question: str | None = None
+    sessionEpoch: int | None = None
+    scope: str | None = None
+    stepTitle: str | None = None
+
+
+class HistoryView(BaseModel):
+    last: State | None = None
+    progress: Literal["new", "learning", "completed"] = "new"
+    turns: list[State] = Field(default_factory=list)
+    scope: str
+    sessionEpoch: int = 0
 
 
 class Payload(BaseModel):

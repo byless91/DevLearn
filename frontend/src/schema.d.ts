@@ -795,6 +795,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Session */
+        post: operations["reset_session_api_sessions_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project}": {
         parameters: {
             query?: never;
@@ -983,6 +1000,14 @@ export interface components {
             proposal?: string | null;
             checkResult?: components["schemas"]["CheckResult"] | null;
             execution?: components["schemas"]["Execution"] | null;
+            /** Question */
+            question?: string | null;
+            /** Sessionepoch */
+            sessionEpoch?: number | null;
+            /** Scope */
+            scope?: string | null;
+            /** Steptitle */
+            stepTitle?: string | null;
             result?: components["schemas"]["ReviewResult"] | null;
         };
         /** AuthorTurn */
@@ -1541,6 +1566,25 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HistoryView */
+        HistoryView: {
+            last?: components["schemas"]["State"] | null;
+            /**
+             * Progress
+             * @default new
+             * @enum {string}
+             */
+            progress: "new" | "learning" | "completed";
+            /** Turns */
+            turns?: components["schemas"]["State"][];
+            /** Scope */
+            scope: string;
+            /**
+             * Sessionepoch
+             * @default 0
+             */
+            sessionEpoch: number;
+        };
         /** Lesson */
         Lesson: {
             /** Id */
@@ -1794,7 +1838,7 @@ export interface components {
             modelId: "deepseek-v4.1-flash" | "glm-5.3-flashx";
             /**
              * Skillenabled
-             * @default false
+             * @default true
              */
             skillEnabled: boolean;
         };
@@ -2005,6 +2049,29 @@ export interface components {
              */
             testCode: string;
         };
+        /** SessionResetRequest */
+        SessionResetRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "course" | "node" | "graph";
+            /** Workspace */
+            workspace?: string | null;
+            /** Project */
+            project?: string | null;
+            /** Packid */
+            packId?: string | null;
+            /** Nodeid */
+            nodeId?: string | null;
+        };
+        /** SessionResetResponse */
+        SessionResetResponse: {
+            /** Scope */
+            scope: string;
+            /** Sessionepoch */
+            sessionEpoch: number;
+        };
         /** SkillInfo */
         SkillInfo: {
             /** Id */
@@ -2065,6 +2132,14 @@ export interface components {
             /** Project */
             project?: string | null;
             node?: components["schemas"]["NodeRef"] | null;
+            /** Teachingstyle */
+            teachingStyle?: ("guided" | "direct") | null;
+            /** Codecontext */
+            codeContext?: string | null;
+            /** Codecontextpath */
+            codeContextPath?: string | null;
+            /** Testsummary */
+            testSummary?: string | null;
         };
         /** State */
         State: {
@@ -2102,6 +2177,14 @@ export interface components {
             proposal?: string | null;
             checkResult?: components["schemas"]["CheckResult"] | null;
             execution?: components["schemas"]["Execution"] | null;
+            /** Question */
+            question?: string | null;
+            /** Sessionepoch */
+            sessionEpoch?: number | null;
+            /** Scope */
+            scope?: string | null;
+            /** Steptitle */
+            stepTitle?: string | null;
         };
         /** TagChange */
         TagChange: {
@@ -4121,10 +4204,13 @@ export interface operations {
     };
     history_api_history_get: {
         parameters: {
-            query: {
-                workspace: string;
-                step: string;
+            query?: {
+                workspace?: string | null;
+                step?: string | null;
                 project?: string | null;
+                kind?: ("course" | "node" | "graph") | null;
+                packId?: string | null;
+                nodeId?: string | null;
             };
             header?: never;
             path?: never;
@@ -4138,7 +4224,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["HistoryView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_session_api_sessions_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResetResponse"];
                 };
             };
             /** @description Validation Error */

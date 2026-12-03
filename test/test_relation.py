@@ -15,7 +15,8 @@ def ref(edge="mini.teaches.tools", version="1.0.0"):
 def test_relation_runs_distinct_from_course_and_each_other(client):
     current = "/api/history?workspace=practice-a&step=tools"
     other = "/api/history?workspace=practice-b&step=tools"
-    assert client.get(current).json() == {"last": None, "progress": "new"}
+    empty_current = client.get(current).json()
+    assert empty_current["last"] is None and empty_current["progress"] == "new" and empty_current["turns"] == []
     first, events = outcome(client, start(client, relation=ref()))
     assert first["sessionId"] == "mini-agent/practice-a/graph"
     assert first["status"] == "completed" and first["metrics"]["usage"] is None
@@ -23,7 +24,8 @@ def test_relation_runs_distinct_from_course_and_each_other(client):
     assert "回填结果" in first["text"]
     assert first["context"]["relation"]["id"] == "mini.teaches.tools"
     assert [event["type"] for event in events] == ["started", "delta", "delta", "delta", "completed"]
-    assert client.get(current).json() == {"last": None, "progress": "new"}
+    still_empty = client.get(current).json()
+    assert still_empty["last"] is None and still_empty["progress"] == "new" and still_empty["turns"] == []
     course, _ = outcome(client, start(client))
     assert "relation" not in course["context"]
 
@@ -36,10 +38,13 @@ def test_relation_runs_distinct_from_course_and_each_other(client):
     assert client.post("/api/runs", json=body).json()["runId"] == second["runId"]
     assert client.post("/api/runs", json={**body, "relation": ref()}).status_code == 409
 
-    assert client.get(current).json() == {"last": course, "progress": "learning"}
+    course_history = client.get(current).json()
+    assert course_history["last"] == course and course_history["progress"] == "learning"
+    assert [t["runId"] for t in course_history["turns"]] == [course["runId"]]
     isolated, _ = outcome(client, start(client, workspace="practice-b", relation=ref()))
     assert isolated["sessionId"] == "mini-agent/practice-b/graph"
-    assert client.get(other).json() == {"last": None, "progress": "new"}
+    other_history = client.get(other).json()
+    assert other_history["last"] is None and other_history["progress"] == "new" and other_history["turns"] == []
 
 
 def test_bad_relation_requests_have_no_side_effects(client, monkeypatch):
@@ -120,7 +125,10 @@ def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch, tmp_
 def test_p1_archived_idempotency_and_shape(client):
     key = uuid.uuid4()
     body = Start(key=key, step="messages", packVersion="1.0.0")
-    digest = hashlib.sha256(body.model_dump_json(exclude={"relation", "disk", "testToken", "project", "node"}).encode()).hexdigest()
+    digest = hashlib.sha256(body.model_dump_json(exclude={
+        "relation", "disk", "testToken", "project", "node",
+        "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+    }).encode()).hexdigest()
     archived, _ = outcome(client, start(client, step="messages", packVersion="1.0.0"))
     archived["runId"] = "old-p1"
     archived["text"] = "P1 独立历史夹具"

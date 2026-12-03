@@ -54,9 +54,8 @@ def test_real_independent_checks_and_history(tmp_path, monkeypatch):
             assert [event["type"] for event in events] == ["started", "checked", "completed"]
             assert request_check(client, workspace, step, info["token"], key).json()["runId"] == failed["runId"]
             assert request_check(client, workspace, step, info["token"]).status_code == 409
-            assert client.get("/api/history", params={"workspace": workspace, "step": step}).json() == {
-                "last": None, "progress": "new",
-            }
+            hist = client.get("/api/history", params={"workspace": workspace, "step": step}).json()
+            assert hist["last"] is None and hist["progress"] == "new" and hist["turns"] == []
 
             solved_text = solved_text.replace(anchor, replacement, 1)
             change = save(client, endpoint, version, solved_text).json()

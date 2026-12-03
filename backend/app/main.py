@@ -2,26 +2,33 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import os
 import sqlite3
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .security import Pairing, guard
-from .runs import Manager, router
+from .runs import (
+    Manager,
+    canonical_course_scope,
+    canonical_graph_scope,
+    canonical_node_scope,
+    router,
+)
 from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
-from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, tags_for
+from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, knowledge_pack_for, tags_for
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .folder_picker import FolderPicker
-from .contracts import CheckContext, CheckResult, State
+from .contracts import CheckContext, CheckResult, HistoryView, State
 from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check, execute_page_check
 from .packs import router as pack_router
 from .tutor_settings import router as settings_router
 from .author import router as author_router
 from .zones import router as zone_router
 from .project_sources import router as project_source_router
-from .knowledge_notes import router as knowledge_notes_router
+from .knowledge_notes import resolve_node_study, router as knowledge_notes_router
 
 
 @asynccontextmanager
@@ -95,21 +102,103 @@ async def update_knowledge_tag(body: TagChange, request: Request):
     return change_tag(request.app.state.manager, body)
 
 
-@app.get("/api/history")
+@app.get("/api/history", response_model=HistoryView, response_model_exclude_unset=True)
 async def history(
     request: Request,
-    workspace: Workspace,
-    step: StepId,
+    workspace: Workspace | None = None,
+    step: StepId | None = None,
     project: ContentId | None = None,
+    kind: Literal["course", "node", "graph"] | None = None,
+    packId: ContentId | None = None,
+    nodeId: ContentId | None = None,
 ):
     manager = request.app.state.manager
+    resolved_kind = kind or ("node" if (packId is not None and nodeId is not None) else "course")
+    if resolved_kind == "node":
+        if packId is None or nodeId is None:
+            raise HTTPException(422, "知识点历史查询需要 packId 与 nodeId")
+        resolve_node_study(manager, packId, nodeId)
+        scope = canonical_node_scope(packId, nodeId)
+        epoch = manager.history.session_epoch(scope)
+        turns = manager.history.turns_for_scope(
+            scope, epoch, legacy_workspace=f"node/{packId}/{nodeId}", legacy_kind="node"
+        )
+        return {
+            "last": turns[-1] if turns else None,
+            "progress": "new",
+            "turns": turns,
+            "scope": scope,
+            "sessionEpoch": epoch,
+        }
+    if resolved_kind == "graph":
+        target_pack = packId or BUILTIN_GRAPH
+        knowledge_pack_for(manager, target_pack)
+        scope = canonical_graph_scope(target_pack)
+        epoch = manager.history.session_epoch(scope)
+        turns = manager.history.turns_for_scope(
+            scope, epoch, legacy_kind="graph", legacy_graph_pack=target_pack
+        )
+        return {
+            "last": turns[-1] if turns else None,
+            "progress": "new",
+            "turns": turns,
+            "scope": scope,
+            "sessionEpoch": epoch,
+        }
+    if workspace is None or step is None:
+        raise HTTPException(422, "课程历史查询需要 workspace 与 step")
     manager.workspaces.require(workspace)
     course = manager.packs.course(project)
     if step not in course.steps:
         raise HTTPException(422, "课程步骤不存在")
     if not course.built_in and not workspace.startswith("practice-"):
         raise HTTPException(422, "导入课程仅使用演示工作区")
-    return manager.history.recent(course.storage_scope(workspace), step)
+    scope = canonical_course_scope(course.manifest.id, course.manifest.version, workspace)
+    epoch = manager.history.session_epoch(scope)
+    return manager.history.recent_course(scope, epoch, course.storage_scope(workspace), step)
+
+
+class SessionResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["course", "node", "graph"]
+    workspace: Workspace | None = None
+    project: ContentId | None = None
+    packId: ContentId | None = None
+    nodeId: ContentId | None = None
+
+
+class SessionResetResponse(BaseModel):
+    scope: str
+    sessionEpoch: int
+
+
+@app.post("/api/sessions/reset", response_model=SessionResetResponse)
+async def reset_session(body: SessionResetRequest, request: Request):
+    manager = request.app.state.manager
+    if body.kind == "course":
+        if body.workspace is None or body.packId is not None or body.nodeId is not None:
+            raise HTTPException(422, "重置课程对话需要有效的 workspace")
+        manager.workspaces.require(body.workspace)
+        course = manager.packs.course(body.project)
+        if not course.built_in and not body.workspace.startswith("practice-"):
+            raise HTTPException(422, "导入课程仅使用演示工作区")
+        scope = canonical_course_scope(course.manifest.id, course.manifest.version, body.workspace)
+    elif body.kind == "node":
+        if body.packId is None or body.nodeId is None or body.workspace is not None or body.project is not None:
+            raise HTTPException(422, "重置知识点对话需要 packId 与 nodeId")
+        resolve_node_study(manager, body.packId, body.nodeId)
+        scope = canonical_node_scope(body.packId, body.nodeId)
+    else:
+        if body.packId is None or body.nodeId is not None or body.workspace is not None or body.project is not None:
+            raise HTTPException(422, "重置图谱对话需要 packId")
+        knowledge_pack_for(manager, body.packId)
+        scope = canonical_graph_scope(body.packId)
+    try:
+        epoch = manager.history.reset_session(scope)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "无法重置对话，请重试") from exc
+    return SessionResetResponse(scope=scope, sessionEpoch=epoch)
 
 
 @app.get("/api/projects/{project}", response_model=CourseView)

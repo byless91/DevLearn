@@ -2297,20 +2297,34 @@
           {
             "name": "workspace",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(practice-[ab]|[0-9a-f]{32})$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Workspace"
             }
           },
           {
             "name": "step",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Step"
             }
           },
@@ -2330,6 +2344,61 @@
               ],
               "title": "Project"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "course",
+                    "node",
+                    "graph"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "packId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Packid"
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Nodeid"
+            }
           }
         ],
         "responses": {
@@ -2337,7 +2406,47 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/reset": {
+      "post": {
+        "summary": "Reset Session",
+        "operationId": "reset_session_api_sessions_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResetResponse"
+                }
               }
             }
           },
@@ -2859,6 +2968,50 @@
                 "type": "null"
               }
             ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sessionEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionepoch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "stepTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steptitle"
           },
           "result": {
             "anyOf": [
@@ -4378,6 +4531,51 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HistoryView": {
+        "properties": {
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "type": "string",
+            "enum": [
+              "new",
+              "learning",
+              "completed"
+            ],
+            "title": "Progress",
+            "default": "new"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/State"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "sessionEpoch": {
+            "type": "integer",
+            "title": "Sessionepoch",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "HistoryView"
+      },
       "Lesson": {
         "properties": {
           "id": {
@@ -5051,7 +5249,7 @@
           "skillEnabled": {
             "type": "boolean",
             "title": "Skillenabled",
-            "default": false
+            "default": true
           }
         },
         "additionalProperties": false,
@@ -5627,6 +5825,91 @@
         ],
         "title": "SelfTest"
       },
+      "SessionResetRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "course",
+              "node",
+              "graph"
+            ],
+            "title": "Kind"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(practice-[ab]|[0-9a-f]{32})$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "packId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packid"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodeid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SessionResetRequest"
+      },
+      "SessionResetResponse": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "sessionEpoch": {
+            "type": "integer",
+            "title": "Sessionepoch"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "sessionEpoch"
+        ],
+        "title": "SessionResetResponse"
+      },
       "SkillInfo": {
         "properties": {
           "id": {
@@ -5711,7 +5994,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 500,
+                "maxLength": 1500,
                 "minLength": 1
               },
               {
@@ -5778,6 +6061,57 @@
                 "type": "null"
               }
             ]
+          },
+          "teachingStyle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guided",
+                  "direct"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teachingstyle"
+          },
+          "codeContext": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codecontext"
+          },
+          "codeContextPath": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codecontextpath"
+          },
+          "testSummary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testsummary"
           }
         },
         "additionalProperties": false,
@@ -5906,6 +6240,50 @@
                 "type": "null"
               }
             ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sessionEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionepoch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "stepTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steptitle"
           }
         },
         "type": "object",

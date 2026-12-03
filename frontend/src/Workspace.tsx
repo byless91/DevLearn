@@ -12,6 +12,8 @@ import { useChapterMarker } from "./AuthorPresentation";
 import {
   clearScratch,
   ensureScratchBuffer,
+  extractAutoCodeContext,
+  formatTestSummary,
   LessonPane,
   type Binding,
   type BufferDraft as Draft,
@@ -24,6 +26,7 @@ import {
   type ProjectDigest,
   type Step,
 } from "./LessonPane";
+import type { CheckResult } from "./ExercisePanel";
 import type { components } from "./schema";
 
 const builtin = "mini-agent";
@@ -89,6 +92,7 @@ export function Workspace() {
   const [bindingForm, showBindingForm] = useState(false);
   const bindingTrigger = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsVersion, setSettingsVersion] = useState(0);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const [bindingRoot, setBindingRoot] = useState("");
   const [bindingAction, setBindingAction] = useState("read");
@@ -135,6 +139,8 @@ export function Workspace() {
   const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
   const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
   const [scratchResetTick, setScratchResetTick] = useState(0);
+  const [codeChangeTick, setCodeChangeTick] = useState(0);
+  const [latestPageChecks, setLatestPageChecks] = useState<Record<string, CheckResult>>({});
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
@@ -826,6 +832,38 @@ export function Workspace() {
     return completed;
   }, [views]);
 
+  const lessonSummaries = useMemo(
+    () => course?.lessons.map((item) => ({ id: item.id, title: item.title })),
+    [course],
+  );
+  const autoCodeInfo = useMemo(() => {
+    if (!course || !chapter) return { context: "", path: undefined as string | undefined };
+    if (course.builtIn) {
+      const code = binding
+        ? (buffers.current.get(bufferKey)?.text ?? diskFile?.text ?? "")
+        : ensureScratchBuffer(buffers.current, bufferKey, course.starter).text;
+      const focusPattern = chapterNumber !== undefined && chapterNumber >= 0
+        ? `TODO ${String(chapterNumber + 1).padStart(2, "0")}`
+        : undefined;
+      return {
+        context: extractAutoCodeContext(code, focusPattern),
+        path: course.file,
+      };
+    }
+    if (chapter.exercise?.kind === "python_code") {
+      const customKey = `custom-py/${course.id}/${course.version}/${chapter.id}`;
+      const code = ensureScratchBuffer(buffers.current, customKey, chapter.exercise.starterCode ?? "").text;
+      return {
+        context: extractAutoCodeContext(code),
+        path: "solution.py",
+      };
+    }
+    return { context: "", path: undefined as string | undefined };
+  }, [course, chapter, chapterNumber, binding, bufferKey, diskFile?.text, scratchResetTick, codeChangeTick]);
+  const currentLessonCheck = latestPageChecks[lessonKey];
+  const currentTestSummary = currentLessonCheck ? formatTestSummary(currentLessonCheck) : undefined;
+  const currentTestPassed = currentLessonCheck?.passed;
+
   const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
   const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
   const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
@@ -1164,6 +1202,18 @@ export function Workspace() {
             onReloadFile={reloadFile}
             onCancelPending={() => { setChange(undefined); setTab("编辑"); }}
             onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version })}
+            onCodeChange={() => setCodeChangeTick((value) => value + 1)}
+            onPageCheckChange={(key, result) => {
+              setLatestPageChecks((previous) => {
+                if (!result) {
+                  if (!(key in previous)) return previous;
+                  const next = { ...previous };
+                  delete next[key];
+                  return next;
+                }
+                return { ...previous, [key]: result };
+              });
+            }}
           />
         )}
         </div>
@@ -1180,7 +1230,9 @@ export function Workspace() {
         onDoubleClick={() => setRight(RIGHT_DEFAULT)}
         onKeyDown={(event) => keyResize("right", event)} />
       <div className={"mentor pane " + (panel === "导师" ? "mobile-active" : "")}>
-        <Tutor ref={tutor} showingGraph={graphVisible} graphContext={graphVisible ? graphContext : undefined}
+        <Tutor ref={tutor} showingGraph={graphVisible}
+          graphPackId={knowledge?.packId ?? graphPack}
+          graphContext={graphVisible ? graphContext : undefined}
           onCloseGraphTutor={graphVisible && graphTutorOpen ? () => {
             setGraphTutorOpen(false);
             if (panelRef.current === "导师") setPanel("学习");
@@ -1195,12 +1247,18 @@ export function Workspace() {
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
           projectDigest={nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest}
-          step={step} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
+          step={step} lessons={lessonSummaries} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}
           disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
+          settingsVersion={settingsVersion}
+          onOpenSettings={() => setSettingsOpen(true)}
           onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
+          autoCodeContext={autoCodeInfo.context}
+          autoCodePath={autoCodeInfo.path}
+          testSummary={currentTestSummary}
+          testPassed={currentTestPassed}
           onClearSelection={() => setSelected((prev) => ({ ...prev, selection: "" }))}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
@@ -1224,7 +1282,11 @@ export function Workspace() {
         onUnbind={() => void changeBinding("unbind")}
         onClose={closeBindingDialog}
       />
-      <TutorSettingsDialog open={settingsOpen} onClose={closeSettingsDialog} />
+      <TutorSettingsDialog
+        open={settingsOpen}
+        onClose={closeSettingsDialog}
+        onSaved={() => setSettingsVersion((value) => value + 1)}
+      />
       {zoneDialogOpen && (
         <div
           className="app-dialog-backdrop"
