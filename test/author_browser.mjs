@@ -768,8 +768,30 @@ async function verifyWorkbench(service) {
   await button(page, "绑定本机目录").click();
   const bindingDialog = page.getByRole("dialog", { name: "本机练习目录" });
   await bindingDialog.waitFor();
-  await page.keyboard.press("Escape");
+  // P13-B: bind a temporary local folder, verify transparent local-file notice in Guided (simulated & real) vs Assist, then unbind cleanly.
+  const localPracticeDir = await mkdtemp(join(tmpdir(), "devlearn-p13b-local-"));
+  await bindingDialog.getByLabel("本机绝对路径").fill(localPracticeDir);
+  await bindingDialog.getByLabel("绑定方式").selectOption("initialize");
+  await button(bindingDialog, "预览绑定").click();
+  await button(bindingDialog, "确认绑定").click();
   await bindingDialog.waitFor({ state: "hidden" });
+  const tutorBound = page.locator(".tutor");
+  await tutorBound.locator(".tutor-context-chip.is-local-only")
+    .getByText("本机文件 · 仅本机离线", { exact: true }).waitFor();
+  await tutorBound.getByLabel("调用方式").selectOption("real");
+  await tutorBound.locator(".tutor-context-chip.is-external-send")
+    .getByText("本机文件 · 仅发送选区/当前片段至 DoCode", { exact: true }).waitFor();
+  await tutorBound.getByLabel("教学模式").selectOption("assist");
+  assert.equal(await tutorBound.getByLabel("调用方式").count(), 0);
+  await tutorBound.locator(".tutor-context-chip.is-local-only")
+    .getByText("本机文件 · 仅本机离线", { exact: true }).waitFor();
+  await tutorBound.getByLabel("教学模式").selectOption("guided");
+  await tutorBound.getByLabel("调用方式").selectOption("simulated");
+  await button(page, "绑定本机目录").click();
+  await bindingDialog.waitFor();
+  await button(bindingDialog, "解除绑定").click();
+  await bindingDialog.waitFor({ state: "hidden" });
+  await button(page, "指导").click();
   const tutorPaneInit = page.locator(".tutor");
   await tutorPaneInit.locator(".tutor-brand-badge svg").waitFor();
   const statusPill = tutorPaneInit.locator(".tutor-status-pill");
@@ -1019,7 +1041,18 @@ async function verifyWorkbench(service) {
   const graphPrompts = tutor.getByRole("region", { name: "当前节点推荐关系提问" });
   await graphPrompts.waitFor();
   assert.ok(await graphPrompts.getByRole("button", { name: /^向导师询问：/ }).count() > 0);
-  assert.equal(await tutor.locator(".tutor-composer").count(), 0);
+  // P13-B: Knowledge Graph Tutor unlocks bottom composer (free Q&A + real/simulated mode + guided/direct toggle).
+  assert.equal(await tutor.locator(".tutor-composer").count(), 1);
+  const graphModeSelect = tutor.getByLabel("调用方式");
+  await graphModeSelect.selectOption("real");
+  await tutor.locator('.tutor-status-pill[data-live="true"]').getByText("DeepSeek Flash", { exact: true }).waitFor();
+  await graphModeSelect.selectOption("simulated");
+  const graphPromptInput = tutor.getByLabel("导师问题");
+  await graphPromptInput.fill("Agent 和工具调用的核心职责边界是什么？");
+  await graphPromptInput.press("Control+Enter");
+  await tutor.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble')
+    .getByText("Agent 和工具调用的核心职责边界是什么？", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   const narrowCanvasBox = await graph.boundingBox();
   assert.ok(
     narrowCanvasBox && wideCanvasBox && narrowCanvasBox.width < wideCanvasBox.width - 150,
@@ -1029,7 +1062,74 @@ async function verifyWorkbench(service) {
   const openToolbarFits = await topToolbar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
   assert.ok(openToolbarFits, "Expected .graph-canvas-top to fit without horizontal clipping when tutor is open");
   assert.ok(await viewportFits());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.ok(await viewportFits());
+  // P13-B regression: long fenced <pre> line must scroll inside .tutor-code-block without overflowing .history or clipping Chinese prose.
+  const codeBlockOverflow = await tutor.evaluate((root) => {
+    const response = root.querySelector('.tutor-turn[data-latest="true"] .tutor-response');
+    const historyEl = root.querySelector(".history");
+    const card = root.querySelector('.tutor-turn[data-latest="true"] .tutor-card');
+    if (!response || !historyEl || !card) return null;
+    const wrapper = document.createElement("div");
+    wrapper.className = "tutor-code-block";
+    wrapper.dataset.probe = "long-pre";
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = "const extremelyLongIdentifierName = await executeRegisteredAsyncToolWithStrictBoundaryChecks(callId, normalizedArgumentsPayload, abortSignal);";
+    pre.appendChild(code);
+    wrapper.appendChild(pre);
+    response.appendChild(wrapper);
+    const metrics = {
+      historyNoHorizontalOverflow: historyEl.scrollWidth <= historyEl.clientWidth + 1,
+      cardFitsHistory: card.getBoundingClientRect().width <= historyEl.clientWidth + 1,
+      preScrollsLocally: pre.scrollWidth > pre.clientWidth,
+      preFitsCard: pre.getBoundingClientRect().width <= card.getBoundingClientRect().width + 1,
+    };
+    wrapper.remove();
+    return metrics;
+  });
+  assert.deepEqual(codeBlockOverflow, {
+    historyNoHorizontalOverflow: true,
+    cardFitsHistory: true,
+    preScrollsLocally: true,
+    preFitsCard: true,
+  });
+  // P13-B regression: dragging .pane-splitter-right expands Tutor sidebar well past 560px on 1440×900.
+  const graphRightSplitter = page.locator(".pane-splitter-right");
+  const rightMaxAttr = Number(await graphRightSplitter.getAttribute("aria-valuemax"));
+  assert.ok(rightMaxAttr >= 700, `Expected responsive aria-valuemax >= 700 on 1440px viewport, got ${rightMaxAttr}`);
+  const rightSplitterBox = await graphRightSplitter.boundingBox();
+  assert.ok(rightSplitterBox);
+  await page.mouse.move(rightSplitterBox.x + rightSplitterBox.width / 2, rightSplitterBox.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(rightSplitterBox.x - 320, rightSplitterBox.y + 120, { steps: 6 });
+  await page.mouse.up();
+  const expandedMentorWidth = await page.locator(".mentor").evaluate((node) => Math.round(node.getBoundingClientRect().width));
+  assert.ok(expandedMentorWidth >= 560, `Expected expanded .mentor width >= 560px, got ${expandedMentorWidth}`);
+  assert.ok(await viewportFits());
+  await graphRightSplitter.dblclick();
+  const resetMentorWidth = await page.locator(".mentor").evaluate((node) => Math.round(node.getBoundingClientRect().width));
+  assert.ok(resetMentorWidth <= 310, `Expected double-click reset .mentor width ~300px, got ${resetMentorWidth}`);
   await page.screenshot({ path: join(screenshots, "p12c-graph-mentor-open.png") });
+  await page.screenshot({ path: join(screenshots, "p13b-graph-tutor-desktop.png") });
+  // Mobile 390×844 Graph Tutor zero horizontal overflow check.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(mobilebar, "导师").click();
+  await page.locator(".mentor.mobile-active").waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p13b-graph-tutor-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  // Reload page, re-open Graph Tutor, verify free Q&A turn persists, then click 新对话 to reset cleanly.
+  await page.reload();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await button(page, "知识关系图谱").press("Enter");
+  await graph.waitFor();
+  await button(page, "打开图谱导师").click();
+  await tutor.locator(".tutor-user-bubble")
+    .getByText("Agent 和工具调用的核心职责边界是什么？", { exact: true }).waitFor();
+  await button(tutor, "新对话").click();
+  await tutor.getByRole("region", { name: "当前节点推荐关系提问" }).waitFor();
+  assert.equal(await tutor.locator(".tutor-turn").count(), 0);
   await button(tutor, "收起导师").click();
   assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
   assert.equal(await tutor.isVisible(), false, "Right tutor pane should collapse back to wide graph");
@@ -1092,6 +1192,12 @@ async function verifyWorkbench(service) {
   await settingsDialog.getByLabel("DoCode 模型").waitFor();
   await settingsDialog.getByRole("button", { name: "保存导师设置" }).press("Enter");
   await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+  // P13-B: verify one-row Clear All Tutor Chat Cache inline two-step confirmation & cancel path.
+  await button(settingsDialog, "清空全部导师对话缓存").click();
+  await button(settingsDialog, "确认清空（不影响进度、代码与笔记）").waitFor();
+  await page.screenshot({ path: join(screenshots, "p13b-settings-clear-cache.png") });
+  await button(settingsDialog, "取消").click();
+  await button(settingsDialog, "清空全部导师对话缓存").waitFor();
   await capture("content-tutor-settings", ".shell");
   await page.keyboard.press("Escape");
   await settingsDialog.waitFor({ state: "hidden" });
@@ -1389,6 +1495,17 @@ async function verifyWorkbench(service) {
   await button(page, "返回课程").click();
   await tutorPane.locator(".tutor-turn").nth(2).waitFor();
   assert.ok((await tutorPane.locator(".tutor-turn").count()) >= 3, "Course turns must remain intact after resetting node scope");
+  // P13-B: confirm one-row Clear All Tutor Chat Cache clears tutor threads while preserving course progress.
+  await button(page, "导师设置").click();
+  const clearDialog = page.getByRole("dialog", { name: "导师设置" });
+  await button(clearDialog, "清空全部导师对话缓存").click();
+  await button(clearDialog, "确认清空（不影响进度、代码与笔记）").click();
+  await clearDialog.getByRole("status").filter({ hasText: "已清空全部导师对话缓存" }).waitFor();
+  await page.keyboard.press("Escape");
+  await clearDialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
+  await tutorPane.locator(".tutor-welcome-card").waitFor();
+  assert.equal(await tutorPane.locator(".tutor-turn").count(), 0);
 
   // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
   const replaceMonacoCode = async (editorHost, code) => {

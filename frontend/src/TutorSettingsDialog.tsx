@@ -9,12 +9,15 @@ export interface TutorSettingsDialogProps {
   open: boolean;
   onClose: () => void;
   onSaved?: (settings: TutorSettings) => void;
+  onSessionsCleared?: () => void;
 }
 
-export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDialogProps) {
+export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared }: TutorSettingsDialogProps) {
   const [settings, setSettings] = useState<TutorSettings>();
   const [draft, setDraft] = useState<Preferences>();
   const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -38,8 +41,28 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
     }
   }
 
+  async function clearAllSessions() {
+    if (clearing || busy) return;
+    setClearing(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("/sessions/clear", {});
+      setConfirmingClear(false);
+      setNotice("已清空全部导师对话缓存（进度、代码与笔记均已保留）。");
+      onSessionsCleared?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setClearing(false);
+    }
+  }
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmingClear(false);
+      return;
+    }
     headingRef.current?.focus({ preventScroll: true });
     void loadOrSave(false);
   }, [open]);
@@ -47,14 +70,14 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
+      if (event.key === "Escape" && !busy && !clearing) {
         event.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onClose]);
+  }, [open, busy, clearing, onClose]);
 
   if (!open) return null;
 
@@ -62,13 +85,13 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
     <div
       className="app-dialog-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (event.target === event.currentTarget && !busy && !clearing) onClose();
       }}
     >
       <div className="app-dialog" role="dialog" aria-modal="true" aria-label="导师设置">
         <header className="app-dialog-header">
           <h2 ref={headingRef} tabIndex={-1}>导师设置</h2>
-          <button type="button" disabled={busy} onClick={onClose}>关闭设置</button>
+          <button type="button" disabled={busy || clearing} onClick={onClose}>关闭设置</button>
         </header>
 
         {settings && draft ? (
@@ -83,7 +106,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
               DoCode 模型
               <select
                 value={draft.modelId}
-                disabled={busy}
+                disabled={busy || clearing}
                 onChange={(event) =>
                   setDraft({ ...draft, modelId: event.target.value as Preferences["modelId"] })
                 }
@@ -105,7 +128,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
               <input
                 type="checkbox"
                 checked={draft.skillEnabled}
-                disabled={busy}
+                disabled={busy || clearing}
                 onChange={(event) => setDraft({ ...draft, skillEnabled: event.target.checked })}
               />
               启用{settings.skill.name} Skill
@@ -114,15 +137,51 @@ export function TutorSettingsDialog({ open, onClose, onSaved }: TutorSettingsDia
               版本 {settings.skill.version} · {settings.skill.purpose}
             </small>
             <div className="actions">
-              <button className="primary" disabled={busy}>保存导师设置</button>
-              <button type="button" disabled={busy} onClick={() => void loadOrSave(false)}>检查本地配置</button>
+              <button className="primary" disabled={busy || clearing}>保存导师设置</button>
+              <button type="button" disabled={busy || clearing} onClick={() => void loadOrSave(false)}>检查本地配置</button>
             </div>
           </form>
         ) : (
           <div className="actions">
-            <button type="button" disabled={busy} onClick={() => void loadOrSave(false)}>检查本地配置</button>
+            <button type="button" disabled={busy || clearing} onClick={() => void loadOrSave(false)}>检查本地配置</button>
           </div>
         )}
+        <div className="settings-cache-section">
+          {!confirmingClear ? (
+            <button
+              type="button"
+              className="danger-ghost settings-cache-btn"
+              disabled={busy || clearing}
+              onClick={() => {
+                setError("");
+                setNotice("");
+                setConfirmingClear(true);
+              }}
+            >
+              清空全部导师对话缓存
+            </button>
+          ) : (
+            <div className="inline-confirm settings-cache-confirm" role="group" aria-label="确认清空导师对话缓存">
+              <div className="actions">
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={clearing}
+                  onClick={() => void clearAllSessions()}
+                >
+                  {clearing ? "正在清空…" : "确认清空（不影响进度、代码与笔记）"}
+                </button>
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => setConfirmingClear(false)}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </div>

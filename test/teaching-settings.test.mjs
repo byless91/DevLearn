@@ -71,7 +71,10 @@ test("Pi uses the selected model and registered skill text without ambient resou
       assert.deepEqual(session.getActiveToolNames(), ["current_lesson"]);
       await runPrompt(session, cmd, ["current_lesson"], signal, emit);
       assert.deepEqual(frames.find(([type]) => type === "usage")?.[1], {
-        usage: { input: 13, output: 5, cacheRead: 1, cacheWrite: 0 }, cost: null, usageSource: "pi",
+        usage: { input: 13, output: 5, cacheRead: 1, cacheWrite: 0 },
+        cost: null,
+        usageSource: "pi",
+        contextUsage: { tokens: 19, contextWindow: 32768, percent: 0.1 },
       });
       return session.sessionId;
     } finally {

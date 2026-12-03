@@ -4,7 +4,7 @@
 1. **P13-A（UI 点缀、代码/测试自动感知与统一多轮会话）**：用极克制的视觉层次点缀导师侧栏消除单调空白；让导师默认“看见”学习者正在写的代码与最近测试结果；统一前后端与 Pi 的多轮对话归属（同课程跨章共用会话并显式标注 `step`，知识点微课与专区图谱各自独立），补齐完整多轮历史恢复与一键「新对话」重置；默认启用引导式教学并提供「分级引导 / 直接讲解」切换；
 2. **P13-B（75% 阈值自动压缩、源头减重与全场景真实模型）**：直接复用 Pi SDK 原生阈值压缩能力（在上下文达到 **75%** 后于该轮回复结束自动压缩，不打断当前回答），动态注入外部项目读码彻底解决磁盘与 Token 膨胀，放开图谱自由提问与本机绑定目录只读 `Guided` 问答使用真实模型，并配极简后台自动清理与单行一键清空入口。
 
-**状态**　**2026-12-03：`P13-A` 已完成用户签核并提交推送；`P13-B` 已获用户批准启动（实施中）**。阶段起始提交 `dde6b16`（已推送至 `origin/main`）。
+**状态**　**2026-12-03：`P13-A`（提交 `561d980`）与 `P13-B` 全部已通过独立验收、用户签核并提交推送**。阶段起始提交 `dde6b16`。
 
 > **克制与工程护栏（遵循 D-01–D-08）**：
 > - **零新增运行依赖**：前后端不新增任何 npm/Python 运行库或图标库；全部图标使用极简内联几何 SVG；自动压缩直接复用已锁定的 `@earendil-works/pi-coding-agent@1.6.0` 原生 `compaction` 能力；
@@ -134,4 +134,27 @@
 - **未验证项与说明**：
   - 因本机 `127.0.0.1:8765` 已被运行中服务占用，继续跳过固定 8765 端口测试（`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`）；
   - 全程未调用真实付费外网模型，真实模型链路经离线协议与单测覆盖；
-  - **用户签核状态**：**2026-12-03 用户已签核通过 `P13-A`，批准提交推送并启动 `P13-B`**。
+  - **用户签核状态**：**2026-12-03 用户已签核通过 `P13-A`，批准提交推送并启动 `P13-B`**（交付提交 `561d980`，已推送至 `origin/main`）。
+
+---
+
+## 六、P13-B 独立验收与签核记录
+
+- **实施子代理**：`devlearn-p13-executor`，**验收官独立复核结论**：**建议签核通过 `P13-B`**（待用户最终签核并授权 `git commit` / `git push`）。
+- **护栏核验**：0 新增运行依赖；0 新增源码文件；0 额外数据库迁移（维持 `PRAGMA user_version = 11`）；用户独立编辑 `docs/DevLearn-guide-V1.2/MASTER_GUIDE.md` 未触碰。
+- **Pi SDK 1.6.0 源码核验修正**：经实查 `@earendil-works/pi-coding-agent@1.6.0` 的 `agent-session.d.ts` 与 `agent-session.js`，1.6.0 实际发射的压缩事件名为 `compaction_start` / `compaction_end`（而非草稿估算的 `auto_compaction_start`），`agent/src/session.ts` 已按真实 SDK 事件名订阅，并在压缩完成后优先读取 `compaction_end.result.estimatedTokensAfter` 与 `session.getContextUsage()` 透出上下文占用率。
+- **独立复核命令与结果**：
+  - `backend\.venv\Scripts\python.exe scripts/export_api.py` + `pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check`：退出 `0`；
+  - `pnpm --filter devlearn-agent build` + `pnpm --filter devlearn-web exec tsc --noEmit` + `pnpm --filter devlearn-web build`：退出 `0`（最新产物 `index-D3Hh4XQL.js` / `index-oShRbi1z.css` / `Editor-CbA8oR4R.js`）；
+  - P9-D CSS Token 审计（`frontend/src/style.css`、`frontend/src/author.css`）：`0` 违规；
+  - `node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs`：`21/21 passed`（实证 75% 阈值 `shouldCompact`、压缩失败不毁已生成回答、`projectContext` 动态注入 `before_agent_start` 且连续 3 轮不写入 `.jsonl`）；
+  - `backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q`：`85 passed, 2 skipped`（含本机只读 `Guided` 真实模型、`Assist` 边界保护、图谱自由问答与真实模型、孤儿与 30 天过期旧 `epoch` 静默清理、`POST /api/sessions/clear` 与进度/笔记保留）；
+  - 隔离端口 Edge 回归（Edge `158.0.4370.45`）：`test/course_browser.mjs`、`test/author_browser.mjs --workbench-visual`（含长代码块零外层横滚及导师侧栏可拖宽至 `>560px` 回归）、`--visual`、`--assistant` 全部退出 `0`；
+  - 视觉实审：`test-results/p8/author/p13b-graph-tutor-desktop.png`、`p13b-graph-tutor-mobile.png`、`p13b-settings-clear-cache.png`、`desktop-first-lesson.png`（`1440×900` 与 `390×844` 零溢出）。
+- **用户实机体验追加修复（2026-12-03）**：
+  - 修复 `.tutor-thread` / `.tutor-turn` CSS Grid 缺少 `minmax(0, 1fr)` 导致长 `<pre>` 代码块撑宽整张卡片、引发外层横滚并裁切中文正文的问题（[style.css](../frontend/src/style.css)）；
+  - 将右侧导师侧栏拖拽上限由固定 `440px` 升级为视口自适应 `rightMaxFor(viewportWidth, railWidth)`（`1440px` 屏可达 `748px`、`1920px` 屏可达 `760px`，同时保底留出中间内容区 `≥ 380px`，[Workspace.tsx](../frontend/src/Workspace.tsx)），并补齐 E2E 回归（[author_browser.mjs](../test/author_browser.mjs)）。
+- **未验证项与说明**：
+  - 因本机 `127.0.0.1:8765` 已被运行中服务占用，继续跳过固定 8765 端口测试（`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`）；
+  - 全程未调用真实付费外网模型，75% 压缩与真实模型链路均经固定版本 Pi SDK 离线运行时与协议单测覆盖；
+  - **用户签核状态**：**2026-12-03 用户已签核通过 `P13-B` 并批准提交推送**（`P13` 全部两批闭环完成）。

@@ -45,8 +45,11 @@ const RAIL_MIN = 180;
 const RAIL_MAX = 280;
 const RIGHT_DEFAULT = 300;
 const RIGHT_MIN = 265;
-const RIGHT_MAX = 440;
+const RIGHT_MAX_CEIL = 760;
+const CENTER_MIN = 380;
 const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
+const rightMaxFor = (viewportWidth: number, railWidth: number) =>
+  Math.max(RIGHT_MIN, Math.min(RIGHT_MAX_CEIL, Math.floor(viewportWidth * 0.52), viewportWidth - railWidth - CENTER_MIN));
 
 function readStoredZone(): string {
   try {
@@ -93,6 +96,7 @@ export function Workspace() {
   const bindingTrigger = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
+  const [sessionsClearedTick, setSessionsClearedTick] = useState(0);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const [bindingRoot, setBindingRoot] = useState("");
   const [bindingAction, setBindingAction] = useState("read");
@@ -146,6 +150,8 @@ export function Workspace() {
   const previews = useRef(new Map<string, Draft>());
   const [rail, setRail] = useState(RAIL_DEFAULT);
   const [right, setRight] = useState(RIGHT_DEFAULT);
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
+  const rightMax = viewportWidth > 850 ? rightMaxFor(viewportWidth, rail) : RIGHT_MAX_CEIL;
   const [layoutResetNotice, setLayoutResetNotice] = useState("");
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
@@ -201,6 +207,24 @@ export function Workspace() {
   useEffect(() => {
     if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
   }, [rail, right]);
+  useEffect(() => {
+    const onResize = () => {
+      const nextWidth = window.innerWidth;
+      setViewportWidth(nextWidth);
+      if (nextWidth <= 850) return;
+      setRail((currentRail) => {
+        const clampedRail = clampWidth(currentRail, RAIL_MIN, RAIL_MAX);
+        setRight((currentRight) => clampWidth(currentRight, RIGHT_MIN, rightMaxFor(nextWidth, clampedRail)));
+        return clampedRail;
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useEffect(() => {
+    if (viewportWidth <= 850) return;
+    setRight((current) => clampWidth(current, RIGHT_MIN, rightMax));
+  }, [rightMax, viewportWidth]);
   useEffect(() => {
     if (!layoutResetNotice) return;
     const timer = window.setTimeout(() => setLayoutResetNotice(""), 3500);
@@ -793,9 +817,11 @@ export function Workspace() {
     if (!origin) return;
     const delta = event.clientX - origin.startX;
     if (origin.side === "left") {
-      setRail(clampWidth(origin.startWidth + delta, RAIL_MIN, RAIL_MAX));
+      const nextRail = clampWidth(origin.startWidth + delta, RAIL_MIN, RAIL_MAX);
+      setRail(nextRail);
+      setRight((current) => clampWidth(current, RIGHT_MIN, rightMaxFor(viewportWidth, nextRail)));
     } else {
-      setRight(clampWidth(origin.startWidth - delta, RIGHT_MIN, RIGHT_MAX));
+      setRight(clampWidth(origin.startWidth - delta, RIGHT_MIN, rightMax));
     }
   }
 
@@ -817,7 +843,7 @@ export function Workspace() {
     if (side === "left") {
       setRail((value) => clampWidth(value + stepPx, RAIL_MIN, RAIL_MAX));
     } else {
-      setRight((value) => clampWidth(value - stepPx, RIGHT_MIN, RIGHT_MAX));
+      setRight((value) => clampWidth(value - stepPx, RIGHT_MIN, rightMax));
     }
   }
 
@@ -1101,7 +1127,7 @@ export function Workspace() {
             zoneCourses={allProjectPacks
               .filter((item) => (item.knowledgePack ?? defaultZone) === knowledge.packId)
               .map((item) => ({ id: item.id, title: item.title }))}
-            explaining={tutorBusy || !course} explain={(relation) => {
+            explaining={tutorBusy} explain={(relation) => {
               setGraphTutorOpen(true);
               setPanel("导师");
               tutor.current?.explain(relation);
@@ -1221,7 +1247,7 @@ export function Workspace() {
       </main>
       <div className="pane-splitter pane-splitter-right" role="separator" tabIndex={0}
         aria-orientation="vertical" aria-label="调整导师栏宽度"
-        aria-valuemin={RIGHT_MIN} aria-valuemax={RIGHT_MAX} aria-valuenow={right}
+        aria-valuemin={RIGHT_MIN} aria-valuemax={rightMax} aria-valuenow={right}
         data-dragging={resizing === "right" || undefined}
         onPointerDown={(event) => startResize("right", event)}
         onPointerMove={moveResize}
@@ -1252,6 +1278,7 @@ export function Workspace() {
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}
           disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
           settingsVersion={settingsVersion}
+          sessionsClearedTick={sessionsClearedTick}
           onOpenSettings={() => setSettingsOpen(true)}
           onProposal={(id) => void diskChange("proposal", id)}
           selection={selected.key === lessonKey ? selected.selection : ""}
@@ -1286,6 +1313,7 @@ export function Workspace() {
         open={settingsOpen}
         onClose={closeSettingsDialog}
         onSaved={() => setSettingsVersion((value) => value + 1)}
+        onSessionsCleared={() => setSessionsClearedTick((value) => value + 1)}
       />
       {zoneDialogOpen && (
         <div

@@ -173,6 +173,11 @@ class SessionResetResponse(BaseModel):
     sessionEpoch: int
 
 
+class SessionClearResponse(BaseModel):
+    cleared: Literal[True] = True
+    removedDirs: int
+
+
 @app.post("/api/sessions/reset", response_model=SessionResetResponse)
 async def reset_session(body: SessionResetRequest, request: Request):
     manager = request.app.state.manager
@@ -199,6 +204,11 @@ async def reset_session(body: SessionResetRequest, request: Request):
     except sqlite3.Error as exc:
         raise HTTPException(503, "无法重置对话，请重试") from exc
     return SessionResetResponse(scope=scope, sessionEpoch=epoch)
+
+
+@app.post("/api/sessions/clear", response_model=SessionClearResponse)
+async def clear_sessions(request: Request):
+    return await request.app.state.manager.clear_sessions()
 
 
 @app.get("/api/projects/{project}", response_model=CourseView)

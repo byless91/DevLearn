@@ -492,6 +492,7 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
         raise
     except sqlite3.Error as exc:
         raise HTTPException(503, "专区删除失败，请重试") from exc
+    manager.cleanup_sessions()
     return ZoneRemoved(id=zone_id)
 
 

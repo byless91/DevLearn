@@ -1,7 +1,10 @@
 from datetime import datetime, timezone
+import hashlib
 import json
+import shutil
 import sqlite3
 import logging
+import time
 from pathlib import Path
 
 LOG_REASONS = {
@@ -11,6 +14,40 @@ LOG_REASONS = {
     "check_bad_result", "check_output_limit", "check_unavailable",
     "skill_unavailable", "invalid_author_result",
 }
+
+
+def pi_session_dir_name(scope: str, epoch: int) -> str:
+    """Deterministic Pi session folder hash matching agent/src/session.ts."""
+    raw = json.dumps([scope, epoch], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _is_orphan_scope(scope: str, valid_courses: set[str], valid_zones: set[str]) -> bool:
+    if scope.startswith("course:"):
+        parts = scope.split(":")
+        return len(parts) >= 2 and parts[1] not in valid_courses
+    if scope.startswith("graph:"):
+        zone_id = scope.split(":", 1)[1]
+        return bool(zone_id) and zone_id not in valid_zones
+    if scope.startswith("node:"):
+        parts = scope.split(":")
+        return len(parts) >= 2 and parts[1] not in valid_zones
+    return False
+
+
+def _dir_latest_mtime(path: Path) -> float:
+    latest = path.stat().st_mtime
+    try:
+        for child in path.iterdir():
+            if child.is_symlink():
+                continue
+            try:
+                latest = max(latest, child.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return latest
 
 
 class History:
@@ -111,6 +148,13 @@ class History:
                     json.dumps(run.view(), ensure_ascii=False),
                 ),
             )
+            if run.canonical_scope and run.session_epoch is not None and not run.author_kind:
+                now = datetime.now(timezone.utc).isoformat()
+                self.db.execute(
+                    "INSERT INTO tutor_sessions VALUES(?,?,?) "
+                    "ON CONFLICT(scope) DO UPDATE SET updated_at = excluded.updated_at",
+                    (run.canonical_scope, run.session_epoch, now),
+                )
 
     def finish(self, run):
         view = run.view()
@@ -125,6 +169,7 @@ class History:
                 and run.body.relation is None
                 and run.body.testToken is None
                 and getattr(run.body, "node", None) is None
+                and getattr(run.body, "graph", None) is None
             ):
                 self.db.execute(
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
@@ -152,6 +197,7 @@ class History:
                 "author" if session_id.startswith("author/")
                 else "check" if context.get("check")
                 else "relation" if context.get("relation")
+                else "graph" if context.get("graph")
                 else "node" if context.get("node")
                 else "tutor"
             ),
@@ -236,6 +282,7 @@ class History:
                 clauses.append(
                     "(json_extract(view,'$.scope') IS NULL AND workspace = ? "
                     "AND json_extract(view,'$.context.relation') IS NULL "
+                    "AND json_extract(view,'$.context.graph') IS NULL "
                     "AND json_extract(view,'$.context.node') IS NULL)"
                 )
                 params.append(legacy_workspace)
@@ -268,6 +315,7 @@ class History:
             "SELECT view FROM runs WHERE step=? "
             "AND json_extract(view,'$.context.check') IS NULL "
             "AND json_extract(view,'$.context.relation') IS NULL "
+            "AND json_extract(view,'$.context.graph') IS NULL "
             "AND json_extract(view,'$.context.node') IS NULL "
             "AND ((json_extract(view,'$.scope') = ? AND COALESCE(json_extract(view,'$.sessionEpoch'), 0) = ?) "
             "OR (? = 0 AND json_extract(view,'$.scope') IS NULL AND workspace = ?)) "
@@ -290,6 +338,7 @@ class History:
         row = self.db.execute(
             "SELECT view FROM runs WHERE workspace=? AND step=? "
             "AND json_extract(view,'$.context.relation') IS NULL "
+            "AND json_extract(view,'$.context.graph') IS NULL "
             "AND json_extract(view,'$.context.node') IS NULL "
             "AND json_extract(view,'$.context.check') IS NULL ORDER BY rowid DESC LIMIT 1",
             (workspace, step),
@@ -310,3 +359,95 @@ class History:
             (workspace, step),
         ).fetchone()
         return json.loads(row[0]) if row else None
+
+    def cleanup_pi_sessions(
+        self,
+        sessions_root: Path,
+        valid_courses: set[str],
+        valid_zones: set[str],
+        *,
+        max_archived_age_days: int = 30,
+        now: float | None = None,
+    ) -> int:
+        current_time = time.time() if now is None else now
+        cutoff = current_time - max_archived_age_days * 86400
+        active_epochs: dict[str, int] = {}
+        hash_to_meta: dict[str, tuple[str, int]] = {}
+        orphan_scopes: set[str] = set()
+
+        for scope, epoch in self.db.execute("SELECT scope, epoch FROM tutor_sessions").fetchall():
+            ep = int(epoch)
+            active_epochs[scope] = ep
+            if _is_orphan_scope(scope, valid_courses, valid_zones):
+                orphan_scopes.add(scope)
+            for candidate_epoch in range(0, min(ep + 1, 200)):
+                hash_to_meta[pi_session_dir_name(scope, candidate_epoch)] = (scope, candidate_epoch)
+
+        for scope, epoch in self.db.execute(
+            "SELECT DISTINCT json_extract(view,'$.scope'), COALESCE(json_extract(view,'$.sessionEpoch'), 0) "
+            "FROM runs WHERE json_extract(view,'$.scope') IS NOT NULL"
+        ).fetchall():
+            ep = int(epoch)
+            active_epochs.setdefault(scope, ep)
+            if ep > active_epochs[scope]:
+                active_epochs[scope] = ep
+            if _is_orphan_scope(scope, valid_courses, valid_zones):
+                orphan_scopes.add(scope)
+            hash_to_meta[pi_session_dir_name(scope, ep)] = (scope, ep)
+
+        removed = 0
+        if sessions_root.is_dir():
+            for entry in list(sessions_root.iterdir()):
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                meta = hash_to_meta.get(entry.name)
+                if meta is None:
+                    marker = entry / "scope.json"
+                    if marker.is_file() and not marker.is_symlink():
+                        try:
+                            raw = json.loads(marker.read_text(encoding="utf-8"))
+                            if (
+                                isinstance(raw, dict)
+                                and isinstance(raw.get("scope"), str)
+                                and isinstance(raw.get("epoch"), int)
+                            ):
+                                meta = (raw["scope"], raw["epoch"])
+                        except (OSError, ValueError):
+                            meta = None
+                if meta is None:
+                    continue
+                scope, epoch = meta
+                is_orphan = _is_orphan_scope(scope, valid_courses, valid_zones)
+                is_expired_archive = (
+                    not is_orphan
+                    and epoch < active_epochs.get(scope, 0)
+                    and _dir_latest_mtime(entry) < cutoff
+                )
+                if is_orphan or is_expired_archive:
+                    try:
+                        shutil.rmtree(entry)
+                        removed += 1
+                    except OSError:
+                        pass
+
+        if orphan_scopes:
+            with self.db:
+                for scope in orphan_scopes:
+                    self.db.execute("DELETE FROM tutor_sessions WHERE scope=?", (scope,))
+        return removed
+
+    def clear_all_tutor_sessions(self, sessions_root: Path) -> int:
+        removed = 0
+        if sessions_root.is_dir():
+            for entry in list(sessions_root.iterdir()):
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                try:
+                    shutil.rmtree(entry)
+                    removed += 1
+                except OSError:
+                    pass
+        with self.db:
+            self.db.execute("DELETE FROM runs WHERE json_extract(view,'$.context.check') IS NULL")
+            self.db.execute("DELETE FROM tutor_sessions")
+        return removed

@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildTeachingPrompt,
+  compactionSettingsForWindow,
+  createTeachingSession,
   runPrompt,
   simulateCourseGuidance,
+  simulateGraphGuidance,
   simulateNodeGuidance,
   simulateProjectGuidance,
 } from "../agent/dist/session.js";
@@ -112,7 +115,7 @@ test("cancelled SDK execution retains known usage once", async () => {
   ]);
 });
 import { learningSession } from "../agent/dist/session.js";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -138,7 +141,7 @@ test("Pi resumes within one course/workspace and isolates the other workspace", 
   assert.equal(p1.buildSessionContext().messages.length, 0);
 });
 
-test("buildTeachingPrompt isolates external project context inside XML boundary", () => {
+test("buildTeachingPrompt omits external project context from persisted user prompt", () => {
   const withoutProject = buildTeachingPrompt({
     exercise: false,
     context: { step: "spec-first" },
@@ -161,9 +164,8 @@ test("buildTeachingPrompt isolates external project context inside XML boundary"
     question: "帮我拆解核心入口",
     projectContext,
   });
-  assert.ok(withProject.includes("<external_project_context>\n"));
-  assert.ok(withProject.includes("\n</external_project_context>"));
-  assert.ok(withProject.includes("src/main.py"));
+  assert.ok(!withProject.includes("<external_project_context>"));
+  assert.ok(!withProject.includes("src/main.py"));
 
   const miniWithProject = buildTeachingPrompt({
     exercise: true,
@@ -172,7 +174,7 @@ test("buildTeachingPrompt isolates external project context inside XML boundary"
     projectContext,
   });
   assert.ok(!miniWithProject.includes("先调用 exercise_feedback"));
-  assert.ok(miniWithProject.includes("<external_project_context>\n"));
+  assert.ok(!miniWithProject.includes("<external_project_context>"));
   assert.ok(miniWithProject.includes("请结合同步的项目代码回答我的自定义问题"));
 });
 
@@ -221,7 +223,7 @@ test("buildTeachingPrompt and simulateNodeGuidance isolate knowledge node contex
   assert.ok(!prompt.includes("先调用 exercise_feedback"));
   assert.ok(prompt.includes("<knowledge_node_context>\n"));
   assert.ok(prompt.includes("\n</knowledge_node_context>"));
-  assert.ok(prompt.includes("<external_project_context>\n"));
+  assert.ok(!prompt.includes("<external_project_context>"));
   assert.ok(prompt.includes("工具调用为什么需要 call_id？"));
 
   const reply = simulateNodeGuidance(nodeContext, projectContext);
@@ -379,4 +381,304 @@ test("simulateCourseGuidance distinguishes guided vs direct, cites failure summa
   assert.ok(directText.includes("直接核对清单"));
   assert.ok(!directText.includes("先验证一个可观察结果"));
   assert.ok(!directText.includes("RESTRICTED_EXERCISE_FEEDBACK_SECRET"));
+});
+
+test("compactionSettingsForWindow calibrates 75% threshold with Pi SDK shouldCompact", async () => {
+  const { shouldCompact } = await import(
+    "../agent/node_modules/@earendil-works/pi-coding-agent/dist/core/compaction/compaction.js"
+  );
+  const settings = compactionSettingsForWindow(32768);
+  assert.deepEqual(settings, {
+    enabled: true,
+    reserveTokens: 8192,
+    keepRecentTokens: 8192,
+  });
+  assert.equal(shouldCompact(24576, 32768, settings), false);
+  assert.equal(shouldCompact(24577, 32768, settings), true);
+});
+
+test("runPrompt emits compaction events, preserves completed answer on compaction failure, and exposes contextUsage", async () => {
+  const okFrames = [];
+  const okSession = {
+    ...fixture([
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "已完成回答" } },
+      assistant("stop"),
+      { type: "compaction_start", reason: "threshold" },
+      {
+        type: "compaction_end",
+        reason: "threshold",
+        result: { summary: "s", firstKeptEntryId: "e1", tokensBefore: 25000, estimatedTokensAfter: 6400 },
+        aborted: false,
+        willRetry: false,
+      },
+      settled,
+    ]),
+    getContextUsage: () => ({ tokens: null, contextWindow: 32768, percent: null }),
+  };
+  await runPrompt(okSession, command, [], signal, async (kind, data) => okFrames.push({ kind, data }));
+  assert.deepEqual(
+    okFrames.filter((f) => f.kind === "compaction").map((f) => f.data),
+    [
+      { stage: "start", compacted: false, reason: "threshold" },
+      { stage: "end", compacted: true, reason: "threshold" },
+    ],
+  );
+  const okUsage = okFrames.find((f) => f.kind === "usage")?.data;
+  assert.deepEqual(okUsage.contextUsage, { tokens: 6400, contextWindow: 32768, percent: 19.5 });
+
+  // Compaction failure must NOT turn a completed answer into a failed run.
+  const failFrames = [];
+  const failCompactSession = {
+    ...fixture([
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "正常回答不受影响" } },
+      assistant("stop"),
+      { type: "compaction_start", reason: "threshold" },
+      {
+        type: "compaction_end",
+        reason: "threshold",
+        result: undefined,
+        aborted: false,
+        willRetry: false,
+        errorMessage: "Auto-compaction failed: transient timeout",
+      },
+      settled,
+    ]),
+    getContextUsage: () => ({ tokens: 25000, contextWindow: 32768, percent: 76.29 }),
+  };
+  await runPrompt(failCompactSession, command, [], signal, async (kind, data) => failFrames.push({ kind, data }));
+  assert.deepEqual(
+    failFrames.filter((f) => f.kind === "compaction").map((f) => f.data),
+    [
+      { stage: "start", compacted: false, reason: "threshold" },
+      { stage: "end", compacted: false, reason: "threshold" },
+    ],
+  );
+  assert.equal(failFrames.find((f) => f.kind === "delta")?.data.text, "正常回答不受影响");
+  assert.deepEqual(failFrames.find((f) => f.kind === "usage")?.data.contextUsage, {
+    tokens: 25000,
+    contextWindow: 32768,
+    percent: 76.3,
+  });
+});
+
+test("projectContext injects dynamically via before_agent_start without persisting into Pi .jsonl across 3 turns", async () => {
+  process.env.PI_OFFLINE = "1";
+  const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+  const root = await mkdtemp(join(tmpdir(), "devlearn-dynamic-proj-"));
+  const seenSystemPrompts = [];
+  const runtime = await sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => assert.fail("writes disabled"),
+      delete: async () => assert.fail("delete disabled"),
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  });
+  runtime.registerProvider("do-code", {
+    baseUrl: "http://127.0.0.1:1",
+    api: "p13b-fixture",
+    models: [{
+      id: "deepseek-v4.1-flash",
+      name: "deepseek-v4.1-flash",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 32768,
+      maxTokens: 2048,
+    }],
+    streamSimple(model, context) {
+      const system = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+        .join("\n");
+      seenSystemPrompts.push(system);
+      const message = {
+        role: "assistant",
+        content: [{ type: "text", text: "已结合上下文回复。" }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason: "stop",
+        timestamp: Date.now(),
+        usage: {
+          input: 120,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 140,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      };
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "start", partial: { ...message, content: [] } };
+          yield { type: "done", reason: "stop", message };
+        },
+        async result() { return message; },
+      };
+    },
+  });
+  await runtime.setRuntimeApiKey("do-code", "P13B_FIXTURE_KEY");
+  const model = runtime.getModel("do-code", "deepseek-v4.1-flash");
+  const marker = "UNIQUE_EXTERNAL_REPO_SOURCE_MARKER_9911";
+  const projectContext = {
+    sourceType: "github",
+    sourceRef: "owner/repo-a",
+    tree: "src/app.py",
+    files: [{ path: "src/app.py", reason: "核心入口", content: `def run():\n    return "${marker}"\n` }],
+  };
+
+  for (let turn = 1; turn <= 3; turn += 1) {
+    const cmd = {
+      v: 1,
+      type: "start",
+      runId: `r${turn}`,
+      requestId: `req${turn}`,
+      mode: "real",
+      exercise: false,
+      question: `第 ${turn} 轮提问`,
+      sessionScope: "course:mini-agent:1.0.0:practice-a",
+      sessionEpoch: 0,
+      modelId: "deepseek-v4.1-flash",
+      projectContext,
+      context: {
+        project: "mini-agent",
+        workspace: "practice-a",
+        step: "tools",
+        objective: "理解外部项目结构",
+        file: "loop.py",
+        version: 1,
+        selection: "",
+        packVersion: "1.0.0",
+      },
+    };
+    const { session } = await createTeachingSession(cmd, root, runtime, model, []);
+    try {
+      assert.deepEqual(session.settingsManager.getCompactionSettings(model), {
+        enabled: true,
+        reserveTokens: 8192,
+        keepRecentTokens: 8192,
+      });
+      await runPrompt(session, cmd, [], signal, async () => {});
+    } finally {
+      session.dispose();
+    }
+  }
+
+  // Turn 4 after unbinding external project: old source code must vanish immediately from systemPrompt!
+  const unboundCmd = {
+    v: 1,
+    type: "start",
+    runId: "r4",
+    requestId: "req4",
+    mode: "real",
+    exercise: false,
+    question: "解绑外部仓库后的提问",
+    sessionScope: "course:mini-agent:1.0.0:practice-a",
+    sessionEpoch: 0,
+    modelId: "deepseek-v4.1-flash",
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      objective: "理解外部项目结构",
+      file: "loop.py",
+      version: 1,
+      selection: "",
+      packVersion: "1.0.0",
+    },
+  };
+  const { session: session4 } = await createTeachingSession(unboundCmd, root, runtime, model, []);
+  try {
+    await runPrompt(session4, unboundCmd, [], signal, async () => {});
+  } finally {
+    session4.dispose();
+  }
+
+  assert.equal(seenSystemPrompts.length, 4);
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(seenSystemPrompts[i].includes("<external_project_context>"));
+    assert.ok(seenSystemPrompts[i].includes(marker));
+  }
+  assert.ok(!seenSystemPrompts[3].includes("<external_project_context>"));
+  assert.ok(!seenSystemPrompts[3].includes(marker));
+
+  // Verify the Pi .jsonl transcript on disk does NOT contain external project source code at all!
+  const sessionsRoot = join(root, "sessions");
+  const sessionDirs = await readdir(sessionsRoot);
+  assert.equal(sessionDirs.length, 1);
+  const files = await readdir(join(sessionsRoot, sessionDirs[0]));
+  const jsonlFiles = files.filter((f) => f.endsWith(".jsonl"));
+  assert.ok(jsonlFiles.length >= 1);
+  assert.ok(files.includes("scope.json"));
+  const transcript = await readFile(join(sessionsRoot, sessionDirs[0], jsonlFiles[0]), "utf8");
+  assert.ok(!transcript.includes("<external_project_context>"));
+  assert.ok(!transcript.includes(marker));
+  assert.ok(transcript.includes("第 1 轮提问"));
+  assert.ok(transcript.includes("第 3 轮提问"));
+});
+
+test("buildTeachingPrompt and simulateGraphGuidance handle Knowledge Graph free Q&A", () => {
+  const graphContext = {
+    packId: "agent-development",
+    packTitle: "Agent 开发",
+    packSummary: "围绕 Agent Loop、消息状态与工具调用构建 Agent 工程能力。",
+    node: {
+      id: "tools",
+      title: "工具调用",
+      type: "concept",
+      summary: "模型输出结构化工具请求，由宿主执行并回填结果。",
+    },
+    neighbors: [
+      {
+        id: "loop.uses.tools",
+        source: "Agent Loop",
+        label: "使用",
+        target: "工具调用",
+        reason: "循环在每轮检查并执行模型发起的工具调用。",
+      },
+    ],
+  };
+  const prompt = buildTeachingPrompt({
+    exercise: true,
+    teachingStyle: "guided",
+    question: "工具调用和 Agent Loop 是怎么协作的？",
+    graphContext,
+    context: {
+      step: "tools",
+      graph: { packId: "agent-development", packTitle: "Agent 开发", nodeId: "tools", nodeTitle: "工具调用" },
+    },
+  });
+  assert.ok(!prompt.includes("先调用 exercise_feedback"));
+  assert.ok(prompt.includes("<knowledge_graph_context>\n"));
+  assert.ok(prompt.includes("loop.uses.tools"));
+  assert.ok(prompt.includes("工具调用和 Agent Loop 是怎么协作的？"));
+
+  const guided = simulateGraphGuidance(graphContext, "工具调用和 Agent Loop 是怎么协作的？", {
+    teachingStyle: "guided",
+  }).join("");
+  assert.ok(guided.includes("工具调用"));
+  assert.ok(guided.includes("Agent Loop · 使用 → 工具调用"));
+  assert.ok(guided.includes("试着用一句话说明"));
+
+  const overview = simulateGraphGuidance(
+    {
+      packId: "vibe-coding",
+      packTitle: "Vibe Coding",
+      packSummary: "规格驱动与上下文工程",
+      neighbors: [],
+      nodesOverview: [
+        { id: "spec", title: "规格先行", type: "pattern" },
+        { id: "diff", title: "Diff 审查", type: "pattern" },
+      ],
+    },
+    "这个专区应该从哪里开始学？",
+    { teachingStyle: "direct" },
+  ).join("");
+  assert.ok(overview.includes("Vibe Coding"));
+  assert.ok(overview.includes("规格先行"));
+  assert.ok(overview.includes("速查要点"));
 });

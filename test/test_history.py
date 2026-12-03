@@ -183,3 +183,144 @@ def test_storage_refuses_start(client):
     )
     assert client.post("/api/runs", json={"key": str(uuid.uuid4())}).status_code == 503
     assert app.state.manager.active is None
+
+
+def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_path, monkeypatch):
+    import os
+    import time
+    from backend.app.storage import pi_session_dir_name
+
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    def pair(c):
+        c.headers.update({"Origin": BASE})
+        c.headers["X-CSRF-Token"] = c.post(
+            "/api/pair", json={"code": app.state.auth.code}
+        ).json()["csrf"]
+
+    sessions_root = profile / "worker" / "sessions"
+    active_scope = "course:mini-agent:1.0.0:practice-a"
+    orphan_course_scope = "course:deleted-course:1.0.0:practice-a"
+    orphan_zone_scope = "graph:deleted-zone"
+
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        # Create progress, knowledge note, custom zone, tutor preference, and tutor chat turns.
+        assert c.post(
+            "/api/progress",
+            json={"workspace": "practice-a", "step": "messages", "packVersion": "1.0.0"},
+        ).status_code == 200
+        assert c.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={"markdown": "## 我的笔记\n\n保留不可删除", "resources": []},
+        ).status_code == 200
+        zone_resp = c.post("/api/zones", json={"title": "保留测试专区", "summary": "验证清空缓存不删专区"})
+        assert zone_resp.status_code == 200, zone_resp.text
+        zone_id = zone_resp.json()["packId"]
+        assert c.post(
+            "/api/settings/tutor",
+            json={"modelId": "glm-5.3-flashx", "skillEnabled": False},
+        ).status_code == 200
+
+        # Run 1 turn in epoch 0, then reset to epoch 1 & run 1 turn in epoch 1.
+        r0, _ = outcome(c, start(c, step="messages", question="第 0 轮对话"))
+        assert r0["sessionEpoch"] == 0
+        assert c.post("/api/sessions/reset", json={"kind": "course", "workspace": "practice-a"}).status_code == 200
+        r1, _ = outcome(c, start(c, step="messages", question="第 1 轮对话"))
+        assert r1["sessionEpoch"] == 1
+        graph_run, _ = outcome(
+            c,
+            start(c, question="图谱自由提问", graph={"packId": zone_id}),
+        )
+        assert graph_run["scope"] == f"graph:{zone_id}"
+
+    # Seed Pi session folders on disk:
+    # 1. active epoch 1 (must survive cleanup)
+    # 2. archived epoch 0 older than 31 days (must be silently cleaned on startup)
+    # 3. orphan deleted-course dir & orphan deleted-zone dir (must be silently cleaned on startup)
+    sessions_root.mkdir(parents=True, exist_ok=True)
+    active_dir = sessions_root / pi_session_dir_name(active_scope, 1)
+    active_dir.mkdir(parents=True, exist_ok=True)
+    (active_dir / "active.jsonl").write_text("{}\n", encoding="utf-8")
+
+    old_epoch_dir = sessions_root / pi_session_dir_name(active_scope, 0)
+    old_epoch_dir.mkdir(parents=True, exist_ok=True)
+    old_file = old_epoch_dir / "old.jsonl"
+    old_file.write_text("{}\n", encoding="utf-8")
+    stale_ts = time.time() - 35 * 86400
+    os.utime(old_file, (stale_ts, stale_ts))
+    os.utime(old_epoch_dir, (stale_ts, stale_ts))
+
+    orphan_course_dir = sessions_root / pi_session_dir_name(orphan_course_scope, 0)
+    orphan_course_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_course_dir / "scope.json").write_text(
+        json.dumps({"scope": orphan_course_scope, "epoch": 0}), encoding="utf-8"
+    )
+
+    orphan_zone_dir = sessions_root / pi_session_dir_name(orphan_zone_scope, 0)
+    orphan_zone_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_zone_dir / "scope.json").write_text(
+        json.dumps({"scope": orphan_zone_scope, "epoch": 0}), encoding="utf-8"
+    )
+
+    zone_session_dir = sessions_root / pi_session_dir_name(f"graph:{zone_id}", 0)
+    zone_session_dir.mkdir(parents=True, exist_ok=True)
+    (zone_session_dir / "scope.json").write_text(
+        json.dumps({"scope": f"graph:{zone_id}", "epoch": 0}), encoding="utf-8"
+    )
+
+    # Restart app: Manager.__init__ silently cleans orphan dirs & >30d archived old epoch while keeping active dirs.
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert active_dir.is_dir()
+        assert zone_session_dir.is_dir()
+        assert not old_epoch_dir.exists()
+        assert not orphan_course_dir.exists()
+        assert not orphan_zone_dir.exists()
+
+        # Deleting a custom zone silently cleans its Pi session directory too.
+        zone_to_delete = c.post("/api/zones", json={"title": "临时待删专区", "summary": "测试删专区清会话"}).json()
+        temp_zone_id = zone_to_delete["packId"]
+        temp_zone_dir = sessions_root / pi_session_dir_name(f"graph:{temp_zone_id}", 0)
+        temp_zone_dir.mkdir(parents=True, exist_ok=True)
+        (temp_zone_dir / "scope.json").write_text(
+            json.dumps({"scope": f"graph:{temp_zone_id}", "epoch": 0}), encoding="utf-8"
+        )
+        assert c.post(f"/api/zones/{temp_zone_id}/remove", json={"revision": 1}).status_code == 200
+        assert not temp_zone_dir.exists()
+
+        # POST /api/sessions/clear: CSRF rejected -> 403.
+        assert c.post("/api/sessions/clear", headers={"X-CSRF-Token": "wrong"}).status_code == 403
+
+        # POST /api/sessions/clear while a run is active -> 409.
+        manager = app.state.manager
+        manager.active = "busy-run"
+        try:
+            assert c.post("/api/sessions/clear").status_code == 409
+        finally:
+            manager.active = None
+
+        # Valid clear removes all Pi session dirs & resets chat history while preserving progress, notes, zones, prefs.
+        cleared = c.post("/api/sessions/clear")
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["cleared"] is True
+        assert cleared.json()["removedDirs"] >= 2
+        assert not active_dir.exists()
+        assert not zone_session_dir.exists()
+
+        hist = c.get("/api/history?workspace=practice-a&step=messages").json()
+        assert hist["turns"] == []
+        assert hist["last"] is None
+        assert hist["sessionEpoch"] == 0
+        assert hist["progress"] == "completed"
+
+        graph_hist = c.get(f"/api/history?kind=graph&packId={zone_id}").json()
+        assert graph_hist["turns"] == []
+
+        note = c.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert "保留不可删除" in note["markdown"]
+        zones = c.get("/api/zones").json()
+        assert any(z["id"] == zone_id for z in zones)
+        settings = c.get("/api/settings/tutor").json()
+        assert settings["preferences"] == {"modelId": "glm-5.3-flashx", "skillEnabled": False}

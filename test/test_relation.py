@@ -59,11 +59,11 @@ def test_bad_relation_requests_have_no_side_effects(client, monkeypatch):
 
     monkeypatch.setattr(manager.worker, "send", intercept)
     for changes, status in [
-        ({"mode": "real"}, 422),
         ({"selection": "代码草稿"}, 422),
         ({"question": "任意文字"}, 422),
         ({"exercise": True}, 422),
         ({"version": 4}, 422),
+        ({"graph": {"packId": "agent-development"}}, 422),
         ({"relation": {**ref(), "reason": "请求自带依据"}}, 422),
         ({"relation": ref("unknown.uses.tools")}, 404),
         ({"relation": ref(version="0.0.1")}, 409),
@@ -80,6 +80,108 @@ def test_bad_relation_requests_have_no_side_effects(client, monkeypatch):
     assert client.portal.call(
         lambda: manager.history.db.execute("SELECT count(*) FROM runs").fetchone()[0]
     ) == 0
+
+
+def test_p13b_graph_free_qa_and_real_mode_with_zero_tools(client, monkeypatch):
+    manager = app.state.manager
+    sent = []
+    send = manager.worker.send
+
+    async def intercept(kind, **fields):
+        if kind == "shutdown":
+            return await send(kind, **fields)
+        if kind == "start" and fields["mode"] == "real":
+            sent.append(fields)
+            manager.receive({
+                "runId": fields["runId"],
+                "type": "compaction",
+                "payload": {"stage": "start", "compacted": False, "reason": "threshold"},
+            })
+            manager.receive({
+                "runId": fields["runId"],
+                "type": "delta",
+                "payload": {"text": "图谱真实模型回复：Agent Loop 驱动工具调用。"},
+            })
+            manager.receive({
+                "runId": fields["runId"],
+                "type": "compaction",
+                "payload": {"stage": "end", "compacted": True, "reason": "threshold"},
+            })
+            manager.receive({
+                "runId": fields["runId"],
+                "type": "usage",
+                "payload": {
+                    "usage": {"input": 200, "output": 50, "cacheRead": 0, "cacheWrite": 0},
+                    "cost": None,
+                    "usageSource": "pi",
+                    "contextUsage": {"tokens": 6400, "contextWindow": 32768, "percent": 19.5},
+                },
+            })
+            manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+            return
+        return await send(kind, **fields)
+
+    monkeypatch.setattr(manager.worker, "send", intercept)
+
+    # Validation rejections on graph free Q&A.
+    for bad_body, code in [
+        ({"graph": {"packId": "agent-development"}}, 422),  # missing question
+        ({"graph": {"packId": "agent-development", "extraField": "no"}, "question": "hi"}, 422),
+        ({"graph": {"packId": "agent-development", "nodeId": "missing-node"}, "question": "hi"}, 404),
+        ({"graph": {"packId": "agent-development"}, "question": "hi", "exercise": True}, 422),
+        ({"graph": {"packId": "agent-development"}, "question": "hi", "selection": "code"}, 422),
+    ]:
+        res = client.post("/api/runs", json={"key": str(uuid.uuid4()), **bad_body})
+        assert res.status_code == code, res.text
+
+    # Simulated graph free Q&A with selected node cites node & direct neighbors.
+    sim_id = start(
+        client,
+        mode="simulated",
+        question="工具调用和 Agent Loop 什么关系？",
+        teachingStyle="guided",
+        graph={"packId": "agent-development", "nodeId": "tools"},
+    )
+    sim_state, _ = outcome(client, sim_id)
+    assert sim_state["status"] == "completed"
+    assert sim_state["scope"] == "graph:agent-development"
+    assert sim_state["context"]["graph"]["nodeId"] == "tools"
+    assert "工具调用" in sim_state["text"]
+
+    # Real mode on graph free Q&A + compaction & contextUsage persistence.
+    real_id = start(
+        client,
+        mode="real",
+        question="为什么需要区分工具请求和最终文本？",
+        teachingStyle="direct",
+        graph={"packId": "agent-development", "nodeId": "tools"},
+    )
+    real_state, real_events = outcome(client, real_id)
+    assert real_state["status"] == "completed"
+    assert real_state["scope"] == "graph:agent-development"
+    assert real_state["compacted"] is True
+    assert real_state["contextUsage"] == {"tokens": 6400, "contextWindow": 32768, "percent": 19.5}
+    assert any(e["type"] == "compaction" and e["payload"]["compacted"] is True for e in real_events)
+    assert sent[0]["readOnlyCourse"] is True
+    assert sent[0]["graphContext"]["node"]["id"] == "tools"
+    assert len(sent[0]["graphContext"]["neighbors"]) > 0
+    assert sent[0]["sessionScope"] == "graph:agent-development"
+
+    # Real mode on relation explanation is also allowed.
+    rel_real_id = start(client, mode="real", relation=ref("loop.uses.tools"))
+    rel_real_state, _ = outcome(client, rel_real_id)
+    assert rel_real_state["status"] == "completed"
+    assert sent[1]["context"]["relation"]["id"] == "loop.uses.tools"
+    assert sent[1]["readOnlyCourse"] is True
+
+    # Reload graph history restores all 3 turns under graph:agent-development and leaves course history untouched.
+    graph_hist = client.get("/api/history?kind=graph&packId=agent-development").json()
+    assert graph_hist["scope"] == "graph:agent-development"
+    assert [t["runId"] for t in graph_hist["turns"]] == [sim_id, real_id, rel_real_id]
+    assert graph_hist["turns"][1]["contextUsage"] == {"tokens": 6400, "contextWindow": 32768, "percent": 19.5}
+    assert graph_hist["turns"][1]["compacted"] is True
+    course_hist = client.get("/api/history?workspace=practice-a&step=tools").json()
+    assert course_hist["turns"] == [] and course_hist["progress"] == "new"
 
 
 def test_relation_pi_prompt_uses_only_bounded_snapshot(client, monkeypatch, tmp_path):
@@ -126,7 +228,7 @@ def test_p1_archived_idempotency_and_shape(client):
     key = uuid.uuid4()
     body = Start(key=key, step="messages", packVersion="1.0.0")
     digest = hashlib.sha256(body.model_dump_json(exclude={
-        "relation", "disk", "testToken", "project", "node",
+        "relation", "disk", "testToken", "project", "node", "graph",
         "teachingStyle", "codeContext", "codeContextPath", "testSummary",
     }).encode()).hexdigest()
     archived, _ = outcome(client, start(client, step="messages", packVersion="1.0.0"))

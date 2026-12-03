@@ -439,6 +439,7 @@ class Packs:
             key: entry for key, entry in self.confirmed.items()
             if not (entry[0].id == pack_id and entry[0].kind == body.kind)
         }
+        self.manager.cleanup_sessions()
         return PackRemoved(id=pack_id, kind=body.kind)
 
 

@@ -2463,6 +2463,24 @@
         }
       }
     },
+    "/api/sessions/clear": {
+      "post": {
+        "summary": "Clear Sessions",
+        "operationId": "clear_sessions_api_sessions_clear_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionClearResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project}": {
       "get": {
         "summary": "Course",
@@ -3012,6 +3030,27 @@
               }
             ],
             "title": "Steptitle"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
           },
           "result": {
             "anyOf": [
@@ -3577,6 +3616,16 @@
                 "type": "null"
               }
             ]
+          },
+          "graph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphContextBrief"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3590,6 +3639,44 @@
           "version"
         ],
         "title": "Context"
+      },
+      "ContextUsage": {
+        "properties": {
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          },
+          "contextWindow": {
+            "type": "integer",
+            "title": "Contextwindow"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tokens",
+          "contextWindow",
+          "percent"
+        ],
+        "title": "ContextUsage"
       },
       "CourseResource": {
         "properties": {
@@ -4407,6 +4494,71 @@
           "path"
         ],
         "title": "FolderSelection"
+      },
+      "GraphContextBrief": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "title": "Packid"
+          },
+          "packTitle": {
+            "type": "string",
+            "title": "Packtitle"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodeid"
+          },
+          "nodeTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodetitle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "packId",
+          "packTitle"
+        ],
+        "title": "GraphContextBrief"
+      },
+      "GraphRef": {
+        "properties": {
+          "packId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Packid",
+            "default": "agent-development"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodeid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GraphRef"
       },
       "GraphView": {
         "properties": {
@@ -5825,6 +5977,25 @@
         ],
         "title": "SelfTest"
       },
+      "SessionClearResponse": {
+        "properties": {
+          "cleared": {
+            "type": "boolean",
+            "const": true,
+            "title": "Cleared",
+            "default": true
+          },
+          "removedDirs": {
+            "type": "integer",
+            "title": "Removeddirs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "removedDirs"
+        ],
+        "title": "SessionClearResponse"
+      },
       "SessionResetRequest": {
         "properties": {
           "kind": {
@@ -6062,6 +6233,16 @@
               }
             ]
           },
+          "graph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "teachingStyle": {
             "anyOf": [
               {
@@ -6284,6 +6465,27 @@
               }
             ],
             "title": "Steptitle"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
           }
         },
         "type": "object",
@@ -6707,6 +6909,73 @@
         "title": "CheckFrame",
         "type": "object"
       },
+      "Compaction": {
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "enum": [
+              "start",
+              "end"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "compacted": {
+            "title": "Compacted",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "stage",
+          "compacted"
+        ],
+        "title": "Compaction",
+        "type": "object"
+      },
+      "CompactionFrame": {
+        "properties": {
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "compaction",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/Compaction"
+          }
+        },
+        "required": [
+          "runId",
+          "sessionId",
+          "seq",
+          "type",
+          "payload"
+        ],
+        "title": "CompactionFrame",
+        "type": "object"
+      },
       "Decision": {
         "additionalProperties": false,
         "properties": {
@@ -7075,6 +7344,16 @@
               }
             ],
             "title": "Usagesource"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7125,6 +7404,7 @@
             "approved": "#/components/schemas/DecisionFrame",
             "cancelled": "#/components/schemas/StatusFrame",
             "checked": "#/components/schemas/CheckFrame",
+            "compaction": "#/components/schemas/CompactionFrame",
             "completed": "#/components/schemas/StatusFrame",
             "delta": "#/components/schemas/TextFrame",
             "failed": "#/components/schemas/StatusFrame",
@@ -7155,6 +7435,9 @@
           },
           {
             "$ref": "#/components/schemas/UsageFrame"
+          },
+          {
+            "$ref": "#/components/schemas/CompactionFrame"
           },
           {
             "$ref": "#/components/schemas/SessionFrame"

@@ -205,7 +205,7 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
     signature = hashlib.sha256(
         Start(key=key, step="loop", question="请用两句话解释当前步骤中的 await。")
         .model_dump_json(exclude={
-            "packVersion", "relation", "disk", "testToken", "project", "node",
+            "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
             "teachingStyle", "codeContext", "codeContextPath", "testSummary",
         })
         .encode()

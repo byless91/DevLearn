@@ -16,7 +16,7 @@ from .bridge import Worker
 from .storage import History
 from .contracts import DiskContext, NodeRef, State, wire
 from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
-from .knowledge import RelationRef, relation_for
+from .knowledge import BUILTIN_GRAPHS, RELATION_LABELS, RelationRef, graph_for, relation_for
 from .knowledge_notes import resolve_node_study
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
@@ -31,6 +31,7 @@ EVENTS = {
     "delta",
     "session",
     "usage",
+    "compaction",
     "tool",
     "approval",
     "approved",
@@ -43,6 +44,13 @@ EVENTS = {
 class DiskInput(FileVersion):
     tutorMode: Literal["guided", "assist"] = "guided"
     dirty: bool = False
+
+
+class GraphRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    packId: ContentId = BUILTIN_GRAPH
+    nodeId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
 
 
 def canonical_course_scope(project: str, pack_version: str, workspace: str) -> str:
@@ -73,6 +81,7 @@ class Start(BaseModel):
     testToken: uuid.UUID | None = None
     project: ContentId | None = None
     node: NodeRef | None = None
+    graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
     codeContext: str | None = Field(default=None, max_length=2048)
     codeContextPath: str | None = Field(default=None, max_length=120)
@@ -120,6 +129,7 @@ class Run:
         course: Course,
         relation=None,
         node_brief=None,
+        graph_brief=None,
         *,
         canonical_scope: str | None = None,
         session_epoch: int | None = None,
@@ -131,11 +141,13 @@ class Run:
         self.body = body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
-        ).model_dump(exclude={"relation", "disk", "check", "projectDigest", "node"})
+        ).model_dump(exclude={"relation", "disk", "check", "projectDigest", "node", "graph"})
         self.proposal = None
         self.execution = None
         self.check_result = None
         self.file_identity = None
+        self.context_usage = None
+        self.compacted = None
         if body.disk:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
@@ -153,6 +165,15 @@ class Run:
                 relation.graphId or BUILTIN_GRAPH
             )
             self.step_title = None
+        if graph_brief is not None:
+            self.context["graph"] = graph_brief
+            self.context["title"] = graph_brief.get("nodeTitle") or graph_brief["packTitle"]
+            self.context["file"] = ""
+            self.context["objective"] = graph_brief.get("nodeTitle") or graph_brief["packTitle"]
+            self.scope = f"graph/{graph_brief['packId']}"
+            self.storage_scope = self.scope
+            self.canonical_scope = canonical_scope or canonical_graph_scope(graph_brief["packId"])
+            self.step_title = graph_brief.get("nodeTitle")
         if node_brief is not None:
             self.context["node"] = node_brief
             self.context["title"] = node_brief["title"]
@@ -207,7 +228,15 @@ class Run:
             if self.execution and data["model"] == self.execution["requestedModel"]:
                 self.execution["model"] = data["model"]
         elif kind == "usage":
-            self.metrics.update(data)
+            if data.get("contextUsage") is not None:
+                self.context_usage = data["contextUsage"]
+            self.metrics.update({k: v for k, v in data.items() if k != "contextUsage"})
+        elif kind == "compaction":
+            if data.get("stage") == "end":
+                if data.get("compacted"):
+                    self.compacted = True
+                elif self.compacted is None:
+                    self.compacted = False
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
@@ -266,6 +295,8 @@ class Run:
             **({"sessionEpoch": self.session_epoch} if self.session_epoch is not None else {}),
             **({"scope": self.canonical_scope} if self.canonical_scope is not None and not self.author_kind and not self.context.get("check") else {}),
             **({"stepTitle": self.step_title} if self.step_title is not None and not self.author_kind and not self.context.get("check") else {}),
+            **({"contextUsage": self.context_usage} if self.context_usage is not None else {}),
+            **({"compacted": self.compacted} if self.compacted is not None else {}),
         )
 
 
@@ -285,6 +316,40 @@ class Manager:
         self.page_check_semaphore = asyncio.Semaphore(2)
         self.check_task = None
         self.deadline = None
+        self.cleanup_sessions()
+
+    def cleanup_sessions(self) -> int:
+        try:
+            valid_courses = {entry.manifest.id for entry in self.packs.courses()}
+            valid_zones = set(BUILTIN_GRAPHS)
+            valid_zones.update(
+                row[0] for row in self.history.db.execute("SELECT id FROM custom_zones").fetchall()
+            )
+            valid_zones.update(
+                row[0]
+                for row in self.history.db.execute(
+                    "SELECT id FROM installed_packs WHERE kind='knowledge'"
+                ).fetchall()
+            )
+            return self.history.cleanup_pi_sessions(
+                self.worker.directory / "sessions", valid_courses, valid_zones
+            )
+        except (OSError, sqlite3.Error):
+            return 0
+
+    async def clear_sessions(self) -> dict:
+        async with self.lock:
+            if self.active:
+                raise HTTPException(409, "当前有正在执行的对话，请等待完成或取消后再清空")
+            for rid, run in list(self.runs.items()):
+                if not run.context.get("check"):
+                    del self.runs[rid]
+                    self.keys.pop((run.owner, run.body.key), None)
+            try:
+                removed = self.history.clear_all_tutor_sessions(self.worker.directory / "sessions")
+            except sqlite3.Error as exc:
+                raise HTTPException(503, "无法清空对话缓存，请重试") from exc
+            return {"cleared": True, "removedDirs": removed}
 
     def receive(self, event):
         run = self.runs.get(event.get("runId"))
@@ -447,28 +512,43 @@ class Manager:
 
     async def start(self, body, owner):
         async with self.lock:
-            course = self.course if body.node is not None else self.packs.course(body.project)
+            course = (
+                self.course
+                if (body.node is not None or body.graph is not None or body.relation is not None)
+                else self.packs.course(body.project)
+            )
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
             if body.node is not None and (
-                bound or checking or body.relation is not None or body.disk is not None or body.exercise
+                bound or checking or body.relation is not None or body.graph is not None
+                or body.disk is not None or body.exercise
                 or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
             ):
                 raise HTTPException(422, "知识点学习提问不支持本机写盘、测试或关系解释参数")
-            if body.node is None and not course.built_in and (bound or checking or body.exercise or body.disk):
+            if body.graph is not None and (
+                bound or checking or body.relation is not None or body.node is not None
+                or body.disk is not None or body.exercise or body.selection
+                or body.codeContext is not None or body.codeContextPath is not None
+                or body.testSummary is not None or body.question is None
+            ):
+                raise HTTPException(422, "图谱自由提问仅支持只读问答与问题正文")
+            if body.node is None and body.graph is None and body.relation is None and not course.built_in and (
+                bound or checking or body.exercise or body.disk
+            ):
                 raise HTTPException(422, "非内置代码课仅支持只读原稿与问答，不支持本机写盘或检查工具")
-            if bound and body.mode != "simulated":
-                raise HTTPException(422, "本机工作区只支持离线导师")
             if checking and (
-                not bound or body.relation or body.disk or body.selection or body.exercise
-                or body.question is not None or body.version != 1 or body.packVersion is None
-                or body.teachingStyle is not None or body.codeContext is not None
-                or body.codeContextPath is not None or body.testSummary is not None
+                not bound or body.mode != "simulated" or body.relation or body.graph or body.disk
+                or body.selection or body.exercise or body.question is not None or body.version != 1
+                or body.packVersion is None or body.teachingStyle is not None
+                or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
             ):
                 raise HTTPException(422, "测试需要本机练习和有效的单次授权")
             if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
                 raise HTTPException(422, "本机练习提问需要当前文件版本")
+            if bound and body.mode != "simulated":
+                if not (body.disk is not None and body.disk.tutorMode == "guided"):
+                    raise HTTPException(422, "本机工作区仅在只读 Guided 模式下支持真实模型")
             key = (owner, body.key)
             if key in self.keys:
                 existing = self.runs[self.keys[key]]
@@ -478,7 +558,7 @@ class Manager:
             signature_fields = {
                 field: True
                 for field in (
-                    "relation", "disk", "testToken", "project", "node",
+                    "relation", "disk", "testToken", "project", "node", "graph",
                     "teachingStyle", "codeContext", "codeContextPath", "testSummary",
                 )
                 if getattr(body, field) is None
@@ -496,6 +576,7 @@ class Manager:
                     and body.packVersion is None
                     and body.relation is None
                     and body.node is None
+                    and body.graph is None
                 ):
                     # Preserve P0 idempotency with its original field order and default question.
                     legacy = body.model_copy(
@@ -506,7 +587,7 @@ class Manager:
                     )
                     expected = hashlib.sha256(
                         legacy.model_dump_json(exclude={
-                            "packVersion", "relation", "disk", "testToken", "project", "node",
+                            "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
                             "teachingStyle", "codeContext", "codeContextPath", "testSummary",
                         }).encode()
                     ).hexdigest()
@@ -515,15 +596,19 @@ class Manager:
                 return archived[1]
             if (
                 body.node is None
+                and body.graph is None
+                and body.relation is None
                 and body.packVersion is not None
                 and body.packVersion != course.manifest.version
             ):
                 raise HTTPException(409, "课程版本已更新，请重新加载课程")
-            if body.node is None and body.step not in course.steps:
+            if body.node is None and body.graph is None and body.relation is None and body.step not in course.steps:
                 raise HTTPException(422, "课程步骤不存在")
             relation = None
             node_brief = None
             node_context = None
+            graph_brief = None
+            graph_context = None
             question = body.question or course.manifest.question
             current = None
             can_suggest = False
@@ -541,14 +626,70 @@ class Manager:
                 can_suggest = assist and suggested_edit(body.step, current.text, body.selection) is not None
             if body.relation is not None:
                 if (
-                    body.mode != "simulated" or body.selection or body.exercise
+                    body.selection or body.exercise
                     or body.question is not None or body.version != 1
                     or body.teachingStyle is not None or body.codeContext is not None
                     or body.codeContextPath is not None or body.testSummary is not None
                 ):
-                    raise HTTPException(422, "图谱解释仅接受内置关系的离线请求")
+                    raise HTTPException(422, "图谱关系解释仅接受指定关系参数")
                 relation = relation_for(self, body.relation)
                 question = "请解释这条有方向的知识关系。"
+            if body.graph is not None:
+                gview = graph_for(self, body.graph.packId)
+                titles = {n.id: n.title for n in gview.nodes}
+                selected_node = None
+                neighbors = []
+                if body.graph.nodeId is not None:
+                    selected_node = next((n for n in gview.nodes if n.id == body.graph.nodeId), None)
+                    if selected_node is None:
+                        raise HTTPException(404, "该知识点不存在")
+                    direct_edges = [
+                        e for e in gview.edges if e.source == selected_node.id or e.target == selected_node.id
+                    ]
+                    neighbors = [
+                        {
+                            "id": e.id,
+                            "source": titles.get(e.source, e.source),
+                            "label": RELATION_LABELS[e.kind],
+                            "target": titles.get(e.target, e.target),
+                            "reason": e.reason,
+                        }
+                        for e in direct_edges[:12]
+                    ]
+                graph_brief = {
+                    "packId": gview.packId,
+                    "packTitle": gview.title,
+                    **({"nodeId": selected_node.id, "nodeTitle": selected_node.title} if selected_node else {}),
+                }
+                graph_context = {
+                    "packId": gview.packId,
+                    "packTitle": gview.title,
+                    "packSummary": gview.summary[:240],
+                    **(
+                        {
+                            "node": {
+                                "id": selected_node.id,
+                                "title": selected_node.title,
+                                "type": selected_node.type,
+                                "summary": selected_node.summary,
+                            }
+                        }
+                        if selected_node
+                        else {}
+                    ),
+                    "neighbors": neighbors,
+                    **(
+                        {
+                            "nodesOverview": [
+                                {"id": n.id, "title": n.title, "type": n.type}
+                                for n in gview.nodes[:20]
+                            ]
+                        }
+                        if not selected_node
+                        else {}
+                    ),
+                }
+                question = body.question
             loaded_digest = None
             if body.node is not None:
                 node_view, node_payload = resolve_node_study(self, body.node.packId, body.node.nodeId)
@@ -569,7 +710,7 @@ class Manager:
                     loaded_digest = (node_view.digest, node_payload)
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
-            if body.node is None and not checking and relation is None:
+            if body.node is None and body.graph is None and not checking and relation is None:
                 loaded_digest = load_project_digest(self.history.db, course.manifest.id)
             project_context = loaded_digest[1] if loaded_digest else None
             check_ticket = None
@@ -581,6 +722,8 @@ class Manager:
             self.prune_finished()
             if relation is not None:
                 canonical_scope = canonical_graph_scope(relation.graphId or BUILTIN_GRAPH)
+            elif graph_brief is not None:
+                canonical_scope = canonical_graph_scope(graph_brief["packId"])
             elif node_brief is not None:
                 canonical_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
             else:
@@ -590,7 +733,7 @@ class Manager:
             session_epoch = None if checking else self.history.session_epoch(canonical_scope)
             step_index = None
             step_title = None
-            if body.node is None and relation is None and not checking:
+            if body.node is None and body.graph is None and relation is None and not checking:
                 lesson_ids = [lesson.id for lesson in course.lessons]
                 if body.step in lesson_ids:
                     step_index = lesson_ids.index(body.step) + 1
@@ -601,6 +744,7 @@ class Manager:
                 course,
                 relation,
                 node_brief,
+                graph_brief,
                 canonical_scope=canonical_scope,
                 session_epoch=session_epoch,
                 question_text=None if checking else question,
@@ -638,13 +782,13 @@ class Manager:
                     run.context["disk"]["lastCheck"] = {key: result[key] for key in ("checkId", "checkerVersion", "passed")}
             auto_code = (
                 body.codeContext.strip()
-                if body.codeContext and not body.selection.strip() and not relation and body.node is None
+                if body.codeContext and not body.selection.strip() and not relation and body.node is None and body.graph is None
                 else None
             )
             auto_code_path = body.codeContextPath if auto_code else None
             test_summary = (
                 body.testSummary.strip()
-                if body.testSummary and body.testSummary.strip() and not relation and body.node is None
+                if body.testSummary and body.testSummary.strip() and not relation and body.node is None and body.graph is None
                 else None
             )
             dispatch_fields = dict(
@@ -660,12 +804,13 @@ class Manager:
                 **({"testSummary": test_summary} if test_summary else {}),
                 **({"modelId": model_id} if model_id else {}),
                 **({"skillVersion": skill_version} if skill_version else {}),
-                **({"guidance": course.steps[body.step].feedback} if (body.node is None and not course.built_in) else {}),
+                **({"guidance": course.steps[body.step].feedback} if (body.node is None and body.graph is None and relation is None and not course.built_in) else {}),
                 **({"canSuggest": can_suggest} if current else {}),
                 **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
                 **({"projectContext": project_context} if project_context else {}),
                 **({"nodeContext": node_context} if node_context else {}),
-                **({"readOnlyCourse": True} if (body.node is not None or not course.built_in) else {}),
+                **({"graphContext": graph_context} if graph_context else {}),
+                **({"readOnlyCourse": True} if (body.node is not None or body.graph is not None or relation is not None or not course.built_in) else {}),
             )
             if not check_ticket:
                 frame_bytes = len(

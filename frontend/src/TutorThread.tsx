@@ -122,6 +122,7 @@ function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) 
 export interface TutorThreadProps {
   threadKey: string;
   turns: TutorTurn[];
+  compactionState?: "compacting" | "compacted" | null;
   showingGraph: boolean;
   graphContext?: GraphMentorContext;
   nodeContext?: NodeMentorContext;
@@ -202,6 +203,7 @@ const isTerminal = (status: TutorReply["status"]) =>
 export function TutorThread({
   threadKey,
   turns,
+  compactionState,
   showingGraph,
   graphContext,
   nodeContext,
@@ -236,7 +238,7 @@ export function TutorThread({
     const el = logRef.current;
     if (!el || turns.length === 0) return;
     el.scrollTop = el.scrollHeight;
-  }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending, currentStep]);
+  }, [turns.length, latest?.reply.text, latest?.reply.status, latest?.reply.pending, currentStep, compactionState]);
 
   const RECENT_VISIBLE_TURNS = 6;
   const earlierTurns = turns.length > RECENT_VISIBLE_TURNS ? turns.slice(0, -RECENT_VISIBLE_TURNS) : [];
@@ -364,7 +366,7 @@ export function TutorThread({
             </details>
           )}
         </div>
-        {isLatest && visible.status === "completed" && !busy && !showingGraph && canSend && (
+        {isLatest && visible.status === "completed" && !busy && canSend && (
           <div className="tutor-followups" aria-label="快捷追问">
             {FOLLOWUP_CHIPS.map((chip) => (
               <button
@@ -448,12 +450,23 @@ export function TutorThread({
               <span>切至{currentStepMeta.badge}{currentStepMeta.title ? ` · ${currentStepMeta.title}` : ""}</span>
             </div>
           )}
+          {compactionState && (
+            <div
+              className="tutor-compaction-banner"
+              data-state={compactionState}
+              role="status"
+            >
+              {compactionState === "compacting"
+                ? "正在自动压缩早期上下文…"
+                : "已自动压缩早期对话，释放上下文空间"}
+            </div>
+          )}
         </div>
       ) : showingGraph && graphContext && graphContext.relations.length > 0 ? (
         <section className="tutor-graph-prompts" aria-label="当前节点推荐关系提问">
           <small className="tutor-graph-eyebrow">当前节点 · {graphContext.nodeTypeLabel}</small>
           <h3>{graphContext.nodeTitle}</h3>
-          <p className="tutor-graph-hint">点击一条直接关系，由导师结合证据说明方向与依据：</p>
+          <p className="tutor-graph-hint">点击一条直接关系由导师结合证据说明，或在下方直接自由提问：</p>
           <div className="tutor-graph-actions">
             {graphContext.relations.map((item) => (
               <button
@@ -511,7 +524,7 @@ export function TutorThread({
       ) : (
         <p className="tutor-empty">
           {showingGraph
-            ? "在图谱详情选择一条关系，向导师询问它的方向和依据。"
+            ? "可在下方直接针对当前知识图谱自由提问，或在画布中点选节点与关系查看依据。"
             : offlineOnly
               ? "可以选中原稿中的一条记录，向导师核对当前章节。"
               : "选择练习代码，向导师询问当前步骤。"}
@@ -522,6 +535,8 @@ export function TutorThread({
 }
 
 export interface TutorContextBarProps {
+  showingGraph?: boolean;
+  graphContext?: GraphMentorContext;
   file?: string;
   chapterNumber?: number;
   title?: string;
@@ -533,10 +548,14 @@ export interface TutorContextBarProps {
   testPassed?: boolean;
   nodeContext?: NodeMentorContext;
   projectDigest?: ProjectDigest | null;
+  boundLocal?: boolean;
+  actualMode?: "simulated" | "real";
   onClearSelection?: () => void;
 }
 
 export function TutorContextBar({
+  showingGraph,
+  graphContext,
   file,
   chapterNumber,
   title,
@@ -548,6 +567,8 @@ export function TutorContextBar({
   testPassed,
   nodeContext,
   projectDigest,
+  boundLocal,
+  actualMode,
   onClearSelection,
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
@@ -560,7 +581,11 @@ export function TutorContextBar({
 
   return (
     <div className="tutor-context-bar" aria-label="当前提问上下文">
-      {nodeContext ? (
+      {showingGraph ? (
+        <span className="tutor-context-chip">
+          {graphContext ? `图谱 · ${graphContext.nodeTitle}` : "图谱 · 全局问答"}
+        </span>
+      ) : nodeContext ? (
         <span className="tutor-context-chip">
           知识点 · {nodeContext.title}
         </span>
@@ -599,7 +624,21 @@ export function TutorContextBar({
           {fileLabel} · {stepLabel}
         </span>
       )}
-      {!nodeContext && testSummary && (
+      {boundLocal && (
+        <span
+          className={`tutor-context-chip ${actualMode === "real" ? "is-external-send" : "is-local-only"}`}
+          title={
+            actualMode === "real"
+              ? "已选择 DoCode 真实模型，仅发送当前选区或本步代码片段，不会自动写盘"
+              : "当前为本机离线模拟模式，代码不会发送到外部服务"
+          }
+        >
+          {actualMode === "real"
+            ? "本机文件 · 仅发送选区/当前片段至 DoCode"
+            : "本机文件 · 仅本机离线"}
+        </span>
+      )}
+      {!nodeContext && !showingGraph && testSummary && (
         <span
           className={`tutor-context-chip ${testPassed ? "is-test-pass" : "is-test-fail"}`}
           title={testSummary}
@@ -607,7 +646,7 @@ export function TutorContextBar({
           {testPassed ? "测试 · 已通过" : "测试 · 未通过"}
         </span>
       )}
-      {projectDigest && (
+      {projectDigest && !showingGraph && (
         <span className="tutor-context-chip is-project" title={projectDigest.sourceRef}>
           项目已读 · {projectDigest.files.length} 文件
         </span>

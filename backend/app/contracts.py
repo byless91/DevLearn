@@ -80,6 +80,21 @@ class NodeContextBrief(BaseModel):
     type: str
 
 
+class GraphContextBrief(BaseModel):
+    packId: str
+    packTitle: str
+    nodeId: str | None = None
+    nodeTitle: str | None = None
+
+
+class ContextUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tokens: int | None
+    contextWindow: int
+    percent: float | None
+
+
 class Context(BaseModel):
     project: str
     workspace: str
@@ -96,6 +111,7 @@ class Context(BaseModel):
     check: CheckContext | None = None
     projectDigest: ProjectDigestBrief | None = None
     node: NodeContextBrief | None = None
+    graph: GraphContextBrief | None = None
 
 
 class Metrics(BaseModel):
@@ -135,6 +151,8 @@ class State(BaseModel):
     sessionEpoch: int | None = None
     scope: str | None = None
     stepTitle: str | None = None
+    contextUsage: ContextUsage | None = None
+    compacted: bool | None = None
 
 
 class HistoryView(BaseModel):
@@ -171,6 +189,13 @@ class Usage(Payload):
     usage: dict[str, int] | None
     cost: None
     usageSource: Literal["pi"] | None
+    contextUsage: ContextUsage | None = None
+
+
+class Compaction(Payload):
+    stage: Literal["start", "end"]
+    compacted: bool
+    reason: str | None = None
 
 
 class Session(Payload):
@@ -218,6 +243,11 @@ class UsageFrame(Frame):
     payload: Usage
 
 
+class CompactionFrame(Frame):
+    type: Literal["compaction"]
+    payload: Compaction
+
+
 class SessionFrame(Frame):
     type: Literal["session"]
     payload: Session
@@ -229,7 +259,15 @@ class StatusFrame(Frame):
 
 
 WireEvent = Annotated[
-    TextFrame | ToolFrame | DecisionFrame | ProposalFrame | CheckFrame | UsageFrame | SessionFrame | StatusFrame,
+    TextFrame
+    | ToolFrame
+    | DecisionFrame
+    | ProposalFrame
+    | CheckFrame
+    | UsageFrame
+    | CompactionFrame
+    | SessionFrame
+    | StatusFrame,
     Field(discriminator="type"),
 ]
 wire = TypeAdapter(WireEvent)

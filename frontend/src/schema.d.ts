@@ -812,6 +812,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear Sessions */
+        post: operations["clear_sessions_api_sessions_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project}": {
         parameters: {
             query?: never;
@@ -1008,6 +1025,9 @@ export interface components {
             scope?: string | null;
             /** Steptitle */
             stepTitle?: string | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Compacted */
+            compacted?: boolean | null;
             result?: components["schemas"]["ReviewResult"] | null;
         };
         /** AuthorTurn */
@@ -1187,6 +1207,16 @@ export interface components {
             check?: components["schemas"]["CheckContext"] | null;
             projectDigest?: components["schemas"]["ProjectDigestBrief"] | null;
             node?: components["schemas"]["NodeContextBrief"] | null;
+            graph?: components["schemas"]["GraphContextBrief"] | null;
+        };
+        /** ContextUsage */
+        ContextUsage: {
+            /** Tokens */
+            tokens: number | null;
+            /** Contextwindow */
+            contextWindow: number;
+            /** Percent */
+            percent: number | null;
         };
         /** CourseResource */
         CourseResource: {
@@ -1515,6 +1545,27 @@ export interface components {
         FolderSelection: {
             /** Path */
             path: string | null;
+        };
+        /** GraphContextBrief */
+        GraphContextBrief: {
+            /** Packid */
+            packId: string;
+            /** Packtitle */
+            packTitle: string;
+            /** Nodeid */
+            nodeId?: string | null;
+            /** Nodetitle */
+            nodeTitle?: string | null;
+        };
+        /** GraphRef */
+        GraphRef: {
+            /**
+             * Packid
+             * @default agent-development
+             */
+            packId: string;
+            /** Nodeid */
+            nodeId?: string | null;
         };
         /** GraphView */
         GraphView: {
@@ -2049,6 +2100,17 @@ export interface components {
              */
             testCode: string;
         };
+        /** SessionClearResponse */
+        SessionClearResponse: {
+            /**
+             * Cleared
+             * @default true
+             * @constant
+             */
+            cleared: true;
+            /** Removeddirs */
+            removedDirs: number;
+        };
         /** SessionResetRequest */
         SessionResetRequest: {
             /**
@@ -2132,6 +2194,7 @@ export interface components {
             /** Project */
             project?: string | null;
             node?: components["schemas"]["NodeRef"] | null;
+            graph?: components["schemas"]["GraphRef"] | null;
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
             /** Codecontext */
@@ -2185,6 +2248,9 @@ export interface components {
             scope?: string | null;
             /** Steptitle */
             stepTitle?: string | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Compacted */
+            compacted?: boolean | null;
         };
         /** TagChange */
         TagChange: {
@@ -2342,6 +2408,33 @@ export interface components {
             type: "checked";
             payload: components["schemas"]["CheckResult"];
         };
+        /** Compaction */
+        Compaction: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "start" | "end";
+            /** Compacted */
+            compacted: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** CompactionFrame */
+        CompactionFrame: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "compaction";
+            payload: components["schemas"]["Compaction"];
+        };
         /** Decision */
         Decision: {
             /** Callid */
@@ -2486,6 +2579,7 @@ export interface components {
             cost: null;
             /** Usagesource */
             usageSource: "pi" | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
         };
         /** UsageFrame */
         UsageFrame: {
@@ -2502,7 +2596,7 @@ export interface components {
             type: "usage";
             payload: components["schemas"]["Usage"];
         };
-        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["CheckFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
+        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["CheckFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["CompactionFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
     };
     responses: never;
     parameters: never;
@@ -4267,6 +4361,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_sessions_api_sessions_clear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionClearResponse"];
                 };
             };
         };

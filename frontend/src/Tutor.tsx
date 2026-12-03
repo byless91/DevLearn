@@ -34,6 +34,7 @@ export interface TutorProps {
   courseQuestion?: string;
   disk?: { revision?: string; writable: boolean; dirty: boolean };
   settingsVersion?: number;
+  sessionsClearedTick?: number;
   onOpenSettings?: () => void;
   onProposal: (id: string) => void;
   onCompleted: (context: TutorReply["context"]) => void;
@@ -95,8 +96,9 @@ function writeStoredTutorMode(next: "simulated" | "real") {
 
 function scopeForRun(run: TutorReply): string {
   if (run.scope) return run.scope;
-  const { workspace, relation, node, project, packVersion } = run.context;
+  const { workspace, relation, node, graph, project, packVersion } = run.context;
   if (node) return `node:${node.packId}:${node.nodeId}`;
+  if (graph) return `graph:${graph.packId}`;
   if (relation) return `graph:${relation.graphId || "agent-development"}`;
   return `course:${project}:${packVersion || "1.0.0"}:${workspace}`;
 }
@@ -104,6 +106,7 @@ function scopeForRun(run: TutorReply): string {
 export function Tutor(props: TutorProps) {
   const [reply, show] = useState<TutorReply>();
   const [threads, setThreads] = useState<Record<string, TutorTurn[]>>({});
+  const [compactionByScope, setCompactionByScope] = useState<Record<string, "compacting" | "compacted">>({});
   const [mode, setMode] = useState<"simulated" | "real">(() => readStoredTutorMode());
   const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
   const [configuredModel, setConfiguredModel] = useState<string | null>(null);
@@ -131,16 +134,20 @@ export function Tutor(props: TutorProps) {
   const lessonContextKey = `${canonicalScope}/${props.step}`;
   const realAllowed = credentialConfigured === true;
   const realBlocked = credentialConfigured === false;
-  const actualMode: "simulated" | "real" = props.disk && !isNode
+  const boundLocal = Boolean(props.disk && !isNode && !props.showingGraph);
+  const diskAssist = Boolean(boundLocal && tutorMode === "assist");
+  const actualMode: "simulated" | "real" = diskAssist
     ? "simulated"
     : mode === "real" && realAllowed
       ? "real"
       : "simulated";
   const prompt = drafts[canonicalScope] ?? "";
   const error = failure?.scope === canonicalScope ? failure.message : "";
-  const canSend = isNode
-    ? true
-    : Boolean(props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))));
+  const canSend = props.showingGraph
+    ? Boolean(graphPackId)
+    : isNode
+      ? true
+      : Boolean(props.packVersion && !(props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))));
   const canReset = props.showingGraph
     ? Boolean(graphPackId)
     : isNode
@@ -172,6 +179,18 @@ export function Tutor(props: TutorProps) {
 
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
+
+  useEffect(() => {
+    if (!props.sessionsClearedTick) return;
+    stream.current?.close();
+    scopeEpochs.current = {};
+    setThreads({});
+    setDrafts({});
+    setCompactionByScope({});
+    setFailure(undefined);
+    show(undefined);
+    sessionStorage.removeItem("devlearn.last");
+  }, [props.sessionsClearedTick]);
 
   useEffect(() => {
     if (!props.showingGraph && !isNode && !props.packVersion) return;
@@ -228,6 +247,7 @@ export function Tutor(props: TutorProps) {
     props.project,
     props.packVersion,
     canonicalScope,
+    props.sessionsClearedTick,
   ]);
 
   function remember(run: TutorReply, question?: string) {
@@ -256,7 +276,9 @@ export function Tutor(props: TutorProps) {
         [key]: [...list, { runId: run.runId, question: resolvedQuestion, reply: run }].slice(-MAX_MEMORY_TURNS),
       };
     });
-    if (!run.context.relation && !run.context.node && run.status === "completed") props.onCompleted(run.context);
+    if (!run.context.relation && !run.context.node && !run.context.graph && run.status === "completed") {
+      props.onCompleted(run.context);
+    }
   }
 
   async function attach(run: TutorReply, live = false, question?: string) {
@@ -319,6 +341,33 @@ export function Tutor(props: TutorProps) {
       if (event.type === "tool") current.tool = event.payload;
       if (event.type === "approval") current.pending = event.payload.callId;
       if (event.type === "proposal") current.proposal = event.payload.id;
+      if (event.type === "usage") {
+        if (event.payload.contextUsage) current.contextUsage = event.payload.contextUsage;
+        current.metrics = {
+          ...current.metrics,
+          usage: event.payload.usage,
+          cost: event.payload.cost,
+          usageSource: event.payload.usageSource,
+        };
+      }
+      if (event.type === "compaction") {
+        const targetScope = scopeForRun(current);
+        if (event.payload.stage === "start") {
+          setCompactionByScope((prev) => ({ ...prev, [targetScope]: "compacting" }));
+        } else if (event.payload.stage === "end") {
+          if (event.payload.compacted) {
+            current.compacted = true;
+            setCompactionByScope((prev) => ({ ...prev, [targetScope]: "compacted" }));
+          } else {
+            setCompactionByScope((prev) => {
+              if (!(targetScope in prev)) return prev;
+              const next = { ...prev };
+              delete next[targetScope];
+              return next;
+            });
+          }
+        }
+      }
       if (["approved", "rejected"].includes(event.type)) current.pending = null;
       if (event.type === "completed" || event.type === "failed" || event.type === "cancelled") {
         current.status = event.type;
@@ -386,6 +435,12 @@ export function Tutor(props: TutorProps) {
       scopeEpochs.current[result.scope] = result.sessionEpoch;
       setThreads((previous) => ({ ...previous, [result.scope]: [] }));
       setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
+      setCompactionByScope((previous) => {
+        if (!(result.scope in previous)) return previous;
+        const next = { ...previous };
+        delete next[result.scope];
+        return next;
+      });
       if (reply && scopeForRun(reply) === result.scope) {
         show(undefined);
         sessionStorage.removeItem("devlearn.last");
@@ -401,43 +456,69 @@ export function Tutor(props: TutorProps) {
     const outgoing = (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
     const outgoingSelection = selectionOverride !== undefined ? selectionOverride.slice(0, 2048) : props.selection;
     const fromInput = !relation && overrideQuestion === undefined;
-    if (busy || (!isNode && !props.packVersion) || (!relation && !outgoing)) return;
-    if (!isNode && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
+    if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
+    if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
     fail("");
+    setCompactionByScope((previous) => {
+      if (!(canonicalScope in previous)) return previous;
+      const next = { ...previous };
+      delete next[canonicalScope];
+      return next;
+    });
     try {
       const attachAutoCode = Boolean(
-        !relation && !isNode && !outgoingSelection.trim() && autoCodeActive && props.autoCodeContext?.trim(),
+        !relation && !isNode && !props.showingGraph && !outgoingSelection.trim() && autoCodeActive && props.autoCodeContext?.trim(),
       );
-      const attachTestSummary = Boolean(!relation && !isNode && props.testSummary?.trim());
-      const payload = props.nodeContext && !relation
+      const attachTestSummary = Boolean(!relation && !isNode && !props.showingGraph && props.testSummary?.trim());
+      const payload = relation
         ? {
           key: crypto.randomUUID(),
           mode: actualMode,
-          question: outgoing,
-          teachingStyle,
-          node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
+          relation,
         }
-        : {
-          workspace: props.workspace,
-          step: props.step,
-          ...(props.project === "mini-agent" ? {} : { project: props.project }),
-          packVersion: props.packVersion,
-          key: crypto.randomUUID(),
-          ...(relation ? { relation } : {
-            selection: outgoingSelection,
-            version: props.version,
+        : props.showingGraph
+          ? {
+            key: crypto.randomUUID(),
             mode: actualMode,
-            exercise: props.disk || props.offlineOnly ? false : exercise,
             question: outgoing,
-            ...(props.disk ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode } } : { teachingStyle }),
-            ...(attachAutoCode ? {
-              codeContext: props.autoCodeContext!.slice(0, 2048),
-              ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
-            } : {}),
-            ...(attachTestSummary ? { testSummary: props.testSummary!.slice(0, 1200) } : {}),
-          }),
-        };
+            teachingStyle,
+            graph: {
+              packId: graphPackId,
+              ...(props.graphContext?.nodeId ? { nodeId: props.graphContext.nodeId } : {}),
+            },
+          }
+          : props.nodeContext
+            ? {
+              key: crypto.randomUUID(),
+              mode: actualMode,
+              question: outgoing,
+              teachingStyle,
+              node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
+            }
+            : {
+              workspace: props.workspace,
+              step: props.step,
+              ...(props.project === "mini-agent" ? {} : { project: props.project }),
+              packVersion: props.packVersion,
+              key: crypto.randomUUID(),
+              selection: outgoingSelection,
+              version: props.version,
+              mode: actualMode,
+              exercise: props.disk || props.offlineOnly ? false : exercise,
+              question: outgoing,
+              ...(props.disk
+                ? {
+                  disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode },
+                  ...(tutorMode === "guided" ? { teachingStyle } : {}),
+                }
+                : { teachingStyle }),
+              ...(attachAutoCode ? {
+                codeContext: props.autoCodeContext!.slice(0, 2048),
+                ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
+              } : {}),
+              ...(attachTestSummary ? { testSummary: props.testSummary!.slice(0, 1200) } : {}),
+            };
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
         setDrafts((previous) => ({ ...previous, [canonicalScope]: "" }));
@@ -459,8 +540,17 @@ export function Tutor(props: TutorProps) {
   }));
 
   const turns = threads[canonicalScope] ?? [];
-  const showComposer = !props.showingGraph || Boolean(busy && reply) || Boolean(error);
-  const liveModelActive = !props.showingGraph && actualMode === "real" && realAllowed;
+  const latestContextUsage = (() => {
+    for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
+      const candidate = turns[idx].reply.contextUsage;
+      if (candidate) return candidate;
+    }
+    return undefined;
+  })();
+  const compactionBannerState: "compacting" | "compacted" | null =
+    compactionByScope[canonicalScope]
+    ?? (turns.length > 0 && turns[turns.length - 1].reply.compacted ? "compacted" : null);
+  const liveModelActive = actualMode === "real" && realAllowed;
   const statusPillLabel = liveModelActive ? shortModelName(configuredModel) : "离线演示";
   const statusPillTitle = liveModelActive
     ? `当前使用 ${configuredModel ?? "DoCode"} · 点击打开导师设置`
@@ -479,7 +569,7 @@ export function Tutor(props: TutorProps) {
             <h2>AI 学习导师</h2>
             <small>
               {props.showingGraph
-                ? "图谱提问 · 离线模拟"
+                ? (props.graphContext ? "图谱问答 · " + props.graphContext.nodeTitle : "图谱问答 · 自由提问")
                 : props.nodeContext
                   ? "已关联 · 知识点：" + props.nodeContext.title
                   : props.title
@@ -500,6 +590,16 @@ export function Tutor(props: TutorProps) {
             <span className="tutor-status-dot" aria-hidden="true" />
             <span>{statusPillLabel}</span>
           </button>
+          {latestContextUsage && latestContextUsage.percent !== null && (
+            <span
+              className="tutor-context-pill"
+              data-warn={latestContextUsage.percent >= 70 ? "true" : undefined}
+              title={`已用 ${(latestContextUsage.tokens ?? 0).toLocaleString()} / ${latestContextUsage.contextWindow.toLocaleString()} tokens · 超过 75% 后将在回答结束后自动压缩`}
+              aria-label={`上下文占用 ${Math.round(latestContextUsage.percent)}%`}
+            >
+              {Math.round(latestContextUsage.percent)}%
+            </span>
+          )}
           <button
             type="button"
             className="tutor-reset-btn"
@@ -523,6 +623,7 @@ export function Tutor(props: TutorProps) {
       <TutorThread
         threadKey={canonicalScope}
         turns={turns}
+        compactionState={compactionBannerState}
         showingGraph={props.showingGraph}
         graphContext={props.graphContext}
         nodeContext={props.nodeContext}
@@ -548,137 +649,167 @@ export function Tutor(props: TutorProps) {
         }}
         onProposal={props.onProposal}
       />
-      {showComposer && (
-        <form
-          className="tutor-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send();
-          }}
-        >
-          {!props.showingGraph && (
-            <>
-              <TutorContextBar
-                file={props.file}
-                chapterNumber={props.chapterNumber}
-                title={props.title}
-                selection={isNode ? "" : props.selection}
-                autoCodePath={props.autoCodePath}
-                autoCodeActive={autoCodeActive}
-                onDismissAutoCode={() =>
-                  setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
-                }
-                testSummary={isNode ? undefined : props.testSummary}
-                testPassed={isNode ? undefined : props.testPassed}
-                nodeContext={props.nodeContext}
-                projectDigest={props.projectDigest}
-                onClearSelection={isNode ? undefined : props.onClearSelection}
-              />
-              <div className="tutor-composer-box">
-                <textarea
-                  aria-label="导师问题"
-                  maxLength={MAX_QUESTION_CHARS}
-                  value={prompt}
-                  placeholder={
-                    props.nodeContext
-                      ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
-                      : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
-                  }
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  onChange={(e) => {
-                    const text = e.target.value;
-                    setDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
-                  }}
-                />
-                <div className="tutor-composer-foot">
-                  <div className="tutor-composer-controls">
-                    {props.disk && !isNode ? (
-                      <select
-                        className="tutor-mode-select"
-                        aria-label="教学模式"
-                        value={tutorMode}
-                        onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
-                      >
-                        <option value="guided">Guided · 分级提示</option>
-                        <option value="assist" disabled={!props.disk.writable}>Assist · 修改提案</option>
-                      </select>
-                    ) : (
-                      <>
-                        <select
-                          className="tutor-mode-select"
-                          aria-label="调用方式"
-                          value={actualMode}
-                          onChange={(e) => {
-                            const next = e.target.value === "real" ? "real" : "simulated";
-                            setMode(next);
-                            writeStoredTutorMode(next);
-                          }}
-                        >
-                          <option value="simulated">离线演示（模板）</option>
-                          <option value="real" disabled={!realAllowed}>
-                            {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
-                          </option>
-                        </select>
-                        <div className="tutor-style-toggle" role="group" aria-label="教学风格">
-                          <button
-                            type="button"
-                            className="tutor-style-btn"
-                            aria-pressed={teachingStyle === "guided"}
-                            onClick={() => setTeachingStyle("guided")}
-                          >
-                            分级引导
-                          </button>
-                          <button
-                            type="button"
-                            className="tutor-style-btn"
-                            aria-pressed={teachingStyle === "direct"}
-                            onClick={() => setTeachingStyle("direct")}
-                          >
-                            直接讲解
-                          </button>
-                        </div>
-                        {!isNode && !props.offlineOnly && (
-                          <label className="tutor-tool-check">
-                            <input
-                              type="checkbox"
-                              checked={exercise}
-                              onChange={(e) => setExercise(e.target.checked)}
-                            />
-                            获取本步反馈
-                          </label>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
-                    发送提问
-                  </button>
-                </div>
-              </div>
-              {realBlocked && <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线演示。</small>}
-              {!isNode && props.disk?.dirty && tutorMode === "assist" && (
-                <small className="tutor-tool-note">保存或处理草稿后可请求修改提案。</small>
-              )}
-            </>
-          )}
-          {busy && reply && (
-            <button
-              type="button"
-              onClick={() =>
-                void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
+      <form
+        className="tutor-composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <TutorContextBar
+          showingGraph={props.showingGraph}
+          graphContext={props.graphContext}
+          file={props.file}
+          chapterNumber={props.chapterNumber}
+          title={props.title}
+          selection={isNode || props.showingGraph ? "" : props.selection}
+          autoCodePath={props.autoCodePath}
+          autoCodeActive={autoCodeActive}
+          onDismissAutoCode={() =>
+            setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
+          }
+          testSummary={isNode || props.showingGraph ? undefined : props.testSummary}
+          testPassed={isNode || props.showingGraph ? undefined : props.testPassed}
+          nodeContext={props.nodeContext}
+          projectDigest={props.showingGraph ? null : props.projectDigest}
+          boundLocal={boundLocal}
+          actualMode={actualMode}
+          onClearSelection={isNode || props.showingGraph ? undefined : props.onClearSelection}
+        />
+        <div className="tutor-composer-box">
+          <textarea
+            aria-label="导师问题"
+            maxLength={MAX_QUESTION_CHARS}
+            value={prompt}
+            placeholder={
+              props.showingGraph
+                ? (props.graphContext
+                  ? `围绕「${props.graphContext.nodeTitle}」或当前图谱自由提问（Ctrl+Enter 发送）`
+                  : "针对当前知识图谱自由提问（Ctrl+Enter 发送）")
+                : props.nodeContext
+                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
+                  : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
+            }
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void send();
               }
-            >
-              取消执行
+            }}
+            onChange={(e) => {
+              const text = e.target.value;
+              setDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
+            }}
+          />
+          <div className="tutor-composer-foot">
+            <div className="tutor-composer-controls">
+              {boundLocal ? (
+                <>
+                  <select
+                    className="tutor-mode-select"
+                    aria-label="教学模式"
+                    value={tutorMode}
+                    onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
+                  >
+                    <option value="guided">Guided · 分级提示</option>
+                    <option value="assist" disabled={!props.disk?.writable}>Assist · 修改提案</option>
+                  </select>
+                  {tutorMode === "guided" && (
+                    <select
+                      className="tutor-mode-select"
+                      aria-label="调用方式"
+                      value={actualMode}
+                      onChange={(e) => {
+                        const next = e.target.value === "real" ? "real" : "simulated";
+                        setMode(next);
+                        writeStoredTutorMode(next);
+                      }}
+                    >
+                      <option value="simulated">离线演示（模板）</option>
+                      <option value="real" disabled={!realAllowed}>
+                        {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
+                      </option>
+                    </select>
+                  )}
+                </>
+              ) : (
+                <>
+                  <select
+                    className="tutor-mode-select"
+                    aria-label="调用方式"
+                    value={actualMode}
+                    onChange={(e) => {
+                      const next = e.target.value === "real" ? "real" : "simulated";
+                      setMode(next);
+                      writeStoredTutorMode(next);
+                    }}
+                  >
+                    <option value="simulated">离线演示（模板）</option>
+                    <option value="real" disabled={!realAllowed}>
+                      {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
+                    </option>
+                  </select>
+                  <div className="tutor-style-toggle" role="group" aria-label="教学风格">
+                    <button
+                      type="button"
+                      className="tutor-style-btn"
+                      aria-pressed={teachingStyle === "guided"}
+                      onClick={() => setTeachingStyle("guided")}
+                    >
+                      分级引导
+                    </button>
+                    <button
+                      type="button"
+                      className="tutor-style-btn"
+                      aria-pressed={teachingStyle === "direct"}
+                      onClick={() => setTeachingStyle("direct")}
+                    >
+                      直接讲解
+                    </button>
+                  </div>
+                  {!isNode && !props.showingGraph && !props.offlineOnly && (
+                    <label
+                      className="tutor-tool-check"
+                      title="勾选后将演示一次工具调用审批流程（读取本步参考反馈，仅用于审批演练）"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label="审批工具演练（获取本步反馈）"
+                        checked={exercise}
+                        onChange={(e) => setExercise(e.target.checked)}
+                      />
+                      <span>审批工具演练</span>
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
+            <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
+              发送提问
             </button>
-          )}
-          {error && <p role="alert">{error}</p>}
-        </form>
-      )}
+          </div>
+        </div>
+        {realBlocked && !diskAssist && (
+          <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线演示。</small>
+        )}
+        {diskAssist && (
+          <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>
+        )}
+        {boundLocal && props.disk?.dirty && tutorMode === "assist" && (
+          <small className="tutor-tool-note">保存或处理草稿后可请求修改提案。</small>
+        )}
+        {busy && reply && (
+          <button
+            type="button"
+            onClick={() =>
+              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
+            }
+          >
+            取消执行
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </form>
     </aside>
   );
 }

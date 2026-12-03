@@ -23,8 +23,11 @@ export type GraphMentorRelation = {
   graphId?: string;
 };
 export type GraphMentorContext = {
+  packTitle: string;
+  nodeId: string;
   nodeTitle: string;
   nodeTypeLabel: string;
+  nodeSummary: string;
   relations: GraphMentorRelation[];
 };
 type Edge = Knowledge["edges"][number];
@@ -776,8 +779,11 @@ export function Graph({
       return;
     }
     onContextChange({
+      packTitle: data.title,
+      nodeId: node.id,
       nodeTitle: node.title,
       nodeTypeLabel: types[node.type][0],
+      nodeSummary: node.summary,
       relations: edges.slice(0, 3).map((edge) => ({
         id: edge.id,
         label: directions[edge.kind],

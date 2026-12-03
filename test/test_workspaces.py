@@ -109,3 +109,73 @@ def test_confirm_checks_directory_again(tmp_path, monkeypatch):
         assert confirm(client, proposed).status_code == 409
         assert client.get("/api/workspaces").json() == []
         assert (root / "loop.py").read_bytes() == b"existing"
+
+
+def test_p13b_bound_workspace_guided_allows_real_while_assist_stays_offline(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    root = tmp_path / "bound-guided-real"
+    root.mkdir()
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        binding = confirm(client, preview(client, root)).json()
+        wid = binding["id"]
+        revision = client.get(f"/api/workspaces/{wid}/file").json()["revision"]
+
+        # Assist + real must remain strictly rejected (422).
+        assist_real = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": wid,
+                "step": "tools",
+                "packVersion": "1.0.0",
+                "mode": "real",
+                "question": "帮我改代码",
+                "disk": {"revision": revision, "tutorMode": "assist", "dirty": False},
+            },
+        )
+        assert assist_real.status_code == 422
+
+        # Guided + real is allowed (read-only Q&A, zero write tools, no proposal, selection redacted from view).
+        manager = app.state.manager
+        sent = []
+        orig_send = manager.worker.send
+
+        async def intercept(kind, **fields):
+            if kind == "shutdown":
+                return await orig_send(kind, **fields)
+            if kind == "start":
+                sent.append(fields)
+                manager.receive({
+                    "runId": fields["runId"],
+                    "type": "delta",
+                    "payload": {"text": "只读 Guided 真实模型提示：请先检查 await 工具返回。"},
+                })
+                manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+
+        monkeypatch.setattr(manager.worker, "send", intercept)
+        selected = "TOOLS.get(name)"
+        guided_real = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": wid,
+                "step": "tools",
+                "packVersion": "1.0.0",
+                "mode": "real",
+                "selection": selected,
+                "question": "这里怎么安全检查未知工具？",
+                "disk": {"revision": revision, "tutorMode": "guided", "dirty": False},
+            },
+        )
+        assert guided_real.status_code == 200, guided_real.text
+        run_view = client.get("/api/runs/" + guided_real.json()["runId"]).json()
+        assert run_view["status"] == "completed"
+        assert run_view["mode"] == "real"
+        assert "proposal" not in run_view
+        assert run_view["context"]["selection"] == ""
+        assert len(sent) == 1
+        assert sent[0]["mode"] == "real"
+        assert sent[0]["canSuggest"] is False
+        assert sent[0]["context"]["disk"]["tutorMode"] == "guided"
+        assert sent[0]["context"]["selection"] == selected

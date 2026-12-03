@@ -21,6 +21,30 @@ export interface NodeContext {
   markdown: string;
 }
 
+export interface GraphContext {
+  packId: string;
+  packTitle: string;
+  packSummary: string;
+  node?: {
+    id: string;
+    title: string;
+    type: string;
+    summary: string;
+  };
+  neighbors: {
+    id: string;
+    source: string;
+    label: string;
+    target: string;
+    reason: string;
+  }[];
+  nodesOverview?: {
+    id: string;
+    title: string;
+    type: string;
+  }[];
+}
+
 export interface Snapshot {
   project: string;
   packVersion?: string;
@@ -44,6 +68,12 @@ export interface Snapshot {
     nodeId: string;
     title: string;
     type: string;
+  };
+  graph?: {
+    packId: string;
+    packTitle: string;
+    nodeId?: string;
+    nodeTitle?: string;
   };
   disk?: {
     revision: string;
@@ -86,6 +116,7 @@ export interface Start {
   author?: AuthorPrompt;
   projectContext?: ProjectContext;
   nodeContext?: NodeContext;
+  graphContext?: GraphContext;
   readOnlyCourse?: boolean;
 }
 
@@ -176,8 +207,15 @@ async function execute(cmd: Start, signal: AbortSignal) {
     }
     const skillHint = cmd.skillVersion === "1.0.0" ? ["先验证一个可观察结果，再继续下一步。"] : [];
     if (cmd.context.disk) {
-      if (cmd.mode !== "simulated" || cmd.exercise) throw new Error("tool_policy");
+      if (cmd.exercise) throw new Error("tool_policy");
       const { tutorMode } = cmd.context.disk;
+      if (cmd.mode === "real") {
+        if (tutorMode !== "guided") throw new Error("tool_policy");
+        const { teach } = await import("./session.js");
+        await teach(cmd, signal, emit, []);
+        await emit("completed");
+        return;
+      }
       const hints: Record<string, string> = {
         messages: "先找到用户消息，再检查助手回复应放在何处以及需要哪些字段。",
         loop: "先判断响应是工具请求还是最终回复，再追踪轮次退出条件。",
@@ -199,8 +237,14 @@ async function execute(cmd: Start, signal: AbortSignal) {
     }
     const relation = cmd.context.relation;
     if (relation) {
-      if (cmd.mode !== "simulated" || cmd.exercise || cmd.context.selection)
+      if (cmd.exercise || cmd.context.selection)
         throw new Error("tool_policy");
+      if (cmd.mode === "real") {
+        const { teach } = await import("./session.js");
+        await teach(cmd, signal, emit, []);
+        await emit("completed");
+        return;
+      }
       for (const text of [
         relation.source.title + " · " + relation.label,
         " → " + relation.target.title + "。\n",
@@ -208,6 +252,25 @@ async function execute(cmd: Start, signal: AbortSignal) {
       ]) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
+      }
+      await emit("completed");
+      return;
+    }
+    if (cmd.graphContext) {
+      if (cmd.exercise || cmd.context.selection)
+        throw new Error("tool_policy");
+      if (cmd.mode === "real") {
+        const { teach } = await import("./session.js");
+        await teach(cmd, signal, emit, []);
+      } else {
+        const { simulateGraphGuidance } = await import("./session.js");
+        for (const text of simulateGraphGuidance(cmd.graphContext, cmd.question, {
+          teachingStyle: cmd.teachingStyle,
+          skillVersion: cmd.skillVersion,
+        })) {
+          await delay(35, undefined, { signal });
+          await emit("delta", { text });
+        }
       }
       await emit("completed");
       return;
