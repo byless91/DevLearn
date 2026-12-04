@@ -207,6 +207,8 @@ def current_revision(db, draft_id, revision):
     return current
 
 
+DEFAULT_AUTHOR_SOURCE = "本机自编课程"
+DEFAULT_AUTHOR_RIGHTS = "作者原创学习笔记"
 DEFAULT_LINK_SOURCE = "外部学习链接自编课程（详见课程学习链接）"
 DEFAULT_LINK_RIGHTS = "仅引用公开链接，笔记与自测题为学习者原创。"
 
@@ -216,36 +218,22 @@ def has_resources(document: DraftDocument) -> bool:
 
 
 def publication_issues(document):
-    required_meta = (
-        ("title", "填写课程名称"),
-        ("objective", "填写课程目标"),
-    ) + (() if has_resources(document) else (
-        ("source", "填写内容来源"),
-        ("rights", "填写使用说明"),
-    ))
-    issues = [
-        PublicationIssue(field=field, message=message)
-        for field, message in required_meta
-        if not getattr(document, field).strip()
-    ]
+    issues: list[PublicationIssue] = []
+    if not document.title.strip():
+        issues.append(PublicationIssue(field="title", message="填写课程名称"))
     for index, chapter in enumerate(document.chapters, 1):
-        for field, message in (("title", "填写章节名称"), ("objective", "填写学习目标"),
-                               ("markdown", "补充正文"), ("knowledgeIds", "关联知识点")):
-            value = getattr(chapter, field)
-            if not (value.strip() if isinstance(value, str) else value):
+        for field, message in (("title", "填写章节名称"), ("markdown", "补充正文")):
+            if not getattr(chapter, field).strip():
                 issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
         if chapter.exercise:
             required_exercise = (
                 (("prompt", "填写题目说明"), ("starterCode", "填写初始代码"), ("testCode", "填写测试脚本"))
                 if chapter.exercise.kind == "python_code"
-                else (("prompt", "填写题干"), ("answer", "填写参考答案"), ("rationale", "填写判断依据"))
+                else (("prompt", "填写题干"), ("answer", "填写参考答案"))
             )
             for field, message in required_exercise:
                 if not getattr(chapter.exercise, field).strip():
                     issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
-    if not any(chapter.exercise for chapter in document.chapters):
-        issues.append(PublicationIssue(field="exercise", chapterId=document.chapters[0].id,
-                                       message="课程至少需要一道完整的自测题"))
     return issues
 
 
@@ -257,11 +245,16 @@ def next_patch_version(version: str) -> str:
 def _build_candidate(manager, draft, version: str) -> Candidate:
     document = draft.document
     starter = "starter/reading.txt"
-    intro = [document.title.strip(), document.objective.strip(), "", *(
-        f"{index}. {chapter.title.strip()}\n{chapter.objective.strip()}"
-        for index, chapter in enumerate(document.chapters, 1)
-    )]
-    files = {starter: document.material.strip() or "\n".join(intro)}
+    intro_lines = [document.title.strip()]
+    if document.objective.strip():
+        intro_lines.append(document.objective.strip())
+    intro_lines.append("")
+    for index, chapter in enumerate(document.chapters, 1):
+        entry_line = f"{index}. {chapter.title.strip()}"
+        if chapter.objective.strip():
+            entry_line += f"\n{chapter.objective.strip()}"
+        intro_lines.append(entry_line)
+    files = {starter: document.material.strip() or "\n".join(intro_lines)}
     lessons = []
     for chapter in document.chapters:
         path = f"lessons/{chapter.id}.md"
@@ -276,18 +269,28 @@ def _build_candidate(manager, draft, version: str) -> Candidate:
                     "answer": chapter.exercise.answer,
                     "rationale": chapter.exercise.rationale,
                 }
+        chapter_objective = chapter.objective.strip()
+        feedback_text = (
+            f"对照本章材料核对目标：{chapter_objective}"
+            if chapter_objective
+            else f"对照本章材料核对「{chapter.title.strip()}」的核心要点。"
+        )
         lessons.append(dict(
             id=chapter.id,
             title=chapter.title.strip(),
-            objective=chapter.objective.strip(),
+            objective=chapter_objective,
             document=path,
             knowledgeIds=chapter.knowledgeIds,
-            feedback=f"对照本章材料核对目标：{chapter.objective.strip()}",
+            feedback=feedback_text,
             exercise=exercise_payload,
             resources=[item.model_dump() for item in chapter.resources],
         ))
-    source_text = document.source.strip() or (DEFAULT_LINK_SOURCE if has_resources(document) else "")
-    rights_text = document.rights.strip() or (DEFAULT_LINK_RIGHTS if has_resources(document) else "")
+    source_text = document.source.strip() or (
+        DEFAULT_LINK_SOURCE if has_resources(document) else DEFAULT_AUTHOR_SOURCE
+    )
+    rights_text = document.rights.strip() or (
+        DEFAULT_LINK_RIGHTS if has_resources(document) else DEFAULT_AUTHOR_RIGHTS
+    )
     manifest = Manifest(
         id=draft.id,
         title=document.title.strip(),

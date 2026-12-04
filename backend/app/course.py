@@ -120,8 +120,8 @@ class SelfTest(BaseModel):
             raise ValueError("请填写题干")
         if self.kind == "short_answer":
             self.answer = self.answer.strip()
-            if not self.answer or not self.rationale:
-                raise ValueError("简答自测必须填写参考答案与判断依据")
+            if not self.answer:
+                raise ValueError("简答自测必须填写参考答案")
         else:
             if not self.starterCode.strip() or not self.testCode.strip():
                 raise ValueError("Python 代码题必须填写初始代码与测试脚本")
@@ -142,9 +142,9 @@ class LessonSpec(BaseModel):
 
     id: StepId
     title: str = Field(min_length=1, max_length=80)
-    objective: str = Field(min_length=1, max_length=200)
+    objective: str = Field(default="", max_length=200)
     document: str
-    knowledgeIds: list[str] = Field(min_length=1)
+    knowledgeIds: list[str] = Field(default_factory=list)
     feedback: str = Field(min_length=1, max_length=400)
     checkId: StepId | None = None
     exercise: SelfTest | None = None

@@ -493,6 +493,35 @@ export function Workspace() {
     showGraph(last?.nodeId, last?.packId ?? activeZone);
   }
 
+  function syncZoneCourse(nextZoneId: string, sourcePacks: Pack[] = packs) {
+    const zoneCourses = sourcePacks.filter(
+      (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === nextZoneId,
+    );
+    if (zoneCourses.length > 0) {
+      const targetCourse = zoneCourses.find((item) => item.id === project) ?? zoneCourses[0];
+      if (targetCourse.id !== project) {
+        if (project) positions.current.set(project, { step, workspace, tab });
+        const saved = positions.current.get(targetCourse.id);
+        const nextWorkspace = saved?.workspace ?? "practice-a";
+        const cached = views[targetCourse.id + "/" + nextWorkspace];
+        const validSavedStep =
+          saved?.step && (!cached || cached.lessons.some((lesson) => lesson.id === saved.step))
+            ? saved.step
+            : undefined;
+        chooseWorkspace(nextWorkspace);
+        setProject(targetCourse.id);
+        setStep(validSavedStep ?? cached?.lessons[0]?.id ?? "messages");
+        setTab(saved?.tab ?? "指导");
+        setLinkVersion(undefined);
+      }
+    } else if (project) {
+      positions.current.set(project, { step, workspace, tab });
+      chooseWorkspace("practice-a");
+      setProject("");
+      setLinkVersion(undefined);
+    }
+  }
+
   function showGraph(id?: string, pack?: string, fromTag = false) {
     if (!fromTag) {
       const focused = document.activeElement;
@@ -500,6 +529,13 @@ export function Workspace() {
     }
     if (id) setGraphTarget({ id, fromTag });
     const targetPack = pack ?? activeZone;
+    const targetIsZone = Boolean(targetPack && zones.some((zone) => zone.id === targetPack));
+    if (targetIsZone && targetPack !== activeZone) {
+      setActiveZone(targetPack);
+      writeStoredZone(targetPack);
+      setZoneDraftError("");
+      syncZoneCourse(targetPack);
+    }
     if (targetPack && targetPack !== graphPack) {
       setGraphPack(targetPack);
       setKnowledge(undefined);
@@ -548,27 +584,7 @@ export function Workspace() {
       setGraphTarget(undefined);
       setGraphContext(undefined);
     }
-    const sourcePacks = options?.nextPacks ?? packs;
-    const zoneCourses = sourcePacks.filter(
-      (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === nextZoneId,
-    );
-    if (zoneCourses.length > 0) {
-      const targetCourse = zoneCourses.find((item) => item.id === project) ?? zoneCourses[0];
-      if (targetCourse.id !== project) {
-        if (project) positions.current.set(project, { step, workspace, tab });
-        const saved = positions.current.get(targetCourse.id);
-        chooseWorkspace(saved?.workspace ?? "practice-a");
-        setProject(targetCourse.id);
-        setStep(saved?.step ?? "messages");
-        setTab(saved?.tab ?? "指导");
-        setLinkVersion(undefined);
-      }
-    } else {
-      if (project) positions.current.set(project, { step, workspace, tab });
-      chooseWorkspace("practice-a");
-      setProject("");
-      setLinkVersion(undefined);
-    }
+    syncZoneCourse(nextZoneId, options?.nextPacks ?? packs);
     if (options?.openGraph) {
       setContentVisible(false);
       setGraphOpened(true);
@@ -1078,13 +1094,7 @@ export function Workspace() {
             activeZone={activeZone}
             update={refreshPacks}
             openProject={(id) => openProject(id)}
-            openGraph={(id) => {
-              if (zones.some((zone) => zone.id === id)) {
-                setActiveZone(id);
-                writeStoredZone(id);
-              }
-              showGraph(undefined, id);
-            }}
+            openGraph={(id) => showGraph(undefined, id)}
             openDraft={setAuthor}
             draftReload={draftReload}
             onRemovedProject={handleRemovedProject}
@@ -1371,12 +1381,14 @@ export function Workspace() {
       setPacks(nextPacks);
       setZones(nextZones);
       setGraphRetry((value) => value + 1);
+      setRetry((value) => value + 1);
       setAuthor(undefined);
       setDraftReload((value) => value + 1);
       openProject(id, undefined, undefined, nextPacks);
     }} close={() => {
       setAuthor(undefined);
       setDraftReload((value) => value + 1);
+      setRetry((value) => value + 1);
       void refreshPacks().catch((error: Error) => setContentError(error.message));
       requestAnimationFrame(() => document.getElementById("new-reading-course")?.focus());
     }} />}

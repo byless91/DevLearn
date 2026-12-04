@@ -248,7 +248,11 @@ function SelfTest({ exercise }: { exercise: Question }) {
     </button>
     {visible && <div aria-label="答案与依据" role="region">
       <h3>参考答案</h3><div className="self-test-text">{exercise.answer ?? ""}</div>
-      <h3>判断依据</h3><div className="self-test-text">{exercise.rationale ?? ""}</div>
+      {exercise.rationale?.trim() && (
+        <>
+          <h3>判断依据</h3><div className="self-test-text">{exercise.rationale}</div>
+        </>
+      )}
     </div>}
   </section>;
 }

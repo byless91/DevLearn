@@ -77,6 +77,9 @@ async function launchFormal() {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+const waitDraftSaved = async (page) => {
+  await page.locator('.author-status[data-saved="recent"]').filter({ hasText: /草稿已保存 · \d{2}:\d{2}/ }).waitFor();
+};
 async function pair(service, content = true) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
@@ -246,7 +249,7 @@ async function verifyAssistant(page, service) {
   await body.fill(trace.split(/\r?\n/).slice(5, 7).join("\n"));
   const save = async () => {
     await button(page, "保存草稿").press("Enter");
-    await page.getByText("草稿已保存。", { exact: true }).waitFor();
+    await waitDraftSaved(page);
   };
   const prepare = async (key = "按本章目标拟题") => {
     await button(page, key).press("Enter");
@@ -1227,8 +1230,28 @@ async function verifyWorkbench(service) {
   await button(page, "返回学习位置").press("Enter");
   await page.waitForFunction(() => document.activeElement?.textContent === "课程与内容");
 
-  // P10-A: switch to Vibe Coding zone, verify external resources, clone zone, edit graph CRUD, and create course draft.
+  // Regression: clicking 「进入图谱」 on another zone from 「课程与内容」 must sync both activeZone and left-rail course.
   const zoneSelect = page.getByRole("banner").getByLabel("切换学习专区");
+  await button(page, "课程与内容").click();
+  const zoneListSection = catalog.getByRole("region", { name: "学习专区列表" });
+  const vibeZoneRow = zoneListSection.locator(".course-row").filter({ hasText: "Vibe Coding" });
+  await button(vibeZoneRow, "进入图谱").click();
+  await page.locator(".graph-heading").getByText("Vibe Coding · 1.0.0").waitFor();
+  assert.equal(await zoneSelect.inputValue(), "vibe-coding");
+  await page.locator(".chapter-list h2").getByText("Vibe Coding 实战入门", { exact: true }).waitFor();
+  await button(page, "返回课程").click();
+  await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+  await button(page, "课程与内容").click();
+  const agentZoneRow = zoneListSection.locator(".course-row").filter({ hasText: "Agent 开发" });
+  await button(agentZoneRow, "进入图谱").click();
+  await page.locator(".graph-heading").getByText("Agent 开发 · 1.0.0").waitFor();
+  assert.equal(await zoneSelect.inputValue(), "agent-development");
+  await page.locator(".chapter-list h2").getByText("Mini Agent", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
+  await button(page, "返回课程").click();
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+
+  // P10-A: switch to Vibe Coding zone, verify external resources, clone zone, edit graph CRUD, and create course draft.
   await zoneSelect.selectOption("vibe-coding");
   await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
   // P12-B: spec-first.md wording fix + in-place collapsible 对照原稿 panel on reading lessons.
@@ -1369,7 +1392,7 @@ async function verifyWorkbench(service) {
   await page.screenshot({ path: join(screenshots, "p10b-author-links.png") });
 
   await button(page, "保存草稿").click();
-  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(page);
   await button(page, "发布到本机").click();
   await button(page, "确认发布").click();
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
@@ -1640,9 +1663,10 @@ async function verifyWorkbench(service) {
   await button(page, "试学本章").click();
   await page.getByRole("region", { name: "Python 代码练习" }).getByText("solution.py", { exact: true }).waitFor();
   await button(page, "返回编辑").click();
-  // P12-C: verify global Ctrl+S saves dirty authoring draft.
+  // P12-C: verify global Ctrl+S saves dirty authoring draft with 3-layer save feedback.
   await page.keyboard.press("Control+s");
-  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(page);
+  await page.locator(".author-save-toast").filter({ hasText: /草稿已保存（修订 #\d+ · \d{2}:\d{2}）/ }).waitFor();
   await button(page, "发布到本机").click();
   await button(page, "确认发布").click();
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
@@ -1781,7 +1805,7 @@ try {
   await picker.getByRole("checkbox", { name: "工具调用", exact: true }).uncheck();
   await button(page, "应用到本章（1）").press("Enter");
   await button(page, "保存草稿").press("Enter");
-  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(page);
   await page.screenshot({ path: join(screenshots, "draft-1280.png") });
 
   const other = await page.context().newPage();
@@ -1790,7 +1814,7 @@ try {
   await button(other, "继续编课").press("Enter");
   await other.getByLabel("本章正文").fill("另一窗口的正文");
   await button(other, "保存草稿").press("Enter");
-  await other.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(other);
   await body.fill("当前窗口的正文");
   await button(page, "保存草稿").press("Enter");
   await page.getByRole("alert").getByText(/草稿已在别处更新/).waitFor();
@@ -1798,7 +1822,7 @@ try {
   await button(page, "查看最新修订").press("Enter");
   await button(page, "保留我的编辑以重新保存").press("Enter");
   await button(page, "保存草稿").press("Enter");
-  await page.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(page);
   await service.stop();
   service = await launch();
   const reopened = await pair(service);
@@ -1814,17 +1838,10 @@ try {
   console.log("P8 author draft and restart passed", service.base, browser.version());
 
   await reopened.setViewportSize({ width: 1280, height: 720 });
-  await button(reopened, "发布到本机").press("Enter");
-  await button(reopened, "第 1 章 · 填写学习目标").press("Enter");
   const chapterObjective = reopened.getByLabel("本章目标", { exact: true });
-  await chapterObjective.waitFor();
-  const chapterObjectiveEl = await chapterObjective.elementHandle();
-  await reopened.waitForFunction((el) => el === document.activeElement, chapterObjectiveEl);
-  await button(reopened, "填写内容来源").press("Enter");
+  await button(reopened, "课程设置").press("Enter");
   const sourceField = reopened.getByLabel("内容来源");
   await sourceField.waitFor();
-  const sourceEl = await sourceField.elementHandle();
-  await reopened.waitForFunction((el) => el === document.activeElement, sourceEl);
   await sourceField.fill("自编的合成调用轨迹");
   await reopened.getByLabel("使用说明").fill("供本机学习使用");
   await button(reopened, "关闭设置").press("Enter");
@@ -1854,7 +1871,7 @@ try {
   await reopened.getByText("返回 B 属于第二次请求", { exact: true }).waitFor();
   await button(reopened, "返回编辑").press("Enter");
   await button(reopened, "保存草稿").press("Enter");
-  await reopened.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(reopened);
   await button(reopened, "发布到本机").press("Enter");
   await button(reopened, "确认发布").press("Enter");
   await reopened.getByText("课程已发布到本机。", { exact: true }).waitFor();
@@ -1878,7 +1895,7 @@ try {
   await reopened.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
   await reopened.getByLabel("本章正文").fill("返回 B、A 依次到达（原地修订版）。");
   await button(reopened, "保存草稿").press("Enter");
-  await reopened.getByText("草稿已保存。", { exact: true }).waitFor();
+  await waitDraftSaved(reopened);
   await button(reopened, "更新已发布课程").press("Enter");
   await reopened.getByText(/版本 1\.0\.1/).waitFor();
   await button(reopened, "确认更新发布").press("Enter");
@@ -1915,6 +1932,98 @@ try {
   const afterRemove = await pair(service);
   assert.equal(await afterRemove.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(afterRemove, "继续学习") }).count(), 0);
   console.log("P8 controlled draft, chapter and course removal passed", service.base);
+
+  // Minimal-required publish, compact publish-issues alert, 3-layer save feedback, and graceful empty rendering.
+  await afterRemove.setViewportSize({ width: 1440, height: 900 });
+  await button(afterRemove, "新建阅读课").click();
+  await afterRemove.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await afterRemove.locator(".author-status").getByText("尚未修改", { exact: true }).waitFor();
+  await button(afterRemove, "发布到本机").click();
+  const publishCard = afterRemove.locator('.author-publish-card[data-state="issues"]');
+  await publishCard.waitFor();
+  assert.equal(await publishCard.locator(".author-publish-count").textContent(), "3");
+  assert.equal(await publishCard.locator(".author-publish-issue").count(), 3);
+  assert.ok(await afterRemove.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterRemove.screenshot({ path: join(screenshots, "author-publish-issues-1440.png") });
+  await afterRemove.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await afterRemove.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterRemove.screenshot({ path: join(screenshots, "author-publish-issues-390.png") });
+  await afterRemove.setViewportSize({ width: 1440, height: 900 });
+
+  await button(publishCard, "填写课程名称").click();
+  const minTitleField = afterRemove.getByRole("complementary", { name: "课程设置" }).getByLabel("课程名称");
+  await minTitleField.waitFor();
+  const minTitleEl = await minTitleField.elementHandle();
+  await afterRemove.waitForFunction((el) => el === document.activeElement, minTitleEl);
+  await minTitleField.fill("极简纯阅读课");
+  await afterRemove.keyboard.press("Escape");
+  await button(afterRemove, "发布到本机").click();
+  await afterRemove.locator(".author-status").filter({ hasText: /请先保存草稿/ }).waitFor();
+  await afterRemove.getByLabel("章节名称").fill("第一章：极简起步");
+  const minBody = afterRemove.getByLabel("本章正文");
+  await minBody.fill("只需课程名、章节名和正文即可直接发布。");
+  await minBody.focus();
+  await afterRemove.keyboard.press("Control+s");
+  await waitDraftSaved(afterRemove);
+  const saveToast = afterRemove.locator(".author-save-toast");
+  await saveToast.filter({ hasText: /草稿已保存（修订 #2 · \d{2}:\d{2}）/ }).waitFor();
+  await afterRemove.locator(".author-save-btn.is-saved").getByText("✓ 已保存", { exact: true }).waitFor();
+  const minBodyEl = await minBody.elementHandle();
+  await afterRemove.waitForFunction((el) => el === document.activeElement, minBodyEl);
+  assert.ok(await afterRemove.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterRemove.screenshot({ path: join(screenshots, "author-save-toast-1440.png") });
+
+  await afterRemove.setViewportSize({ width: 390, height: 844 });
+  await minBody.fill("只需课程名、章节名和正文即可直接发布（移动端保存反馈）。");
+  await afterRemove.keyboard.press("Control+s");
+  await saveToast.filter({ hasText: /草稿已保存（修订 #3 · \d{2}:\d{2}）/ }).waitFor();
+  assert.ok(await afterRemove.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterRemove.screenshot({ path: join(screenshots, "author-save-toast-390.png") });
+  await afterRemove.setViewportSize({ width: 1440, height: 900 });
+
+  await button(afterRemove, "试学本章").click();
+  assert.equal(await afterRemove.locator(".author-trial-objective").count(), 0);
+  await button(afterRemove, "返回编辑").click();
+  await button(afterRemove, "发布到本机").click();
+  await afterRemove.locator('.author-publish-card[data-state="ready"]').waitFor();
+  await button(afterRemove, "确认发布").click();
+  await afterRemove.getByText("课程已发布到本机。", { exact: true }).waitFor();
+  await button(afterRemove, "开始学习").click();
+  await afterRemove.getByRole("heading", { name: "第一章：极简起步", exact: true }).waitFor();
+  assert.equal(await afterRemove.locator(".chapter-objective").count(), 0);
+  assert.equal(await afterRemove.locator(".knowledge-links").count(), 0);
+  const minFooterText = (await afterRemove.locator(".lesson-footer-meta").textContent()) ?? "";
+  assert.match(minFooterText, /来源：本机自编课程/);
+  assert.match(minFooterText, /版本 1\.0\.0/);
+  assert.equal(minFooterText.includes("。。"), false);
+
+  // Add short-answer exercise WITHOUT rationale -> update publish -> verify 判断依据 is omitted when viewing answer.
+  await button(afterRemove, "课程与内容").click();
+  const minDraftRow = afterRemove.getByRole("region", { name: "阅读课草稿" }).locator(".course-row").filter({ hasText: "极简纯阅读课" });
+  await button(minDraftRow, "继续编课").click();
+  await afterRemove.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await button(afterRemove, "添加自测题").click();
+  await afterRemove.getByLabel("题干").fill("最小发布需要填几项核心必填？");
+  await afterRemove.getByLabel("参考答案").fill("课程名称、章节名称与章节正文 3 项。");
+  await afterRemove.keyboard.press("Control+s");
+  await waitDraftSaved(afterRemove);
+  await button(afterRemove, "更新已发布课程").click();
+  await button(afterRemove, "确认更新发布").click();
+  await afterRemove.getByText("已发布课程已更新。", { exact: true }).waitFor();
+  await button(afterRemove, "开始学习").click();
+  await afterRemove.getByRole("heading", { name: "第一章：极简起步", exact: true }).waitFor();
+  await button(afterRemove, "查看参考答案").click();
+  const answerRegion = afterRemove.getByRole("region", { name: "答案与依据" });
+  await answerRegion.getByRole("heading", { name: "参考答案", exact: true }).waitFor();
+  await answerRegion.getByText("课程名称、章节名称与章节正文 3 项。", { exact: true }).waitFor();
+  assert.equal(await answerRegion.getByRole("heading", { name: "判断依据", exact: true }).count(), 0);
+  console.log("Author minimal publish, save feedback and empty optional rendering passed", service.base);
+
+  await button(afterRemove, "课程与内容").click();
+  const minCourseRow = afterRemove.locator(".course-row").filter({ hasText: "极简纯阅读课" }).filter({ has: button(afterRemove, "移除课程") });
+  await button(minCourseRow, "移除课程").click();
+  await button(minCourseRow, "确认移除课程").click();
+  await afterRemove.getByText("已移除课程「极简纯阅读课」。", { exact: true }).waitFor();
 
   if (withAssistant) {
     await verifyAssistant(afterRemove, service);

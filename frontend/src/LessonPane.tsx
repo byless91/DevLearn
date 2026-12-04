@@ -588,16 +588,17 @@ export function LessonPane({
     </>
   );
 
+  const footerParts = [
+    trimPeriod(course.source) ? `来源：${trimPeriod(course.source)}` : "",
+    `版本 ${course.version}`,
+    trimPeriod(course.rights),
+  ].filter(Boolean);
   const footerMeta = (
     <footer className="lesson-footer-meta">
-      <span>来源：{trimPeriod(course.source)}</span>
-      <span aria-hidden="true">·</span>
-      <span>版本 {course.version}</span>
-      {trimPeriod(course.rights) && (
-        <>
-          <span aria-hidden="true">·</span>
-          <span>{trimPeriod(course.rights)}</span>
-        </>
+      {footerParts.flatMap((part, idx) =>
+        idx === 0
+          ? [<span key={`p-${idx}`}>{part}</span>]
+          : [<span key={`s-${idx}`} aria-hidden="true">·</span>, <span key={`p-${idx}`}>{part}</span>],
       )}
     </footer>
   );
@@ -1100,7 +1101,9 @@ export function LessonPane({
       <header className="chapter-heading">
         <small>第 {chapterNumber + 1} 章</small>
         <h1>{chapter.title}</h1>
-        <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
+        {chapter.objective.trim() && (
+          <p className="chapter-objective"><strong>本章目标</strong>{chapter.objective}</p>
+        )}
       </header>
       <ProjectResourcesPanel
         key={course.id}
@@ -1109,28 +1112,30 @@ export function LessonPane({
         digest={projectDigest}
         onDigestChange={onProjectDigestChange}
         leading={
-          <div className="knowledge-links" aria-label="本章知识">
-            {chapter.knowledgeIds.map((id) => {
-              const item = knowledge?.packId === course.knowledgePack
-                ? knowledge.nodes.find((entry) => entry.id === id)
-                : undefined;
-              const dotColor = item ? knowledgeTypeColors[item.type] : "#0f766e";
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className="knowledge-pill"
-                  aria-expanded={Boolean(
-                    quickConcept && quickConcept.packId === course.knowledgePack && quickConcept.nodeId === id,
-                  )}
-                  onClick={(event) => openQuickConcept(id, event.currentTarget, item)}
-                >
-                  <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
-                  知识：{item?.title ?? id}
-                </button>
-              );
-            })}
-          </div>
+          chapter.knowledgeIds.length > 0 ? (
+            <div className="knowledge-links" aria-label="本章知识">
+              {chapter.knowledgeIds.map((id) => {
+                const item = knowledge?.packId === course.knowledgePack
+                  ? knowledge.nodes.find((entry) => entry.id === id)
+                  : undefined;
+                const dotColor = item ? knowledgeTypeColors[item.type] : "#0f766e";
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="knowledge-pill"
+                    aria-expanded={Boolean(
+                      quickConcept && quickConcept.packId === course.knowledgePack && quickConcept.nodeId === id,
+                    )}
+                    onClick={(event) => openQuickConcept(id, event.currentTarget, item)}
+                  >
+                    <i className="knowledge-pill-dot" style={{ background: dotColor }} aria-hidden="true" />
+                    知识：{item?.title ?? id}
+                  </button>
+                );
+              })}
+            </div>
+          ) : undefined
         }
       />
 

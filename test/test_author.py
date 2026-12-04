@@ -65,7 +65,11 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         project = created["id"]
         path = DRAFTS + "/" + project
         issue_preview = client.post(path + "/publication", json={"revision": 1}).json()
-        assert {issue["field"] for issue in issue_preview["issues"]} >= {"title", "exercise", "markdown"}
+        assert [(issue["field"], issue["chapterId"]) for issue in issue_preview["issues"]] == [
+            ("title", None),
+            ("title", created["document"]["chapters"][0]["id"]),
+            ("markdown", created["document"]["chapters"][0]["id"]),
+        ]
         assert issue_preview["token"] is None
         document = created["document"]
         document.update(title="本机阅读课", objective="核对调用 ID", source="自编合成内容", rights="本机学习")
@@ -387,3 +391,90 @@ def test_author_draft_delete_security_conflict_active_task_and_published_retenti
         assert client.get(second_path).status_code == 404
         assert client.get(DRAFTS).json() == []
         assert client.get(f"/api/projects/{second_id}?workspace=practice-a").status_code == 200
+
+
+def test_author_minimal_required_publish_and_conditional_exercise(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        path = f"{DRAFTS}/{draft_id}"
+        doc = created["document"]
+        ch_id = doc["chapters"][0]["id"]
+
+        # 1. Missing any of the 3 core required fields blocks publication with exact PublicationIssue.
+        cases = [
+            ("", "第一章", "正文内容", [("title", None)]),
+            ("极简课程", "", "正文内容", [("title", ch_id)]),
+            ("极简课程", "第一章", "", [("markdown", ch_id)]),
+        ]
+        rev = 1
+        for course_title, ch_title, ch_md, expected in cases:
+            doc["title"] = course_title
+            doc["chapters"][0].update(title=ch_title, objective="", markdown=ch_md, knowledgeIds=[], exercise=None)
+            saved = client.post(path, json={"revision": rev, "document": doc})
+            assert saved.status_code == 200, saved.text
+            rev = saved.json()["revision"]
+            preview = client.post(f"{path}/publication", json={"revision": rev}).json()
+            assert [(i["field"], i["chapterId"]) for i in preview["issues"]] == expected
+            assert preview["token"] is None
+            assert client.post(f"{path}/publish", json={"revision": rev, "token": "0" * 64}).status_code == 422
+
+        # 2. Minimal pure-reading course (only 3 required fields, 0 objective/source/rights/knowledgeIds/exercises) publishes cleanly.
+        doc["title"] = "极简纯阅读课"
+        doc["objective"] = ""
+        doc["source"] = ""
+        doc["rights"] = ""
+        doc["chapters"][0].update(
+            title="核心概念速览",
+            objective="",
+            markdown="只填课程名、章节名和正文即可直接发布并学习。",
+            knowledgeIds=[],
+            exercise=None,
+        )
+        saved = client.post(path, json={"revision": rev, "document": doc})
+        assert saved.status_code == 200, saved.text
+        rev = saved.json()["revision"]
+        preview = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert preview["issues"] == [], preview["issues"]
+        assert preview["pack"]["source"] == "本机自编课程"
+        assert preview["pack"]["rights"] == "作者原创学习笔记"
+        published = client.post(f"{path}/publish", json={"revision": rev, "token": preview["token"]})
+        assert published.status_code == 200, published.text
+
+        view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
+        assert view["title"] == "极简纯阅读课"
+        assert view["lessons"][0]["objective"] == ""
+        assert view["lessons"][0]["knowledgeIds"] == []
+        assert view["lessons"][0]["exercise"] is None
+
+        # Offline tutor & progress work smoothly with empty objective and empty knowledgeIds.
+        run_id = start(client, project=draft_id, step=ch_id, packVersion="1.0.0", question="帮我提炼本章要点")
+        state, _ = outcome(client, run_id)
+        assert state["status"] == "completed"
+        assert "核心概念速览" in state["text"]
+        assert "的核心目标是：。" not in state["text"]
+        assert client.post(
+            "/api/progress",
+            json={"workspace": "practice-a", "step": ch_id, "project": draft_id, "packVersion": "1.0.0"},
+        ).status_code == 200
+
+        # 3. Conditional exercise checks: short_answer requires prompt+answer (rationale optional); python_code requires prompt+starterCode+testCode.
+        doc["chapters"][0]["exercise"] = {"kind": "short_answer", "prompt": "本章讲了什么？", "answer": "", "rationale": ""}
+        rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
+        partial_sa = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert [(i["field"], i["chapterId"]) for i in partial_sa["issues"]] == [("answer", ch_id)]
+
+        doc["chapters"][0]["exercise"] = {"kind": "short_answer", "prompt": "本章讲了什么？", "answer": "最小必填发布", "rationale": ""}
+        rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
+        ok_sa = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert ok_sa["issues"] == [], ok_sa["issues"]
+        assert client.post(f"{path}/publish", json={"revision": rev, "token": ok_sa["token"]}).status_code == 200
+        sa_view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
+        assert sa_view["lessons"][0]["exercise"] == {"prompt": "本章讲了什么？", "answer": "最小必填发布", "rationale": ""}
+
+        doc["chapters"][0]["exercise"] = {"kind": "python_code", "prompt": "实现 f(x)", "starterCode": "", "testCode": ""}
+        rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
+        partial_py = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert {i["field"] for i in partial_py["issues"]} == {"starterCode", "testCode"}

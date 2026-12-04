@@ -149,7 +149,9 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
   const fileLabel = cmd.codeContextPath || context.file || "当前代码";
 
   const part1Lines: string[] = [
-    `**${chapterTag}** 的核心目标是：${context.objective}。`,
+    context.objective?.trim()
+      ? `**${chapterTag}** 的核心目标是：${context.objective.trim()}。`
+      : `当前正在学习 **${chapterTag}**。`,
   ];
   if (cmd.testSummary?.trim()) {
     const failed = /未通过|失败/.test(cmd.testSummary);

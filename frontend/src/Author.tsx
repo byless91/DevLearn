@@ -30,8 +30,11 @@ const isExerciseComplete = (question?: Question | null) => {
   if (questionKind(question) === "python_code") {
     return Boolean(question.prompt.trim() && (question.starterCode ?? "").trim() && (question.testCode ?? "").trim());
   }
-  return Boolean(question.prompt.trim() && question.answer.trim() && question.rationale.trim());
+  return Boolean(question.prompt.trim() && question.answer.trim());
 };
+function formatSavedTime(date = new Date()) {
+  return date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+}
 const hasExerciseInput = (question?: Question | null) =>
   Boolean(question && [question.prompt, question.answer, question.rationale, question.starterCode ?? "", question.testCode ?? ""]
     .some((value) => value.trim()));
@@ -52,8 +55,10 @@ function handleCodeTabKey(
   if (!event.shiftKey && start === end) {
     const next = value.slice(0, start) + indent + value.slice(end);
     if (next.length > maxLength) return;
-    apply(next);
     const caret = start + indent.length;
+    textarea.value = next;
+    textarea.setSelectionRange(caret, caret);
+    apply(next);
     requestAnimationFrame(() => textarea.setSelectionRange(caret, caret));
     return;
   }
@@ -70,6 +75,8 @@ function handleCodeTabKey(
     if (next.length > maxLength) return;
     const nextStart = start + indent.length;
     const nextEnd = end + updated.length * indent.length;
+    textarea.value = next;
+    textarea.setSelectionRange(nextStart, nextEnd);
     apply(next);
     requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
     return;
@@ -87,6 +94,8 @@ function handleCodeTabKey(
   const next = value.slice(0, lineStart) + updated.join("\n") + value.slice(lineEnd);
   const nextStart = Math.max(lineStart, start - removedCounts[0]);
   const nextEnd = Math.max(nextStart, end - totalRemoved);
+  textarea.value = next;
+  textarea.setSelectionRange(nextStart, nextEnd);
   apply(next);
   requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
 }
@@ -103,6 +112,11 @@ export function Author({ initial, packs, close, learn }: {
   const [picking, setPicking] = useState<string[]>();
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState("");
+  const [justSaved, setJustSaved] = useState(false);
+  const [saveButtonReceipt, setSaveButtonReceipt] = useState(false);
+  const [saveToast, setSaveToast] = useState<{ revision: number; time: string; id: number } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [latest, setLatest] = useState<Draft>();
@@ -155,6 +169,13 @@ export function Author({ initial, packs, close, learn }: {
   const pickerTrigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const saveShortcut = useRef<() => void>(() => {});
+  const restoreFocusAfterSave = useRef<{
+    element: HTMLElement;
+    selection: readonly [number | null, number | null] | null;
+  } | null>(null);
+  const savedTimer = useRef<number | undefined>(undefined);
+  const buttonTimer = useRef<number | undefined>(undefined);
+  const toastTimer = useRef<number | undefined>(undefined);
   const dirty = document !== saved.document;
   const realBlocked = assistantMode === "real" && tutorConfig.credentialConfigured !== true;
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
@@ -215,8 +236,58 @@ export function Author({ initial, packs, close, learn }: {
     return () => window.removeEventListener("keydown", handleSaveShortcut);
   }, []);
 
+  useEffect(() => () => {
+    window.clearTimeout(savedTimer.current);
+    window.clearTimeout(buttonTimer.current);
+    window.clearTimeout(toastTimer.current);
+  }, []);
+  useEffect(() => {
+    if (busy || !restoreFocusAfterSave.current) return;
+    const { element, selection } = restoreFocusAfterSave.current;
+    restoreFocusAfterSave.current = null;
+    if (!element.isConnected) return;
+    element.focus({ preventScroll: true });
+    if (
+      selection
+      && selection[0] !== null
+      && selection[1] !== null
+      && (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement)
+    ) {
+      try {
+        element.setSelectionRange(selection[0], selection[1]);
+      } catch {
+        // Ignore input types that do not support selection range.
+      }
+    }
+  }, [busy]);
+
+  function clearSaveFeedback() {
+    window.clearTimeout(savedTimer.current);
+    window.clearTimeout(buttonTimer.current);
+    window.clearTimeout(toastTimer.current);
+    setJustSaved(false);
+    setSaveButtonReceipt(false);
+    setSaveToast(null);
+  }
+
+  function triggerSaveFeedback(revision: number, customNotice?: string) {
+    const time = formatSavedTime();
+    window.clearTimeout(savedTimer.current);
+    window.clearTimeout(buttonTimer.current);
+    window.clearTimeout(toastTimer.current);
+    setLastSavedAt(time);
+    setJustSaved(true);
+    setSaveButtonReceipt(true);
+    setSaveToast({ revision, time, id: Date.now() });
+    setNotice(customNotice ?? `草稿已保存 · ${time}`);
+    savedTimer.current = window.setTimeout(() => setJustSaved(false), 2400);
+    buttonTimer.current = window.setTimeout(() => setSaveButtonReceipt(false), 1800);
+    toastTimer.current = window.setTimeout(() => setSaveToast(null), 2200);
+  }
+
   function patch(data: Partial<Document>) {
     setDocument((previous) => ({ ...previous, ...data }));
+    clearSaveFeedback();
     setNotice("");
     setPublication(undefined);
   }
@@ -224,6 +295,7 @@ export function Author({ initial, packs, close, learn }: {
   function edit(data: Partial<Chapter>) {
     setDocument((previous) => ({ ...previous, chapters: previous.chapters.map((entry) =>
       entry.id === active ? { ...entry, ...data } : entry) }));
+    clearSaveFeedback();
     setNotice("");
     setPublication(undefined);
   }
@@ -315,18 +387,36 @@ export function Author({ initial, packs, close, learn }: {
 
   async function persist(andClose = false) {
     if (busy) return;
+    const prevFocused = !andClose && window.document.activeElement instanceof HTMLElement
+      ? window.document.activeElement
+      : null;
+    restoreFocusAfterSave.current = prevFocused
+      ? {
+          element: prevFocused,
+          selection:
+            prevFocused instanceof HTMLTextAreaElement || prevFocused instanceof HTMLInputElement
+              ? ([prevFocused.selectionStart, prevFocused.selectionEnd] as const)
+              : null,
+        }
+      : null;
     setBusy(true);
+    setSaving(true);
     setError("");
     try {
       const result: Draft = await api(`${draftsPath}/${saved.id}`, { revision: saved.revision, document });
       setSaved(result);
       setDocument(result.document);
       setLatest(undefined);
-      setNotice("草稿已保存。");
-      if (andClose) close();
+      if (andClose) {
+        restoreFocusAfterSave.current = null;
+        close();
+      } else {
+        triggerSaveFeedback(result.revision);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "草稿保存失败，请重试");
     } finally {
+      setSaving(false);
       setBusy(false);
     }
   }
@@ -418,7 +508,7 @@ export function Author({ initial, packs, close, learn }: {
       setDocument(result.document);
       setPublication(undefined);
       reviewState(id, {});
-      setNotice(chapter.exercise ? "已替换本章原题，并保存草稿。" : "已加入本章，并保存草稿。");
+      triggerSaveFeedback(result.revision, chapter.exercise ? "已替换本章原题，并保存草稿。" : "已加入本章，并保存草稿。");
     } catch (cause) { reviewState(id, { ...state, error: issueText(cause) }); }
     finally { setBusy(false); }
   }
@@ -565,13 +655,37 @@ export function Author({ initial, packs, close, learn }: {
         <span aria-hidden="true">←</span> 返回课程与内容
       </button>
       <div className="author-top-actions">
-        <span className="author-status" role="status" data-dirty={dirty}>{trial ? "正在试学" : notice || (dirty ? "有未保存编辑" : "草稿已保存。")}</span>
+        <span
+          className="author-status"
+          role="status"
+          data-dirty={dirty}
+          data-saved={!trial && !dirty && justSaved ? "recent" : !trial && !dirty && lastSavedAt ? "settled" : undefined}
+        >
+          {trial
+            ? "正在试学"
+            : saving
+              ? "正在保存草稿…"
+              : notice || (dirty ? "有未保存编辑" : lastSavedAt ? `草稿已保存 · ${lastSavedAt}` : "尚未修改")}
+        </span>
         {!trial && <button className="author-settings-toggle" ref={settingsButton} aria-expanded={settingsOpen}
           onClick={() => settingsOpen ? closeSettings() : openSettings()}>课程设置</button>}
         {!trial && <button className="author-ask" ref={askButton} aria-expanded={chatOpen}
           onClick={() => toggleChat(!chatOpen)}><span aria-hidden="true">✧</span> 问 Agent</button>}
         {!trial && <div className="author-save-actions">
-          <button className={!saved.publishedId || dirty ? "primary" : undefined} disabled={!dirty || busy || Boolean(picking)} onClick={() => void persist()}>保存草稿</button>
+          <button
+            className={
+              saveButtonReceipt && !dirty
+                ? "author-save-btn is-saved"
+                : !saved.publishedId || dirty
+                  ? "primary author-save-btn"
+                  : "author-save-btn"
+            }
+            aria-label="保存草稿"
+            disabled={!dirty || busy || Boolean(picking)}
+            onClick={() => void persist()}
+          >
+            {saving ? "保存中…" : saveButtonReceipt && !dirty ? "✓ 已保存" : "保存草稿"}
+          </button>
           <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>
             {saved.publishedId ? "更新已发布课程" : "发布到本机"}
           </button>
@@ -599,22 +713,38 @@ export function Author({ initial, packs, close, learn }: {
         }}>保留我的编辑以重新保存</button>
       </div>}
     </section>}
-    {publication && <section className="author-alert" aria-label="发布检查">
+    {publication && <section className="author-alert author-publish-card" data-state={publication.issues.length ? "issues" : "ready"} aria-label="发布检查">
       {publication.issues.length ? <>
-        <h2>补齐后才能发布</h2>
-        <ul>{publication.issues.map((issue) => <li key={`${issue.chapterId}/${issue.field}`}>
-          <button onClick={() => locateIssue(issue)}>{issue.message}</button>
+        <div className="author-publish-head">
+          <h2>补齐以下 <span className="author-publish-count">{publication.issues.length}</span> 项必填后即可发布</h2>
+          <button type="button" className="author-publish-dismiss" disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
+        </div>
+        <ul className="author-publish-issues">{publication.issues.map((issue) => <li key={`${issue.chapterId}/${issue.field}`}>
+          <button type="button" className="author-publish-issue" onClick={() => locateIssue(issue)}>
+            <span className="author-publish-issue-text">{issue.message}</span>
+            <span className="author-publish-issue-go" aria-hidden="true">去填写 →</span>
+          </button>
         </li>)}</ul>
-      </> : <>
-        <h2>{saved.publishedId ? "确认更新已发布课程" : "确认发布到本机"}</h2>
-        <p>{publication.pack?.title} · {document.chapters.length} 章 · 版本 {publication.pack?.version}</p>
-        <button className="primary" disabled={busy} onClick={() => void publish(true)}>
-          {saved.publishedId ? "确认更新发布" : "确认发布"}
-        </button>
-      </>}
-      <button disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
+      </> : <div className="author-publish-ready">
+        <div className="author-publish-ready-info">
+          <h2>{saved.publishedId ? "确认更新已发布课程" : "确认发布到本机"}</h2>
+          <p>{publication.pack?.title} · {document.chapters.length} 章 · 版本 {publication.pack?.version}</p>
+        </div>
+        <div className="author-publish-ready-actions">
+          <button className="primary" disabled={busy} onClick={() => void publish(true)}>
+            {saved.publishedId ? "确认更新发布" : "确认发布"}
+          </button>
+          <button type="button" className="author-publish-dismiss" disabled={busy} onClick={() => setPublication(undefined)}>返回草稿</button>
+        </div>
+      </div>}
     </section>}
     <div className="author-body" data-chatting={chatPresent}>
+      {saveToast && !trial && (
+        <div className="author-save-toast" role="status" aria-live="polite" key={saveToast.id}>
+          <span className="author-save-toast-icon" aria-hidden="true">✓</span>
+          <span>草稿已保存（修订 #{saveToast.revision} · {saveToast.time}）</span>
+        </div>
+      )}
       <nav className={"author-outline" + (showOutline ? " open" : "")} aria-label="编课章节">
         <div className="author-outline-head">
           <div className="author-course-title">{document.title || "新建阅读课"}</div>
@@ -700,12 +830,21 @@ export function Author({ initial, packs, close, learn }: {
           <button ref={trialTrigger} aria-pressed={trial} onClick={() => switchTrial(true)}>试学本章</button>
           {!trial && <ul className="author-readiness" aria-label="本章完成项">
             {([
-              ["标题", Boolean(chapter.title.trim())],
-              ["目标", Boolean(chapter.objective.trim())],
-              ["正文", Boolean(chapter.markdown.trim())],
-              ["自测", isExerciseComplete(chapter.exercise)],
-            ] as const).map(([label, done]) => (
-              <li key={label} data-done={done}><i aria-hidden="true" />{label}</li>
+              ["标题", Boolean(chapter.title.trim()), false],
+              ["正文", Boolean(chapter.markdown.trim()), false],
+              ["目标", Boolean(chapter.objective.trim()), true],
+              ["自测", isExerciseComplete(chapter.exercise), true],
+            ] as const).map(([label, done, optional]) => (
+              <li
+                key={label}
+                data-done={done}
+                data-optional={optional || undefined}
+                title={optional ? `${label}（可选）` : `${label}（必填）`}
+              >
+                <i aria-hidden="true" />
+                {label}
+                {optional && <small className="author-readiness-opt">可选</small>}
+              </li>
             ))}
           </ul>}
           <button className="author-outline-toggle" ref={outlineButton} onClick={() => setShowOutline(!showOutline)}
@@ -714,21 +853,25 @@ export function Author({ initial, packs, close, learn }: {
         {trial ? <>
           <div className="author-chapter-number">第 {index + 1} 章</div>
           <h1 className="author-trial-title">{chapter.title || "未命名章节"}</h1>
-          <p className="author-trial-objective">{chapter.objective || "填写本章目标"}</p>
+          {chapter.objective.trim() && <p className="author-trial-objective">{chapter.objective}</p>}
         </> : <>
           <h1 className="author-chapter-number" aria-label={`第 ${index + 1} 章${chapter.title ? ` · ${chapter.title}` : ""}`}>第 {index + 1} 章</h1>
           <div className="author-title">
             <input className="author-title-input" aria-label="章节名称" ref={(element) => { titleInput.current = element; field(active, "title")(element); }}
-              disabled={busy} maxLength={80} value={chapter.title} placeholder="输入章节名称"
+              disabled={busy} maxLength={80} value={chapter.title} placeholder="输入章节名称（必填）"
               onChange={(event) => edit({ title: event.target.value })} />
+            <span className="author-field-tag" data-kind="required">必填</span>
           </div>
           <div className="author-objective">
             <textarea className="author-objective-input" aria-label="本章目标" ref={field(active, "objective")} rows={1}
-              disabled={busy} maxLength={200} value={chapter.objective} placeholder="用一句话写明本章学习目标"
+              disabled={busy} maxLength={200} value={chapter.objective} placeholder="可选：用一句话写明本章学习目标"
               onChange={(event) => edit({ objective: event.target.value })} />
           </div>
         </>}
         <section className="author-tags" aria-label="本章知识点">
+          {!trial && (chapter.knowledgeIds ?? []).length === 0 && (
+            <span className="author-section-opt">关联知识点（可选）</span>
+          )}
           {(chapter.knowledgeIds ?? []).length > 0 && <p>{(chapter.knowledgeIds ?? []).map((id) =>
             <span key={id}>{knowledge?.nodes.find((node) => node.id === id)?.title ?? id}</span>)}</p>}
           {!trial && <button className="author-tags-edit" ref={(element) => { pickerTrigger.current = element; field(active, "knowledgeIds")(element); }}
@@ -772,7 +915,9 @@ export function Author({ initial, packs, close, learn }: {
         <div className="author-editor-frame">
           <div className="author-editor-bar">
             <div className="author-editor-tools">
-              <span className="author-editor-label">Markdown 正文</span>
+              <span className="author-editor-label">
+                Markdown 正文 <span className="author-field-tag" data-kind="required">必填</span>
+              </span>
               <div className="author-editor-snippets" role="group" aria-label="插入 Markdown 语法">
                 {([
                   ["小节", "\n## 小节标题\n"],
@@ -806,7 +951,7 @@ export function Author({ initial, packs, close, learn }: {
         <fieldset disabled={busy}>
           <section aria-label="编辑本章自测" className="author-question">
             <div className="author-question-head">
-              <h3>本章自测</h3>
+              <h3>本章自测 <span className="author-field-tag" data-kind="optional">可选</span></h3>
               {chapter.exercise && (
                 <div className="author-question-kind" role="group" aria-label="自测题型">
                   <button
@@ -833,7 +978,7 @@ export function Author({ initial, packs, close, learn }: {
               activeExerciseKind === "python_code" ? (
                 <div className="author-python-question">
                   <label>
-                    题目说明
+                    <span className="author-label-row">题目说明 <span className="author-field-tag" data-kind="required">必填</span></span>
                     <textarea
                       ref={field(active, "prompt")}
                       rows={3}
@@ -844,7 +989,7 @@ export function Author({ initial, packs, close, learn }: {
                     />
                   </label>
                   <label>
-                    初始代码
+                    <span className="author-label-row">初始代码 <span className="author-field-tag" data-kind="required">必填</span></span>
                     <textarea
                       ref={field(active, "starterCode")}
                       className="author-code-textarea"
@@ -863,7 +1008,7 @@ export function Author({ initial, packs, close, learn }: {
                     />
                   </label>
                   <label>
-                    测试脚本
+                    <span className="author-label-row">测试脚本 <span className="author-field-tag" data-kind="required">必填</span></span>
                     <textarea
                       ref={field(active, "testCode")}
                       className="author-code-textarea"
@@ -951,9 +1096,19 @@ export function Author({ initial, packs, close, learn }: {
                 </div>
               ) : (
                 <>
-                  {([["prompt", "题干", 1200], ["answer", "参考答案", 2000], ["rationale", "判断依据", 2000]] as const).map(([key, label, limit]) =>
-                    <label key={key}>{label}<textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
-                      onChange={(event) => patchExercise({ [key]: event.target.value })} /></label>)}
+                  {([
+                    ["prompt", "题干", 1200, true],
+                    ["answer", "参考答案", 2000, true],
+                    ["rationale", "判断依据（可选）", 2000, false],
+                  ] as const).map(([key, label, limit, required]) =>
+                    <label key={key}>
+                      <span className="author-label-row">
+                        {label}
+                        {required && <span className="author-field-tag" data-kind="required">必填</span>}
+                      </span>
+                      <textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
+                        onChange={(event) => patchExercise({ [key]: event.target.value })} />
+                    </label>)}
                   <button type="button" onClick={() => {
                     if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) edit({ exercise: null });
                   }}>移除自测题</button>
@@ -991,8 +1146,8 @@ export function Author({ initial, packs, close, learn }: {
               {review?.error && <p role="alert">{review.error}</p>}
               {review?.materials && !review.reply && reviewPending !== active && <section className="author-alert" aria-label="本次发送的材料">
                 <h3>本次发送的材料 · {assistantMode === "real" ? "真实模型（DoCode）" : "离线模拟"}</h3>
-                <p>{review.materials.title} · {review.materials.objective}</p>
-                <p>{review.materials.knowledge.join("、")}</p>
+                <p>{[review.materials.title, review.materials.objective].filter(Boolean).join(" · ")}</p>
+                {review.materials.knowledge.length > 0 && <p>{review.materials.knowledge.join("、")}</p>}
                 <div className="self-test-text">{review.materials.material || "本章正文为空。"}</div>
                 {review.materials.original && <div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div>}
                 {review.materials.intent && <p>{review.materials.intent}</p>}
@@ -1025,10 +1180,13 @@ export function Author({ initial, packs, close, learn }: {
           <button type="button" onClick={closeSettings}>关闭设置</button>
         </header>
         <fieldset disabled={busy}>
-          <label>课程名称<input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} /></label>
-          <label>课程目标<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} onChange={(e) => patch({ objective: e.target.value })} /></label>
-          <label>内容来源<input ref={field("course", "source")} maxLength={300} value={document.source} onChange={(e) => patch({ source: e.target.value })} /></label>
-          <label>使用说明<input ref={field("course", "rights")} maxLength={300} value={document.rights} onChange={(e) => patch({ rights: e.target.value })} /></label>
+          <label>
+            <span className="author-label-row">课程名称 <span className="author-field-tag" data-kind="required">必填</span></span>
+            <input ref={field("course", "title")} maxLength={80} value={document.title} onChange={(e) => patch({ title: e.target.value })} />
+          </label>
+          <label>课程目标（可选）<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} placeholder="可选：简述本课程适合谁学、学完能掌握什么" onChange={(e) => patch({ objective: e.target.value })} /></label>
+          <label>内容来源（可选）<input ref={field("course", "source")} maxLength={300} value={document.source} placeholder="可选：留空默认「本机自编课程」" onChange={(e) => patch({ source: e.target.value })} /></label>
+          <label>使用说明（可选）<input ref={field("course", "rights")} maxLength={300} value={document.rights} placeholder="可选：留空默认「作者原创学习笔记」" onChange={(e) => patch({ rights: e.target.value })} /></label>
           <label>共享阅读材料（可选）<textarea maxLength={16000} rows={4} value={document.material}
             onChange={(e) => patch({ material: e.target.value })} /></label>
           <label>知识包<select value={document.knowledgePack} onChange={(e) => {

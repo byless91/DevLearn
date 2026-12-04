@@ -283,7 +283,9 @@ def test_short_answer_backward_compatibility(tmp_path, monkeypatch):
         )
         assert client.post(path, json={"revision": 1, "document": doc}).status_code == 200
         issues = client.post(path + "/publication", json={"revision": 2}).json()["issues"]
-        assert {"answer", "rationale"} <= {issue["field"] for issue in issues}
+        issue_fields = {issue["field"] for issue in issues}
+        assert "answer" in issue_fields
+        assert "rationale" not in issue_fields
 
         legacy_exercise = {
             "prompt": "为什么保留简答题？",
