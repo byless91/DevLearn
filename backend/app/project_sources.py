@@ -41,6 +41,18 @@ SKIP_FILES = {
     "uv.lock", "cargo.lock", "composer.lock", "gemfile.lock", "go.sum",
     "bun.lock", "bun.lockb", ".ds_store", "thumbs.db",
 }
+SENSITIVE_FILES = {
+    ".env", ".npmrc", ".pypirc", ".netrc", ".htpasswd",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+    "service-account.json", "models.json",
+}
+ALLOWED_ENV_TEMPLATES = {
+    ".env.example", ".env.sample", ".env.template", ".env.dist",
+}
+SENSITIVE_EXTS = {
+    ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx",
+}
 BINARY_EXTS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svg",
     ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar", ".exe", ".dll", ".so",
@@ -216,6 +228,12 @@ def _is_skipped_path(rel_path: str) -> bool:
         return True
     name = parts[-1]
     if name in SKIP_FILES:
+        return True
+    if name in SENSITIVE_FILES:
+        return True
+    if name.startswith(".env.") and name not in ALLOWED_ENV_TEMPLATES:
+        return True
+    if any(name.endswith(ext) for ext in SENSITIVE_EXTS):
         return True
     if any(name.endswith(ext) for ext in BINARY_EXTS):
         return True

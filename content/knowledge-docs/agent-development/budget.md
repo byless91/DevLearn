@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Mini Agent 原稿 run_agent 轮次控制", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46", "kind": "github", "note": "查看 limit 参数如何约束最大轮数"}, {"title": "Mini Agent 源码仓库", "url": "https://github.com/byless91/DevLearn/blob/main/content/project-packs/mini-agent/lessons/guardrails.md", "kind": "github", "note": "第 4 章：给循环装上刹车与保险丝"}] -->
+<!-- devlearn-resources: [{"title": "Mini Agent 原稿 run_agent 轮次控制", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L27-L46", "kind": "github", "note": "查看 limit 参数如何约束最大轮数"}, {"title": "Mini Agent 源码仓库", "url": "https://github.com/byless91/DevLearn/blob/main/content/project-packs/mini-agent/lessons/guardrails.md", "kind": "github", "note": "第 4 章：给循环装上刹车与保险丝"}] -->
 ## 一句话说人话
 
 **轮次预算就是给 Agent 发的“最多跑几趟的次数券”**。每次请模型思考或调工具都会扣掉 1 张券；券花光了还没得出最终答案，程序就立刻踩刹车停下，防止它死循环烧光时间、算力和钱包。

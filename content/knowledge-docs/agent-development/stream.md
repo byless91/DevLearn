@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Pi SDK 的事件订阅", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#subscribing-to-events", "kind": "github", "note": "查看 text_delta、tool_execution_start 与 agent_settled 事件"}, {"title": "DevLearn 的会话事件订阅实现", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/session.ts#L109-L205", "kind": "github", "note": "对照 DevLearn 如何把 Pi 事件转成增量 delta 推给前端"}] -->
+<!-- devlearn-resources: [{"title": "Pi SDK 的事件订阅", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#subscribing-to-events", "kind": "github", "note": "查看 text_delta、tool_execution_start 与 agent_settled 事件"}, {"title": "DevLearn 的会话事件订阅实现", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/session.ts#L109-L205", "kind": "github", "note": "对照 DevLearn 如何把 Pi 事件转成增量 delta 推给前端"}] -->
 ## 一句话说人话
 
 **流式输出就是“模型每想出几个字就立刻吐给你看”，而不是闷头写完一整篇再一次性甩出来**。对用户来说，等 1 秒就看到字往外冒，比对着白屏干等 20 秒舒服得多。

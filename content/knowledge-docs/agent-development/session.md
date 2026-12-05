@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Pi SDK 的 Session 生命周期与存储", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#session-lifecycle", "kind": "github", "note": "了解 AgentSession 如何创建、续接与持久化会话"}, {"title": "DevLearn 的 Pi 会话管理", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/session.ts#L109-L205", "kind": "github", "note": "看 DevLearn 如何按项目与工作区隔离会话"}] -->
+<!-- devlearn-resources: [{"title": "Pi SDK 的 Session 生命周期与存储", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#session-lifecycle", "kind": "github", "note": "了解 AgentSession 如何创建、续接与持久化会话"}, {"title": "DevLearn 的 Pi 会话管理", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/session.ts#L109-L205", "kind": "github", "note": "看 DevLearn 如何按项目与工作区隔离会话"}] -->
 ## 一句话说人话
 
 **会话就是“这一轮长期对话的专属档案袋”**。它把当前用的模型、允许调用的工具、一路聊下来的消息历史打包在一起，并且负责在下次打开时原样续上。

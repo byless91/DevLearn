@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Markdown from "react-markdown";
 import { api } from "./api";
 import type { components } from "./schema";
@@ -14,17 +14,6 @@ export type AuthorTutorConfig = { modelId: string; credentialConfigured: boolean
 export type ChatEntry = ChatTurn & { mode?: AssistantMode; meta?: string };
 type ChatRequest = components["schemas"]["AuthorChat"];
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
-
-// ShinyText by David Haz, Copyright (c) 2026. MIT + Commons Clause v1.0.
-// Integrated in DevLearn under https://github.com/DavidHDev/react-bits/blob/a30a9da9b40a91c5672fc8cd77785719e8e5b1e6/LICENSE.md
-// https://github.com/DavidHDev/react-bits/blob/a30a9da9b40a91c5672fc8cd77785719e8e5b1e6/src/ts-default/TextAnimations/ShinyText/ShinyText.tsx
-// Directly reuse the TS source's falloff samples and smoothstep expression for one band.
-const FALLOFF = [0, 0.2, 0.4, 0.6, 0.8, 1];
-const sheenStops = [...FALLOFF, ...FALLOFF.slice(0, -1).reverse()].map((f, index) => {
-  const amount = f * f * (3 - 2 * f);
-  return `color-mix(in srgb, #0f766e, #5eead4 ${Math.round(amount * 100)}%) ${30 + index * 3}%`;
-});
-const sheenStyle = { "--author-sheen": `linear-gradient(105deg, #0f766e, ${sheenStops.join(", ")}, #0f766e)` } as CSSProperties;
 
 export function useAuthorTask(draftId: string) {
   const [pending, setPending] = useState<"chat" | "review">();
@@ -198,7 +187,7 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
           </div>
         </div>
       </article>)}
-      {pending && !answer && <p className="author-chat-status" role="status"><span className="author-waiting" style={sheenStyle}>
+      {pending && !answer && <p className="author-chat-status" role="status"><span className="author-waiting">
         {mode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "正在回答…"}
       </span></p>}
       {answer && <div className="author-chat-reply" role="status">

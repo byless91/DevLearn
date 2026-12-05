@@ -5,7 +5,7 @@
   "source":"DevLearn 测试夹具",
   "rights":"原创测试资料",
   "sources":{
-    "p1":{"title":"Mini Agent 教学原稿","url":"https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L28-L48","version":"1.0.0","verifiedAt":"2026-11-25","rights":"DevLearn 测试引证"}
+    "p1":{"title":"Mini Agent 教学原稿","url":"https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L28-L48","version":"1.0.0","verifiedAt":"2026-11-25","rights":"DevLearn 测试引证"}
   },
   "nodes":[
     {"id":"reading","title":"轨迹阅读","type":"domain","summary":"从消息中读取执行顺序。","evidence":["p1"]},

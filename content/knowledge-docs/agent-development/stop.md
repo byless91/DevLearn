@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Mini Agent 原稿 run_agent 退出分支", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46", "kind": "github", "note": "查看 final / responses_exhausted / limit 三种退出分支"}, {"title": "Mini Agent 第 2 章：分支与退出轨迹", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/loop.md#L1-L20", "kind": "github", "note": "理解为什么必须区分不同的停止原因"}] -->
+<!-- devlearn-resources: [{"title": "Mini Agent 原稿 run_agent 退出分支", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L27-L46", "kind": "github", "note": "查看 final / responses_exhausted / limit 三种退出分支"}, {"title": "Mini Agent 第 2 章：分支与退出轨迹", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/lessons/loop.md#L1-L20", "kind": "github", "note": "理解为什么必须区分不同的停止原因"}] -->
 ## 一句话说人话
 
 **停止条件就是告诉循环“到什么情况该收手，并且交代清楚为什么停的”**。一个靠谱的 Agent 绝不能只返回“结束了”，而要明确区分：是干完活正常收工，还是没拿到新回复，还是撞到安全上限被强制叫停。

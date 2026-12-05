@@ -89,6 +89,13 @@ node test/author_browser.mjs frontend/dist --formal --assistant
 
 浏览器验收使用本机 Edge 和独立临时数据。正式启动器用例在同一个临时配置中两次启动并用 Windows Ctrl+C 事件停止。`--mini-agent` 复跑上述首练，文件摘要、重启归属和截图写入 `test-results/p5-formal/`。双课程用例使用独立回环端口，记录写入 `test-results/p6/courses/`。全站视觉与编课正式回归记录写入 `test-results/p8/author/`。外部模型检查由单独的 `test/compare_latency.py` 提供。
 
+## 安全边界与开源说明
+
+- **仅限单机本机使用**：服务仅绑定 `127.0.0.1:8765`，依赖一次性配对码、`HttpOnly; SameSite=Strict` Cookie、`X-CSRF-Token` 与 `Host`/`Origin` 白名单防护，**切勿暴露到局域网或公网**。
+- **代码自测执行边界**：内置练习测试与自编 Python 测试在临时目录通过 Windows Job Object（5 秒超时、4 KiB 输出上限）执行，**并非操作系统级安全沙箱**，仍以当前 Windows 用户权限运行。请仅运行你信任的代码与自编课程测试脚本。
+- **外部模型与凭据读取**：导师与编课助手默认使用本机离线模拟，不会自动发送任何数据到外部接口。显式切换为真实模型时，服务端从环境变量 `DOCODE_API_KEY` 或受限的 `~/.pi/agent/models.json`（仅匹配 `https://docode.cc/v1`）读取凭据，不向浏览器暴露；「接入本地项目目录」读取源码时会自动跳过 `.env` / `.env.*`（`.env.example` 等模板除外）、私钥/证书及常见凭据文件。
+- **开源许可与维护说明**：本项目采用 [MIT License](LICENSE) 开源，为个人开发维护的本地学习工具，按个人节奏持续迭代，欢迎试用与交流。
+
 ## 文档与阶段记录
 
 - **架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策](docs/DECISIONS.md)

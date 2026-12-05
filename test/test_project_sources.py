@@ -89,6 +89,15 @@ def test_heuristic_selector_priority_skip_and_budgets():
         "src/binary.dat": b"abc\x00def",
         "src/invalid_utf8.txt": b"\xff\xfe\xfd",
         "src/huge.py": b"x" * (project_sources.MAX_FILE_BYTES + 10),
+        ".env": b"DOCODE_API_KEY=must-never-leak\n",
+        ".env.local": b"SECRET=local-secret\n",
+        ".env.production": b"SECRET=prod-secret\n",
+        ".env.example": b"DOCODE_API_KEY=replace-me\n",
+        "certs/server.key": b"-----BEGIN PRIVATE KEY-----\nabc\n",
+        "certs/ca.pem": b"-----BEGIN CERTIFICATE-----\nabc\n",
+        "credentials.json": b'{"token":"secret"}\n',
+        ".npmrc": b"//registry.npmjs.org/:_authToken=secret\n",
+        "id_rsa": b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n",
         "secret.txt": b"do not include",
     }
     entries = [(path, len(raw)) for path, raw in files_data.items()]
@@ -98,9 +107,11 @@ def test_heuristic_selector_priority_skip_and_budgets():
         exclude_paths=["secret.txt"],
     )
     paths = [item["path"] for item in selected]
-    assert paths == ["README.md", "pyproject.toml", "src/main.py", "src/helper.py"]
-    assert [item["reason"] for item in selected] == ["项目说明", "项目配置", "核心入口", "核心源码"]
+    assert paths == ["README.md", "pyproject.toml", "src/main.py", ".env.example", "src/helper.py"]
+    assert [item["reason"] for item in selected] == ["项目说明", "项目配置", "核心入口", "核心源码", "核心源码"]
     assert "node_modules" not in tree and "pnpm-lock.yaml" not in tree and "secret.txt" not in tree
+    for blocked in (".env\n", ".env.local", ".env.production", "certs/server.key", "certs/ca.pem", "credentials.json", ".npmrc", "id_rsa"):
+        assert blocked not in tree, blocked
 
     # Hard budget: <= 12 files and <= 64 KiB total bytes.
     many_data = {f"src/mod_{i:02d}.py": (f"# module {i}\n" + "a" * 7000).encode("utf-8") for i in range(20)}

@@ -603,7 +603,13 @@
 .author-chat-feedback { margin: 2px 0 0; font-size: var(--fs-sm); }
 .author-waiting { color: var(--accent); font-weight: var(--fw-semibold); }
 @media (prefers-reduced-motion: no-preference) {
-  .author-waiting { background: var(--author-sheen); background-size: 240% 100%; background-clip: text; color: transparent; animation: author-sheen 1.6s linear infinite; }
+  .author-waiting {
+    background: linear-gradient(105deg, var(--accent) 0%, var(--accent) 30%, #5eead4 46%, var(--accent) 62%, var(--accent) 100%);
+    background-size: 240% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: author-sheen 1.6s linear infinite;
+  }
   @keyframes author-sheen { from { background-position: 100% 0; } to { background-position: -70% 0; } }
   .author-status[data-saved="recent"] { animation: author-saved-pulse 520ms cubic-bezier(.2, .8, .2, 1); }
   @keyframes author-saved-pulse {

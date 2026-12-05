@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "DevLearn 一次性工具反馈授权实现", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/tools.ts#L10-L46", "kind": "github", "note": "看 callId 绑定、一次性确认与超时/取消拒绝逻辑"}, {"title": "Claude Code 仓库", "url": "https://github.com/anthropics/claude-code", "kind": "github", "note": "参考主流编码 Agent 的人机确认与权限边界设计"}] -->
+<!-- devlearn-resources: [{"title": "DevLearn 一次性工具反馈授权实现", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/tools.ts#L10-L46", "kind": "github", "note": "看 callId 绑定、一次性确认与超时/取消拒绝逻辑"}, {"title": "Claude Code 仓库", "url": "https://github.com/anthropics/claude-code", "kind": "github", "note": "参考主流编码 Agent 的人机确认与权限边界设计"}] -->
 ## 一句话说人话
 
 **工具授权就是“涉及敏感或有副作用的操作，执行前必须先停下来问人一声，点头才放行”**。而且必须是**一次一审**——这次允许读某条信息，不等于以后永远免审，更不等于可以顺手去改别的文件。

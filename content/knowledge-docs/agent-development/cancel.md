@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Pi SDK 的 Prompting 与 abort", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#prompting", "kind": "github", "note": "了解 Pi 会话如何中止正在进行的模型请求并等待回到空闲"}, {"title": "DevLearn 一次性授权与取消释放", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/tools.ts#L10-L46", "kind": "github", "note": "查看取消信号如何立刻拒绝未决授权并释放等待"}] -->
+<!-- devlearn-resources: [{"title": "Pi SDK 的 Prompting 与 abort", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/sdk.md#prompting", "kind": "github", "note": "了解 Pi 会话如何中止正在进行的模型请求并等待回到空闲"}, {"title": "DevLearn 一次性授权与取消释放", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/tools.ts#L10-L46", "kind": "github", "note": "查看取消信号如何立刻拒绝未决授权并释放等待"}] -->
 ## 一句话说人话
 
 **取消任务就是给正在跑的 Agent 装一个“紧急停止按钮”**。模型卡住、问题问错了、或者工具跑太久时，用户点一下取消，系统要能立刻喊停，并把已经占用的连接、等待中的授权和子进程都收拾干净。

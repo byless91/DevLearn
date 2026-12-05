@@ -4,63 +4,63 @@
   "sources": {
     "project": {
       "title": "Mini Agent 清单与三个学习目标",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/manifest.json#L1-L34",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/manifest.json#L1-L34",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "messages": {
       "title": "第 1 章：消息构造与角色",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/messages.md#L1-L21",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/lessons/messages.md#L1-L21",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "loop": {
       "title": "第 2 章：分支与退出轨迹",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/loop.md#L1-L20",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/lessons/loop.md#L1-L20",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "limit": {
       "title": "run_agent 的轮次与退出分支",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L27-L46",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "tools": {
       "title": "第 3 章：工具、自查与回填",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/lessons/tools.md#L1-L21",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/lessons/tools.md#L1-L21",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "registry": {
       "title": "原稿中已登记的字数工具与查找函数",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L12-L24",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L12-L24",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "dispatch": {
       "title": "原稿中工具请求、等待与结果回填",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L27-L46",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L27-L46",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "approval": {
       "title": "P1 一次性工具反馈授权",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/tools.ts#L10-L46",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/tools.ts#L10-L46",
       "version": "Mini Agent 1.0.0 / DevLearn b8a1da6",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库原创材料，未单列课程许可证，仅引证其定位。"
     },
     "integration": {
       "title": "DevLearn 通过 Pi 创建会话、订阅事件和提交提示",
-      "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/agent/src/session.ts#L109-L205",
+      "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/agent/src/session.ts#L109-L205",
       "version": "DevLearn b8a1da6 / Pi 1.6.0",
       "verifiedAt": "2026-11-24",
       "rights": "DevLearn 本仓库集成源代码，未单列许可证，仅引证其定位。"

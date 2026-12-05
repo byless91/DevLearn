@@ -1,4 +1,4 @@
-<!-- devlearn-resources: [{"title": "Mini Agent 原稿的工具表与查找函数", "url": "https://github.com/byless91/DevLearn/blob/b8a1da61b2e85638b154904f8a7949fd6a420bd9/content/project-packs/mini-agent/starter/loop.py#L12-L24", "kind": "github", "note": "查看 TOOLS 字典与 execute_tool 的白名单查找"}, {"title": "Pi Extension 的工具登记", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#piregistertooldefinition", "kind": "github", "note": "看扩展如何向宿主注册受控工具"}] -->
+<!-- devlearn-resources: [{"title": "Mini Agent 原稿的工具表与查找函数", "url": "https://github.com/byless91/DevLearn/blob/3c01b5351c3b626fbae54ffb8693a6d6f6d3c38a/content/project-packs/mini-agent/starter/loop.py#L12-L24", "kind": "github", "note": "查看 TOOLS 字典与 execute_tool 的白名单查找"}, {"title": "Pi Extension 的工具登记", "url": "https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#piregistertooldefinition", "kind": "github", "note": "看扩展如何向宿主注册受控工具"}] -->
 ## 一句话说人话
 
 **工具注册就是把允许模型使用的函数登记进一张“白名单花名册”**。程序收到模型发来的工具名后，只去这张花名册里查；在册的才放行执行，不在册的一律拒绝。
