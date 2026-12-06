@@ -1,38 +1,191 @@
-"""Local, non-secret tutor preferences and the fixed DoCode credential boundary."""
+"""Local tutor preferences, provider presets, SSRF validation, and isolated server-only credentials."""
+import asyncio
+import ipaddress
 import json
 import os
 from pathlib import Path
 import sqlite3
-from typing import Literal
+import tempfile
+import time
+from typing import Any, Literal
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request as UrlRequest, build_opener
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 router = APIRouter(prefix="/api/settings/tutor")
-ModelId = Literal["deepseek-v4.1-flash", "glm-5.3-flashx"]
+
+ProviderId = Literal["openai", "deepseek", "ollama", "do-code", "custom"]
+CredentialSource = Literal["saved", "env", "pi_config", "optional_local", "none"]
+
+DEFAULT_MODEL = "deepseek-v4.1-flash"
 MODELS = ("deepseek-v4.1-flash", "glm-5.3-flashx")
 DOCODE_ENDPOINT = "https://docode.cc/v1"
-SKILL = {"id": "guided-hints", "name": "分级提示", "version": "1.0.0",
-         "purpose": "先确认学习者的思路，再给出一条可动手验证的线索。"}
+CREDENTIALS_FILENAME = "provider-credentials.json"
+MAX_CREDENTIALS_BYTES = 65_536
+TEST_TIMEOUT_SECONDS = 8
+TEST_MAX_RESPONSE_BYTES = 65_536
+
+SKILL = {
+    "id": "guided-hints",
+    "name": "分级提示",
+    "version": "1.0.0",
+    "purpose": "先确认学习者的思路，再给出一条可动手验证的线索。",
+}
+
+PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "openai": ("OPENAI_API_KEY", "DEVLEARN_API_KEY"),
+    "deepseek": ("DEEPSEEK_API_KEY", "DEVLEARN_API_KEY"),
+    "do-code": ("DOCODE_API_KEY", "DEVLEARN_API_KEY"),
+    "custom": ("DEVLEARN_API_KEY",),
+    "ollama": (),
+}
+
+PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "openai",
+        "label": "OpenAI",
+        "baseUrl": "https://api.openai.com/v1",
+        "defaultModel": "gpt-4.1-mini",
+        "suggestedModels": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1"],
+        "requiresApiKey": True,
+        "defaultContextWindow": 128000,
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "baseUrl": "https://api.deepseek.com/v1",
+        "defaultModel": "deepseek-chat",
+        "suggestedModels": ["deepseek-chat", "deepseek-reasoner"],
+        "requiresApiKey": True,
+        "defaultContextWindow": 65536,
+    },
+    {
+        "id": "ollama",
+        "label": "Ollama（本机）",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "defaultModel": "qwen2.5:7b",
+        "suggestedModels": ["qwen2.5:7b", "qwen2.5-coder:7b", "llama3.1:8b"],
+        "requiresApiKey": False,
+        "defaultContextWindow": 32768,
+    },
+    {
+        "id": "do-code",
+        "label": "DoCode",
+        "baseUrl": DOCODE_ENDPOINT,
+        "defaultModel": DEFAULT_MODEL,
+        "suggestedModels": ["deepseek-v4.1-flash", "glm-5.3-flashx"],
+        "requiresApiKey": True,
+        "defaultContextWindow": 32768,
+    },
+    {
+        "id": "custom",
+        "label": "自定义 OpenAI 兼容端点",
+        "baseUrl": "",
+        "defaultModel": "",
+        "suggestedModels": [],
+        "requiresApiKey": False,
+        "defaultContextWindow": 32768,
+    },
+)
+PRESET_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in PRESETS}
 
 
-def plain_key(value):
+class ProviderSSRFError(ValueError):
+    """Raised when a provider base URL or redirect target violates SSRF/scheme rules."""
+
+
+def plain_key(value: Any) -> str | None:
     if isinstance(value, str):
         value = value.strip()
-        if value and len(value) <= 512 and not value.startswith(("!", "$")) and not any(c.isspace() for c in value):
+        if (
+            value
+            and len(value) <= 512
+            and not value.startswith(("!", "$"))
+            and not any(c.isspace() or ord(c) < 32 for c in value)
+        ):
             return value
     return None
 
 
-def docode_key():
-    key = plain_key(os.environ.get("DOCODE_API_KEY"))
-    if key:
-        return key
+def mask_key(key: str) -> str:
+    if key.startswith("sk-") and len(key) >= 10:
+        return f"sk-••••{key[-4:]}"
+    if len(key) >= 6:
+        return f"••••{key[-4:]}"
+    return "••••"
+
+
+def _is_disallowed_remote_ip(host: str) -> bool:
+    stripped = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(stripped)
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def validate_provider_base_url(url: str) -> tuple[str, bool]:
+    """Validate provider baseUrl and return (normalized_url, is_local_loopback)."""
+    if not isinstance(url, str):
+        raise ProviderSSRFError("Base URL 必须是字符串")
+    cleaned = url.strip()
+    if not cleaned:
+        raise ProviderSSRFError("请填写模型接口 Base URL")
+    if len(cleaned) > 512:
+        raise ProviderSSRFError("Base URL 长度超出上限")
+    if "\\" in cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ProviderSSRFError("Base URL 不能包含空白、反斜杠或控制字符")
+
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ProviderSSRFError("Base URL 仅支持 https:// 或本机 http://127.0.0.1 / http://localhost")
+    if parsed.username is not None or parsed.password is not None:
+        raise ProviderSSRFError("Base URL 不允许内嵌用户名或密码")
+    if parsed.query or parsed.fragment:
+        raise ProviderSSRFError("Base URL 不能包含查询参数或锚点")
+
+    host = (parsed.hostname or "").lower()
+    if not host or host.startswith(".") or host.endswith(".") or ".." in host:
+        raise ProviderSSRFError("Base URL 缺少合法主机名")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ProviderSSRFError("Base URL 端口号无效") from exc
+
+    is_local_loopback = host in ("127.0.0.1", "localhost")
+    if scheme == "http":
+        if not is_local_loopback:
+            raise ProviderSSRFError("远端模型接口仅支持 https://；http:// 仅允许本机 127.0.0.1 或 localhost")
+    else:
+        if is_local_loopback or host.endswith(".localhost") or host == "metadata.google.internal":
+            raise ProviderSSRFError("https:// 端点不允许指向本机回环或元数据主机名")
+        if _is_disallowed_remote_ip(host):
+            raise ProviderSSRFError("https:// 端点不允许指向私网、链路本地、回环或保留 IP 地址")
+
+    host_part = f"[{host}]" if ":" in host else host
+    netloc = f"{host_part}:{port}" if port is not None else host_part
+    path = parsed.path.rstrip("/")
+    normalized = f"{scheme}://{netloc}{path}"
+    return normalized, is_local_loopback
+
+
+def _pi_legacy_docode_key() -> str | None:
     config = Path.home() / ".pi" / "agent" / "models.json"
     try:
         with config.open("rb") as stream:
-            raw = stream.read(65_537)
-        if len(raw) > 65_536:
+            raw = stream.read(MAX_CREDENTIALS_BYTES + 1)
+        if len(raw) > MAX_CREDENTIALS_BYTES:
             return None
         provider = json.loads(raw.decode("utf-8-sig"))["providers"]["do-code"]
         if provider["baseUrl"] == DOCODE_ENDPOINT:
@@ -42,15 +195,177 @@ def docode_key():
     return None
 
 
+def docode_key() -> str | None:
+    key = plain_key(os.environ.get("DOCODE_API_KEY"))
+    if key:
+        return key
+    return _pi_legacy_docode_key()
+
+
+def credentials_path(data_dir: Path) -> Path:
+    return Path(data_dir) / CREDENTIALS_FILENAME
+
+
+def read_saved_credentials(data_dir: Path) -> dict[str, str]:
+    path = credentials_path(data_dir)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_CREDENTIALS_BYTES + 1)
+        if len(raw) > MAX_CREDENTIALS_BYTES:
+            return {}
+        payload = json.loads(raw.decode("utf-8-sig"))
+        keys = payload.get("keys") if isinstance(payload, dict) else None
+        if not isinstance(keys, dict):
+            return {}
+        result: dict[str, str] = {}
+        for provider, value in keys.items():
+            if provider in PRESET_BY_ID:
+                cleaned = plain_key(value)
+                if cleaned:
+                    result[provider] = cleaned
+        return result
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return {}
+
+
+def write_saved_credentials(data_dir: Path, keys: dict[str, str]) -> None:
+    directory = Path(data_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = credentials_path(directory)
+    sanitized = {
+        provider: cleaned
+        for provider, value in keys.items()
+        if provider in PRESET_BY_ID and (cleaned := plain_key(value)) is not None
+    }
+    payload = json.dumps({"keys": sanitized}, ensure_ascii=False, indent=2) + "\n"
+    tmp_path: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix=".provider-creds-", suffix=".tmp", dir=str(directory))
+        tmp_path = Path(tmp_name)
+        try:
+            if os.name != "nt":
+                os.chmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        os.replace(tmp_path, target)
+        if os.name != "nt":
+            try:
+                os.chmod(target, 0o600)
+            except OSError:
+                pass
+    except OSError as exc:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise HTTPException(503, "无法写入服务端密钥文件，请检查应用数据目录权限") from exc
+
+
+def resolve_credential(
+    provider: ProviderId,
+    base_url: str,
+    data_dir: Path,
+    *,
+    override_key: str | None = None,
+) -> tuple[str | None, CredentialSource, bool]:
+    try:
+        normalized_url, is_local_loopback = validate_provider_base_url(base_url)
+    except ProviderSSRFError:
+        normalized_url, is_local_loopback = base_url.rstrip("/"), False
+
+    if override_key is not None:
+        return override_key, "saved", is_local_loopback
+
+    saved = read_saved_credentials(data_dir).get(provider)
+    if saved:
+        return saved, "saved", is_local_loopback
+
+    for env_name in PROVIDER_ENV_VARS.get(provider, ()):
+        env_val = plain_key(os.environ.get(env_name))
+        if env_val:
+            return env_val, "env", is_local_loopback
+
+    if provider == "do-code" and normalized_url == DOCODE_ENDPOINT:
+        legacy = _pi_legacy_docode_key()
+        if legacy:
+            return legacy, "pi_config", is_local_loopback
+
+    if is_local_loopback:
+        return None, "optional_local", True
+
+    return None, "none", False
+
+
 class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    modelId: ModelId = "deepseek-v4.1-flash"
+    provider: ProviderId = "do-code"
+    baseUrl: str = DOCODE_ENDPOINT
+    modelId: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=120)
+    contextWindow: int = Field(default=32768, ge=4096, le=2_000_000)
     skillEnabled: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_preset_defaults(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        updated = dict(data)
+        provider = updated.get("provider", "do-code")
+        preset = PRESET_BY_ID.get(provider)
+        if preset is not None:
+            if "baseUrl" not in updated:
+                updated["baseUrl"] = preset["baseUrl"]
+            if "contextWindow" not in updated:
+                updated["contextWindow"] = preset["defaultContextWindow"]
+        return updated
+
+    @model_validator(mode="after")
+    def validate_fields(self) -> "Preferences":
+        cleaned_model = self.modelId.strip()
+        if not cleaned_model or any(ord(ch) < 32 for ch in cleaned_model):
+            raise ValueError("模型名称不能为空且不能包含控制字符")
+        self.modelId = cleaned_model
+        normalized, _ = validate_provider_base_url(self.baseUrl)
+        self.baseUrl = normalized
+        return self
+
+
+class PreferencesUpdate(Preferences):
+    apiKey: str | None = Field(default=None, max_length=512)
+    clearApiKey: bool = False
+
+    @model_validator(mode="after")
+    def validate_api_key(self) -> "PreferencesUpdate":
+        if self.apiKey is not None and self.apiKey != "":
+            cleaned = plain_key(self.apiKey)
+            if cleaned is None:
+                raise ValueError("API Key 格式无效，不能包含空白字符、控制字符或 ! / $ 前缀")
+            self.apiKey = cleaned
+        return self
+
+
+class ProviderPreset(BaseModel):
+    id: ProviderId
+    label: str
+    baseUrl: str
+    defaultModel: str
+    suggestedModels: list[str]
+    requiresApiKey: bool
+    defaultContextWindow: int
 
 
 class ModelStatus(BaseModel):
-    id: ModelId
+    id: str
     gateway: Literal["untested"] = "untested"
 
 
@@ -64,19 +379,168 @@ class SkillInfo(BaseModel):
 class TutorSettings(BaseModel):
     preferences: Preferences
     credentialConfigured: bool
-    provider: Literal["do-code"] = "do-code"
+    credentialMask: str | None = None
+    credentialSource: CredentialSource = "none"
+    provider: ProviderId = "do-code"
+    providerLabel: str = "DoCode"
+    presets: list[ProviderPreset]
     models: list[ModelStatus]
     skill: SkillInfo
 
 
-def preferences(db):
+class TutorConnectionTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ProviderId | None = None
+    baseUrl: str | None = None
+    modelId: str | None = Field(default=None, max_length=120)
+    apiKey: str | None = Field(default=None, max_length=512)
+
+
+class TutorConnectionTestResult(BaseModel):
+    ok: bool
+    status: int | None = None
+    latencyMs: int
+    message: str
+    sampleModels: list[str] = Field(default_factory=list)
+
+
+def preferences(db) -> Preferences:
     row = db.execute("SELECT value FROM tutor_preferences WHERE id=1").fetchone()
-    return Preferences.model_validate_json(row[0]) if row else Preferences()
+    if not row:
+        return Preferences()
+    try:
+        return Preferences.model_validate_json(row[0])
+    except ValueError:
+        return Preferences()
 
 
-def view(manager):
-    return TutorSettings(preferences=preferences(manager.history.db), credentialConfigured=manager.worker.credential_configured,
-                         models=[ModelStatus(id=model) for model in MODELS], skill=SkillInfo(**SKILL))
+def provider_config_for(prefs: Preferences) -> dict[str, Any]:
+    normalized_url, is_local_loopback = validate_provider_base_url(prefs.baseUrl)
+    return {
+        "provider": prefs.provider,
+        "baseUrl": normalized_url,
+        "modelId": prefs.modelId,
+        "contextWindow": prefs.contextWindow,
+        "requiresApiKey": not is_local_loopback,
+    }
+
+
+def _data_dir_for(manager) -> Path:
+    directory = getattr(manager, "directory", None)
+    if directory is not None:
+        return Path(directory)
+    return Path(manager.worker.directory).parent
+
+
+def view(manager) -> TutorSettings:
+    prefs = preferences(manager.history.db)
+    data_dir = _data_dir_for(manager)
+    key, source, _ = resolve_credential(prefs.provider, prefs.baseUrl, data_dir)
+    configured = bool(key) or source == "optional_local"
+    preset = PRESET_BY_ID[prefs.provider]
+    suggested = list(preset["suggestedModels"])
+    if prefs.modelId and prefs.modelId not in suggested:
+        suggested.insert(0, prefs.modelId)
+    return TutorSettings(
+        preferences=prefs,
+        credentialConfigured=configured,
+        credentialMask=mask_key(key) if key else None,
+        credentialSource=source,
+        provider=prefs.provider,
+        providerLabel=preset["label"],
+        presets=[ProviderPreset(**item) for item in PRESETS],
+        models=[ModelStatus(id=model) for model in suggested],
+        skill=SkillInfo(**SKILL),
+    )
+
+
+class _SafeProviderRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, initial_is_local: bool):
+        super().__init__()
+        self._initial_is_local = initial_is_local
+
+    def _validate_target(self, target_url: str) -> None:
+        _, target_is_local = validate_provider_base_url(target_url)
+        if not self._initial_is_local and target_is_local:
+            raise ProviderSSRFError("拒绝从远端模型接口重定向到本机回环地址")
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._validate_target(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | None) -> TutorConnectionTestResult:
+    probe_url = f"{base_url}/models"
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "DevLearn/1.0",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = UrlRequest(probe_url, headers=headers, method="GET")
+    opener = build_opener(_SafeProviderRedirectHandler(is_local_loopback))
+    started = time.monotonic()
+    try:
+        with opener.open(req, timeout=TEST_TIMEOUT_SECONDS) as response:
+            final_url = response.geturl()
+            _, final_is_local = validate_provider_base_url(final_url)
+            if not is_local_loopback and final_is_local:
+                raise ProviderSSRFError("拒绝从远端模型接口重定向到本机回环地址")
+            status = getattr(response, "status", 200)
+            raw = response.read(TEST_MAX_RESPONSE_BYTES + 1)
+    except ProviderSSRFError:
+        raise
+    except HTTPError as exc:
+        latency_ms = max(1, round((time.monotonic() - started) * 1000))
+        code = exc.code
+        if code in (401, 403):
+            msg = f"认证失败（HTTP {code}），请核对 API Key 或账户权限。"
+        elif code in (404, 405):
+            msg = f"端点已响应（HTTP {code}），该服务可能未开放 /models 列表接口，请核对 Base URL 是否包含 /v1。"
+        elif code == 429:
+            msg = "请求频率受限（HTTP 429），接口可达但已触发限流，请稍后重试。"
+        else:
+            msg = f"模型服务返回异常（HTTP {code}），请核对 Base URL 与服务状态。"
+        return TutorConnectionTestResult(ok=False, status=code, latencyMs=latency_ms, message=msg, sampleModels=[])
+    except (URLError, TimeoutError, OSError):
+        latency_ms = max(1, round((time.monotonic() - started) * 1000))
+        return TutorConnectionTestResult(
+            ok=False,
+            status=None,
+            latencyMs=latency_ms,
+            message="无法连接到模型端点（超时或网络不可达），请检查服务是否启动及 Base URL 是否正确。",
+            sampleModels=[],
+        )
+
+    latency_ms = max(1, round((time.monotonic() - started) * 1000))
+    sample_models: list[str] = []
+    if len(raw) <= TEST_MAX_RESPONSE_BYTES:
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace"))
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, list):
+                for entry in data:
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                        mid = entry["id"].strip()
+                        if mid and mid not in sample_models:
+                            sample_models.append(mid)
+                            if len(sample_models) >= 8:
+                                break
+        except ValueError:
+            pass
+    msg = (
+        f"连接成功（{latency_ms} ms），已发现 {len(sample_models)} 个模型。"
+        if sample_models
+        else f"连接成功（{latency_ms} ms）。"
+    )
+    return TutorConnectionTestResult(
+        ok=True,
+        status=int(status),
+        latencyMs=latency_ms,
+        message=msg,
+        sampleModels=sample_models,
+    )
 
 
 @router.get("", response_model=TutorSettings)
@@ -85,13 +549,76 @@ async def get_settings(request: Request):
 
 
 @router.post("", response_model=TutorSettings)
-async def save_settings(body: Preferences, request: Request):
+async def save_settings(body: PreferencesUpdate, request: Request):
     manager = request.app.state.manager
     db = manager.history.db
+    data_dir = _data_dir_for(manager)
+
+    if body.clearApiKey or (body.apiKey is not None and body.apiKey != ""):
+        stored = read_saved_credentials(data_dir)
+        if body.clearApiKey:
+            stored.pop(body.provider, None)
+        elif body.apiKey:
+            stored[body.provider] = body.apiKey
+        write_saved_credentials(data_dir, stored)
+
+    persisted = Preferences(
+        provider=body.provider,
+        baseUrl=body.baseUrl,
+        modelId=body.modelId,
+        contextWindow=body.contextWindow,
+        skillEnabled=body.skillEnabled,
+    )
     try:
         with db:
-            db.execute("INSERT INTO tutor_preferences VALUES(1,?) "
-                       "ON CONFLICT(id) DO UPDATE SET value=excluded.value", (body.model_dump_json(),))
+            db.execute(
+                "INSERT INTO tutor_preferences VALUES(1,?) "
+                "ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                (persisted.model_dump_json(),),
+            )
     except sqlite3.Error as exc:
         raise HTTPException(503, "无法保存导师设置，请重试") from exc
     return view(manager)
+
+
+@router.post("/test", response_model=TutorConnectionTestResult)
+async def test_connection(body: TutorConnectionTestRequest, request: Request):
+    manager = request.app.state.manager
+    saved = preferences(manager.history.db)
+    data_dir = _data_dir_for(manager)
+
+    provider = body.provider or saved.provider
+    if body.baseUrl is not None:
+        raw_base_url = body.baseUrl
+    elif body.provider is not None and body.provider != saved.provider:
+        raw_base_url = PRESET_BY_ID[provider]["baseUrl"]
+    else:
+        raw_base_url = saved.baseUrl
+
+    try:
+        normalized_url, is_local_loopback = validate_provider_base_url(raw_base_url)
+    except ProviderSSRFError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    override_key: str | None = None
+    if body.apiKey is not None and body.apiKey != "":
+        cleaned = plain_key(body.apiKey)
+        if cleaned is None:
+            raise HTTPException(422, "API Key 格式无效，不能包含空白字符、控制字符或 ! / $ 前缀")
+        override_key = cleaned
+
+    key, _, _ = resolve_credential(provider, normalized_url, data_dir, override_key=override_key)
+    if not key and not is_local_loopback:
+        return TutorConnectionTestResult(
+            ok=False,
+            status=None,
+            latencyMs=0,
+            message="请先输入或保存 API Key，再测试远端服务连接。",
+            sampleModels=[],
+        )
+
+    try:
+        return await asyncio.to_thread(_probe_models_sync, normalized_url, is_local_loopback, key)
+    except ProviderSSRFError as exc:
+        raise HTTPException(422, str(exc)) from exc
+

@@ -323,4 +323,5 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
         zones = c.get("/api/zones").json()
         assert any(z["id"] == zone_id for z in zones)
         settings = c.get("/api/settings/tutor").json()
-        assert settings["preferences"] == {"modelId": "glm-5.3-flashx", "skillEnabled": False}
+        assert settings["preferences"]["modelId"] == "glm-5.3-flashx"
+        assert settings["preferences"]["skillEnabled"] is False

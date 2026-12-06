@@ -1,40 +1,70 @@
+import http.server
 import json
+import sqlite3
+import threading
 import uuid
 
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.tutor_settings import docode_key
+from backend.app.tutor_settings import CREDENTIALS_FILENAME, DOCODE_ENDPOINT, docode_key
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
 
 CONFIG = "/api/settings/tutor"
+TEST_ENDPOINT = "/api/settings/tutor/test"
 FLASH = "deepseek-v4.1-flash"
 GLM = "glm-5.3-flashx"
 
 
+def _start_stub_server(handler_cls):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, server.server_address[1]
+
+
 def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
-    fake = "P4_SECRET_SERVER_FIXTURE"
+    fake = "sk-P4_SECRET_SERVER_FIXTURE_9a2f"
     monkeypatch.setenv("DOCODE_API_KEY", fake)
     with TestClient(app, base_url=BASE) as client:
         assert client.get(CONFIG).status_code == 403
         pair(client)
         loaded = client.get(CONFIG).json()
-        assert loaded["credentialConfigured"]
-        assert loaded["preferences"] == {"modelId": FLASH, "skillEnabled": True}
+        assert loaded["credentialConfigured"] is True
+        assert loaded["credentialSource"] == "env"
+        assert loaded["credentialMask"] == "sk-••••9a2f"
+        assert loaded["provider"] == "do-code"
+        assert loaded["providerLabel"] == "DoCode"
+        assert [preset["id"] for preset in loaded["presets"]] == [
+            "openai", "deepseek", "ollama", "do-code", "custom",
+        ]
+        assert loaded["preferences"] == {
+            "provider": "do-code",
+            "baseUrl": DOCODE_ENDPOINT,
+            "modelId": FLASH,
+            "contextWindow": 32768,
+            "skillEnabled": True,
+        }
         assert [item["id"] for item in loaded["models"]] == [FLASH, GLM]
         assert {item["gateway"] for item in loaded["models"]} == {"untested"}
         assert fake not in json.dumps(loaded)
-        assert client.post(CONFIG, json={"modelId": "other"}).status_code == 422
-        assert client.post(CONFIG, json={"baseUrl": "https://example.invalid"}).status_code == 422
+        assert client.post(CONFIG, json={"modelId": "   "}).status_code == 422
+        assert client.post(CONFIG, json={"baseUrl": "http://example.invalid/v1"}).status_code == 422
         assert client.post(CONFIG, json={"modelId": GLM}, headers={"X-CSRF-Token": "wrong"}).status_code == 403
         saved = client.post(CONFIG, json={"modelId": GLM, "skillEnabled": True})
         assert saved.status_code == 200 and fake not in saved.text
     with TestClient(app, base_url=BASE) as client:
         pair(client)
-        assert client.get(CONFIG).json()["preferences"] == {"modelId": GLM, "skillEnabled": True}
+        assert client.get(CONFIG).json()["preferences"] == {
+            "provider": "do-code",
+            "baseUrl": DOCODE_ENDPOINT,
+            "modelId": GLM,
+            "contextWindow": 32768,
+            "skillEnabled": True,
+        }
         report = client.post("/api/runs", json={"key": str(uuid.uuid4()), "selection": "P4_PRIVATE_MARKER"})
         state, events = outcome(client, report.json()["runId"])
         assert fake not in json.dumps([state, events])
@@ -68,6 +98,339 @@ def test_credential_uses_exact_endpoint_and_literal_only(tmp_path, monkeypatch):
         assert docode_key() == expected
 
 
+def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_path, monkeypatch):
+    data_dir = tmp_path / "profile"
+    data_dir.mkdir(parents=True)
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data_dir))
+    for env_key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DOCODE_API_KEY", "DEVLEARN_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # Seed a legacy tutor_preferences row with only {modelId, skillEnabled}.
+    with sqlite3.connect(data_dir / "learning.db") as db:
+        db.executescript(
+            """
+            PRAGMA user_version=11;
+            CREATE TABLE tutor_preferences (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+            INSERT INTO tutor_preferences VALUES(1, '{"modelId":"glm-5.3-flashx","skillEnabled":false}');
+            """
+        )
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.portal.call(
+            lambda: app.state.manager.history.db.execute("PRAGMA user_version").fetchone()[0]
+        ) == 11
+
+        loaded = client.get(CONFIG).json()
+        assert loaded["preferences"] == {
+            "provider": "do-code",
+            "baseUrl": DOCODE_ENDPOINT,
+            "modelId": GLM,
+            "contextWindow": 32768,
+            "skillEnabled": False,
+        }
+
+        # SSRF & scheme rejections -> 422
+        disallowed_urls = [
+            "",
+            "   ",
+            "file:///etc/passwd",
+            "ftp://example.com/v1",
+            "javascript:alert(1)",
+            "http://api.openai.com/v1",
+            "http://192.168.1.10:8000/v1",
+            "https://user:pass@api.openai.com/v1",
+            "https://api.openai.com/v1?foo=bar",
+            "https://api.openai.com/v1#frag",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.1/v1",
+            "https://172.16.0.5/v1",
+            "https://192.168.1.2/v1",
+            "https://127.0.0.1:8080/v1",
+            "https://[::1]/v1",
+            "https://[fc00::1]/v1",
+            "https://localhost/v1",
+            "https://metadata.google.internal/v1",
+        ]
+        for bad_url in disallowed_urls:
+            resp = client.post(
+                CONFIG,
+                json={"provider": "custom", "baseUrl": bad_url, "modelId": "demo-model", "skillEnabled": True},
+            )
+            assert resp.status_code == 422, f"Expected 422 for {bad_url!r}, got {resp.status_code}"
+
+        # Reject invalid API keys
+        for bad_key in ("!cmd", "$ENV_REF", "sk-has space"):
+            resp = client.post(
+                CONFIG,
+                json={"provider": "openai", "modelId": "gpt-4.1-mini", "apiKey": bad_key},
+            )
+            assert resp.status_code == 422, f"Expected 422 for key {bad_key!r}"
+
+        # Save OpenAI API key -> stored ONLY in provider-credentials.json, NEVER in learning.db or HTTP response.
+        secret_openai = "sk-p15a-openai-secret-42fe"
+        saved = client.post(
+            CONFIG,
+            json={
+                "provider": "openai",
+                "baseUrl": "https://api.openai.com/v1/",
+                "modelId": "gpt-4.1-mini",
+                "contextWindow": 128000,
+                "skillEnabled": True,
+                "apiKey": secret_openai,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        assert secret_openai not in saved.text
+        body = saved.json()
+        assert body["preferences"]["baseUrl"] == "https://api.openai.com/v1"
+        assert body["provider"] == "openai"
+        assert body["providerLabel"] == "OpenAI"
+        assert body["credentialConfigured"] is True
+        assert body["credentialSource"] == "saved"
+        assert body["credentialMask"] == "sk-••••42fe"
+
+        creds_file = data_dir / CREDENTIALS_FILENAME
+        assert creds_file.exists()
+        assert json.loads(creds_file.read_text(encoding="utf-8")) == {"keys": {"openai": secret_openai}}
+        db_raw = client.portal.call(
+            lambda: app.state.manager.history.db.execute("SELECT value FROM tutor_preferences WHERE id=1").fetchone()[0]
+        )
+        assert secret_openai not in db_raw
+        assert "apiKey" not in db_raw
+
+        # Switch to Ollama (local loopback) -> optional_local with credentialConfigured=True
+        ollama = client.post(
+            CONFIG,
+            json={
+                "provider": "ollama",
+                "baseUrl": "http://127.0.0.1:11434/v1/",
+                "modelId": "qwen2.5:7b",
+                "skillEnabled": True,
+            },
+        )
+        assert ollama.status_code == 200, ollama.text
+        ollama_json = ollama.json()
+        assert ollama_json["credentialConfigured"] is True
+        assert ollama_json["credentialSource"] == "optional_local"
+        assert ollama_json["credentialMask"] is None
+
+        # Switch back to OpenAI and clear saved API key
+        cleared = client.post(
+            CONFIG,
+            json={"provider": "openai", "modelId": "gpt-4.1-mini", "clearApiKey": True},
+        )
+        assert cleared.status_code == 200
+        cleared_json = cleared.json()
+        assert cleared_json["credentialConfigured"] is False
+        assert cleared_json["credentialSource"] == "none"
+        assert cleared_json["credentialMask"] is None
+        assert json.loads(creds_file.read_text(encoding="utf-8")) == {"keys": {}}
+
+
+def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, monkeypatch):
+    data_dir = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data_dir))
+    for env_key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DOCODE_API_KEY", "DEVLEARN_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    expected_secret = "sk-local-stub-secret-77bb"
+    seen_auths: list[str | None] = []
+
+    class StubHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            auth = self.headers.get("Authorization")
+            seen_auths.append(auth)
+            if self.path == "/redirect/models":
+                self.send_response(302)
+                self.send_header("Location", "https://169.254.169.254/latest/meta-data")
+                self.end_headers()
+                return
+            if self.path == "/v1/models":
+                if auth != f"Bearer {expected_secret}":
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": f"bad key {auth}"}).encode("utf-8"))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(
+                    json.dumps({"data": [{"id": "stub-alpha"}, {"id": "stub-beta"}]}).encode("utf-8")
+                )
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            parsed = json.loads(raw) if raw else {}
+            auth = self.headers.get("Authorization")
+            seen_auths.append(auth)
+            if self.path == "/v1/chat/completions" and auth == f"Bearer {expected_secret}":
+                is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
+                content = (
+                    json.dumps(
+                        {
+                            "kind": "suggestion",
+                            "feedback": "桩模型审题建议：依据原文配对。",
+                            "quote": "请求 B 对应结果 B。",
+                            "exercise": {
+                                "prompt": "请求 B 对应哪一条结果？",
+                                "answer": "结果 B",
+                                "rationale": "原文直接写明请求 B 对应结果 B。",
+                            },
+                        },
+                        ensure_ascii=False,
+                    )
+                    if is_author
+                    else "本地桩模型实时流式回答成功。"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.end_headers()
+                chunk1 = {
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion.chunk",
+                    "created": 1700000000,
+                    "model": parsed.get("model", "stub-alpha"),
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+                }
+                chunk2 = {
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion.chunk",
+                    "created": 1700000000,
+                    "model": parsed.get("model", "stub-alpha"),
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 18, "completion_tokens": 9, "total_tokens": 27},
+                }
+                self.wfile.write(f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
+            self.send_response(401)
+            self.end_headers()
+
+    server, port = _start_stub_server(StubHandler)
+    try:
+        stub_base = f"http://127.0.0.1:{port}/v1"
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            # CSRF protection on /test
+            assert client.post(
+                TEST_ENDPOINT, json={"provider": "custom", "baseUrl": stub_base}, headers={"X-CSRF-Token": "bad"}
+            ).status_code == 403
+
+            # SSRF redirect blocked -> 422
+            redir = client.post(
+                TEST_ENDPOINT,
+                json={"provider": "custom", "baseUrl": f"http://127.0.0.1:{port}/redirect"},
+            )
+            assert redir.status_code == 422
+
+            # 401 auth failure (never leaks key)
+            bad_probe = client.post(
+                TEST_ENDPOINT,
+                json={"provider": "custom", "baseUrl": stub_base, "apiKey": "sk-wrong-key-9999"},
+            )
+            assert bad_probe.status_code == 200
+            bad_data = bad_probe.json()
+            assert bad_data["ok"] is False and bad_data["status"] == 401
+            assert "sk-wrong-key-9999" not in bad_probe.text
+
+            # 200 success with sampleModels
+            ok_probe = client.post(
+                TEST_ENDPOINT,
+                json={"provider": "custom", "baseUrl": stub_base, "apiKey": expected_secret},
+            )
+            assert ok_probe.status_code == 200
+            ok_data = ok_probe.json()
+            assert ok_data["ok"] is True and ok_data["status"] == 200
+            assert ok_data["sampleModels"] == ["stub-alpha", "stub-beta"]
+            assert expected_secret not in ok_probe.text
+
+            # Unreachable port -> ok=False, status=None
+            down_probe = client.post(
+                TEST_ENDPOINT,
+                json={"provider": "ollama", "baseUrl": "http://127.0.0.1:1/v1"},
+            )
+            assert down_probe.status_code == 200
+            assert down_probe.json()["ok"] is False and down_probe.json()["status"] is None
+
+            # Save custom provider + key AFTER worker is already running -> immediate effect without worker restart!
+            save_resp = client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-alpha",
+                    "contextWindow": 65536,
+                    "skillEnabled": False,
+                    "apiKey": expected_secret,
+                },
+            )
+            assert save_resp.status_code == 200, save_resp.text
+
+            # Real tutor run through real Node Worker + Pi SDK 1.6.0
+            run_resp = client.post(
+                "/api/runs",
+                json={"key": str(uuid.uuid4()), "mode": "real", "question": "测试真实自定义端点"},
+            )
+            assert run_resp.status_code == 200, run_resp.text
+            run_state, _ = outcome(client, run_resp.json()["runId"])
+            assert run_state["status"] == "completed", run_state
+            assert run_state["text"] == "本地桩模型实时流式回答成功。"
+            assert run_state["execution"]["provider"] == "custom"
+            assert run_state["execution"]["model"] == "stub-alpha"
+            assert expected_secret not in json.dumps(run_state)
+
+            # Offline author review returns honest insufficient with NO fake exercise; real review returns adoptable suggestion!
+            draft = client.post("/api/author/drafts", json={}).json()
+            draft_id = draft["id"]
+            doc = draft["document"]
+            ch = doc["chapters"][0]
+            ch.update(title="核对", objective="配对请求和返回", markdown="请求 B 对应结果 B。")
+            assert client.post(f"/api/author/drafts/{draft_id}", json={"revision": 1, "document": doc}).status_code == 200
+
+            sim_run = client.post(
+                f"/api/author/drafts/{draft_id}/tasks",
+                json={"kind": "draft", "mode": "simulated", "chapterId": ch["id"], "revision": 2},
+            )
+            assert sim_run.status_code == 200
+            sim_state, _ = outcome(client, sim_run.json()["runId"])
+            sim_detail = client.get(f"/api/author/drafts/{draft_id}/tasks/{sim_state['runId']}").json()
+            assert sim_detail["status"] == "completed"
+            assert sim_detail["result"]["kind"] == "insufficient"
+            assert sim_detail["result"]["exercise"] is None
+            assert sim_detail["result"]["quote"] is None
+
+            real_author = client.post(
+                f"/api/author/drafts/{draft_id}/tasks",
+                json={"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2},
+            )
+            assert real_author.status_code == 200
+            real_state, _ = outcome(client, real_author.json()["runId"])
+            real_detail = client.get(f"/api/author/drafts/{draft_id}/tasks/{real_state['runId']}").json()
+            assert real_detail["status"] == "completed", real_detail
+            assert real_detail["result"]["kind"] == "suggestion"
+            assert real_detail["result"]["exercise"]["answer"] == "结果 B"
+            assert real_detail["execution"]["provider"] == "custom"
+            assert real_detail["execution"]["model"] == "stub-alpha"
+
+            # Verify runs.jsonl NEVER contains the API key.
+            raw_log = (data_dir / "runs.jsonl").read_text(encoding="utf-8")
+            assert expected_secret not in raw_log
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_inflight_model_freeze_and_metrics_recovery(tmp_path, monkeypatch):
     data = tmp_path / "profile"
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data))
@@ -98,6 +461,7 @@ def test_inflight_model_freeze_and_metrics_recovery(tmp_path, monkeypatch):
         first = start()
         client.post(CONFIG, json={"modelId": GLM, "skillEnabled": False})
         assert starts[0]["modelId"] == FLASH and starts[0]["skillVersion"] == "1.0.0"
+        assert starts[0]["providerConfig"]["provider"] == "do-code"
         event("session", piSession="offline-fixture", model=FLASH)
         event("usage", usage={"input": 5, "output": 2, "cacheRead": 1, "cacheWrite": 0}, cost=None, usageSource="pi")
         event("failed", reason="provider_auth")
@@ -142,3 +506,4 @@ def test_log_rotation_and_failed_append_do_not_hide_success(tmp_path, monkeypatc
         response = client.post("/api/runs", json={"key": str(uuid.uuid4())})
         state, _ = outcome(client, response.json()["runId"])
         assert state["status"] == "completed"
+

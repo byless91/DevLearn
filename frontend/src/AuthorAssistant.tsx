@@ -10,7 +10,11 @@ export type ReviewRequest = components["schemas"]["AuthorReview"];
 export type ReviewInput = components["schemas"]["ReviewInput"];
 export type ChatTurn = components["schemas"]["AuthorTurn"];
 export type AssistantMode = "simulated" | "real";
-export type AuthorTutorConfig = { modelId: string; credentialConfigured: boolean | null };
+export type AuthorTutorConfig = {
+  providerLabel: string;
+  modelId: string;
+  credentialConfigured: boolean | null;
+};
 export type ChatEntry = ChatTurn & { mode?: AssistantMode; meta?: string };
 type ChatRequest = components["schemas"]["AuthorChat"];
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
@@ -84,11 +88,11 @@ export function useAuthorTask(draftId: string) {
 }
 
 const authorErrorLabels: Record<string, string> = {
-  missing_credential: "服务端未配置 DoCode 凭据，请在「课程与内容 → 导师设置」核对或切回离线模拟。",
-  provider_auth: "DoCode 凭据认证失败，请核对密钥。",
-  rate_limit: "DoCode 请求频率受限，请稍后重试。",
-  provider_network: "无法连接 DoCode 网关，请检查网络后重试。",
-  model_timeout: "模型响应超时，可重试或切回离线模拟。",
+  missing_credential: "服务端尚未配置当前服务商的 API Key，请点击「配置模型」核对或切回离线演示。",
+  provider_auth: "模型服务商认证失败，请在「导师设置」核对 API Key。",
+  rate_limit: "模型服务商请求频率受限，请稍后重试。",
+  provider_network: "无法连接模型服务商端点，请检查 Base URL 与网络状态。",
+  model_timeout: "模型响应超时，可重试或切回离线演示。",
   tool_policy: "本次请求触发了安全策略限制，已中止。",
   invalid_author_result: "返回的建议格式或原文引文有误，请重试。",
   cancelled: "任务已取消，可继续编辑或重新发送。",
@@ -116,39 +120,67 @@ export function formatAuthorMetrics(reply: AuthorReply): string | undefined {
   return parts.length ? parts.join(" · ") : undefined;
 }
 
-export function AuthorModeControl({ mode, setMode, disabled, config, showOfflineHint = false }: {
+export function AuthorModeControl({
+  mode,
+  setMode,
+  disabled,
+  config,
+  onOpenSettings,
+  showOfflineHint = false,
+}: {
   mode: AssistantMode;
   setMode: (next: AssistantMode) => void;
   disabled: boolean;
   config: AuthorTutorConfig;
+  onOpenSettings?: () => void;
   showOfflineHint?: boolean;
 }) {
+  const providerSummary = `${config.providerLabel} · ${config.modelId}`;
   return <div className="author-mode">
     <label className="author-mode-field">
       <span>调用方式</span>
       <select value={mode} disabled={disabled}
         onChange={(event) => setMode(event.target.value === "real" ? "real" : "simulated")}>
-        <option value="simulated">离线模拟</option>
-        <option value="real">真实模型（DoCode · {config.modelId}）</option>
+        <option value="simulated">离线演示（模板）</option>
+        <option value="real">真实模型（{providerSummary}）</option>
       </select>
     </label>
-    {mode === "simulated" ? (showOfflineHint && <p className="hint">离线模拟 · 只使用你输入的问题和本课用于追问的对话。</p>)
-      : config.credentialConfigured === true ? (
-        <p className="author-mode-hint">真实调用（DoCode · {config.modelId}）· 仅发送当前问答或下方可见材料，首字可能需要 10–30 秒，可随时取消。</p>
-      ) : config.credentialConfigured === false ? (
-        <p className="author-mode-warning" role="status">服务端未配置 DoCode 凭据，请在「课程与内容 → 导师设置」核对或切回离线模拟。</p>
-      ) : (
-        <p className="author-mode-warning" role="status">暂时无法确认服务端 DoCode 凭据状态，请在「课程与内容 → 导师设置」核对或切回离线模拟。</p>
-      )}
+    {mode === "simulated" ? (
+      <div className="author-offline-banner" role="note">
+        <span>
+          {showOfflineHint
+            ? "离线演示模式 · 回复为本地模板示例，不连接真实模型"
+            : "离线演示模式 · 仅做材料检查，不自动生成题目"}
+        </span>
+        {onOpenSettings && (
+          <button type="button" className="author-offline-config-btn" disabled={disabled} onClick={onOpenSettings}>
+            配置模型
+          </button>
+        )}
+      </div>
+    ) : config.credentialConfigured === true ? (
+      <p className="author-mode-hint">真实调用（{providerSummary}）· 仅发送当前问答或下方可见材料，首字可能需要 10–30 秒，可随时取消。</p>
+    ) : config.credentialConfigured === false ? (
+      <div className="author-mode-warning" role="status">
+        <span>服务端尚未配置 {config.providerLabel} 凭据，请先配置模型或切回离线演示。</span>
+        {onOpenSettings && (
+          <button type="button" className="author-offline-config-btn" disabled={disabled} onClick={onOpenSettings}>
+            配置模型
+          </button>
+        )}
+      </div>
+    ) : (
+      <p className="author-mode-warning" role="status">暂时无法确认服务端模型凭据状态，请打开导师设置核对或切回离线演示。</p>
+    )}
   </div>;
 }
 
 export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, error, input, send, cancel, close,
-  mode, setMode, modeDisabled, config, realBlocked }: {
+  mode, setMode, modeDisabled, config, realBlocked, onOpenSettings }: {
   turns: ChatEntry[]; prompt: string; setPrompt: (value: string) => void; answer: string; pending: boolean;
   error: string; input: RefObject<HTMLTextAreaElement | null>; send: () => void; cancel: () => void; close: () => void;
   mode: AssistantMode; setMode: (next: AssistantMode) => void; modeDisabled: boolean;
-  config: AuthorTutorConfig; realBlocked: boolean;
+  config: AuthorTutorConfig; realBlocked: boolean; onOpenSettings?: () => void;
 }) {
   const [copied, setCopied] = useState("");
   const logRef = useRef<HTMLDivElement>(null);
@@ -188,7 +220,7 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
         </div>
       </article>)}
       {pending && !answer && <p className="author-chat-status" role="status"><span className="author-waiting">
-        {mode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "正在回答…"}
+        {mode === "real" ? `真实模型（${config.providerLabel}）生成中，可能需要 10–30 秒…` : "正在回答…"}
       </span></p>}
       {answer && <div className="author-chat-reply" role="status">
         <span className="author-chat-role">Agent</span>
@@ -198,7 +230,7 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
       </div>}
     </div>
     <form className="author-chat-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} showOfflineHint />
+      <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} onOpenSettings={onOpenSettings} showOfflineHint />
       <label>编课问题<textarea ref={input} maxLength={2000} rows={3} value={prompt} readOnly={pending}
         placeholder="输入想问的概念、示例或表达…"
         onChange={(event) => setPrompt(event.target.value)} /></label>

@@ -100,8 +100,13 @@ function handleCodeTabKey(
   requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
 }
 
-export function Author({ initial, packs, close, learn }: {
-  initial: Draft; packs: Pack[]; close: () => void; learn: (id: string) => Promise<void>;
+export function Author({ initial, packs, close, learn, settingsVersion = 0, onOpenSettings }: {
+  initial: Draft;
+  packs: Pack[];
+  close: () => void;
+  learn: (id: string) => Promise<void>;
+  settingsVersion?: number;
+  onOpenSettings?: () => void;
 }) {
   const [saved, setSaved] = useState(initial);
   const [document, setDocument] = useState(initial.document);
@@ -133,6 +138,7 @@ export function Author({ initial, packs, close, learn }: {
   const [chatError, setChatError] = useState("");
   const [assistantMode, setAssistantMode] = useState<AssistantMode>("simulated");
   const [tutorConfig, setTutorConfig] = useState<AuthorTutorConfig>({
+    providerLabel: "DoCode",
     modelId: "deepseek-v4.1-flash",
     credentialConfigured: null,
   });
@@ -191,6 +197,7 @@ export function Author({ initial, packs, close, learn }: {
       .then((loaded: components["schemas"]["TutorSettings"]) => {
         if (activeEffect) {
           setTutorConfig({
+            providerLabel: loaded.providerLabel || loaded.provider,
             modelId: loaded.preferences.modelId,
             credentialConfigured: loaded.credentialConfigured,
           });
@@ -200,7 +207,7 @@ export function Author({ initial, packs, close, learn }: {
         if (activeEffect) setTutorConfig((prev) => ({ ...prev, credentialConfigured: null }));
       });
     return () => { activeEffect = false; };
-  }, []);
+  }, [settingsVersion]);
   useEffect(() => { if (trial) trialBack.current?.focus(); }, [trial]);
   useEffect(() => {
     if (chatPresent || !restoreCaret.current) return;
@@ -498,7 +505,7 @@ export function Author({ initial, packs, close, learn }: {
   }
 
   async function adopt(state: ReviewState) {
-    if (!state.reply || busy || dirty || state.reply.context.version !== saved.revision) return;
+    if (!state.reply || state.reply.mode === "simulated" || busy || dirty || state.reply.context.version !== saved.revision) return;
     const id = active;
     setBusy(true);
     try {
@@ -1130,7 +1137,7 @@ export function Author({ initial, packs, close, learn }: {
             )}
             <div className="author-review">
               <AuthorModeControl mode={assistantMode} setMode={setAssistantMode}
-                disabled={Boolean(assistant.pending)} config={tutorConfig} />
+                disabled={Boolean(assistant.pending)} config={tutorConfig} onOpenSettings={onOpenSettings} />
               <label>出题意图（可选）<input maxLength={500} value={reviewIntent[active] ?? ""}
                 onChange={(event) => setReviewIntent({ ...reviewIntent, [active]: event.target.value })} /></label>
               <div className="actions">
@@ -1140,14 +1147,14 @@ export function Author({ initial, packs, close, learn }: {
                 )}
               </div>
               {reviewPending === active && <div role="status">
-                {assistantMode === "real" ? "真实模型（DoCode）生成中，可能需要 10–30 秒…" : "离线模拟生成中…"}
+                {assistantMode === "real" ? `真实模型（${tutorConfig.providerLabel}）生成中，可能需要 10–30 秒…` : "离线演示检查中…"}
                 {" "}
                 <button onClick={() => void assistant.cancel().catch((cause) =>
                   reviewState(active, { ...review, error: issueText(cause) }))}>取消拟题</button>
               </div>}
               {review?.error && <p role="alert">{review.error}</p>}
               {review?.materials && !review.reply && reviewPending !== active && <section className="author-alert" aria-label="本次发送的材料">
-                <h3>本次发送的材料 · {assistantMode === "real" ? "真实模型（DoCode）" : "离线模拟"}</h3>
+                <h3>本次发送的材料 · {assistantMode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}</h3>
                 <p>{[review.materials.title, review.materials.objective].filter(Boolean).join(" · ")}</p>
                 {review.materials.knowledge.length > 0 && <p>{review.materials.knowledge.join("、")}</p>}
                 <div className="self-test-text">{review.materials.material || "本章正文为空。"}</div>
@@ -1158,7 +1165,12 @@ export function Author({ initial, packs, close, learn }: {
                 <button onClick={() => reviewState(active, {})}>关闭材料预览</button>
               </section>}
               {review?.reply?.result && <section className="author-alert" aria-label="本章建议">
-                <h3>编课建议 · {review.reply.mode === "real" ? "真实模型（DoCode）" : "离线模拟"}</h3>
+                <div className="author-review-result-head">
+                  <h3>编课建议 · {review.reply.mode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}</h3>
+                  {review.reply.mode === "simulated" && (
+                    <span className="author-offline-tag">离线演示 · 不可采纳</span>
+                  )}
+                </div>
                 {formatAuthorMetrics(review.reply) && <small className="author-metrics">{formatAuthorMetrics(review.reply)}</small>}
                 <p>{review.reply.result.feedback}</p>
                 {review.reply.result.quote && <blockquote>{review.reply.result.quote}</blockquote>}
@@ -1166,8 +1178,18 @@ export function Author({ initial, packs, close, learn }: {
                 {review.materials?.original && <div><h4>原题</h4><div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div></div>}
                 {review.reply.result.exercise && <div><h4>建议题</h4><div className="self-test-text">{Object.values(review.reply.result.exercise).join("\n")}</div></div>}
                 {(dirty || saved.revision !== review.reply.context.version) && <p role="status">草稿材料或修订已有变化，请重新核对并生成建议。</p>}
-                {review.reply.result.exercise && <button className="primary" disabled={dirty || busy || saved.revision !== review.reply.context.version}
-                  onClick={() => void adopt(review)}>{chapter.exercise ? "替换本章原题" : "采纳到本章"}</button>}
+                {review.reply.result.exercise && (
+                  <button
+                    className="primary"
+                    disabled={review.reply.mode === "simulated" || dirty || busy || saved.revision !== review.reply.context.version}
+                    onClick={() => void adopt(review)}
+                  >
+                    {chapter.exercise ? "替换本章原题" : "采纳到本章"}
+                  </button>
+                )}
+                {review.reply.mode === "simulated" && onOpenSettings && (
+                  <button type="button" onClick={onOpenSettings}>配置模型</button>
+                )}
                 <button onClick={() => reviewState(active, {})}>放弃建议</button>
               </section>}
             </div>
@@ -1257,7 +1279,7 @@ export function Author({ initial, packs, close, learn }: {
         pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
         cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)}
         mode={assistantMode} setMode={setAssistantMode} modeDisabled={Boolean(assistant.pending)}
-        config={tutorConfig} realBlocked={realBlocked} />}
+        config={tutorConfig} realBlocked={realBlocked} onOpenSettings={onOpenSettings} />}
       </div>
     </div>
   </main>;

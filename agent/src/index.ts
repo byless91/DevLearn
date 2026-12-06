@@ -108,6 +108,14 @@ export interface Snapshot {
     citations: { title: string; url: string; version: string }[];
   };
 }
+export interface ProviderConfig {
+  provider: string;
+  baseUrl: string;
+  modelId: string;
+  contextWindow: number;
+  requiresApiKey: boolean;
+}
+
 export interface Start {
   v: 1;
   type: "start";
@@ -128,6 +136,7 @@ export interface Start {
   codeContextPath?: string;
   testSummary?: string;
   modelId?: string;
+  providerConfig?: ProviderConfig;
   skillVersion?: string;
   author?: AuthorPrompt;
   referencedContext?: ReferencedContextItem[];
@@ -145,42 +154,37 @@ export type AuthorPrompt =
 
 function simulateReview(prompt: Extract<AuthorPrompt, { kind: "draft" | "review" }>) {
   const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
-  const trace = lines.some((line) => line.includes("call_id=c-18"));
-  const request = lines.find((line) => line.includes("tool.request") && line.includes("call_id=c-18") && line.includes("Pi SDK"));
-  const returned = lines.find((line) => line.includes("tool.result") && line.includes("call_id=c-18") && line.includes("count=6"));
-  if (!prompt.objective.trim() || !lines.length || (trace && (!request || !returned))) {
-    return { kind: "insufficient", feedback: trace && !request
-      ? "材料缺少把 c-18 与输入对应起来的请求行，单凭结果无法判断 6 属于哪个输入。请补上请求记录。"
-      : trace && !returned ? "缺少 c-18 的返回行，无法核对字符数。请补上对应返回记录。"
-      : "请先补充一个可观察的学习目标，以及学习者用来判断答案的原文。" };
+  if (!prompt.objective.trim() || !lines.length) {
+    return {
+      kind: "insufficient",
+      feedback:
+        "当前为离线演示模式，且本章缺少可观察的学习目标或正文材料。请先补齐后再试，或点击「导师设置」配置 OpenAI / DeepSeek / Ollama 等真实模型。",
+      quote: null,
+      exercise: null,
+    };
   }
-  if (request && returned) {
-    if (prompt.kind === "review" && prompt.original && /c-18|共享调用 ID/.test(prompt.original.prompt) &&
-        prompt.original.answer.includes("Pi SDK") && prompt.original.rationale.includes("c-18")) {
-      return { kind: "keep", feedback: "原题要求实际核对调用 ID。请求和结果的 c-18 一致，原题可保留。", quote: request };
-    }
-    return { kind: "suggestion", quote: request, feedback: prompt.kind === "review"
-      ? "原题可以只靠背定义作答。改为要求在请求和返回间配对并指出原文。"
-      : "让读者用调用 ID 配对，并按记录给出依据。", exercise: {
-      prompt: "第一条返回的 6 对应哪个输入？请找出共享调用 ID 的请求和返回。",
-      answer: "6 对应 Pi SDK。请求是第 05 行，返回是第 06 行。",
-      rationale: "两行都含 c-18。另一组 c-17 对应 agent，返回先后不决定归属。",
-    } };
-  }
-  const quote = lines[0].slice(0, 240);
-  return { kind: "suggestion", quote, feedback: "这是离线示例，请按本章目标检查题目与材料的关联。", exercise: {
-    prompt: `请用自己的话解释这句材料，并说明它怎样帮助你完成本章目标。\n${quote}`,
-    answer: `作答应准确解释原文：${quote}`,
-    rationale: "对照原文保留关键事实，再说明它和本章目标的关联。",
-  } };
+  return {
+    kind: "insufficient",
+    feedback:
+      "当前为离线演示模式，不自动生成或改写题目（避免示例假题写入课程）。请点击「导师设置」配置 OpenAI / DeepSeek / Ollama 或自定义端点并切换至真实模型。",
+    quote: null,
+    exercise: null,
+  };
 }
 
 async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: Publish) {
   if (prompt.kind === "chat") {
-    const first = /python/i.test(prompt.question) || /python/i.test(prompt.history.at(-1)?.question ?? "");
-    const lines = first && prompt.history.length ? ["Python 是一种让人用接近自然语言的方式写指令的编程语言。\n", "例如，执行下面的指令会显示一句问候：\n    print(\"你好\")"]
-      : first ? ["Python 是一种通用编程语言。\n", "它可以用来处理表格、自动整理文件，也可以编写网页服务。"]
-      : ["可以先从一个读者熟悉的问题开始，再写一段能观察到的结果。\n", "如果要讨论具体措辞，可以把那一句贴到下一问。"];
+    const lines = prompt.history.length
+      ? [
+          "[离线演示模板] 已收到你的追问（本轮仍为本地模板示例，未连接真实模型）。\n",
+          "建议把上一轮要点拆成“概念说明 + 对照示例”两段，方便学习者核对：\n    # 对照示例\n    print(\"你好\")\n",
+          "点击「配置模型」接入 OpenAI / DeepSeek / Ollama 后即可按你的上下文改写措辞。",
+        ]
+      : [
+          "[离线演示模板] 当前未连接真实模型，以下为通用的编课结构参考：\n",
+          "可以先从一个读者熟悉的场景切入，再给出一小段可观察到的结果或代码片段。\n",
+          "如需结合具体材料定制讲解，请点击「配置模型」切换至真实模型。",
+        ];
     for (const text of lines) {
       await delay(70, undefined, { signal });
       await emit("delta", { text });

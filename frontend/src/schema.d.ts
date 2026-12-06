@@ -379,6 +379,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/tutor/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Connection */
+        post: operations["test_connection_api_settings_tutor_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/author/drafts": {
         parameters: {
             query?: never;
@@ -1476,7 +1493,7 @@ export interface components {
         /** Execution */
         Execution: {
             /** Provider */
-            provider: "do-code" | null;
+            provider: ("openai" | "deepseek" | "ollama" | "do-code" | "custom") | null;
             /** Requestedmodel */
             requestedModel: string | null;
             /** Model */
@@ -1699,11 +1716,8 @@ export interface components {
         };
         /** ModelStatus */
         ModelStatus: {
-            /**
-             * Id
-             * @enum {string}
-             */
-            id: "deepseek-v4.1-flash" | "glm-5.3-flashx";
+            /** Id */
+            id: string;
             /**
              * Gateway
              * @default untested
@@ -1906,16 +1920,67 @@ export interface components {
         /** Preferences */
         Preferences: {
             /**
-             * Modelid
-             * @default deepseek-v4.1-flash
+             * Provider
+             * @default do-code
              * @enum {string}
              */
-            modelId: "deepseek-v4.1-flash" | "glm-5.3-flashx";
+            provider: "openai" | "deepseek" | "ollama" | "do-code" | "custom";
+            /**
+             * Baseurl
+             * @default https://docode.cc/v1
+             */
+            baseUrl: string;
+            /**
+             * Modelid
+             * @default deepseek-v4.1-flash
+             */
+            modelId: string;
+            /**
+             * Contextwindow
+             * @default 32768
+             */
+            contextWindow: number;
             /**
              * Skillenabled
              * @default true
              */
             skillEnabled: boolean;
+        };
+        /** PreferencesUpdate */
+        PreferencesUpdate: {
+            /**
+             * Provider
+             * @default do-code
+             * @enum {string}
+             */
+            provider: "openai" | "deepseek" | "ollama" | "do-code" | "custom";
+            /**
+             * Baseurl
+             * @default https://docode.cc/v1
+             */
+            baseUrl: string;
+            /**
+             * Modelid
+             * @default deepseek-v4.1-flash
+             */
+            modelId: string;
+            /**
+             * Contextwindow
+             * @default 32768
+             */
+            contextWindow: number;
+            /**
+             * Skillenabled
+             * @default true
+             */
+            skillEnabled: boolean;
+            /** Apikey */
+            apiKey?: string | null;
+            /**
+             * Clearapikey
+             * @default false
+             */
+            clearApiKey: boolean;
         };
         /** Preview */
         Preview: {
@@ -1982,6 +2047,26 @@ export interface components {
             tree: string;
             /** Files */
             files: components["schemas"]["DigestFileInfo"][];
+        };
+        /** ProviderPreset */
+        ProviderPreset: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "openai" | "deepseek" | "ollama" | "do-code" | "custom";
+            /** Label */
+            label: string;
+            /** Baseurl */
+            baseUrl: string;
+            /** Defaultmodel */
+            defaultModel: string;
+            /** Suggestedmodels */
+            suggestedModels: string[];
+            /** Requiresapikey */
+            requiresApiKey: boolean;
+            /** Defaultcontextwindow */
+            defaultContextWindow: number;
         };
         /** PublicationConfirm */
         PublicationConfirm: {
@@ -2324,6 +2409,30 @@ export interface components {
             /** Nodetitle */
             nodeTitle: string;
         };
+        /** TutorConnectionTestRequest */
+        TutorConnectionTestRequest: {
+            /** Provider */
+            provider?: ("openai" | "deepseek" | "ollama" | "do-code" | "custom") | null;
+            /** Baseurl */
+            baseUrl?: string | null;
+            /** Modelid */
+            modelId?: string | null;
+            /** Apikey */
+            apiKey?: string | null;
+        };
+        /** TutorConnectionTestResult */
+        TutorConnectionTestResult: {
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status?: number | null;
+            /** Latencyms */
+            latencyMs: number;
+            /** Message */
+            message: string;
+            /** Samplemodels */
+            sampleModels?: string[];
+        };
         /** TutorReference */
         TutorReference: {
             /**
@@ -2341,12 +2450,27 @@ export interface components {
             preferences: components["schemas"]["Preferences"];
             /** Credentialconfigured */
             credentialConfigured: boolean;
+            /** Credentialmask */
+            credentialMask?: string | null;
+            /**
+             * Credentialsource
+             * @default none
+             * @enum {string}
+             */
+            credentialSource: "saved" | "env" | "pi_config" | "optional_local" | "none";
             /**
              * Provider
              * @default do-code
-             * @constant
+             * @enum {string}
              */
-            provider: "do-code";
+            provider: "openai" | "deepseek" | "ollama" | "do-code" | "custom";
+            /**
+             * Providerlabel
+             * @default DoCode
+             */
+            providerLabel: string;
+            /** Presets */
+            presets: components["schemas"]["ProviderPreset"][];
             /** Models */
             models: components["schemas"]["ModelStatus"][];
             skill: components["schemas"]["SkillInfo"];
@@ -3336,7 +3460,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Preferences"];
+                "application/json": components["schemas"]["PreferencesUpdate"];
             };
         };
         responses: {
@@ -3347,6 +3471,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TutorSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_connection_api_settings_tutor_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TutorConnectionTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorConnectionTestResult"];
                 };
             };
             /** @description Validation Error */

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  authorAssist,
   buildDynamicContextBlocks,
   buildDynamicSystemPrompt,
   buildTeachingPrompt,
   compactionSettingsForWindow,
+  createProviderRuntime,
   createTeachingSession,
   MAX_DYNAMIC_CONTEXT_CHARS,
   runPrompt,
@@ -12,6 +14,7 @@ import {
   simulateGraphGuidance,
   simulateNodeGuidance,
   simulateProjectGuidance,
+  teach,
 } from "../agent/dist/session.js";
 
 const command = {
@@ -1224,4 +1227,223 @@ test("P14-B: referencedContext gets TOP priority in dynamic budget, stays out of
     { referencedContext: [{ kind: "node", id: "loop", label: "知识点：Agent Loop", content: "正文" }] },
   ).join("");
   assert.ok(graphReply.includes("知识点：Agent Loop"));
+});
+
+test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK 1.6.0 via local OpenAI-compatible HTTP stub", async () => {
+  const http = await import("node:http");
+  const { writeFile } = await import("node:fs/promises");
+  const seenRequests = [];
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const bodyText = Buffer.concat(chunks).toString("utf8");
+      const parsed = bodyText ? JSON.parse(bodyText) : {};
+      seenRequests.push({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization,
+        model: parsed.model,
+      });
+      if (req.url === "/v1/chat/completions") {
+        const isAuthorReview = JSON.stringify(parsed.messages ?? []).includes("评审以下章节数据");
+        const replyText = isAuthorReview
+          ? JSON.stringify({
+              kind: "suggestion",
+              feedback: "本地桩模型建议：基于原文第 05 行配对调用 ID。",
+              quote: "tool.request call_id=c-18",
+              exercise: {
+                prompt: "c-18 对应哪一条工具请求？",
+                answer: "对应 tool.request call_id=c-18",
+                rationale: "原文明确给出 call_id=c-18。",
+              },
+            })
+          : "来自本地 OpenAI 兼容桩服务的流式回答。";
+        const firstHalf = replyText.slice(0, Math.ceil(replyText.length / 2));
+        const secondHalf = replyText.slice(Math.ceil(replyText.length / 2));
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        const frame1 = {
+          id: "chatcmpl-p15a",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: parsed.model || "local-stub-model",
+          choices: [{ index: 0, delta: { role: "assistant", content: firstHalf }, finish_reason: null }],
+        };
+        const frame2 = {
+          id: "chatcmpl-p15a",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: parsed.model || "local-stub-model",
+          choices: [{ index: 0, delta: { content: secondHalf }, finish_reason: null }],
+        };
+        const frame3 = {
+          id: "chatcmpl-p15a",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: parsed.model || "local-stub-model",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 24, completion_tokens: 12, total_tokens: 36 },
+        };
+        res.write(`data: ${JSON.stringify(frame1)}\n\n`);
+        res.write(`data: ${JSON.stringify(frame2)}\n\n`);
+        res.write(`data: ${JSON.stringify(frame3)}\n\n`);
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/v1`;
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p15a-stub-"));
+  const credsFile = join(root, "provider-credentials.json");
+  const prevCwd = process.cwd();
+  const prevEnv = {
+    PI_OFFLINE: process.env.PI_OFFLINE,
+    DEVLEARN_CREDENTIALS_FILE: process.env.DEVLEARN_CREDENTIALS_FILE,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    DEVLEARN_API_KEY: process.env.DEVLEARN_API_KEY,
+  };
+
+  try {
+    process.env.PI_OFFLINE = "1";
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.DEVLEARN_API_KEY;
+    process.env.DEVLEARN_CREDENTIALS_FILE = credsFile;
+
+    // 1. Missing required key throws missing_credential.
+    await assert.rejects(
+      createProviderRuntime(root, {
+        providerConfig: {
+          provider: "openai",
+          baseUrl: "https://api.openai.com/v1",
+          modelId: "gpt-4.1-mini",
+          contextWindow: 128000,
+          requiresApiKey: true,
+        },
+      }),
+      /missing_credential/,
+    );
+
+    // 2. Saved credentials file takes priority over env var and streams cleanly through teach().
+    process.env.OPENAI_API_KEY = "sk-env-lower-priority";
+    await writeFile(credsFile, JSON.stringify({ keys: { custom: "sk-saved-priority-9a2f" } }), "utf8");
+    process.chdir(root);
+
+    const teachFrames = [];
+    await teach(
+      {
+        v: 1,
+        type: "start",
+        runId: "p15a-teach-1",
+        requestId: "req-p15a-1",
+        mode: "real",
+        exercise: false,
+        question: "请简述本地桩模型连通性",
+        sessionScope: "course:mini-agent:1.0.0:practice-a",
+        sessionEpoch: 0,
+        modelId: "local-stub-model",
+        providerConfig: {
+          provider: "custom",
+          baseUrl,
+          modelId: "local-stub-model",
+          contextWindow: 65536,
+          requiresApiKey: false,
+        },
+        context: {
+          project: "mini-agent",
+          workspace: "practice-a",
+          step: "tools",
+          objective: "验证开放模型接入",
+          file: "loop.py",
+          version: 1,
+          selection: "",
+          packVersion: "1.0.0",
+        },
+      },
+      new AbortController().signal,
+      async (type, payload) => teachFrames.push({ type, payload }),
+      [],
+    );
+
+    assert.equal(seenRequests[0].auth, "Bearer sk-saved-priority-9a2f");
+    assert.equal(seenRequests[0].model, "local-stub-model");
+    assert.equal(teachFrames.find((f) => f.type === "session")?.payload?.model, "local-stub-model");
+    const streamedTeach = teachFrames
+      .filter((f) => f.type === "delta")
+      .map((f) => f.payload.text)
+      .join("");
+    assert.equal(streamedTeach, "来自本地 OpenAI 兼容桩服务的流式回答。");
+    const teachUsage = teachFrames.find((f) => f.type === "usage")?.payload;
+    assert.equal(teachUsage?.contextUsage?.contextWindow, 65536);
+
+    // 3. Keyless local Ollama provider uses harmless placeholder and streams authorAssist().
+    const authorFrames = [];
+    await authorAssist(
+      {
+        v: 1,
+        type: "start",
+        runId: "p15a-author-1",
+        requestId: "req-p15a-2",
+        mode: "real",
+        exercise: false,
+        question: "",
+        modelId: "qwen2.5:7b",
+        providerConfig: {
+          provider: "ollama",
+          baseUrl,
+          modelId: "qwen2.5:7b",
+          contextWindow: 32768,
+          requiresApiKey: false,
+        },
+        context: {
+          project: "course-p15a",
+          workspace: "practice-a",
+          step: "ch-1",
+          objective: "",
+          file: "",
+          version: 1,
+          selection: "",
+        },
+        author: {
+          kind: "draft",
+          title: "核对调用",
+          objective: "配对调用 ID",
+          material: "tool.request call_id=c-18",
+          knowledge: ["工具调用"],
+          original: null,
+          intent: "生成一道配对题",
+        },
+      },
+      new AbortController().signal,
+      async (type, payload) => authorFrames.push({ type, payload }),
+    );
+
+    assert.equal(seenRequests[1].auth, "Bearer ollama");
+    assert.equal(seenRequests[1].model, "qwen2.5:7b");
+    assert.equal(authorFrames.find((f) => f.type === "session")?.payload?.model, "qwen2.5:7b");
+    const streamedAuthor = authorFrames
+      .filter((f) => f.type === "delta")
+      .map((f) => f.payload.text)
+      .join("");
+    const parsedAuthor = JSON.parse(streamedAuthor);
+    assert.equal(parsedAuthor.kind, "suggestion");
+    assert.equal(parsedAuthor.quote, "tool.request call_id=c-18");
+  } finally {
+    process.chdir(prevCwd);
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

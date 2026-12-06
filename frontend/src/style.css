@@ -2004,13 +2004,24 @@ summary { color: var(--muted); cursor: pointer; }
   border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius-control);
 }
+.app-dialog.is-settings {
+  width: min(560px, 100%);
+}
 .settings-dialog-form {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .settings-dialog-form label:not(.skill-toggle) {
   display: grid;
   gap: 4px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--detail);
+}
+.settings-dialog-form label:not(.skill-toggle) :is(input, select) {
+  font-weight: var(--fw-regular);
+  font-size: var(--fs-sm);
+  color: var(--text);
 }
 .settings-dialog-form .skill-toggle {
   display: grid;
@@ -2018,6 +2029,133 @@ summary { color: var(--muted); cursor: pointer; }
   align-items: center;
   gap: 8px;
   color: var(--text);
+  font-size: var(--fs-sm);
+}
+.settings-provider-row {
+  display: grid;
+  gap: 8px;
+}
+.settings-credential-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.settings-credential-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  background: var(--canvas);
+  color: var(--detail);
+}
+.settings-credential-pill.is-ok {
+  background: var(--success-surface);
+  border-color: #bbf7d0;
+  color: var(--success);
+  font-weight: var(--fw-semibold);
+}
+.settings-credential-pill.is-local {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.settings-credential-pill.is-warn {
+  background: var(--warning-surface);
+  border-color: #fcd34d;
+  color: var(--warning);
+  font-weight: var(--fw-semibold);
+}
+.settings-clear-key-btn {
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  color: var(--danger);
+  border-color: #fecdd3;
+  background: var(--danger-surface);
+}
+.settings-clear-key-btn:hover:not(:disabled) {
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+.settings-mono-input {
+  font-family: var(--font-mono);
+}
+.settings-model-field {
+  display: grid;
+  gap: 6px;
+}
+.settings-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings-model-chip {
+  padding: 2px 9px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  background: var(--canvas);
+  color: var(--detail);
+}
+.settings-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.85fr);
+  gap: 10px;
+}
+@media (max-width: 540px) {
+  .settings-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.settings-key-hint {
+  margin: -4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.55;
+}
+.settings-key-hint code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--pane);
+  color: var(--detail);
+}
+.settings-primary-actions {
+  margin-top: 2px;
+}
+.settings-test-result {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.settings-test-result p {
+  margin: 0;
+}
+.settings-test-result.is-ok {
+  background: var(--success-surface);
+  border-color: #bbf7d0;
+  color: var(--success);
+}
+.settings-test-result.is-fail {
+  background: var(--danger-surface);
+  border-color: #fecdd3;
+  color: var(--danger);
+}
+.settings-skill-section {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.settings-feedback {
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
 }
 .settings-credential-note {
   margin: 0;
@@ -2033,6 +2171,31 @@ summary { color: var(--muted); cursor: pointer; }
 .settings-skill-meta {
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+.tutor-offline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--warning-surface);
+  border-bottom: 1px solid #fde68a;
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+.tutor-offline-banner span {
+  min-width: 0;
+}
+.tutor-offline-config-btn {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-strong);
+  background: var(--surface);
+  border-color: var(--control-hover-line);
 }
 .settings-cache-section {
   margin-top: 12px;
@@ -3036,6 +3199,7 @@ summary { color: var(--muted); cursor: pointer; }
 }
 .tutor-composer-box {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   background: var(--surface);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-panel);
@@ -3067,6 +3231,7 @@ summary { color: var(--muted); cursor: pointer; }
   align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 6px 8px;
   border-top: 1px solid var(--line);
   background: var(--canvas);
@@ -3075,12 +3240,17 @@ summary { color: var(--muted); cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 10px;
+  gap: 5px 8px;
   min-width: 0;
   flex: 1 1 0;
 }
 .tutor .tutor-mode-select {
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
+  flex: 0 1 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 3px 6px;
   font-size: var(--fs-xs);
   color: var(--detail);

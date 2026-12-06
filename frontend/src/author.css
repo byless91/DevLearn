@@ -564,8 +564,58 @@
 .author .author-mode-field > select { min-width: 0; width: 100%; font-weight: var(--fw-regular); font-size: var(--fs-sm); }
 .author-mode-hint { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.55; }
 .author-mode-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
   margin: 0; padding: 7px 10px; font-size: var(--fs-xs); line-height: 1.55;
   color: var(--warning); background: var(--warning-surface); border-inline-start: 2px solid var(--warning);
+}
+.author-offline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid #fde68a;
+  background: var(--warning-surface);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.author-offline-config-btn {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-strong);
+  background: var(--surface);
+  border: 1px solid var(--control-hover-line);
+  border-radius: var(--radius-control);
+}
+.author-review-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.author-review-result-head h3 {
+  margin: 0;
+}
+.author-offline-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warning-surface);
+  border: 1px solid #fcd34d;
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
 }
 .author-metrics { display: block; margin: 6px 0 2px; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
 .author .author-chat header button, .author .author-chat-log button { color: var(--accent); font-size: var(--fs-sm); }

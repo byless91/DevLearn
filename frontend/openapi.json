@@ -880,7 +880,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Preferences"
+                "$ref": "#/components/schemas/PreferencesUpdate"
               }
             }
           },
@@ -893,6 +893,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TutorSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/tutor/test": {
+      "post": {
+        "summary": "Test Connection",
+        "operationId": "test_connection_api_settings_tutor_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorConnectionTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorConnectionTestResult"
                 }
               }
             }
@@ -4279,7 +4317,13 @@
             "anyOf": [
               {
                 "type": "string",
-                "const": "do-code"
+                "enum": [
+                  "openai",
+                  "deepseek",
+                  "ollama",
+                  "do-code",
+                  "custom"
+                ]
               },
               {
                 "type": "null"
@@ -4952,10 +4996,6 @@
         "properties": {
           "id": {
             "type": "string",
-            "enum": [
-              "deepseek-v4.1-flash",
-              "glm-5.3-flashx"
-            ],
             "title": "Id"
           },
           "gateway": {
@@ -5477,14 +5517,36 @@
       },
       "Preferences": {
         "properties": {
-          "modelId": {
+          "provider": {
             "type": "string",
             "enum": [
-              "deepseek-v4.1-flash",
-              "glm-5.3-flashx"
+              "openai",
+              "deepseek",
+              "ollama",
+              "do-code",
+              "custom"
             ],
+            "title": "Provider",
+            "default": "do-code"
+          },
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl",
+            "default": "https://docode.cc/v1"
+          },
+          "modelId": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Modelid",
             "default": "deepseek-v4.1-flash"
+          },
+          "contextWindow": {
+            "type": "integer",
+            "maximum": 2000000.0,
+            "minimum": 4096.0,
+            "title": "Contextwindow",
+            "default": 32768
           },
           "skillEnabled": {
             "type": "boolean",
@@ -5495,6 +5557,66 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Preferences"
+      },
+      "PreferencesUpdate": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "deepseek",
+              "ollama",
+              "do-code",
+              "custom"
+            ],
+            "title": "Provider",
+            "default": "do-code"
+          },
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl",
+            "default": "https://docode.cc/v1"
+          },
+          "modelId": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Modelid",
+            "default": "deepseek-v4.1-flash"
+          },
+          "contextWindow": {
+            "type": "integer",
+            "maximum": 2000000.0,
+            "minimum": 4096.0,
+            "title": "Contextwindow",
+            "default": 32768
+          },
+          "skillEnabled": {
+            "type": "boolean",
+            "title": "Skillenabled",
+            "default": true
+          },
+          "apiKey": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          },
+          "clearApiKey": {
+            "type": "boolean",
+            "title": "Clearapikey",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PreferencesUpdate"
       },
       "Preview": {
         "properties": {
@@ -5650,6 +5772,59 @@
           "files"
         ],
         "title": "ProjectDigestView"
+      },
+      "ProviderPreset": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "deepseek",
+              "ollama",
+              "do-code",
+              "custom"
+            ],
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl"
+          },
+          "defaultModel": {
+            "type": "string",
+            "title": "Defaultmodel"
+          },
+          "suggestedModels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggestedmodels"
+          },
+          "requiresApiKey": {
+            "type": "boolean",
+            "title": "Requiresapikey"
+          },
+          "defaultContextWindow": {
+            "type": "integer",
+            "title": "Defaultcontextwindow"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "baseUrl",
+          "defaultModel",
+          "suggestedModels",
+          "requiresApiKey",
+          "defaultContextWindow"
+        ],
+        "title": "ProviderPreset"
       },
       "PublicationConfirm": {
         "properties": {
@@ -6709,6 +6884,107 @@
         ],
         "title": "TaggedNode"
       },
+      "TutorConnectionTestRequest": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "deepseek",
+                  "ollama",
+                  "do-code",
+                  "custom"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "baseUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseurl"
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelid"
+          },
+          "apiKey": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apikey"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TutorConnectionTestRequest"
+      },
+      "TutorConnectionTestResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "title": "Latencyms"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "sampleModels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Samplemodels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "latencyMs",
+          "message"
+        ],
+        "title": "TutorConnectionTestResult"
+      },
       "TutorReference": {
         "properties": {
           "kind": {
@@ -6756,11 +7032,52 @@
             "type": "boolean",
             "title": "Credentialconfigured"
           },
+          "credentialMask": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credentialmask"
+          },
+          "credentialSource": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "env",
+              "pi_config",
+              "optional_local",
+              "none"
+            ],
+            "title": "Credentialsource",
+            "default": "none"
+          },
           "provider": {
             "type": "string",
-            "const": "do-code",
+            "enum": [
+              "openai",
+              "deepseek",
+              "ollama",
+              "do-code",
+              "custom"
+            ],
             "title": "Provider",
             "default": "do-code"
+          },
+          "providerLabel": {
+            "type": "string",
+            "title": "Providerlabel",
+            "default": "DoCode"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPreset"
+            },
+            "type": "array",
+            "title": "Presets"
           },
           "models": {
             "items": {
@@ -6777,6 +7094,7 @@
         "required": [
           "preferences",
           "credentialConfigured",
+          "presets",
           "models",
           "skill"
         ],

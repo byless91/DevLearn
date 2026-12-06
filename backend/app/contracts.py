@@ -123,7 +123,7 @@ class Metrics(BaseModel):
 
 
 class Execution(BaseModel):
-    provider: Literal["do-code"] | None
+    provider: Literal["openai", "deepseek", "ollama", "do-code", "custom"] | None
     requestedModel: str | None
     model: str | None
     skillVersion: str | None

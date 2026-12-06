@@ -27,7 +27,7 @@ from .project_sources import (
     is_skipped_project_path,
     load_project_digest,
 )
-from .tutor_settings import SKILL, preferences
+from .tutor_settings import SKILL, credentials_path, preferences, provider_config_for
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -562,13 +562,19 @@ class Run:
 
 class Manager:
     def __init__(self, directory):
+        self.directory = Path(directory)
         self.course = Course()
         self.knowledge = None
         self.runs = {}
         self.keys = {}
         self.active = None
         self.lock = asyncio.Lock()
-        self.worker = Worker(self.receive, self.exited, Path(directory) / "worker")
+        self.worker = Worker(
+            self.receive,
+            self.exited,
+            self.directory / "worker",
+            credentials_file=credentials_path(self.directory),
+        )
         self.history = History(directory)
         self.packs = Packs(self)
         self.workspaces = Workspaces(self.history.db, self.course)
@@ -751,8 +757,9 @@ class Manager:
             run.context = dict(project=draft_id, workspace="practice-a", step=chapter_id,
                                objective="", file="", selection="", version=revision)
             selected = preferences(self.history.db)
+            provider_config = provider_config_for(selected) if mode == "real" else None
             run.execution = {
-                "provider": "do-code" if mode == "real" else None,
+                "provider": selected.provider if mode == "real" else None,
                 "requestedModel": selected.modelId,
                 "model": None,
                 "skillVersion": None,
@@ -766,7 +773,7 @@ class Manager:
                 question="",
                 exercise=False,
                 author=payload,
-                **({"modelId": selected.modelId} if mode == "real" else {}),
+                **({"modelId": selected.modelId, "providerConfig": provider_config} if mode == "real" else {}),
             )
             return run
 
@@ -1127,6 +1134,7 @@ class Manager:
                 }
             selected = preferences(self.history.db)
             model_id = selected.modelId if body.mode == "real" else None
+            provider_config = provider_config_for(selected) if body.mode == "real" else None
             guided = (
                 body.teachingStyle == "guided"
                 if body.teachingStyle is not None
@@ -1135,7 +1143,7 @@ class Manager:
             effective_style = "guided" if guided else "direct"
             skill_version = SKILL["version"] if guided and not relation and not checking else None
             if model_id or skill_version:
-                run.execution = {"provider": "do-code" if model_id else None,
+                run.execution = {"provider": selected.provider if model_id else None,
                                  "requestedModel": model_id, "model": None, "skillVersion": skill_version}
             if current:
                 run.file_identity = current.file_identity
@@ -1199,7 +1207,7 @@ class Manager:
                 **({"codeContext": auto_code} if auto_code else {}),
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
                 **({"testSummary": test_summary} if test_summary else {}),
-                **({"modelId": model_id} if model_id else {}),
+                **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),
                 **({"skillVersion": skill_version} if skill_version else {}),
                 **({"guidance": course.steps[body.step].feedback} if (body.node is None and body.graph is None and relation is None and not course.built_in) else {}),
                 **({"canSuggest": can_suggest} if current else {}),

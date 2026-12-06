@@ -96,10 +96,11 @@ const failures: Record<string, string> = {
 
 const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
 
-function shortModelName(modelId: string | null): string {
+function shortModelName(modelId: string | null, providerLabel?: string | null): string {
   if (modelId === "deepseek-v4.1-flash") return "DeepSeek Flash";
   if (modelId === "glm-5.3-flashx") return "GLM FlashX";
-  return modelId || "DoCode";
+  if (modelId) return modelId.length > 22 ? modelId.slice(0, 21) + "…" : modelId;
+  return providerLabel || "真实模型";
 }
 
 function readStoredTutorMode(): "simulated" | "real" {
@@ -134,6 +135,7 @@ export function Tutor(props: TutorProps) {
   const [mode, setMode] = useState<"simulated" | "real">(() => readStoredTutorMode());
   const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
   const [configuredModel, setConfiguredModel] = useState<string | null>(null);
+  const [configuredProviderLabel, setConfiguredProviderLabel] = useState<string>("DoCode");
   const [teachingStyle, setTeachingStyle] = useState<"guided" | "direct">("guided");
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
@@ -229,6 +231,7 @@ export function Tutor(props: TutorProps) {
         if (!active) return;
         setCredentialConfigured(loaded.credentialConfigured);
         setConfiguredModel(loaded.preferences.modelId);
+        setConfiguredProviderLabel(loaded.providerLabel || loaded.provider);
         setTeachingStyle(loaded.preferences.skillEnabled ? "guided" : "direct");
       })
       .catch(() => {
@@ -733,11 +736,16 @@ export function Tutor(props: TutorProps) {
     compactionByScope[canonicalScope]
     ?? (turns.length > 0 && turns[turns.length - 1].reply.compacted ? "compacted" : null);
   const liveModelActive = actualMode === "real" && realAllowed;
-  const statusPillLabel = liveModelActive ? shortModelName(configuredModel) : "离线演示";
+  const providerSummary = configuredModel
+    ? `${configuredProviderLabel} · ${configuredModel}`
+    : configuredProviderLabel;
+  const statusPillLabel = liveModelActive
+    ? shortModelName(configuredModel, configuredProviderLabel)
+    : "离线演示";
   const statusPillTitle = liveModelActive
-    ? `当前使用 ${configuredModel ?? "DoCode"} · 点击打开导师设置`
+    ? `当前使用 ${providerSummary} · 点击打开导师设置`
     : realBlocked
-      ? "未配置 DoCode 密钥 · 点击打开导师设置"
+      ? `未配置 ${configuredProviderLabel} 密钥 · 点击打开导师设置`
       : "当前为离线演示模式 · 点击打开导师设置";
 
   return (
@@ -802,6 +810,20 @@ export function Tutor(props: TutorProps) {
           )}
         </div>
       </header>
+      {actualMode === "simulated" && !diskAssist && (
+        <div className="tutor-offline-banner" role="note" aria-label="离线演示模式说明">
+          <span>离线演示模式 · 回复为本地模板示例，不连接真实模型</span>
+          {props.onOpenSettings && (
+            <button
+              type="button"
+              className="tutor-offline-config-btn"
+              onClick={props.onOpenSettings}
+            >
+              配置模型
+            </button>
+          )}
+        </div>
+      )}
       <TutorThread
         threadKey={canonicalScope}
         turns={turns}
@@ -866,6 +888,7 @@ export function Tutor(props: TutorProps) {
           onRemoveReference={removeReference}
           boundLocal={boundLocal}
           actualMode={actualMode}
+          providerLabel={configuredProviderLabel}
           onClearSelection={props.showingGraph ? undefined : props.onClearSelection}
         />
         <div className="tutor-composer-wrap" ref={composerBoxRef}>
@@ -1022,7 +1045,9 @@ export function Tutor(props: TutorProps) {
                     >
                       <option value="simulated">离线演示（模板）</option>
                       <option value="real" disabled={!realAllowed}>
-                        {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
+                        {realBlocked
+                          ? `真实模型（${configuredProviderLabel} · 未配置密钥）`
+                          : `真实模型（${providerSummary}）`}
                       </option>
                     </select>
                   )}
@@ -1041,7 +1066,9 @@ export function Tutor(props: TutorProps) {
                   >
                     <option value="simulated">离线演示（模板）</option>
                     <option value="real" disabled={!realAllowed}>
-                      {realBlocked ? "真实模型（DoCode · 未配置密钥）" : "真实模型（DoCode）"}
+                      {realBlocked
+                        ? `真实模型（${configuredProviderLabel} · 未配置密钥）`
+                        : `真实模型（${providerSummary}）`}
                     </option>
                   </select>
                   <div className="tutor-style-toggle" role="group" aria-label="教学风格">
@@ -1072,7 +1099,7 @@ export function Tutor(props: TutorProps) {
         </div>
         </div>
         {realBlocked && !diskAssist && (
-          <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线演示。</small>
+          <small className="tutor-tool-note">未配置 {configuredProviderLabel} 密钥，请点击上方「配置模型」填写 API Key 或切换本机 Ollama。</small>
         )}
         {diskAssist && (
           <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>

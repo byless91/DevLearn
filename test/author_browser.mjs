@@ -3,10 +3,125 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
+
+async function startOpenAIStubServer(expectedKey) {
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const auth = req.headers.authorization;
+      if (expectedKey && auth !== `Bearer ${expectedKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "stub-local-1" }, { id: "stub-local-2" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        const messagesText = JSON.stringify(body.messages ?? []);
+        let replyText = "本地桩模型实时回答。";
+        const reviewPrefix = "请按系统要求评审以下章节数据并仅输出单个 JSON 对象：\n";
+        const userMsg = (body.messages ?? []).findLast((m) => m.role === "user");
+        const userText = typeof userMsg?.content === "string"
+          ? userMsg.content
+          : Array.isArray(userMsg?.content)
+            ? userMsg.content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
+            : "";
+        if (userText.startsWith(reviewPrefix)) {
+          const prompt = JSON.parse(userText.slice(reviewPrefix.length));
+          const lines = String(prompt.material ?? "").split(/\r?\n/).filter((line) => line.trim());
+          const requestLine = lines.find((line) => line.includes("tool.request") && line.includes("call_id=c-18") && line.includes("Pi SDK"));
+          const returnedLine = lines.find((line) => line.includes("tool.result") && line.includes("call_id=c-18") && line.includes("count=6"));
+          if (!requestLine) {
+            replyText = JSON.stringify({
+              kind: "insufficient",
+              feedback: "材料缺少把 c-18 与输入对应起来的请求行，单凭结果无法判断 6 属于哪个输入。请补上请求记录。",
+              quote: null,
+              exercise: null,
+            });
+          } else if (!returnedLine) {
+            replyText = JSON.stringify({
+              kind: "insufficient",
+              feedback: "缺少 c-18 的返回行，无法核对字符数。请补上对应返回记录。",
+              quote: null,
+              exercise: null,
+            });
+          } else if (
+            prompt.kind === "review"
+            && prompt.original
+            && /c-18|共享调用 ID/.test(prompt.original.prompt ?? "")
+            && String(prompt.original.answer ?? "").includes("Pi SDK")
+            && String(prompt.original.rationale ?? "").includes("c-18")
+          ) {
+            replyText = JSON.stringify({
+              kind: "keep",
+              feedback: "原题要求实际核对调用 ID。请求和结果的 c-18 一致，原题可保留。",
+              quote: requestLine,
+              exercise: null,
+            });
+          } else {
+            replyText = JSON.stringify({
+              kind: "suggestion",
+              quote: requestLine,
+              feedback: prompt.kind === "review"
+                ? "原题可以只靠背定义作答。改为要求在请求和返回间配对并指出原文。"
+                : "让读者用调用 ID 配对，并按记录给出依据。",
+              exercise: {
+                prompt: "第一条返回的 6 对应哪个输入？请找出共享调用 ID 的请求和返回。",
+                answer: "6 对应 Pi SDK。请求是第 05 行，返回是第 06 行。",
+                rationale: "两行都含 c-18。另一组 c-17 对应 agent，返回先后不决定归属。",
+              },
+            });
+          }
+        } else if (messagesText.includes("编课写作助手")) {
+          replyText = "真实桩模型回答：已结合编课上下文提供改写建议。";
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        const chunk1 = {
+          id: "chatcmpl-e2e",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: body.model || "stub-local-1",
+          choices: [{ index: 0, delta: { role: "assistant", content: replyText }, finish_reason: null }],
+        };
+        const chunk2 = {
+          id: "chatcmpl-e2e",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: body.model || "stub-local-1",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 30, completion_tokens: 15, total_tokens: 45 },
+        };
+        res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+        res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const { port } = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    close: () => new Promise((resolveClose) => server.close(resolveClose)),
+  };
+}
 
 assert.ok(process.argv[2], "Pass the isolated production bundle.");
 const formal = process.argv.includes("--formal");
@@ -95,6 +210,7 @@ async function verifyAssistant(page, service) {
   await button(page, "新建阅读课").press("Enter");
   await button(page, "问 Agent").press("Enter");
   const chat = page.getByRole("complementary", { name: "问 Agent" });
+  await chat.locator(".author-offline-banner").getByText(/离线演示模式/).waitFor();
   const prompt = chat.getByLabel("编课问题");
   const answer = chat.locator(".author-answer");
   await prompt.fill("什么是 Python？");
@@ -109,7 +225,7 @@ async function verifyAssistant(page, service) {
   assert.equal(followup.history[0].question, "什么是 Python？");
   await chat.getByRole("button", { name: "复制回答" }).nth(1).waitFor();
 
-  const sentence = "Python 是一种通用编程语言。";
+  const sentence = "可以先从一个读者熟悉的场景切入，再给出一小段可观察到的结果或代码片段。";
   await answer.first().locator("p").first().waitFor();
   const chatLayout = await chat.evaluate((panel) => {
     const log = panel.querySelector(".author-chat-log")?.getBoundingClientRect();
@@ -178,9 +294,19 @@ async function verifyAssistant(page, service) {
   await page.route(settingsRoute, (route) => route.fulfill({
     status: 200,
     json: {
-      preferences: { modelId: "deepseek-v4.1-flash", skillEnabled: false },
+      preferences: {
+        provider: "do-code",
+        baseUrl: "https://docode.cc/v1",
+        modelId: "deepseek-v4.1-flash",
+        contextWindow: 32768,
+        skillEnabled: false,
+      },
       credentialConfigured: true,
+      credentialMask: "sk-••••mock",
+      credentialSource: "env",
       provider: "do-code",
+      providerLabel: "DoCode",
+      presets: [],
       models: [{ id: "deepseek-v4.1-flash", gateway: "untested" }, { id: "glm-5.3-flashx", gateway: "untested" }],
       skill: { id: "guided-hints", name: "分级提示", version: "1.0.0", purpose: "测试用" },
     },
@@ -224,7 +350,7 @@ async function verifyAssistant(page, service) {
   try {
     await prompt.fill("检验真实模式受控拦截");
     await button(chat, "发送编课问题").press("Enter");
-    await chat.getByRole("alert").getByText(/服务端未配置 DoCode 凭据/).waitFor();
+    await chat.getByRole("alert").getByText(/服务端尚未配置当前服务商的 API Key/).waitFor();
     assert.equal(realPayload?.mode, "real");
   } finally {
     await page.unroute(mockRealRoute, mockRealHandler);
@@ -246,7 +372,7 @@ async function verifyAssistant(page, service) {
   const active = page.getByRole("heading", { name: /第 1 章/ });
   await page.getByLabel("章节名称").fill("匹配返回");
   await page.getByLabel("本章目标", { exact: true }).fill("按调用 ID 匹配请求和结果");
-  await body.fill(trace.split(/\r?\n/).slice(5, 7).join("\n"));
+  await body.fill(trace.replaceAll("\r\n", "\n"));
   const save = async () => {
     await button(page, "保存草稿").press("Enter");
     await waitDraftSaved(page);
@@ -258,40 +384,77 @@ async function verifyAssistant(page, service) {
   };
   const suggestion = page.getByRole("region", { name: "本章建议" });
   await save();
+
+  // P15-A: Offline hard boundary — simulated review never generates fake exercises and blocks adoption.
   await prepare();
-  await suggestion.getByText(/缺少把 c-18 与输入对应起来的请求行/).waitFor();
-  await button(page, "放弃建议").press("Enter");
-  await body.fill(trace.replaceAll("\r\n", "\n"));
-  await button(page, "添加章节").press("Enter");
-  await page.getByLabel("章节名称").fill("继续阅读");
-  await button(page, "01　匹配返回").press("Enter");
-  await save();
-  await prepare();
-  await page.getByRole("navigation", { name: "编课章节" }).getByRole("button", { name: /继续阅读/ }).press("Enter");
-  assert.equal(await suggestion.count(), 0);
-  await button(page, "01　匹配返回").press("Enter");
-  await suggestion.getByText(/6 对应 Pi SDK/).waitFor();
-  await active.waitFor();
-  await body.press("End");
-  await body.press("Space");
-  assert.equal(await button(suggestion, "采纳到本章").isEnabled(), false);
-  await save();
-  await button(page, "放弃建议").press("Enter");
-  await button(page, "添加自测题").press("Enter");
-  await page.getByLabel("题干").fill("什么是调用 ID？");
-  await page.getByLabel("参考答案").fill("识别请求的编号");
-  await page.getByLabel("判断依据").fill("凭定义背诵");
-  await save();
-  await prepare("请 AI 检查这道题");
-  await suggestion.getByText(/原题可以只靠背定义作答/).waitFor();
-  await page.screenshot({ path: join(screenshots, "author-review.png") });
-  await button(suggestion, "替换本章原题").press("Enter");
-  await page.getByText("已替换本章原题，并保存草稿。").waitFor();
-  await prepare("请 AI 检查这道题");
-  await suggestion.getByText(/原题可保留/).waitFor();
-  await page.getByLabel("题干").fill("改写后的题干");
-  await save();
-  console.log("P8 controlled author chat, clipboard, review and adoption passed", service.base);
+  await suggestion.locator(".author-offline-tag").getByText("离线演示 · 不可采纳", { exact: true }).waitFor();
+  await suggestion.getByText(/当前为离线演示模式，不自动生成或改写题目/).waitFor();
+  assert.equal(await button(suggestion, "采纳到本章").count(), 0);
+  assert.equal(await button(suggestion, "替换本章原题").count(), 0);
+
+  // P15-A: Configure local 127.0.0.1 OpenAI-compatible stub directly from Author -> TutorSettingsDialog and test real mode!
+  const stubKey = "sk-e2e-author-stub-9001";
+  const stub = await startOpenAIStubServer(stubKey);
+  try {
+    await button(suggestion, "配置模型").click();
+    const authorSettingsDialog = page.getByRole("dialog", { name: "导师设置" });
+    await authorSettingsDialog.waitFor();
+    await authorSettingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await authorSettingsDialog.getByLabel("Base URL").fill(stub.baseUrl);
+    await authorSettingsDialog.getByLabel("模型名称").fill("stub-local-1");
+    await authorSettingsDialog.getByLabel("API Key").fill(stubKey);
+    await button(authorSettingsDialog, "测试连接").click();
+    await authorSettingsDialog.locator(".settings-test-result.is-ok").getByText(/连接成功/).waitFor();
+    await button(authorSettingsDialog, "保存导师设置").click();
+    await authorSettingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await authorSettingsDialog.locator(".settings-credential-pill.is-ok").getByText(/sk-••••9001/).waitFor();
+    assert.equal((await authorSettingsDialog.textContent())?.includes(stubKey), false);
+    await page.keyboard.press("Escape");
+    await authorSettingsDialog.waitFor({ state: "hidden" });
+
+    await button(page, "放弃建议").press("Enter");
+    await reviewMode.selectOption("real");
+    await page.locator(".author-review").getByText(/真实调用（自定义 OpenAI 兼容端点 · stub-local-1）/).waitFor();
+
+    await body.fill(trace.split(/\r?\n/).slice(5, 7).join("\n"));
+    await save();
+    await prepare();
+    await suggestion.getByText(/缺少把 c-18 与输入对应起来的请求行/).waitFor();
+    await button(page, "放弃建议").press("Enter");
+    await body.fill(trace.replaceAll("\r\n", "\n"));
+    await button(page, "添加章节").press("Enter");
+    await page.getByLabel("章节名称").fill("继续阅读");
+    await button(page, "01　匹配返回").press("Enter");
+    await save();
+    await prepare();
+    await page.getByRole("navigation", { name: "编课章节" }).getByRole("button", { name: /继续阅读/ }).press("Enter");
+    assert.equal(await suggestion.count(), 0);
+    await button(page, "01　匹配返回").press("Enter");
+    await suggestion.getByText(/6 对应 Pi SDK/).waitFor();
+    await active.waitFor();
+    await body.press("End");
+    await body.press("Space");
+    assert.equal(await button(suggestion, "采纳到本章").isEnabled(), false);
+    await save();
+    await button(page, "放弃建议").press("Enter");
+    await button(page, "添加自测题").press("Enter");
+    await page.getByLabel("题干").fill("什么是调用 ID？");
+    await page.getByLabel("参考答案").fill("识别请求的编号");
+    await page.getByLabel("判断依据").fill("凭定义背诵");
+    await save();
+    await prepare("请 AI 检查这道题");
+    await suggestion.getByText(/原题可以只靠背定义作答/).waitFor();
+    await page.screenshot({ path: join(screenshots, "author-review.png") });
+    await button(suggestion, "替换本章原题").press("Enter");
+    await page.getByText("已替换本章原题，并保存草稿。").waitFor();
+    await prepare("请 AI 检查这道题");
+    await suggestion.getByText(/原题可保留/).waitFor();
+    await page.getByLabel("题干").fill("改写后的题干");
+    await save();
+  } finally {
+    await stub.close();
+  }
+  console.log("P8/P15-A controlled author chat, offline boundary, real stub review and adoption passed", service.base);
 }
 
 async function verifyNativeZoom(page, service) {
@@ -803,6 +966,8 @@ async function verifyWorkbench(service) {
   await button(page, "指导").click();
   const tutorPaneInit = page.locator(".tutor");
   await tutorPaneInit.locator(".tutor-brand-badge svg").waitFor();
+  await tutorPaneInit.locator(".tutor-offline-banner").getByText(/离线演示模式 · 回复为本地模板示例/).waitFor();
+  await tutorPaneInit.locator(".tutor-offline-config-btn").waitFor();
   const statusPill = tutorPaneInit.locator(".tutor-status-pill");
   await statusPill.waitFor();
   assert.equal(await statusPill.getAttribute("data-live"), "false");
@@ -824,6 +989,17 @@ async function verifyWorkbench(service) {
   assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 0);
   assert.equal(await page.getByLabel(/审批工具演练|获取本步反馈/).count(), 0);
   assert.ok(await viewportFits());
+  const composerBox = await page.locator(".tutor-composer-box").boundingBox();
+  const sendBtn = button(tutorPaneInit, "发送提问");
+  assert.ok(await sendBtn.isVisible());
+  const sendBtnBox = await sendBtn.boundingBox();
+  assert.ok(composerBox && sendBtnBox, "Expected tutor composer and send button bounding boxes");
+  assert.ok(
+    sendBtnBox.x >= composerBox.x - 1
+    && sendBtnBox.x + sendBtnBox.width <= composerBox.x + composerBox.width + 1
+    && sendBtnBox.y + sendBtnBox.height <= composerBox.y + composerBox.height + 1,
+    `Expected 发送提问 button inside .tutor-composer-box, got send=${JSON.stringify(sendBtnBox)} composer=${JSON.stringify(composerBox)}`,
+  );
   await page.screenshot({ path: join(screenshots, "p13a-welcome-desktop.png") });
   await button(page, "取消自动附带本步代码").click();
   await page.locator(".tutor-context-bar").getByText(/loop\.py · 第 1 章/).waitFor();
@@ -1043,9 +1219,9 @@ async function verifyWorkbench(service) {
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p13a-tutor-mobile.png") });
   await page.setViewportSize({ width: 1440, height: 960 });
-  // Reload page and confirm all 3 cross-chapter turns & divider restore from /api/history.
+  // Reload page and confirm P15-A Hash URL restores Chapter 2 AND all 3 cross-chapter turns & divider from /api/history.
   await page.reload();
-  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Agent Loop", exact: true }).waitFor();
   await tutor.locator(".tutor-turn").nth(2).waitFor();
   assert.equal(await tutor.locator(".tutor-turn").count(), 3);
   await tutor.locator(".tutor-chapter-divider").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
@@ -1179,10 +1355,9 @@ async function verifyWorkbench(service) {
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p13b-graph-tutor-mobile.png") });
   await page.setViewportSize({ width: 1440, height: 960 });
-  // Reload page, re-open Graph Tutor, verify free Q&A turn persists, then click 新对话 to reset cleanly.
+  // Reload page, confirm P15-A Hash URL stays on Knowledge Graph, verify free Q&A turn persists, then click 新对话 to reset cleanly.
   await page.reload();
-  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
-  await button(page, "知识关系图谱").press("Enter");
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   await graph.waitFor();
   await button(page, "打开图谱导师").click();
   await tutor.locator(".tutor-user-bubble")
@@ -1249,9 +1424,39 @@ async function verifyWorkbench(service) {
   await capture("content");
   await button(page, "导师设置").press("Enter");
   const settingsDialog = page.getByRole("dialog", { name: "导师设置" });
-  await settingsDialog.getByLabel("DoCode 模型").waitFor();
-  await settingsDialog.getByRole("button", { name: "保存导师设置" }).press("Enter");
-  await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+  await settingsDialog.getByLabel("模型服务商").waitFor();
+  await settingsDialog.getByLabel("Base URL").waitFor();
+  await settingsDialog.getByLabel("模型名称").waitFor();
+  // P15-A: capture desktop & mobile screenshots of upgraded TutorSettingsDialog and test local OpenAI stub + persistence.
+  await page.screenshot({ path: join(screenshots, "p15a-settings-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(screenshots, "p15a-settings-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  const wbStubKey = "sk-wb-p15a-7711";
+  const wbStub = await startOpenAIStubServer(wbStubKey);
+  try {
+    await settingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await settingsDialog.getByLabel("Base URL").fill(wbStub.baseUrl);
+    await settingsDialog.getByLabel("模型名称").fill("stub-local-1");
+    await settingsDialog.getByLabel("API Key").fill(wbStubKey);
+    await button(settingsDialog, "测试连接").click();
+    await settingsDialog.locator(".settings-test-result.is-ok").getByText(/连接成功/).waitFor();
+    await settingsDialog.locator(".settings-test-result .settings-model-chip", { hasText: "stub-local-2" }).click();
+    assert.equal(await settingsDialog.getByLabel("模型名称").inputValue(), "stub-local-2");
+    await settingsDialog.getByRole("button", { name: "保存导师设置" }).click();
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await settingsDialog.locator(".settings-credential-pill.is-ok").getByText(/sk-••••7711/).waitFor();
+    const settingsJson = await (await page.request.get(service.base + "/api/settings/tutor")).text();
+    assert.equal(settingsJson.includes(wbStubKey), false);
+    // Restore default DoCode preset cleanly before continuing remaining workbench assertions.
+    await settingsDialog.getByLabel("模型服务商").selectOption("do-code");
+    await settingsDialog.getByRole("button", { name: "保存导师设置" }).press("Enter");
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+  } finally {
+    await wbStub.close();
+  }
   // P13-B: verify one-row Clear All Tutor Chat Cache inline two-step confirmation & cancel path.
   await button(settingsDialog, "清空全部导师对话缓存").click();
   await button(settingsDialog, "确认清空（不影响进度、代码与笔记）").waitFor();
@@ -1262,6 +1467,29 @@ async function verifyWorkbench(service) {
   await page.keyboard.press("Escape");
   await settingsDialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.textContent?.includes("导师设置"));
+
+  // P15-A: Hash URL state sync — verify hash updates, page.reload() exact restore, and browser Back/Forward navigation.
+  await button(page, "返回学习位置").click();
+  await button(page, "03　实现工具调用").click();
+  await page.getByRole("heading", { name: "实现工具调用", exact: true }).waitFor();
+  await button(page, "编辑").click();
+  await page.waitForFunction(() => decodeURIComponent(window.location.hash) === "#/zone/agent-development/course/mini-agent/tools?tab=编辑");
+  await page.reload();
+  await page.getByRole("heading", { name: "实现工具调用", exact: true }).waitFor();
+  assert.equal(await button(page, "编辑").getAttribute("aria-pressed"), "true");
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.waitForFunction(() => window.location.hash.startsWith("#/zone/agent-development/graph"));
+  await page.reload();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.goBack();
+  await page.getByRole("heading", { name: "实现工具调用", exact: true }).waitFor();
+  await page.goForward();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await button(page, "返回课程").click();
+  await button(page, "01　消息与单次调用").click();
+  await button(page, "课程与内容").click();
+  await page.waitForFunction(() => window.location.hash === "#/zone/agent-development/content");
   await button(catalog, "预览轨迹课").press("Enter");
   await catalog.locator(".pack-preview").waitFor();
   await capture("content-import-preview", ".pack-preview", "rgb(243, 242, 238)");

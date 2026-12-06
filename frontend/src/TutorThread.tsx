@@ -38,6 +38,13 @@ type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
 type QuickPromptItem = { text: string; intent: QuickPromptIntent };
 
 const FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
+  openai: "OpenAI",
+  deepseek: "DeepSeek",
+  ollama: "Ollama",
+  "do-code": "DoCode",
+  custom: "自定义模型",
+};
 
 export function TutorBadgeIcon({ size = 14 }: { size?: number }) {
   return (
@@ -454,7 +461,9 @@ export function TutorThread({
               {stepMeta && !questionText && <span className="tutor-step-badge">{stepMeta.badge}</span>}
             </span>
             <small className="tutor-status-meta">
-              {visible.mode === "real" ? "DoCode" : "模拟"} · {labels[visible.status]}
+              {visible.mode === "real"
+                ? (PROVIDER_DISPLAY_LABELS[visible.execution?.provider ?? ""] ?? "真实模型")
+                : "模拟"} · {labels[visible.status]}
             </small>
           </div>
           {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
@@ -727,6 +736,7 @@ export interface TutorContextBarProps {
   onRemoveReference?: (key: string) => void;
   boundLocal?: boolean;
   actualMode?: "simulated" | "real";
+  providerLabel?: string;
   onClearSelection?: () => void;
 }
 
@@ -754,6 +764,7 @@ export function TutorContextBar({
   onRemoveReference,
   boundLocal,
   actualMode,
+  providerLabel,
   onClearSelection,
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
@@ -863,12 +874,12 @@ export function TutorContextBar({
           className={`tutor-context-chip ${actualMode === "real" ? "is-external-send" : "is-local-only"}`}
           title={
             actualMode === "real"
-              ? "已选择 DoCode 真实模型，仅发送当前选区或本步代码片段，不会自动写盘"
+              ? `已选择 ${providerLabel || "真实模型"}，仅发送当前选区或本步代码片段，不会自动写盘`
               : "当前为本机离线模拟模式，代码不会发送到外部服务"
           }
         >
           {actualMode === "real"
-            ? "本机文件 · 仅发送选区/当前片段至 DoCode"
+            ? `本机文件 · 仅发送选区/当前片段至 ${providerLabel || "真实模型"}`
             : "本机文件 · 仅本机离线"}
         </span>
       )}
