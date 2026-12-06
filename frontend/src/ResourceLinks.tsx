@@ -23,6 +23,40 @@ function formatKb(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function formatSyncTargetLabel(kind: "github" | "local", rawTarget: string): string {
+  const clean = rawTarget.trim();
+  if (kind === "github") {
+    try {
+      const parsed = new URL(clean);
+      if (/^(?:www\.)?github\.com$/i.test(parsed.hostname)) {
+        const segments = parsed.pathname.split("/").filter(Boolean);
+        if (segments.length >= 2) {
+          const owner = segments[0];
+          const repo = segments[1].replace(/\.git$/i, "");
+          if ((segments[2] === "tree" || segments[2] === "blob") && segments.length >= 5) {
+            return `${owner}/${repo}/${segments.slice(4).join("/")}`;
+          }
+          return `${owner}/${repo}`;
+        }
+      }
+    } catch {
+      // Fall through to trimmed fallback when URL parsing fails.
+    }
+  }
+  return clean.replace(/[\\/]+$/, "") || clean;
+}
+
+interface DigestNotice {
+  kind: "success" | "info";
+  title: string;
+  detail?: string;
+}
+
+interface SyncingTarget {
+  kind: "github" | "local";
+  label: string;
+}
+
 export interface ResourceLinksEditorProps {
   label: string;
   resources: CourseResource[];
@@ -197,19 +231,25 @@ export function ProjectResourcesPanel({
   const [syncKind, setSyncKind] = useState<"github" | "local">(firstGithub ? "github" : "local");
   const [target, setTarget] = useState(firstGithub);
   const [busy, setBusy] = useState(false);
+  const [syncingTarget, setSyncingTarget] = useState<SyncingTarget | null>(null);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<DigestNotice | null>(null);
+  const isSyncing = busy && syncingTarget !== null;
 
   async function runSync(kind: "github" | "local", rawTarget: string) {
     const clean = rawTarget.trim();
     if (!clean) {
+      setDigestOpen(true);
+      setNotice(null);
       setError(kind === "github" ? "请填写 GitHub 项目链接。" : "请填写本机项目目录的绝对路径。");
       return;
     }
+    setSyncingTarget({ kind, label: formatSyncTargetLabel(kind, clean) });
     setBusy(true);
+    setDigestOpen(true);
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       const updated: ProjectDigest = await api(
         `${basePath}/digest/sync`,
@@ -220,11 +260,18 @@ export function ProjectResourcesPanel({
       onDigestChange(updated);
       setPanelOpen(false);
       setDigestOpen(true);
-      setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），默认注入目录索引；可在右侧输入 @文件名 点读源码。`);
+      const sourceKindLabel = updated.sourceType === "github" ? "开源项目" : "本机目录";
+      setNotice({
+        kind: "success",
+        title: `已成功读取${sourceKindLabel}「${updated.sourceRef}」· 共 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}）`,
+        detail: "右侧 AI 导师已接入目录索引，可直接提问，或在右侧输入框输入 @文件名 点读具体源码。",
+      });
     } catch (cause) {
+      setDigestOpen(true);
       setError(errorMessage(cause, "读取项目失败，请重试"));
     } finally {
       setBusy(false);
+      setSyncingTarget(null);
     }
   }
 
@@ -249,11 +296,15 @@ export function ProjectResourcesPanel({
     if (busy) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       await api(`${basePath}/digest`, {}, "DELETE");
       onDigestChange(null);
-      setNotice("已清除本项目源码读取缓存。");
+      setNotice({
+        kind: "info",
+        title: "已清除本项目源码读取缓存。",
+        detail: "如需重新让 AI 导师结合项目源码讲解，可随时重新读取 GitHub 项目或本机目录。",
+      });
     } catch (cause) {
       setError(errorMessage(cause, "清除缓存失败，请重试"));
     } finally {
@@ -300,14 +351,19 @@ export function ProjectResourcesPanel({
           )}
           <button
             type="button"
-            className={"meta-strip-trigger" + (digest ? " is-synced" : "")}
+            className={"meta-strip-trigger" + (isSyncing ? " is-busy" : digest ? " is-synced" : "")}
             aria-expanded={digestOpen}
             onClick={() => {
               setDigestOpen((value) => !value);
               setError("");
             }}
           >
-            {digest ? (
+            {isSyncing ? (
+              <>
+                <span className="project-digest-spinner is-inline" aria-hidden="true" />
+                <span>正在读取项目…</span>
+              </>
+            ) : digest ? (
               <>
                 <i className="meta-strip-dot" aria-hidden="true" />
                 <span>已读 {digest.files.length} 文件</span>
@@ -359,6 +415,107 @@ export function ProjectResourcesPanel({
 
       {digestOpen && (
         <div className="project-digest-bar" role="region" aria-label="Agent 项目读码">
+          {busy && syncingTarget && (
+            <div className="project-digest-feedback is-loading" role="status" aria-live="polite">
+              <span className="project-digest-spinner" aria-hidden="true" />
+              <div className="project-digest-feedback-body">
+                <strong>
+                  {syncingTarget.kind === "github"
+                    ? `正在读取开源项目「${syncingTarget.label}」…`
+                    : `正在读取本机目录「${syncingTarget.label}」…`}
+                </strong>
+                <p>正在拉取目录结构与核心源码，通常需要几秒，请稍候…</p>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="project-digest-feedback is-error" role="alert">
+              <svg
+                className="project-digest-feedback-icon"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="6.2" />
+                <path d="M8 4.8v3.6" />
+                <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+              </svg>
+              <div className="project-digest-feedback-body">
+                <strong>{error}</strong>
+              </div>
+              <button
+                type="button"
+                className="project-digest-feedback-dismiss"
+                aria-label="关闭提示"
+                onClick={() => setError("")}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {notice && (
+            <div
+              className={"project-digest-feedback " + (notice.kind === "success" ? "is-success" : "is-info")}
+              role="status"
+              aria-live="polite"
+            >
+              {notice.kind === "success" ? (
+                <svg
+                  className="project-digest-feedback-icon"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="6.2" />
+                  <path d="m5.4 8.2 1.8 1.8 3.6-3.8" />
+                </svg>
+              ) : (
+                <svg
+                  className="project-digest-feedback-icon"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="6.2" />
+                  <path d="M8 7.4v3.4" />
+                  <circle cx="8" cy="5.2" r="0.6" fill="currentColor" stroke="none" />
+                </svg>
+              )}
+              <div className="project-digest-feedback-body">
+                <strong>{notice.title}</strong>
+                {notice.detail && <p>{notice.detail}</p>}
+              </div>
+              <button
+                type="button"
+                className="project-digest-feedback-dismiss"
+                aria-label="关闭提示"
+                onClick={() => setNotice(null)}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           <div className="project-digest-row">
             {digest ? (
               <>
@@ -526,9 +683,6 @@ export function ProjectResourcesPanel({
               )}
             </details>
           )}
-
-          {notice && <p className="hint" role="status">{notice}</p>}
-          {error && <p role="alert">{error}</p>}
         </div>
       )}
     </div>

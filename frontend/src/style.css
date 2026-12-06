@@ -3896,6 +3896,18 @@ summary { color: var(--muted); cursor: pointer; }
   border-color: var(--accent);
   color: var(--surface);
 }
+.meta-strip-trigger.is-busy {
+  background: var(--selection);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  font-weight: var(--fw-semibold);
+}
+.meta-strip-trigger.is-busy:hover:not(:disabled),
+.meta-strip-trigger.is-busy[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
 .meta-strip-icon {
   flex-shrink: 0;
   opacity: 0.92;
@@ -3926,6 +3938,8 @@ summary { color: var(--muted); cursor: pointer; }
 }
 .project-digest-bar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
   padding: 10px 12px;
   background: var(--canvas);
@@ -4075,10 +4089,122 @@ summary { color: var(--muted); cursor: pointer; }
   font-size: var(--fs-xs);
   color: var(--detail);
 }
-.project-digest-bar > .hint,
-.project-digest-bar > [role="alert"] {
+@keyframes project-digest-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.project-digest-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  animation: project-digest-spin 0.8s linear infinite;
+}
+.project-digest-spinner.is-inline {
+  width: 12px;
+  height: 12px;
+  margin-top: 0;
+  border-width: 1.75px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-digest-spinner {
+    animation: none;
+    border-style: dotted;
+    border-color: currentColor;
+  }
+}
+.project-digest-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  border-inline-start-width: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.project-digest-feedback.is-loading {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  border-inline-start-color: var(--accent);
+  color: var(--accent-strong);
+}
+.project-digest-feedback.is-success {
+  background: var(--success-surface);
+  border-color: color-mix(in srgb, var(--success) 26%, var(--line));
+  border-inline-start-color: var(--success);
+  color: var(--success);
+}
+.project-digest-feedback.is-info {
+  background: var(--pane);
+  border-color: var(--line);
+  border-inline-start-color: var(--muted);
+  color: var(--detail);
+}
+.project-digest-feedback.is-error {
+  background: var(--danger-surface);
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+  border-inline-start-color: var(--danger);
+  color: var(--danger);
+}
+.project-digest-feedback-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: currentColor;
+}
+.project-digest-feedback-body {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-digest-feedback-body strong {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.project-digest-feedback.is-info .project-digest-feedback-body strong {
+  color: var(--text);
+}
+.project-digest-feedback-body p {
   margin: 0;
   font-size: var(--fs-xs);
+  color: var(--detail);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.project-digest-feedback .project-digest-feedback-dismiss {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: -2px -4px 0 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--fs-md);
+  line-height: 1;
+}
+.project-digest-feedback .project-digest-feedback-dismiss:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-color: transparent;
+  color: var(--text);
 }
 .tutor-context-chip.is-project {
   background: var(--selection);
