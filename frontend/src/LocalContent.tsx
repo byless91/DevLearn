@@ -23,6 +23,7 @@ export function LocalContent({
   onOpenCreateZone,
   onCloneZone,
   onRemoveZone,
+  onExportZone,
 }: {
   packs: Pack[];
   zones: ZoneSummary[];
@@ -37,6 +38,7 @@ export function LocalContent({
   onOpenCreateZone: () => void;
   onCloneZone: (id: string) => Promise<void>;
   onRemoveZone: (zone: ZoneSummary) => Promise<void>;
+  onExportZone: (zoneId: string) => void;
 }) {
   const [importOpen, setImportOpen] = useState(false);
   const [root, setRoot] = useState("");
@@ -488,6 +490,9 @@ export function LocalContent({
                 <div className="course-row-actions">
                   <button onClick={() => openGraph(zone.id)}>
                     {zone.zoneKind === "imported" ? "打开知识包" : "进入图谱"}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => onExportZone(zone.id)}>
+                    导出专区包
                   </button>
                   <button type="button" disabled={busy} onClick={() => void handleCloneZone(zone)}>
                     复制为我的专区

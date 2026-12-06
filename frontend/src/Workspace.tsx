@@ -5,6 +5,7 @@ import { BindingDialog } from "./BindingDialog";
 import { Tutor, type TutorControls } from "./Tutor";
 import type { SaveNoteTarget, TutorReferenceOption } from "./TutorThread";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
+import { ZoneBundleExportDialog } from "./ZoneBundleExportDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
 import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
@@ -160,6 +161,8 @@ export function Workspace() {
   const [zoneDialogError, setZoneDialogError] = useState("");
   const zoneDialogTrigger = useRef<HTMLElement | null>(null);
   const zoneTitleRef = useRef<HTMLInputElement>(null);
+  const [exportZoneId, setExportZoneId] = useState<string | null>(null);
+  const exportDialogTrigger = useRef<HTMLElement | null>(null);
   const [zoneDraftBusy, setZoneDraftBusy] = useState(false);
   const [zoneDraftError, setZoneDraftError] = useState("");
   const [project, setProject] = useState(initialZone === defaultZone ? builtin : "");
@@ -930,6 +933,17 @@ export function Workspace() {
     requestAnimationFrame(() => zoneDialogTrigger.current?.focus({ preventScroll: true }));
   }
 
+  function openExportZoneDialog(zoneId: string) {
+    const focused = document.activeElement;
+    exportDialogTrigger.current = focused instanceof HTMLElement ? focused : null;
+    setExportZoneId(zoneId);
+  }
+
+  function closeExportZoneDialog() {
+    setExportZoneId(null);
+    requestAnimationFrame(() => exportDialogTrigger.current?.focus({ preventScroll: true }));
+  }
+
   function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[] }) {
     setNodeStudyTarget(null);
     setGraphTutorOpen(false);
@@ -1625,6 +1639,7 @@ export function Workspace() {
             onOpenCreateZone={openCreateZoneDialog}
             onCloneZone={cloneZone}
             onRemoveZone={removeZone}
+            onExportZone={openExportZoneDialog}
           />
         </div>
         <div hidden={contentVisible}>
@@ -1655,6 +1670,7 @@ export function Workspace() {
             openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
             onContextChange={setGraphContext}
             onCloneZone={cloneZone}
+            onExportZone={openExportZoneDialog}
             onZoneUpdated={handleZoneUpdated}
             onOpenNode={openNodeStudy}
             zoneCourses={allProjectPacks
@@ -1947,6 +1963,10 @@ export function Workspace() {
       onClose={closeSettingsDialog}
       onSaved={() => setSettingsVersion((value) => value + 1)}
       onSessionsCleared={() => setSessionsClearedTick((value) => value + 1)}
+    />
+    <ZoneBundleExportDialog
+      zoneId={exportZoneId}
+      onClose={closeExportZoneDialog}
     />
   </>);
 }

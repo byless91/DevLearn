@@ -1714,6 +1714,97 @@
         }
       }
     },
+    "/api/zones/{zone_id}/bundle/summary": {
+      "get": {
+        "summary": "Get Zone Bundle Summary",
+        "operationId": "get_zone_bundle_summary_api_zones__zone_id__bundle_summary_get",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneBundleExportSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/{zone_id}/bundle/export": {
+      "post": {
+        "summary": "Post Zone Bundle Export",
+        "operationId": "post_zone_bundle_export_api_zones__zone_id__bundle_export_post",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneBundleExportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "标准 DevLearn 专区包 ZIP 文件",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project}/digest": {
       "get": {
         "summary": "Get Project Digest",
@@ -3253,6 +3344,40 @@
           "action"
         ],
         "title": "BindingInput"
+      },
+      "BundleCourseMeta": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "lessonCount": {
+            "type": "integer",
+            "title": "Lessoncount"
+          },
+          "hasPythonExercise": {
+            "type": "boolean",
+            "title": "Haspythonexercise"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "version",
+          "lessonCount",
+          "hasPythonExercise"
+        ],
+        "title": "BundleCourseMeta"
       },
       "BundledCourseInput": {
         "properties": {
@@ -7139,6 +7264,148 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ZoneBundleExportRequest": {
+        "properties": {
+          "author": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Author",
+            "default": "DevLearn 创作者"
+          },
+          "license": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "License",
+            "default": "CC-BY-4.0"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Tags"
+          },
+          "includeNodeNotes": {
+            "type": "boolean",
+            "title": "Includenodenotes",
+            "default": true
+          },
+          "courseIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Courseids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ZoneBundleExportRequest"
+      },
+      "ZoneBundleExportSummary": {
+        "properties": {
+          "zoneId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Zoneid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "title": "Nodecount"
+          },
+          "notedNodeCount": {
+            "type": "integer",
+            "title": "Notednodecount"
+          },
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/BundleCourseMeta"
+            },
+            "type": "array",
+            "title": "Courses"
+          },
+          "pythonExerciseCount": {
+            "type": "integer",
+            "title": "Pythonexercisecount"
+          },
+          "privacyNotice": {
+            "type": "string",
+            "title": "Privacynotice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "zoneId",
+          "title",
+          "summary",
+          "version",
+          "nodeCount",
+          "notedNodeCount",
+          "courses",
+          "pythonExerciseCount",
+          "privacyNotice"
+        ],
+        "title": "ZoneBundleExportSummary"
       },
       "ZoneCreate": {
         "properties": {

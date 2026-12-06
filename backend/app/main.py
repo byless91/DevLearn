@@ -27,6 +27,7 @@ from .packs import router as pack_router
 from .tutor_settings import router as settings_router
 from .author import router as author_router
 from .zones import router as zone_router
+from .zone_bundles import router as zone_bundle_router
 from .project_sources import router as project_source_router
 from .knowledge_notes import resolve_node_study, router as knowledge_notes_router
 
@@ -69,6 +70,7 @@ app.include_router(pack_router)
 app.include_router(settings_router)
 app.include_router(author_router)
 app.include_router(zone_router)
+app.include_router(zone_bundle_router)
 app.include_router(project_source_router)
 app.include_router(knowledge_notes_router)
 

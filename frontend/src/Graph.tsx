@@ -334,6 +334,7 @@ type Props = {
   explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
   onContextChange?: (context: GraphMentorContext | undefined) => void;
   onCloneZone?: (sourceId: string) => Promise<void>;
+  onExportZone?: (zoneId: string) => void;
   onZoneUpdated?: (updated: Knowledge) => void;
   onOpenNode?: (packId: string, nodeId: string) => void;
   zoneCourses?: { id: string; title: string }[];
@@ -341,7 +342,7 @@ type Props = {
 
 export function Graph({
   data, completedLessons, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
-  onCloneZone, onZoneUpdated, onOpenNode, zoneCourses = [],
+  onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [],
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -996,6 +997,11 @@ export function Graph({
               {cloning ? "正在复制…" : "复制为我的专区"}
             </button>
           ) : null}
+          {onExportZone && (
+            <button type="button" onClick={() => onExportZone(data.packId)}>
+              导出专区包
+            </button>
+          )}
           <button
             type="button"
             className="graph-tags-toggle"

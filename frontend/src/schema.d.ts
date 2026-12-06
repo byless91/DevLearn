@@ -637,6 +637,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/zones/{zone_id}/bundle/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Zone Bundle Summary */
+        get: operations["get_zone_bundle_summary_api_zones__zone_id__bundle_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/{zone_id}/bundle/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Zone Bundle Export */
+        post: operations["post_zone_bundle_export_api_zones__zone_id__bundle_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project}/digest": {
         parameters: {
             query?: never;
@@ -1091,6 +1125,19 @@ export interface components {
              * @enum {string}
              */
             action: "read" | "initialize";
+        };
+        /** BundleCourseMeta */
+        BundleCourseMeta: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /** Lessoncount */
+            lessonCount: number;
+            /** Haspythonexercise */
+            hasPythonExercise: boolean;
         };
         /** BundledCourseInput */
         BundledCourseInput: {
@@ -2487,6 +2534,55 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ZoneBundleExportRequest */
+        ZoneBundleExportRequest: {
+            /**
+             * Author
+             * @default DevLearn 创作者
+             */
+            author: string;
+            /**
+             * License
+             * @default CC-BY-4.0
+             */
+            license: string;
+            /** Version */
+            version?: string | null;
+            /** Homepage */
+            homepage?: string | null;
+            /** Repository */
+            repository?: string | null;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Includenodenotes
+             * @default true
+             */
+            includeNodeNotes: boolean;
+            /** Courseids */
+            courseIds?: string[] | null;
+        };
+        /** ZoneBundleExportSummary */
+        ZoneBundleExportSummary: {
+            /** Zoneid */
+            zoneId: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Version */
+            version: string;
+            /** Nodecount */
+            nodeCount: number;
+            /** Notednodecount */
+            notedNodeCount: number;
+            /** Courses */
+            courses: components["schemas"]["BundleCourseMeta"][];
+            /** Pythonexercisecount */
+            pythonExerciseCount: number;
+            /** Privacynotice */
+            privacyNotice: string;
         };
         /** ZoneCreate */
         ZoneCreate: {
@@ -4054,6 +4150,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ZoneRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_zone_bundle_summary_api_zones__zone_id__bundle_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneBundleExportSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_zone_bundle_export_api_zones__zone_id__bundle_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneBundleExportRequest"];
+            };
+        };
+        responses: {
+            /** @description 标准 DevLearn 专区包 ZIP 文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
                 };
             };
             /** @description Validation Error */

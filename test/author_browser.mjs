@@ -583,8 +583,9 @@ async function verifyVisual(service) {
   const saved = await page.request.post(draftPath + "/" + created.id, { headers, data: { revision: 1, document: doc } });
   assert.equal(saved.status(), 200, await saved.text());
   await page.reload();
-  await button(page, "课程与内容").press("Enter");
-  await button(page, "继续编课").press("Enter");
+  await button(page, "课程与内容").click();
+  await page.getByRole("heading", { name: "课程与内容", level: 1 }).waitFor();
+  await button(page, "继续编课").click();
   await page.setViewportSize({ width: 1440, height: 960 });
   // P14-A: draft with populated document.material auto-expands 高级：共享阅读材料 in 课程设置.
   await button(page, "课程设置").click();
@@ -2080,6 +2081,58 @@ async function verifyWorkbench(service) {
     await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("agent").hasClass("mastered")),
     true,
   );
+
+  // P16-A: Export zone bundle modal from Graph toolbar & LocalContent, verify summary, form controls,
+  // real .devlearn-zone.zip download, and desktop/mobile zero horizontal overflow.
+  await button(page.locator(".graph-canvas-top"), "导出专区包").click();
+  const exportDialog = page.getByRole("dialog", { name: "导出专区包" });
+  await exportDialog.waitFor();
+  await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
+  await exportDialog.locator(".bundle-export-privacy").getByText(/自动剥离本机路径/).waitFor();
+  await exportDialog.locator(".bundle-export-course-list").getByText("Python 实战代码课", { exact: true }).waitFor();
+  await exportDialog.locator(".bundle-export-python-note").getByText(/Python 代码自测题/).waitFor();
+  await exportDialog.getByLabel("作者署名").fill("P16 验收作者");
+  await button(exportDialog, "MIT").click();
+  assert.equal(await exportDialog.getByLabel("共享协议", { exact: true }).inputValue(), "MIT");
+  const notesCheckbox = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
+  assert.equal(await notesCheckbox.isChecked(), true);
+  await notesCheckbox.uncheck();
+  assert.equal(await notesCheckbox.isChecked(), false);
+  assert.ok(await viewportFits());
+  assert.ok(await exportDialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.screenshot({ path: join(screenshots, "p16a-export-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await exportDialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.screenshot({ path: join(screenshots, "p16a-export-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const [bundleDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    button(exportDialog, "下载专区包（.zip）").click(),
+  ]);
+  assert.equal(bundleDownload.suggestedFilename(), "agent-development-v1.0.0.devlearn-zone.zip");
+  const downloadedPath = await bundleDownload.path();
+  assert.ok(downloadedPath, "Expected downloaded bundle path");
+  const downloadedBytes = await readFile(downloadedPath);
+  assert.ok(downloadedBytes.length > 200, `Expected non-empty ZIP, got ${downloadedBytes.length} bytes`);
+  assert.equal(downloadedBytes[0], 0x50);
+  assert.equal(downloadedBytes[1], 0x4b);
+  assert.equal(downloadedBytes[2], 0x03);
+  assert.equal(downloadedBytes[3], 0x04);
+  await exportDialog.getByRole("status").filter({
+    hasText: "已生成并开始下载 agent-development-v1.0.0.devlearn-zone.zip",
+  }).waitFor();
+  await page.keyboard.press("Escape");
+  await exportDialog.waitFor({ state: "hidden" });
+
+  await button(page, "课程与内容").click();
+  const p16ZonesSection = page.getByRole("region", { name: "学习专区列表" });
+  const p16AgentZoneRow = p16ZonesSection.locator(".course-row").filter({ hasText: "Agent 开发" }).first();
+  await button(p16AgentZoneRow, "导出专区包").click();
+  await exportDialog.waitFor();
+  await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
+  await button(exportDialog, "取消").click();
+  await exportDialog.waitFor({ state: "hidden" });
 
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");
