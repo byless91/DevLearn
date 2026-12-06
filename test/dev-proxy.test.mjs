@@ -283,3 +283,115 @@ test("frontend apiBlob() returns binary blob with parsed Content-Disposition fil
     await new Promise((done) => server.close(done));
   }
 });
+
+test("frontend apiUploadBinary() sends binary payload with Content-Type and handles JSON, HTML, and timeout errors", async () => {
+  const { apiUploadBinary, ApiError } = await import("../frontend/src/api.ts");
+  const zipPayload = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00]);
+  const timers = new Set();
+  const server = createHttpServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const received = Buffer.concat(chunks);
+      if (req.url === "/api/zones/bundles/preview/zip") {
+        assert.equal(req.method, "POST");
+        assert.equal(req.headers["content-type"], "application/zip");
+        assert.deepEqual(received, zipPayload);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ token: "00000000-0000-0000-0000-000000000001", nodeCount: 3 }));
+        return;
+      }
+      if (req.url === "/api/zones/bundles/preview/octet") {
+        assert.equal(req.headers["content-type"], "application/octet-stream");
+        assert.deepEqual(received, zipPayload);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/zones/bundles/preview/422") {
+        res.writeHead(422, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: "专区包解压总体积超过 4 MiB 安全上限" }));
+        return;
+      }
+      if (req.url === "/api/zones/bundles/preview/502") {
+        res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" });
+        res.end("<html><body>502 Bad Gateway</body></html>");
+        return;
+      }
+      if (req.url === "/api/zones/bundles/preview/slow") {
+        const t = setTimeout(() => {
+          timers.delete(t);
+          if (!res.writableEnded) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+          }
+        }, 2000);
+        timers.add(t);
+        res.on("close", () => {
+          clearTimeout(t);
+          timers.delete(t);
+        });
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "未找到" }));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const target = typeof input === "string" && input.startsWith("/") ? baseUrl + input : input;
+    return originalFetch(target, init);
+  };
+  try {
+    // 1. Happy path Blob with default application/zip Content-Type
+    const ok = await apiUploadBinary("/zones/bundles/preview/zip", new Blob([zipPayload]));
+    assert.deepEqual(ok, { token: "00000000-0000-0000-0000-000000000001", nodeCount: 3 });
+
+    // 2. ArrayBuffer with custom contentType
+    const ab = zipPayload.buffer.slice(zipPayload.byteOffset, zipPayload.byteOffset + zipPayload.byteLength);
+    assert.deepEqual(
+      await apiUploadBinary("/zones/bundles/preview/octet", ab, { contentType: "application/octet-stream" }),
+      { ok: true },
+    );
+
+    // 3. JSON 422 error detail preserved
+    await assert.rejects(
+      () => apiUploadBinary("/zones/bundles/preview/422", new Blob([zipPayload])),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 422);
+        assert.equal(err.message, "专区包解压总体积超过 4 MiB 安全上限");
+        return true;
+      },
+    );
+
+    // 4. Non-JSON 502 HTML fallback
+    await assert.rejects(
+      () => apiUploadBinary("/zones/bundles/preview/502", new Blob([zipPayload])),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 502);
+        assert.match(err.message, /本地服务返回了异常响应（HTTP 502）/);
+        return true;
+      },
+    );
+
+    // 5. Timeout -> 408 Chinese ApiError
+    await assert.rejects(
+      () => apiUploadBinary("/zones/bundles/preview/slow", new Blob([zipPayload]), { timeoutMs: 80 }),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 408);
+        assert.match(err.message, /请求超时/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const t of timers) clearTimeout(t);
+    await new Promise((done) => server.close(done));
+  }
+});

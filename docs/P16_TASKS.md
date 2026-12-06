@@ -4,7 +4,7 @@
 1. **P16-A（标准专区包规范 `devlearn-zone-bundle` v1、隐私剥离与一键导出 `.zip`）**：定义人类可读、天然适配 GitHub 仓库浏览的标准专区包格式，支持在「课程与内容」和「知识图谱」一键预览摘要并导出任意专区的完整学习资产（图谱结构 + 知识点微课与参考资料 + 归属已发布课程），严格剥离一切本机路径、密钥与个人私有数据。
 2. **P16-B（本地 `.zip` + 公开 GitHub URL 一键导入、反 Zip Bomb 安全防线、冲突升级与二次编排）**：提供统一的「只读预览 → 确认安装」双渠道导入链路（本地 `.zip` 直传 + 公开 GitHub 仓库 / 子目录链接拉取），支持新专区创建、同 ID 专区平滑升级（保留学习进度与个人标签）及另存副本，并增强「复制为我的专区」同步复制知识点微课正文，彻底闭环「编排 → 导出 → 导入 → 二次魔改」。
 
-**状态**　**2026-12-06：`P16-A` 已由用户签核通过并提交；`P16-B` 已获批启动实施中**。阶段起始提交 `769c11f`（`P15-A/B` 全部已验收签核并推送至 `origin/main`）。
+**状态**　**2026-12-07：`P16-A`（`b702a28`）与 `P16-B` 均已验收签核通过，`P16` 全阶段完成**。阶段起始提交 `769c11f`（`P15-A/B` 全部已验收签核并推送至 `origin/main`）。
 
 > **工程护栏（遵循 D-01–D-08 与公开仓库安全基线）**：
 > - **零新增运行依赖**：后端仅用 Python 3.13 标准库（`zipfile`、`io`、`hashlib`、`json`、`urllib`），通过原生 `application/zip` 原始字节流上传，**不引入 `python-multipart` 或任何第三方库**；前端零新增 npm 依赖；
@@ -179,4 +179,42 @@ courses/
 
 ### 4. 验收建议与用户签核
 - **规划/验收官建议**：`P16-A` 所有导出规范、脱敏边界、自动化回归与桌面（`1440×960`）/移动（`390×844`）实机截图核验均达标，**建议验收通过并提交推送至 `origin/main` 后进入 `P16-B`**。
-- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P16-A`，批准提交推送至 `origin/main` 并直接启动 `P16-B`**。
+- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P16-A`，已提交推送至 `origin/main`（提交 `b702a28`），并直接启动 `P16-B`**。
+
+---
+
+## 七、P16-B 验收记录与签核状态（2026-12-06）
+
+### 1. 工程护栏与安全核验
+- **零新增运行依赖**：`package.json`、`pyproject.toml`、`pnpm-lock.yaml` 未修改（原生 `application/zip` 二进制流上传，未引入 `python-multipart`）；
+- **零数据库迁移**：`backend/app/storage.py` 未修改，`PRAGMA user_version = 12` 不变；
+- **反 Zip Bomb、SSRF 与完整性防线**：
+  - `POST /api/zones/bundles/preview/zip` 经 `request.stream()` 流式限流（压缩 ≤ 2 MiB）、逐块解压计数（总解压 ≤ 4 MiB、条目 ≤ 160、单文件 ≤ 64 KiB、微课 ≤ 32 KiB、课程 ≤ 8 门），拒绝加密条目、符号链接、路径穿越、Windows 保留名、大小写重复路径及非白名单文件；
+  - `POST /api/zones/bundles/preview/github` 复用 `project_sources.parse_github_target` 与 SSRF 防护 `github_fetch`，支持仓库根与 `/tree/<branch>/<subdir>`，并与 ZIP 走同一套 `filesSha256` 与全量 Pydantic 校验（含清除特权 `checkId`、核对 `knowledgeIds` 与 `node.projectId`）；
+  - `POST /api/zones/bundles/confirm` 校验会话 Owner 与 5 分钟单次 Token，在单事务内原子写入 `custom_zones`、`knowledge_notes`、`installed_packs(kind='project')`：严禁覆盖内置专区，自定义专区支持「覆盖升级（保留既有 `progress` 与 `knowledge_tags`）」或「另存副本（全链路重映射 `zoneId` / `courseId` / `knowledgePack` / `node.projectId`）」；
+  - `zones.py:create_zone(cloneFrom=...)` 在同一事务内完整复制源专区微课正文与参考资源；
+  - **实机测试体验补强**：`POST /api/zones/{zone_id}/remove` 新增可选 `cascade: bool = False`（默认 `False` 兼容 `409` 防护，内置专区与内置课程绝对不可删；`cascade=True` 单事务级联删除归属课程、草稿、微课、标签与缓存并返回 `removedCourseIds`/`removedDraftIds`）；前端专区卡片确认框跨专区直接列出归属课程与草稿名称并提供一键「一并删除专区及关联内容」与内联报错；副本导入遇重名自动补标 `（导入副本）` 避免视觉混淆；
+- **独立编辑保护**：用户未提交的 `docs/DevLearn-guide-V1.2/MASTER_GUIDE.md` 全程未触碰；
+- **视觉与 Token 审计**：`frontend/src/style.css` 与 `frontend/src/author.css` 通过 P9-D CSS Token 审计（`0` 违规）。
+
+### 2. 独立复跑命令与结果
+| 检验项 | 实际命令 | 结果 |
+|---|---|---|
+| OpenAPI 类型契约检查 | `pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | 退出 `0` |
+| Agent 构建 | `pnpm --filter devlearn-agent build` | 退出 `0` |
+| 前端类型检查与构建 | `pnpm --filter devlearn-web build`（`tsc --noEmit && vite build`） | 退出 `0`（`index-CQcmeEDM.js` / `index-CIsFVHmr.css`） |
+| CSS Token 审计 | `style.css` & `author.css` 正则审计 | 退出 `0`（`CSS token violations: 0`） |
+| Node 单元测试 | `node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | 退出 `0`（`28 passed, 0 failed`，含 `apiUploadBinary()` 实测） |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q` | 退出 `0`（`100 passed, 2 skipped`，含反 Zip Bomb、离线 GitHub 根/子目录导入、冲突升级/副本、`cloneFrom` 继承与级联删专区全套实测） |
+| Edge 视觉回归（工作台） | `node test/author_browser.mjs frontend/dist --workbench-visual` | 退出 `0`（独占运行通过，含导出→上传导入副本→副本重名区分→跨专区一键级联删除→空专区删除自动回退完整闭环） |
+| Edge 编课与伴读回归 | `node test/author_browser.mjs frontend/dist --assistant` | 退出 `0` |
+| Edge 动效与排版回归 | `node test/author_browser.mjs frontend/dist --visual` | 退出 `0` |
+| Edge 正式课程回归 | `node test/course_browser.mjs frontend/dist` | 退出 `0` |
+
+### 3. 未验证项与风险说明
+- 因本机 `127.0.0.1:8765` 正由运行中的本地服务占用，未运行绑定 `8765` 端口的 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`。
+- GitHub URL 专区包导入通过离线 monkeypatch `project_sources.github_fetch` 验证仓库根与子目录完整解析链路，未在测试中访问外网 GitHub API。
+
+### 4. 验收建议与用户签核
+- **规划/验收官建议**：`P16-B` 全部双渠道导入、安全防线、冲突升级与二次编排继承闭环均已通过独立全量验证与实机截图核验，**建议验收通过并提交推送至 `origin/main`，至此 `P16`（及 `P14 → P15 → P16` 全路线）正式收官**。
+- **用户签核状态**：**2026-12-07 用户已明确签核通过 `P16-B` 并批准提交推送至 `origin/main`**。

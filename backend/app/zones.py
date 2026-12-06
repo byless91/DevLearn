@@ -1,4 +1,5 @@
 """Manage built-in, imported, and user-editable learning zones."""
+from datetime import datetime, timezone
 import json
 import re
 import sqlite3
@@ -25,6 +26,7 @@ from .knowledge import (
     load_builtin_knowledge,
     resolve_knowledge_pack,
 )
+from .knowledge_notes import load_default_node_doc
 
 router = APIRouter(prefix="/api/zones")
 MAX_CUSTOM_ZONES = 24
@@ -74,11 +76,14 @@ class ZoneUpdate(ZoneModel):
 
 class ZoneRemove(ZoneModel):
     revision: int = Field(ge=1)
+    cascade: bool = False
 
 
 class ZoneRemoved(ZoneModel):
     removed: Literal[True] = True
     id: ContentId
+    removedCourseIds: list[ContentId] = Field(default_factory=list)
+    removedDraftIds: list[str] = Field(default_factory=list)
 
 
 def _existing_ids(db) -> set[str]:
@@ -191,6 +196,7 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
         ).fetchone()[0]
         if custom_count >= MAX_CUSTOM_ZONES:
             raise HTTPException(409, f"最多创建 {MAX_CUSTOM_ZONES} 个自定义专区")
+        cloned_notes: list[tuple[str, str, str]] = []
         if body.cloneFrom:
             source = knowledge_pack_for(manager, body.cloneFrom)
             default_title = f"{source.title}（我的副本）"
@@ -239,6 +245,27 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                 edges=edges,
             )
             zone_id = _allocate_zone_id(db, f"{body.cloneFrom}-copy")
+            override_rows = {
+                node_id: (raw_md, raw_res)
+                for node_id, raw_md, raw_res in db.execute(
+                    "SELECT node_id, markdown, resources FROM knowledge_notes WHERE pack_id=?",
+                    (body.cloneFrom,),
+                ).fetchall()
+            }
+            for node in document.nodes:
+                if node.id in override_rows:
+                    raw_md, raw_res = override_rows[node.id]
+                    parsed_res = json.loads(raw_res) if raw_res else []
+                    if raw_md.strip() or parsed_res:
+                        cloned_notes.append((node.id, raw_md, raw_res))
+                else:
+                    default_md, default_res = load_default_node_doc(body.cloneFrom, node.id)
+                    if default_md is not None and (default_md.strip() or default_res):
+                        encoded_res = json.dumps(
+                            [item.model_dump() for item in default_res],
+                            ensure_ascii=False,
+                        )
+                        cloned_notes.append((node.id, default_md, encoded_res))
         else:
             title = (body.title or "").strip()
             summary = body.summary.strip()
@@ -261,11 +288,17 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                 edges=[],
             )
             zone_id = _allocate_zone_id(db, title)
+        cloned_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         with db:
             db.execute(
                 "INSERT INTO custom_zones VALUES(?,1,?)",
                 (zone_id, document.model_dump_json()),
             )
+            for node_id, raw_md, raw_res in cloned_notes:
+                db.execute(
+                    "INSERT INTO knowledge_notes VALUES(?,?,?,?,?)",
+                    (zone_id, node_id, raw_md, raw_res, cloned_at),
+                )
     except HTTPException:
         raise
     except sqlite3.Error as exc:
@@ -462,6 +495,8 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
     if zone_id in BUILTIN_GRAPHS:
         raise HTTPException(409, "内置专区不可删除")
     db = manager.history.db
+    removed_course_ids: list[str] = []
+    removed_draft_ids: list[str] = []
     try:
         with db:
             row = db.execute("SELECT revision FROM custom_zones WHERE id=?", (zone_id,)).fetchone()
@@ -470,14 +505,30 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
             if row[0] != body.revision:
                 raise HTTPException(409, "专区修订已变更，请刷新后重试")
 
-            for course in manager.packs.courses():
-                if course.manifest.knowledgePack == zone_id:
-                    raise HTTPException(409, f"仍有课程「{course.manifest.title}」归属该专区，请先移除相关课程")
-            for (raw_doc,) in db.execute("SELECT document FROM course_drafts").fetchall():
-                parsed = json.loads(raw_doc)
-                if parsed.get("knowledgePack") == zone_id:
-                    name = parsed.get("title") or "未命名草稿"
-                    raise HTTPException(409, f"仍有阅读课草稿「{name}」归属该专区，请先删除草稿或切换专区")
+            if not body.cascade:
+                for course in manager.packs.courses():
+                    if course.manifest.knowledgePack == zone_id:
+                        raise HTTPException(409, f"仍有课程「{course.manifest.title}」归属该专区，请先移除相关课程")
+                for (raw_doc,) in db.execute("SELECT document FROM course_drafts").fetchall():
+                    parsed = json.loads(raw_doc)
+                    if parsed.get("knowledgePack") == zone_id:
+                        name = parsed.get("title") or "未命名草稿"
+                        raise HTTPException(409, f"仍有阅读课草稿「{name}」归属该专区，请先删除草稿或切换专区")
+            else:
+                for pack_id, raw_snapshot in db.execute(
+                    "SELECT id, snapshot FROM installed_packs WHERE kind='project' ORDER BY id"
+                ).fetchall():
+                    if pack_id in BUILTIN_PROJECTS:
+                        continue
+                    manifest = json.loads(json.loads(raw_snapshot)["manifest.json"])
+                    if manifest.get("knowledgePack") == zone_id:
+                        removed_course_ids.append(pack_id)
+                for draft_id, raw_doc in db.execute(
+                    "SELECT id, document FROM course_drafts ORDER BY rowid"
+                ).fetchall():
+                    parsed = json.loads(raw_doc)
+                    if parsed.get("knowledgePack") == zone_id:
+                        removed_draft_ids.append(draft_id)
 
             removed = db.execute(
                 "DELETE FROM custom_zones WHERE id=? AND revision=?",
@@ -485,6 +536,14 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
             )
             if removed.rowcount != 1:
                 raise HTTPException(409, "专区修订已变更，请刷新后重试")
+
+            for cid in removed_course_ids:
+                db.execute("DELETE FROM installed_packs WHERE id=? AND kind='project'", (cid,))
+                db.execute("UPDATE course_drafts SET published_id=NULL WHERE published_id=?", (cid,))
+                db.execute("DELETE FROM project_digests WHERE scope IN (?, ?)", (cid, f"course:{cid}"))
+            for did in removed_draft_ids:
+                db.execute("DELETE FROM course_drafts WHERE id=?", (did,))
+
             db.execute("DELETE FROM knowledge_tags WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM knowledge_notes WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",))
@@ -492,8 +551,18 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
         raise
     except sqlite3.Error as exc:
         raise HTTPException(503, "专区删除失败，请重试") from exc
+    if removed_course_ids:
+        removed_set = set(removed_course_ids)
+        manager.packs.confirmed = {
+            key: entry for key, entry in manager.packs.confirmed.items()
+            if not (entry[0].kind == "project" and entry[0].id in removed_set)
+        }
     manager.cleanup_sessions()
-    return ZoneRemoved(id=zone_id)
+    return ZoneRemoved(
+        id=zone_id,
+        removedCourseIds=removed_course_ids,
+        removedDraftIds=removed_draft_ids,
+    )
 
 
 @router.get("", response_model=list[ZoneSummary])

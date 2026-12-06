@@ -637,6 +637,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/zones/bundles/preview/zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Zone Bundle Preview Zip */
+        post: operations["post_zone_bundle_preview_zip_api_zones_bundles_preview_zip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/bundles/preview/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Zone Bundle Preview Github */
+        post: operations["post_zone_bundle_preview_github_api_zones_bundles_preview_github_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/bundles/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Zone Bundle Confirm */
+        post: operations["post_zone_bundle_confirm_api_zones_bundles_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/bundles/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Zone Bundle Cancel */
+        post: operations["post_zone_bundle_cancel_api_zones_bundles_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/zones/{zone_id}/bundle/summary": {
         parameters: {
             query?: never;
@@ -2535,6 +2603,37 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** ZoneBundleCancelRequest */
+        ZoneBundleCancelRequest: {
+            /**
+             * Token
+             * Format: uuid
+             */
+            token: string;
+        };
+        /** ZoneBundleCancelled */
+        ZoneBundleCancelled: {
+            /**
+             * Cancelled
+             * @default true
+             * @constant
+             */
+            cancelled: true;
+        };
+        /** ZoneBundleConfirmRequest */
+        ZoneBundleConfirmRequest: {
+            /**
+             * Token
+             * Format: uuid
+             */
+            token: string;
+            /**
+             * Mode
+             * @default auto
+             * @enum {string}
+             */
+            mode: "auto" | "upgrade" | "copy";
+        };
         /** ZoneBundleExportRequest */
         ZoneBundleExportRequest: {
             /**
@@ -2584,6 +2683,98 @@ export interface components {
             /** Privacynotice */
             privacyNotice: string;
         };
+        /** ZoneBundleGitHubPreviewRequest */
+        ZoneBundleGitHubPreviewRequest: {
+            /** Url */
+            url: string;
+        };
+        /** ZoneBundleInstalled */
+        ZoneBundleInstalled: {
+            /** Zoneid */
+            zoneId: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /** Nodecount */
+            nodeCount: number;
+            /** Notednodecount */
+            notedNodeCount: number;
+            /** Courseids */
+            courseIds: string[];
+            /** Upgraded */
+            upgraded: boolean;
+        };
+        /** ZoneBundleManifest */
+        ZoneBundleManifest: {
+            /**
+             * Schemaversion
+             * @default 1
+             * @constant
+             */
+            schemaVersion: 1;
+            /** Bundleid */
+            bundleId: string;
+            /** Zoneid */
+            zoneId: string;
+            /** Title */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Version */
+            version: string;
+            /** Author */
+            author: string;
+            /** License */
+            license: string;
+            /** Homepage */
+            homepage?: string | null;
+            /** Repository */
+            repository?: string | null;
+            /** Tags */
+            tags?: string[];
+            /** Exportedat */
+            exportedAt: string;
+            /** Courses */
+            courses?: components["schemas"]["BundleCourseMeta"][];
+            /** Filessha256 */
+            filesSha256?: {
+                [key: string]: string;
+            };
+        };
+        /** ZoneBundlePreview */
+        ZoneBundlePreview: {
+            /** Token */
+            token: string;
+            /**
+             * Sourcekind
+             * @enum {string}
+             */
+            sourceKind: "zip" | "github";
+            /** Sourceref */
+            sourceRef: string;
+            manifest: components["schemas"]["ZoneBundleManifest"];
+            /** Nodecount */
+            nodeCount: number;
+            /** Notednodecount */
+            notedNodeCount: number;
+            /** Courses */
+            courses: components["schemas"]["BundleCourseMeta"][];
+            /** Pythonexercisecount */
+            pythonExerciseCount: number;
+            /**
+             * Conflict
+             * @enum {string}
+             */
+            conflict: "none" | "builtin" | "existing_custom";
+            /** Existingtitle */
+            existingTitle?: string | null;
+            /** Existingversion */
+            existingVersion?: string | null;
+        };
         /** ZoneCreate */
         ZoneCreate: {
             /** Title */
@@ -2600,6 +2791,11 @@ export interface components {
         ZoneRemove: {
             /** Revision */
             revision: number;
+            /**
+             * Cascade
+             * @default false
+             */
+            cascade: boolean;
         };
         /** ZoneRemoved */
         ZoneRemoved: {
@@ -2611,6 +2807,10 @@ export interface components {
             removed: true;
             /** Id */
             id: string;
+            /** Removedcourseids */
+            removedCourseIds?: string[];
+            /** Removeddraftids */
+            removedDraftIds?: string[];
         };
         /** ZoneSummary */
         ZoneSummary: {
@@ -4150,6 +4350,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ZoneRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_zone_bundle_preview_zip_api_zones_bundles_preview_zip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/zip": string;
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneBundlePreview"];
+                };
+            };
+        };
+    };
+    post_zone_bundle_preview_github_api_zones_bundles_preview_github_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneBundleGitHubPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneBundlePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_zone_bundle_confirm_api_zones_bundles_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneBundleConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneBundleInstalled"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_zone_bundle_cancel_api_zones_bundles_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneBundleCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneBundleCancelled"];
                 };
             };
             /** @description Validation Error */

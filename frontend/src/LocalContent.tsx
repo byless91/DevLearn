@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
+import { ZoneBundleImportPanel } from "./ZoneBundleImportPanel";
 
 export type Pack = components["schemas"]["PackInfo"];
 export type ZoneSummary = components["schemas"]["ZoneSummary"];
@@ -37,14 +38,17 @@ export function LocalContent({
   onRemovedGraph?: (id: string) => void;
   onOpenCreateZone: () => void;
   onCloneZone: (id: string) => Promise<void>;
-  onRemoveZone: (zone: ZoneSummary) => Promise<void>;
+  onRemoveZone: (zone: ZoneSummary, cascade?: boolean) => Promise<void>;
   onExportZone: (zoneId: string) => void;
 }) {
+  const [bundleImportOpen, setBundleImportOpen] = useState(false);
+  const [bundleImportBusy, setBundleImportBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [root, setRoot] = useState("");
   const [kind, setKind] = useState<Pack["kind"]>("project");
   const [preview, setPreview] = useState<Preview>();
   const previewPanel = useRef<HTMLDivElement>(null);
+  const bundleImportTrigger = useRef<HTMLButtonElement>(null);
   const importTrigger = useRef<HTMLButtonElement>(null);
   const importPathInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -58,6 +62,7 @@ export function LocalContent({
   const [confirmDraftId, setConfirmDraftId] = useState<string>();
   const [confirmPackId, setConfirmPackId] = useState<string>();
   const [confirmZoneId, setConfirmZoneId] = useState<string>();
+  const [zoneDeleteError, setZoneDeleteError] = useState("");
   const [scope, setScope] = useState<"zone" | "all">("zone");
 
   useEffect(() => {
@@ -79,6 +84,11 @@ export function LocalContent({
   function closeImport() {
     setImportOpen(false);
     importTrigger.current?.focus({ preventScroll: true });
+  }
+
+  function closeBundleImport() {
+    setBundleImportOpen(false);
+    bundleImportTrigger.current?.focus({ preventScroll: true });
   }
 
   async function editDraft(id?: string, copy = false) {
@@ -151,17 +161,24 @@ export function LocalContent({
     }
   }
 
-  async function handleRemoveZone(zone: ZoneSummary) {
+  async function handleRemoveZone(zone: ZoneSummary, cascade = false) {
     if (busy) return;
     setBusy(true);
     setError("");
+    setZoneDeleteError("");
     setNotice("");
     try {
-      await onRemoveZone(zone);
+      await onRemoveZone(zone, cascade);
       setConfirmZoneId(undefined);
-      setNotice(`已删除自建专区「${zone.title}」。`);
+      setNotice(
+        cascade
+          ? `已删除自建专区「${zone.title}」及其关联内容。`
+          : `已删除自建专区「${zone.title}」。`,
+      );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法删除专区");
+      const msg = cause instanceof Error ? cause.message : "无法删除专区";
+      setZoneDeleteError(msg);
+      setError(msg);
     } finally {
       setBusy(false);
     }
@@ -217,9 +234,14 @@ export function LocalContent({
       className="local-content"
       aria-label="课程与内容"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && importOpen && !busy) {
-          event.preventDefault();
-          closeImport();
+        if (event.key === "Escape") {
+          if (bundleImportOpen && !bundleImportBusy) {
+            event.preventDefault();
+            closeBundleImport();
+          } else if (importOpen && !busy) {
+            event.preventDefault();
+            closeImport();
+          }
         }
       }}
     >
@@ -239,15 +261,47 @@ export function LocalContent({
           </button>
           <button
             type="button"
+            ref={bundleImportTrigger}
+            aria-expanded={bundleImportOpen}
+            disabled={bundleImportBusy}
+            onClick={() => {
+              if (bundleImportOpen) {
+                closeBundleImport();
+              } else {
+                setImportOpen(false);
+                setBundleImportOpen(true);
+              }
+            }}
+          >
+            导入专区包
+          </button>
+          <button
+            type="button"
             ref={importTrigger}
             aria-expanded={importOpen}
             disabled={busy}
-            onClick={() => (importOpen ? closeImport() : setImportOpen(true))}
+            onClick={() => {
+              if (importOpen) {
+                closeImport();
+              } else {
+                if (!bundleImportBusy) setBundleImportOpen(false);
+                setImportOpen(true);
+              }
+            }}
           >
             导入本机目录
           </button>
         </div>
       </header>
+
+      {bundleImportOpen && (
+        <ZoneBundleImportPanel
+          update={update}
+          openGraph={openGraph}
+          onClose={closeBundleImport}
+          onBusyChange={setBundleImportBusy}
+        />
+      )}
 
       {importOpen && (
         <section className="content-import-panel" aria-label="导入本机目录">
@@ -503,7 +557,11 @@ export function LocalContent({
                       className="danger-ghost"
                       disabled={busy}
                       aria-expanded={confirmingZone}
-                      onClick={() => { setError(""); setConfirmZoneId(confirmingZone ? undefined : zone.id); }}
+                      onClick={() => {
+                        setError("");
+                        setZoneDeleteError("");
+                        setConfirmZoneId(confirmingZone ? undefined : zone.id);
+                      }}
                     >
                       删除专区
                     </button>
@@ -520,19 +578,59 @@ export function LocalContent({
                     </button>
                   )}
                 </div>
-                {confirmingZone && (
-                  <div className="inline-confirm" role="group" aria-label="确认删除专区">
-                    <p>确认删除自建专区「{zone.title}」？删除后其图谱与个人标签将无法恢复。</p>
-                    <div className="actions">
-                      <button type="button" className="danger" disabled={busy} onClick={() => void handleRemoveZone(zone)}>
-                        确认删除专区
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => setConfirmZoneId(undefined)}>
-                        取消删除
-                      </button>
+                {confirmingZone && (() => {
+                  const zoneCourses = allCourses.filter(
+                    (item) => !item.builtIn && (item.knowledgePack ?? defaultZone) === zone.id,
+                  );
+                  const zoneDrafts = drafts.filter(
+                    (draft) => draft.document.knowledgePack === zone.id,
+                  );
+                  const hasLinked = zoneCourses.length > 0 || zoneDrafts.length > 0;
+                  const linkedParts: string[] = [];
+                  if (zoneCourses.length > 0) {
+                    const titles = zoneCourses.map((item) => item.title).join("、");
+                    linkedParts.push(`${zoneCourses.length} 门课程（${titles}）`);
+                  }
+                  if (zoneDrafts.length > 0) {
+                    const titles = zoneDrafts
+                      .map((draft) => draft.document.title || "未命名阅读课")
+                      .join("、");
+                    linkedParts.push(`${zoneDrafts.length} 份草稿（${titles}）`);
+                  }
+                  return (
+                    <div className="inline-confirm" role="group" aria-label="确认删除专区">
+                      {hasLinked ? (
+                        <>
+                          <p>
+                            该专区包含 {linkedParts.join(" 与 ")}。点击下方按钮将一并删除专区「{zone.title}」及其全部关联课程、草稿、微课与个人标签，且无法恢复。
+                          </p>
+                        </>
+                      ) : (
+                        <p>确认删除自建专区「{zone.title}」？删除后其图谱、微课与个人标签将无法恢复。</p>
+                      )}
+                      {zoneDeleteError && (
+                        <p className="inline-confirm-error" role="alert">{zoneDeleteError}</p>
+                      )}
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busy}
+                          onClick={() => void handleRemoveZone(zone, hasLinked)}
+                        >
+                          {hasLinked ? "一并删除专区及关联内容" : "确认删除专区"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => { setZoneDeleteError(""); setConfirmZoneId(undefined); }}
+                        >
+                          取消删除
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
                 {importedPack && confirmingPack && (
                   <div className="inline-confirm" role="group" aria-label="确认移除知识包">
                     <p>确认移除知识包「{importedPack.title}」？移除后将从本机知识包列表清除。</p>

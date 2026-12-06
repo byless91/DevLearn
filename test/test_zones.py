@@ -317,7 +317,12 @@ def test_custom_zone_crud_clone_ref_protection_and_restart(tmp_path, monkeypatch
         assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": 2}).status_code == 409
         removed = client.post(f"/api/zones/{zone_id}/remove", json={"revision": 3})
         assert removed.status_code == 200, removed.text
-        assert removed.json() == {"removed": True, "id": zone_id}
+        assert removed.json() == {
+            "removed": True,
+            "id": zone_id,
+            "removedCourseIds": [],
+            "removedDraftIds": [],
+        }
         assert client.get(f"/api/knowledge/graph?pack={zone_id}").status_code == 404
 
 
@@ -506,4 +511,98 @@ def test_builtin_zone_incremental_edit_lock_and_persistence(tmp_path, monkeypatc
 
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("PRAGMA user_version").fetchone() == (12,)
+
+
+def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_path, monkeypatch):
+    profile = tmp_path / "profile-cascade"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # Built-in zone STILL cannot be deleted even with cascade=True.
+        assert client.post(
+            "/api/zones/agent-development/remove",
+            json={"revision": 1, "cascade": True},
+        ).status_code == 409
+
+        # Create a custom zone with a published course, a second unpublished draft, note, tag, and digests.
+        created = client.post("/api/zones", json={"title": "级联删除专区", "summary": "测试一键级联清理"})
+        assert created.status_code == 200, created.text
+        zone = created.json()
+        zone_id = zone["packId"]
+
+        d1 = client.post("/api/author/drafts", json={"knowledgePack": zone_id}).json()
+        doc1 = d1["document"]
+        doc1["title"] = "专区内置课程一"
+        doc1["chapters"][0]["title"] = "第一章"
+        doc1["chapters"][0]["markdown"] = "课程一正文。"
+        doc1["chapters"][0]["knowledgeIds"] = ["root"]
+        saved1 = client.post(f"/api/author/drafts/{d1['id']}", json={"revision": d1["revision"], "document": doc1}).json()
+        pub_prev = client.post(f"/api/author/drafts/{d1['id']}/publication", json={"revision": saved1["revision"]}).json()
+        pub_resp = client.post(
+            f"/api/author/drafts/{d1['id']}/publish",
+            json={"revision": saved1["revision"], "token": pub_prev["token"]},
+        )
+        assert pub_resp.status_code == 200, pub_resp.text
+        published_course_id = pub_resp.json()["publishedId"]
+
+        d2 = client.post("/api/author/drafts", json={"knowledgePack": zone_id}).json()
+        doc2 = d2["document"]
+        doc2["title"] = "未发布草稿二"
+        assert client.post(
+            f"/api/author/drafts/{d2['id']}",
+            json={"revision": d2["revision"], "document": doc2},
+        ).status_code == 200
+
+        assert client.put(
+            f"/api/knowledge/nodes/{zone_id}/root",
+            json={"markdown": "## 自定义微课\n\n随专区一并删除。", "resources": []},
+        ).status_code == 200
+        assert client.post(
+            "/api/knowledge/tags",
+            json={"packId": zone_id, "packVersion": "1.0.0", "nodeId": "root", "name": "待清理标签", "action": "add"},
+        ).status_code == 200
+
+        with sqlite3.connect(profile / "learning.db") as seed_db:
+            seed_db.execute(
+                "INSERT OR REPLACE INTO project_digests VALUES(?,?,?,?,?,?)",
+                (published_course_id, "local", "C:\\tmp", "2026-12-06T00:00:00Z", "{}", "{}"),
+            )
+            seed_db.execute(
+                "INSERT OR REPLACE INTO project_digests VALUES(?,?,?,?,?,?)",
+                (f"course:{published_course_id}", "local", "C:\\tmp", "2026-12-06T00:00:00Z", "{}", "{}"),
+            )
+            seed_db.execute(
+                "INSERT OR REPLACE INTO project_digests VALUES(?,?,?,?,?,?)",
+                (f"node:{zone_id}:root", "local", "C:\\tmp", "2026-12-06T00:00:00Z", "{}", "{}"),
+            )
+
+        # Default cascade=False MUST still reject with 409.
+        assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": 1}).status_code == 409
+        assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": 1, "cascade": False}).status_code == 409
+
+        # Stale revision with cascade=True rejects with 409.
+        assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": 2, "cascade": True}).status_code == 409
+
+        # cascade=True atomically deletes zone + courses + drafts + notes + tags + digests.
+        cascaded = client.post(f"/api/zones/{zone_id}/remove", json={"revision": 1, "cascade": True})
+        assert cascaded.status_code == 200, cascaded.text
+        payload = cascaded.json()
+        assert payload["removed"] is True
+        assert payload["id"] == zone_id
+        assert payload["removedCourseIds"] == [published_course_id]
+        assert set(payload["removedDraftIds"]) == {d1["id"], d2["id"]}
+
+        assert client.get(f"/api/knowledge/graph?pack={zone_id}").status_code == 404
+        assert client.get(f"/api/projects/{published_course_id}?workspace=practice-a").status_code == 404
+        assert client.get("/api/author/drafts").json() == []
+        assert client.get("/api/knowledge/tags").json() == []
+        # Built-in courses remain untouched.
+        assert client.get("/api/projects/mini-agent?workspace=practice-a").status_code == 200
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+        assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=?", (zone_id,)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM project_digests").fetchone()[0] == 0
 

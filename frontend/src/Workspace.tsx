@@ -1001,14 +1001,37 @@ export function Workspace() {
     selectZone(created.packId, { openGraph: true, nextPacks });
   }
 
-  async function removeZone(zone: ZoneSummary) {
+  async function removeZone(zone: ZoneSummary, cascade = false) {
     if (!zone.revision) return;
-    await api(`/zones/${zone.id}/remove`, { revision: zone.revision });
+    const result: components["schemas"]["ZoneRemoved"] = await api(`/zones/${zone.id}/remove`, {
+      revision: zone.revision,
+      cascade,
+    });
+    const removedCourses = result.removedCourseIds ?? [];
+    const removedDrafts = result.removedDraftIds ?? [];
+    if (removedCourses.length > 0) {
+      for (const cid of removedCourses) positions.current.delete(cid);
+      setViews((previous) => {
+        const next = { ...previous };
+        for (const key of Object.keys(next)) {
+          if (removedCourses.some((cid) => key.startsWith(cid + "/"))) delete next[key];
+        }
+        return next;
+      });
+    }
+    if (removedCourses.length > 0 || removedDrafts.length > 0) {
+      setDraftReload((value) => value + 1);
+    }
     const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
     setPacks(nextPacks);
     setZones(nextZones);
+    const fallbackZone = nextZones.some((item: ZoneSummary) => item.id === defaultZone)
+      ? defaultZone
+      : (nextZones[0]?.id ?? defaultZone);
     if (activeZone === zone.id || graphPack === zone.id) {
-      selectZone(defaultZone, { nextPacks });
+      selectZone(fallbackZone, { nextPacks });
+    } else if (project && removedCourses.includes(project)) {
+      syncZoneCourse(activeZone, nextPacks);
     }
   }
 

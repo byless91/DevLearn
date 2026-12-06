@@ -2134,6 +2134,135 @@ async function verifyWorkbench(service) {
   await button(exportDialog, "取消").click();
   await exportDialog.waitFor({ state: "hidden" });
 
+  // P16-B: Full end-to-end export -> ZIP import preview & conflict copy -> enter graph ->
+  // verify imported micro-lesson & course -> clone zone and verify micro-lesson inherited + desktop/mobile zero overflow.
+  const customVibeRow = p16ZonesSection.locator(".course-row").filter({ hasText: "Vibe Coding（我的副本）" }).first();
+  await button(customVibeRow, "进入图谱").click();
+  await page.locator(".graph-heading").getByText(/Vibe Coding（我的副本）/).waitFor();
+  const originalCustomZoneId = await zoneSelect.inputValue();
+  await page.getByLabel("搜索知识").fill("Vibe Coding");
+  await page.locator(".graph-results").getByRole("button", { name: "Vibe Coding", exact: true }).click();
+  await button(page, "打开知识点学习").click();
+  const vibeNodeStudy = page.getByRole("region", { name: "知识点学习：Vibe Coding" });
+  await vibeNodeStudy.getByRole("heading", { name: "Vibe Coding", exact: true, level: 1 }).waitFor();
+  await button(vibeNodeStudy, "编辑内容").click();
+  await vibeNodeStudy.getByLabel("知识点正文").fill("## P16-B 专属微课笔记\n\n导出并导入后依然完整保留这段微课正文。");
+  await button(vibeNodeStudy, "保存内容").click();
+  await vibeNodeStudy.getByText("知识点内容已保存。", { exact: true }).waitFor();
+  await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+
+  await button(page.locator(".graph-canvas-top"), "导出专区包").click();
+  await exportDialog.waitFor();
+  await exportDialog.locator(".bundle-export-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
+  await exportDialog.getByLabel("作者署名").fill("P16-B 端到端作者");
+  const p16bNotesCheck = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
+  assert.equal(await p16bNotesCheck.isChecked(), true);
+  const [p16bDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    button(exportDialog, "下载专区包（.zip）").click(),
+  ]);
+  const p16bZipPath = join(data, "p16b-roundtrip.devlearn-zone.zip");
+  await p16bDownload.saveAs(p16bZipPath);
+  await page.keyboard.press("Escape");
+  await exportDialog.waitFor({ state: "hidden" });
+
+  await button(page, "课程与内容").click();
+  await button(catalog, "导入专区包").click();
+  const importPanel = catalog.getByRole("region", { name: "导入专区包" });
+  await importPanel.waitFor();
+  // Verify GitHub mode tab renders cleanly before switching back to ZIP upload.
+  await button(importPanel, "粘贴 GitHub 链接").click();
+  await importPanel.getByLabel("公开 GitHub 仓库或子目录链接").waitFor();
+  await button(importPanel, "拉取并预览").waitFor();
+  await button(importPanel, "上传 .zip 专区包").click();
+  await importPanel.locator('input[type="file"]').setInputFiles(p16bZipPath);
+
+  const importPreview = importPanel.locator(".bundle-import-preview");
+  await importPreview.waitFor();
+  await importPreview.getByText("Vibe Coding（我的副本）", { exact: true }).waitFor();
+  await importPreview.getByText(/P16-B 端到端作者/).waitFor();
+  await importPreview.locator(".bundle-import-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
+  await importPreview.getByLabel("覆盖升级（保留已有章节进度与个人标签）").waitFor();
+  const copyModeRadio = importPreview.getByLabel("另存为新专区副本");
+  await copyModeRadio.check();
+  assert.equal(await copyModeRadio.isChecked(), true);
+  assert.ok(await viewportFits());
+  assert.ok(await importPanel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.screenshot({ path: join(screenshots, "p16b-import-preview-desktop.png") });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await importPanel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.screenshot({ path: join(screenshots, "p16b-import-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  await button(importPreview, "确认导入专区").click();
+  const importSuccess = importPanel.locator(".bundle-import-success");
+  await importSuccess.waitFor();
+  await importSuccess.getByText(/专区已导入：Vibe Coding（我的副本）（导入副本）/).waitFor();
+  await button(importSuccess, "立即进入图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  const importedZoneId = await zoneSelect.inputValue();
+  assert.notEqual(importedZoneId, originalCustomZoneId);
+  await page.locator(".chapter-list h2").getByText("链接驱动项目实战课", { exact: true }).waitFor();
+
+  // Verify imported micro-lesson is intact on the newly imported zone.
+  await page.getByLabel("搜索知识").fill("Vibe Coding");
+  await page.locator(".graph-results").getByRole("button", { name: "Vibe Coding", exact: true }).click();
+  await button(page, "打开知识点学习").click();
+  await vibeNodeStudy.getByRole("heading", { name: "P16-B 专属微课笔记", exact: true }).waitFor();
+
+  // Clone the imported zone ("复制为我的专区") and verify micro-lesson markdown is inherited!
+  await button(page, "课程与内容").click();
+  const importedZoneRow = p16ZonesSection
+    .locator(".course-row")
+    .filter({ hasText: "Vibe Coding（我的副本）（导入副本）" })
+    .first();
+  await button(importedZoneRow, "复制为我的专区").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  const clonedImportedZoneId = await zoneSelect.inputValue();
+  assert.notEqual(clonedImportedZoneId, importedZoneId);
+  assert.notEqual(clonedImportedZoneId, originalCustomZoneId);
+  await page.getByLabel("搜索知识").fill("Vibe Coding");
+  await page.locator(".graph-results").getByRole("button", { name: "Vibe Coding", exact: true }).click();
+  await button(page, "打开知识点学习").click();
+  await vibeNodeStudy.getByRole("heading", { name: "P16-B 专属微课笔记", exact: true }).waitFor();
+
+  // One-click cascade delete UX: delete the imported zone (with its bundled course) from OUTSIDE that zone,
+  // then delete the course-free cloned zone from INSIDE that zone and verify clean fallback to Agent 开发.
+  await button(page, "课程与内容").click();
+  const exactImportedTitle = page.locator(".content-card-title-row strong", {
+    hasText: /^Vibe Coding（我的副本）（导入副本）$/,
+  });
+  const cascadeTargetRow = p16ZonesSection
+    .locator(".course-row")
+    .filter({ has: exactImportedTitle })
+    .first();
+  await button(cascadeTargetRow, "删除专区").click();
+  const cascadeConfirm = cascadeTargetRow.getByRole("group", { name: "确认删除专区" });
+  await cascadeConfirm.waitFor();
+  await cascadeConfirm.getByText(/该专区包含 1 门课程（链接驱动项目实战课）/).waitFor();
+  await button(cascadeConfirm, "一并删除专区及关联内容").click();
+  await catalog.getByRole("status").filter({ hasText: /已删除自建专区「Vibe Coding（我的副本）（导入副本）」及其关联内容/ }).waitFor();
+  assert.equal(
+    await p16ZonesSection.locator(".course-row").filter({ has: exactImportedTitle }).count(),
+    0,
+  );
+  // Delete the currently active cloned zone (0 courses) -> crisp 确认删除专区 & automatic fallback to agent-development.
+  const activeClonedRow = p16ZonesSection
+    .locator(".course-row")
+    .filter({ hasText: "当前专区" })
+    .first();
+  await button(activeClonedRow, "删除专区").click();
+  const simpleConfirm = activeClonedRow.getByRole("group", { name: "确认删除专区" });
+  await simpleConfirm.waitFor();
+  await button(simpleConfirm, "确认删除专区").click();
+  await page.waitForFunction(() => {
+    const sel = document.querySelector('select[aria-label="切换学习专区"]');
+    return sel instanceof HTMLSelectElement && sel.value === "agent-development";
+  });
+
   await page.context().clearCookies();
   await button(page, "课程与内容").press("Enter");
   await button(page, "导师设置").press("Enter");

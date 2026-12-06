@@ -2,16 +2,18 @@ import hashlib
 import io
 import json
 import sqlite3
+import time
 import uuid
 import zipfile
 
 from fastapi.testclient import TestClient
 
+from backend.app import project_sources
 from backend.app.course import Manifest
 from backend.app.knowledge import CustomZoneDocument
 from backend.app.knowledge_notes import RESOURCES_COMMENT_RE
 from backend.app.main import app
-from backend.app.zone_bundles import ZoneBundleManifest
+from backend.app.zone_bundles import MAX_ZIP_UPLOAD_BYTES, ZoneBundleManifest, _preview_cache
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
@@ -407,5 +409,712 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         f_zip.close()
 
     # Zero SQLite schema migrations: PRAGMA user_version stays 12.
+    with sqlite3.connect(profile / "learning.db") as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+
+
+def _build_zip_from_files(files: dict[str, bytes], *, prefix: str = "") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel_path in sorted(files):
+            name = f"{prefix}{rel_path}"
+            info = zipfile.ZipInfo(filename=name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            zf.writestr(info, files[rel_path])
+    return buf.getvalue()
+
+
+def _extract_raw_files(raw_zip: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+        return {name: zf.read(name) for name in zf.namelist()}
+
+
+def _create_rich_custom_zone_bundle(
+    tmp_path,
+    monkeypatch,
+    *,
+    title: str = "网络协议实战",
+    version: str = "1.0.0",
+    note_markdown: str = "## TCP 三次握手\n\n理解 SYN、SYN-ACK 与 ACK 的状态流转。",
+    course_title: str = "网络抓包 Python 课",
+) -> tuple[str, str, str, bytes]:
+    src_profile = tmp_path / f"src-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(src_profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post("/api/zones", json={"title": title, "summary": "从传输层到应用层的协议实战"})
+        assert created.status_code == 200, created.text
+        zone = created.json()
+        zone_id = zone["packId"]
+
+        course_id, step_id = _publish_python_course(client, zone_id, "root", title=course_title)
+        updated = client.put(
+            f"/api/zones/{zone_id}",
+            json={
+                "revision": zone["revision"],
+                "title": title,
+                "summary": "从传输层到应用层的协议实战",
+                "sources": {
+                    "rfc": {"title": "RFC 9293", "url": "https://datatracker.ietf.org/doc/html/rfc9293"},
+                },
+                "nodes": [
+                    {
+                        "id": "root",
+                        "title": title,
+                        "type": "domain",
+                        "summary": "网络协议核心总览",
+                        "evidence": ["rfc"],
+                    },
+                    {
+                        "id": "handshake",
+                        "title": "三次握手",
+                        "type": "concept",
+                        "summary": "建立可靠双向连接",
+                        "evidence": [],
+                    },
+                    {
+                        "id": "lab-node",
+                        "title": "协议实战项目",
+                        "type": "project",
+                        "summary": "绑定配套 Python 课程",
+                        "evidence": [],
+                        "projectId": course_id,
+                    },
+                ],
+                "edges": [
+                    {
+                        "id": "root.contains.handshake",
+                        "source": "root",
+                        "target": "handshake",
+                        "kind": "contains",
+                        "reason": "握手是核心机制",
+                        "evidence": [],
+                    },
+                    {
+                        "id": "lab-node.implements.handshake",
+                        "source": "lab-node",
+                        "target": "handshake",
+                        "kind": "implements",
+                        "reason": "代码验证握手逻辑",
+                        "evidence": [],
+                    },
+                ],
+            },
+        )
+        assert updated.status_code == 200, updated.text
+
+        note_resp = client.put(
+            f"/api/knowledge/nodes/{zone_id}/root",
+            json={
+                "markdown": note_markdown,
+                "resources": [
+                    {
+                        "title": "TCP 状态机文档",
+                        "url": "https://datatracker.ietf.org/doc/html/rfc9293",
+                        "kind": "doc",
+                        "note": "官方协议规范",
+                    }
+                ],
+            },
+        )
+        assert note_resp.status_code == 200, note_resp.text
+
+        exported = client.post(
+            f"/api/zones/{zone_id}/bundle/export",
+            json={
+                "author": "协议作者",
+                "license": "MIT",
+                "version": version,
+                "homepage": "https://github.com/octocat/net-zone",
+                "repository": "https://github.com/octocat/net-zone",
+                "tags": ["network", "tcp"],
+                "includeNodeNotes": True,
+            },
+        )
+        assert exported.status_code == 200, exported.text
+        return zone_id, course_id, step_id, exported.content
+
+
+def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(tmp_path, monkeypatch):
+    zone_id, course_id, _step_id, raw_zip = _create_rich_custom_zone_bundle(tmp_path, monkeypatch)
+
+    dest_profile = tmp_path / "dest-zip"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(dest_profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # 1. Preview & explicit cancel removes token cleanly.
+        cancel_preview = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=raw_zip,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert cancel_preview.status_code == 200, cancel_preview.text
+        cp_data = cancel_preview.json()
+        assert cp_data["sourceKind"] == "zip"
+        assert cp_data["conflict"] == "none"
+        assert cp_data["nodeCount"] == 3
+        assert cp_data["notedNodeCount"] == 1
+        assert cp_data["pythonExerciseCount"] == 1
+        assert len(cp_data["courses"]) == 1
+        assert cp_data["courses"][0]["id"] == course_id
+
+        cancel_resp = client.post("/api/zones/bundles/cancel", json={"token": cp_data["token"]})
+        assert cancel_resp.status_code == 200, cancel_resp.text
+        assert cancel_resp.json() == {"cancelled": True}
+        assert client.post("/api/zones/bundles/confirm", json={"token": cp_data["token"]}).status_code == 404
+
+        # 2. Import ZIP wrapped in a single common top-level directory (`repo-main/...`) strips prefix cleanly!
+        prefixed_zip = _build_zip_from_files(_extract_raw_files(raw_zip), prefix="net-zone-main/")
+        preview = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=prefixed_zip,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert preview.status_code == 200, preview.text
+        p_data = preview.json()
+        assert p_data["conflict"] == "none"
+
+        installed_resp = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p_data["token"], "mode": "auto"},
+        )
+        assert installed_resp.status_code == 200, installed_resp.text
+        installed = installed_resp.json()
+        assert installed["zoneId"] == zone_id
+        assert installed["title"] == "网络协议实战"
+        assert installed["version"] == "1.0.0"
+        assert installed["nodeCount"] == 3
+        assert installed["notedNodeCount"] == 1
+        assert installed["courseIds"] == [course_id]
+        assert installed["upgraded"] is False
+
+        # One-time token cannot be replayed.
+        assert client.post("/api/zones/bundles/confirm", json={"token": p_data["token"]}).status_code == 404
+
+        # Verify restored graph, micro-lesson markdown & resources, and course.
+        restored_graph = client.get(f"/api/knowledge/graph?pack={zone_id}").json()
+        assert restored_graph["title"] == "网络协议实战"
+        assert len(restored_graph["nodes"]) == 3
+        lab_node = next(n for n in restored_graph["nodes"] if n["id"] == "lab-node")
+        assert lab_node["projectId"] == course_id
+        assert "root" in restored_graph["notedNodeIds"]
+
+        restored_note = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
+        assert "理解 SYN、SYN-ACK 与 ACK 的状态流转。" in restored_note["markdown"]
+        assert restored_note["hasOverride"] is True
+        assert restored_note["resources"][0]["url"] == "https://datatracker.ietf.org/doc/html/rfc9293"
+
+        restored_course = client.get(f"/api/projects/{course_id}?workspace=practice-a").json()
+        assert restored_course["builtIn"] is False
+        assert restored_course["knowledgePack"] == zone_id
+        assert restored_course["lessons"][0]["exercise"]["kind"] == "python_code"
+
+        # 3. Cloning the imported zone MUST inherit micro-lesson markdown & resources!
+        cloned_resp = client.post("/api/zones", json={"cloneFrom": zone_id})
+        assert cloned_resp.status_code == 200, cloned_resp.text
+        cloned_id = cloned_resp.json()["packId"]
+        assert cloned_id != zone_id
+        cloned_note = client.get(f"/api/knowledge/nodes/{cloned_id}/root").json()
+        assert "理解 SYN、SYN-ACK 与 ACK 的状态流转。" in cloned_note["markdown"]
+        assert cloned_note["hasOverride"] is True
+        assert cloned_note["resources"][0]["url"] == "https://datatracker.ietf.org/doc/html/rfc9293"
+
+        # Cloning a built-in zone also inherits default micro-lessons into knowledge_notes.
+        cloned_builtin = client.post("/api/zones", json={"cloneFrom": "agent-development"}).json()
+        cloned_tools_note = client.get(f"/api/knowledge/nodes/{cloned_builtin['packId']}/tools").json()
+        assert cloned_tools_note["hasOverride"] is True
+        assert "一句话说人话" in cloned_tools_note["markdown"]
+
+    with sqlite3.connect(dest_profile / "learning.db") as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+
+
+def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
+    zone_id, course_id, _step_id, raw_zip = _create_rich_custom_zone_bundle(tmp_path, monkeypatch)
+    bundle_files = _extract_raw_files(raw_zip)
+
+    # Mock GitHub responses for BOTH repo root and /tree/dev/zones/net subdir,
+    # including extra non-bundle repo files (README.md, LICENSE, .gitignore) that must be ignored cleanly.
+    subdir = "zones/net"
+    fetched_urls: list[str] = []
+
+    def fake_github_fetch(url: str, *, accept: str = "application/vnd.github+json", max_bytes: int = 2_000_000) -> bytes:
+        fetched_urls.append(url)
+        if url == "https://api.github.com/repos/octocat/net-zone":
+            return json.dumps({"default_branch": "main"}).encode("utf-8")
+        if url == "https://api.github.com/repos/octocat/net-zone/git/trees/main?recursive=1":
+            tree = [
+                {"path": "README.md", "type": "blob", "size": 120},
+                {"path": "LICENSE", "type": "blob", "size": 500},
+                {"path": ".github/workflows/ci.yml", "type": "blob", "size": 300},
+                *(
+                    {"path": rel, "type": "blob", "size": len(data)}
+                    for rel, data in sorted(bundle_files.items())
+                ),
+            ]
+            return json.dumps({"tree": tree}).encode("utf-8")
+        if url.startswith("https://raw.githubusercontent.com/octocat/net-zone/main/"):
+            rel = url.removeprefix("https://raw.githubusercontent.com/octocat/net-zone/main/")
+            assert rel in bundle_files, f"Unexpected non-whitelist fetch: {rel}"
+            return bundle_files[rel]
+
+        if url == "https://api.github.com/repos/octocat/monorepo/git/trees/dev?recursive=1":
+            tree = [
+                {"path": "README.md", "type": "blob", "size": 100},
+                {"path": f"{subdir}/README.md", "type": "blob", "size": 200},
+                *(
+                    {"path": f"{subdir}/{rel}", "type": "blob", "size": len(data)}
+                    for rel, data in sorted(bundle_files.items())
+                ),
+            ]
+            return json.dumps({"tree": tree}).encode("utf-8")
+        if url.startswith(f"https://raw.githubusercontent.com/octocat/monorepo/dev/{subdir}/"):
+            rel = url.removeprefix(f"https://raw.githubusercontent.com/octocat/monorepo/dev/{subdir}/")
+            assert rel in bundle_files, f"Unexpected non-whitelist subdir fetch: {rel}"
+            return bundle_files[rel]
+        raise AssertionError(f"Unexpected GitHub URL requested: {url}")
+
+    monkeypatch.setattr(project_sources, "github_fetch", fake_github_fetch)
+
+    dest_profile = tmp_path / "dest-github"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(dest_profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # 1. Repo root import (default branch resolved via /repos/octocat/net-zone).
+        root_prev = client.post(
+            "/api/zones/bundles/preview/github",
+            json={"url": "https://github.com/octocat/net-zone"},
+        )
+        assert root_prev.status_code == 200, root_prev.text
+        rp = root_prev.json()
+        assert rp["sourceKind"] == "github"
+        assert rp["sourceRef"] == "octocat/net-zone"
+        assert rp["conflict"] == "none"
+        assert rp["nodeCount"] == 3
+        assert rp["notedNodeCount"] == 1
+        assert rp["pythonExerciseCount"] == 1
+
+        root_inst = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": rp["token"], "mode": "auto"},
+        )
+        assert root_inst.status_code == 200, root_inst.text
+        assert root_inst.json()["zoneId"] == zone_id
+        assert root_inst.json()["courseIds"] == [course_id]
+
+        # 2. Subdirectory import (/tree/dev/zones/net) into the same profile detects existing_custom and supports copy.
+        sub_prev = client.post(
+            "/api/zones/bundles/preview/github",
+            json={"url": "https://github.com/octocat/monorepo/tree/dev/zones/net"},
+        )
+        assert sub_prev.status_code == 200, sub_prev.text
+        sp = sub_prev.json()
+        assert sp["sourceKind"] == "github"
+        assert sp["sourceRef"] == "octocat/monorepo/zones/net"
+        assert sp["conflict"] == "existing_custom"
+
+        sub_inst = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": sp["token"], "mode": "copy"},
+        )
+        assert sub_inst.status_code == 200, sub_inst.text
+        copy_zone_id = sub_inst.json()["zoneId"]
+        copy_course_id = sub_inst.json()["courseIds"][0]
+        assert copy_zone_id != zone_id
+        assert copy_course_id != course_id
+        copied_note = client.get(f"/api/knowledge/nodes/{copy_zone_id}/root").json()
+        assert "理解 SYN、SYN-ACK 与 ACK 的状态流转。" in copied_note["markdown"]
+
+    assert any(u == "https://api.github.com/repos/octocat/net-zone" for u in fetched_urls)
+    assert all("README.md" not in u for u in fetched_urls)
+
+
+def test_zone_bundle_import_security_rejections(tmp_path, monkeypatch):
+    zone_id, course_id, _step_id, valid_zip = _create_rich_custom_zone_bundle(tmp_path, monkeypatch)
+    valid_files = _extract_raw_files(valid_zip)
+
+    sec_profile = tmp_path / "sec-profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(sec_profile))
+    with TestClient(app, base_url=BASE) as client:
+        # Unpaired & bad CSRF rejected with 403.
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=valid_zip,
+            headers={"Origin": BASE, "Content-Type": "application/zip"},
+        ).status_code == 403
+        pair(client)
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=valid_zip,
+            headers={"Content-Type": "application/zip", "X-CSRF-Token": "wrong"},
+        ).status_code == 403
+        assert client.post(
+            "/api/zones/bundles/preview/github",
+            json={"url": "https://github.com/octocat/net-zone"},
+            headers={"X-CSRF-Token": "wrong"},
+        ).status_code == 403
+        assert client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": str(uuid.uuid4())},
+            headers={"X-CSRF-Token": "wrong"},
+        ).status_code == 403
+
+        # Unknown token & wrong-owner / expired token checks.
+        assert client.post("/api/zones/bundles/confirm", json={"token": str(uuid.uuid4())}).status_code == 404
+        ok_prev = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=valid_zip,
+            headers={"Content-Type": "application/zip"},
+        ).json()
+        tok = uuid.UUID(ok_prev["token"])
+        cache = _preview_cache(app.state.manager)
+        pending = cache[tok]
+        # Wrong session owner -> 404
+        cache[tok] = pending.__class__(
+            owner="other-session-cookie",
+            deadline=pending.deadline,
+            source_kind=pending.source_kind,
+            source_ref=pending.source_ref,
+            parsed=pending.parsed,
+        )
+        assert client.post("/api/zones/bundles/confirm", json={"token": str(tok)}).status_code == 404
+        # Expired deadline -> 410
+        cache[tok] = pending.__class__(
+            owner=pending.owner,
+            deadline=time.monotonic() - 1.0,
+            source_kind=pending.source_kind,
+            source_ref=pending.source_ref,
+            parsed=pending.parsed,
+        )
+        assert client.post("/api/zones/bundles/confirm", json={"token": str(tok)}).status_code == 410
+
+        # 1. Compressed upload > 2 MiB -> 422
+        oversized = b"0" * (MAX_ZIP_UPLOAD_BYTES + 64)
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=oversized,
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 2. Zip Bomb: 70 whitelisted lesson files of 64 KiB zeroes = 4.48 MiB uncompressed, < 20 KiB compressed -> 422
+        bomb_buf = io.BytesIO()
+        zero_chunk = b"a" * 65_000
+        with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("bundle.json", valid_files["bundle.json"])
+            zf.writestr("zone/graph.json", valid_files["zone/graph.json"])
+            for idx in range(70):
+                zf.writestr(f"courses/bomb/lessons/step-{idx}.md", zero_chunk)
+        bomb_bytes = bomb_buf.getvalue()
+        assert len(bomb_bytes) < 50_000
+        resp_bomb = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=bomb_bytes,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert resp_bomb.status_code == 422
+        assert "4 MiB" in resp_bomb.json()["detail"]
+
+        # 3. Path traversal (`../`), backslash, drive letter, duplicate case-insensitive path -> 422
+        for bad_name in ("../evil.txt", "zone/../evil.md", "zone\\graph.json", "C:/evil.txt", "/etc/passwd"):
+            bad_buf = io.BytesIO()
+            with zipfile.ZipFile(bad_buf, "w") as zf:
+                zf.writestr(bad_name, b"nope")
+            assert client.post(
+                "/api/zones/bundles/preview/zip",
+                content=bad_buf.getvalue(),
+                headers={"Content-Type": "application/zip"},
+            ).status_code == 422
+
+        dup_buf = io.BytesIO()
+        with zipfile.ZipFile(dup_buf, "w") as zf:
+            zf.writestr("bundle.json", valid_files["bundle.json"])
+            zf.writestr("zone/graph.json", valid_files["zone/graph.json"])
+            zf.writestr("zone/nodes/root.md", b"# a\n")
+            zf.writestr("zone/nodes/ROOT.md", b"# b\n")
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=dup_buf.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 4. Symlink entry -> 422
+        sym_buf = io.BytesIO()
+        with zipfile.ZipFile(sym_buf, "w") as zf:
+            info = zipfile.ZipInfo("zone/nodes/root.md")
+            info.external_attr = 0o120777 << 16
+            zf.writestr(info, b"/etc/passwd")
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=sym_buf.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 5. Encrypted entry flag bit -> 422
+        enc_buf = io.BytesIO()
+        with zipfile.ZipFile(enc_buf, "w") as zf:
+            zf.writestr("bundle.json", valid_files["bundle.json"])
+        enc_bytes = bytearray(enc_buf.getvalue())
+        # Set general-purpose bit 0 (encrypted) in both local header (offset 6) and central dir header.
+        enc_bytes[6] |= 0x01
+        cd_idx = enc_bytes.find(b"PK\x01\x02")
+        assert cd_idx > 0
+        enc_bytes[cd_idx + 8] |= 0x01
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=bytes(enc_bytes),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 6. Non-whitelist extension -> 422
+        bad_ext_files = dict(valid_files)
+        bad_ext_files["courses/c1/starter/evil.sh"] = b"echo hacked\n"
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=_build_zip_from_files(bad_ext_files),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 7. Tampered filesSha256 (modified byte without updating hash) -> 422
+        tampered_files = dict(valid_files)
+        tampered_files["zone/graph.json"] = valid_files["zone/graph.json"] + b" "
+        resp_tamper = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=_build_zip_from_files(tampered_files),
+            headers={"Content-Type": "application/zip"},
+        )
+        assert resp_tamper.status_code == 422
+        assert "SHA-256" in resp_tamper.json()["detail"]
+
+        # 8. Dangling course knowledgeIds -> 422
+        dangling_files = dict(valid_files)
+        cm = json.loads(dangling_files[f"courses/{course_id}/manifest.json"].decode("utf-8"))
+        cm["lessons"][0]["knowledgeIds"] = ["nonexistent-node"]
+        dangling_files[f"courses/{course_id}/manifest.json"] = json.dumps(cm, ensure_ascii=False).encode("utf-8")
+        bm = json.loads(dangling_files["bundle.json"].decode("utf-8"))
+        bm["filesSha256"][f"courses/{course_id}/manifest.json"] = hashlib.sha256(
+            dangling_files[f"courses/{course_id}/manifest.json"]
+        ).hexdigest()
+        dangling_files["bundle.json"] = json.dumps(bm, ensure_ascii=False).encode("utf-8")
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=_build_zip_from_files(dangling_files),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 9. Malformed node resource URL (http://) -> 422
+        bad_res_files = dict(valid_files)
+        bad_res_files["zone/nodes/root.md"] = (
+            '<!-- devlearn-resources: [{"title":"Bad","url":"http://insecure.example.com","kind":"doc"}] -->\n# Hi\n'
+        ).encode("utf-8")
+        bm2 = json.loads(bad_res_files["bundle.json"].decode("utf-8"))
+        bm2["filesSha256"]["zone/nodes/root.md"] = hashlib.sha256(bad_res_files["zone/nodes/root.md"]).hexdigest()
+        bad_res_files["bundle.json"] = json.dumps(bm2, ensure_ascii=False).encode("utf-8")
+        assert client.post(
+            "/api/zones/bundles/preview/zip",
+            content=_build_zip_from_files(bad_res_files),
+            headers={"Content-Type": "application/zip"},
+        ).status_code == 422
+
+        # 10. SSRF / non-GitHub URLs rejected with 422
+        for bad_url in (
+            "http://127.0.0.1:8765/owner/repo",
+            "https://127.0.0.1/owner/repo",
+            "https://evil.example.com/owner/repo",
+            "file:///etc/passwd",
+            "https://github.com/octocat/repo/blob/main/bundle.json",
+        ):
+            assert client.post("/api/zones/bundles/preview/github", json={"url": bad_url}).status_code == 422
+
+
+def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monkeypatch):
+    zone_id, course_id, step_id, zip_v1 = _create_rich_custom_zone_bundle(
+        tmp_path,
+        monkeypatch,
+        title="网络协议实战",
+        version="1.0.0",
+        note_markdown="## v1 笔记\n\n初始版本说明。",
+    )
+
+    # Build a v1.2.0 bundle for the SAME zone_id & course_id (with updated note, summary, and course v1.2.0).
+    v2_files = _extract_raw_files(zip_v1)
+    g2 = json.loads(v2_files["zone/graph.json"].decode("utf-8"))
+    g2["version"] = "1.2.0"
+    g2["summary"] = "v1.2.0 升级后的协议图谱"
+    v2_files["zone/graph.json"] = (json.dumps(g2, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    v2_files["zone/nodes/root.md"] = "## v1.2 升级笔记\n\n新增拥塞控制章节说明。\n".encode("utf-8")
+    c2 = json.loads(v2_files[f"courses/{course_id}/manifest.json"].decode("utf-8"))
+    c2["version"] = "1.2.0"
+    c2["knowledgeVersion"] = "1.2.0"
+    v2_files[f"courses/{course_id}/manifest.json"] = (json.dumps(c2, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    b2 = json.loads(v2_files["bundle.json"].decode("utf-8"))
+    b2["version"] = "1.2.0"
+    b2["summary"] = "v1.2.0 升级后的协议图谱"
+    b2["courses"][0]["version"] = "1.2.0"
+    b2["filesSha256"] = {
+        k: hashlib.sha256(v).hexdigest()
+        for k, v in sorted(v2_files.items())
+        if k != "bundle.json"
+    }
+    v2_files["bundle.json"] = (json.dumps(b2, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    zip_v2 = _build_zip_from_files(v2_files)
+
+    profile = tmp_path / "conflict-profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # Install v1.0.0 first.
+        p1 = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=zip_v1,
+            headers={"Content-Type": "application/zip"},
+        ).json()
+        i1 = client.post("/api/zones/bundles/confirm", json={"token": p1["token"], "mode": "auto"})
+        assert i1.status_code == 200, i1.text
+
+        # Record learner progress AND personal knowledge tag on v1.0.0.
+        assert client.post(
+            "/api/progress",
+            json={"workspace": "practice-a", "step": step_id, "packVersion": "1.0.0", "project": course_id},
+        ).status_code == 200
+        assert client.post(
+            "/api/knowledge/tags",
+            json={"packId": zone_id, "packVersion": "1.0.0", "nodeId": "root", "name": "高频面试", "action": "add"},
+        ).status_code == 200
+
+        # Preview v1.2.0 -> existing_custom conflict.
+        p2 = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=zip_v2,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert p2.status_code == 200, p2.text
+        p2_data = p2.json()
+        assert p2_data["conflict"] == "existing_custom"
+        assert p2_data["existingTitle"] == "网络协议实战"
+        assert p2_data["existingVersion"] == "1.0.0"
+
+        # mode="auto" rejected with 409 (and token remains valid so user can pick upgrade/copy).
+        assert client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p2_data["token"], "mode": "auto"},
+        ).status_code == 409
+
+        # mode="upgrade" succeeds, increments revision, updates note/version, AND preserves progress & tags!
+        up = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p2_data["token"], "mode": "upgrade"},
+        )
+        assert up.status_code == 200, up.text
+        up_data = up.json()
+        assert up_data["zoneId"] == zone_id
+        assert up_data["upgraded"] is True
+        assert up_data["version"] == "1.2.0"
+        assert up_data["courseIds"] == [course_id]
+
+        upgraded_graph = client.get(f"/api/knowledge/graph?pack={zone_id}").json()
+        assert upgraded_graph["revision"] == 2
+        assert upgraded_graph["version"] == "1.2.0"
+        assert upgraded_graph["summary"] == "v1.2.0 升级后的协议图谱"
+        upgraded_note = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
+        assert "新增拥塞控制章节说明。" in upgraded_note["markdown"]
+
+        upgraded_course = client.get(f"/api/projects/{course_id}?workspace=practice-a").json()
+        assert upgraded_course["version"] == "1.2.0"
+        assert upgraded_course["progress"][step_id] == "completed"
+
+        tags = client.get("/api/knowledge/tags").json()
+        assert any(
+            g["name"] == "高频面试"
+            and any(n["packId"] == zone_id and n["packVersion"] == "1.2.0" and n["nodeId"] == "root" for n in g["nodes"])
+            for g in tags
+        )
+
+        # mode="copy" on existing_custom allocates fresh zoneId + courseId and remaps knowledgePack & node.projectId.
+        p3 = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=zip_v2,
+            headers={"Content-Type": "application/zip"},
+        ).json()
+        assert p3["conflict"] == "existing_custom"
+        copied = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p3["token"], "mode": "copy"},
+        )
+        assert copied.status_code == 200, copied.text
+        cp_inst = copied.json()
+        assert cp_inst["upgraded"] is False
+        assert cp_inst["zoneId"] != zone_id
+        assert cp_inst["title"] == "网络协议实战（导入副本）"
+        assert len(cp_inst["courseIds"]) == 1
+        assert cp_inst["courseIds"][0] != course_id
+
+        cp_graph = client.get(f"/api/knowledge/graph?pack={cp_inst['zoneId']}").json()
+        assert cp_graph["title"] == "网络协议实战（导入副本）"
+        cp_lab_node = next(n for n in cp_graph["nodes"] if n["id"] == "lab-node")
+        assert cp_lab_node["projectId"] == cp_inst["courseIds"][0]
+        cp_course = client.get(f"/api/projects/{cp_inst['courseIds'][0]}?workspace=practice-a").json()
+        assert cp_course["knowledgePack"] == cp_inst["zoneId"]
+
+        # Built-in zone protection: export built-in agent-development -> preview reports conflict="builtin",
+        # mode="upgrade" rejected with 409, mode="auto" cleanly creates a copy without touching built-in zone/course!
+        builtin_zip = client.post(
+            "/api/zones/agent-development/bundle/export",
+            json={"author": "内置导出", "license": "MIT"},
+        ).content
+        bp = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=builtin_zip,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert bp.status_code == 200, bp.text
+        bp_data = bp.json()
+        assert bp_data["conflict"] == "builtin"
+        assert bp_data["existingTitle"] == "Agent 开发"
+        assert client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": bp_data["token"], "mode": "upgrade"},
+        ).status_code == 409
+
+        bi = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": bp_data["token"], "mode": "auto"},
+        )
+        assert bi.status_code == 200, bi.text
+        bi_data = bi.json()
+        assert bi_data["upgraded"] is False
+        assert bi_data["zoneId"] != "agent-development"
+        assert bi_data["title"] == "Agent 开发（导入副本）"
+        assert all(cid != "mini-agent" for cid in bi_data["courseIds"])
+        bi_graph = client.get(f"/api/knowledge/graph?pack={bi_data['zoneId']}").json()
+        assert bi_graph["title"] == "Agent 开发（导入副本）"
+
+        # Exporting & copying an already-suffixed zone must NOT double-append "（导入副本）".
+        re_zip = client.post(
+            f"/api/zones/{bi_data['zoneId']}/bundle/export",
+            json={"author": "再次导出", "license": "MIT", "courseIds": []},
+        ).content
+        re_prev = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=re_zip,
+            headers={"Content-Type": "application/zip"},
+        ).json()
+        re_copy = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": re_prev["token"], "mode": "copy"},
+        )
+        assert re_copy.status_code == 200, re_copy.text
+        assert re_copy.json()["title"] == "Agent 开发（导入副本）"
+
+        # Built-in mini-agent remains interactive builtIn=True while imported copy is non-builtIn!
+        orig_mini = client.get("/api/projects/mini-agent?workspace=practice-a").json()
+        assert orig_mini["builtIn"] is True
+        copied_mini = client.get(f"/api/projects/{bi_data['courseIds'][0]}?workspace=practice-a").json()
+        assert copied_mini["builtIn"] is False
+        assert copied_mini["knowledgePack"] == bi_data["zoneId"]
+
     with sqlite3.connect(profile / "learning.db") as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (12,)

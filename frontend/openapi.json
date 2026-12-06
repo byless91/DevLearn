@@ -1714,6 +1714,155 @@
         }
       }
     },
+    "/api/zones/bundles/preview/zip": {
+      "post": {
+        "summary": "Post Zone Bundle Preview Zip",
+        "operationId": "post_zone_bundle_preview_zip_api_zones_bundles_preview_zip_post",
+        "requestBody": {
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneBundlePreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/bundles/preview/github": {
+      "post": {
+        "summary": "Post Zone Bundle Preview Github",
+        "operationId": "post_zone_bundle_preview_github_api_zones_bundles_preview_github_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneBundleGitHubPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneBundlePreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/bundles/confirm": {
+      "post": {
+        "summary": "Post Zone Bundle Confirm",
+        "operationId": "post_zone_bundle_confirm_api_zones_bundles_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneBundleConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneBundleInstalled"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/bundles/cancel": {
+      "post": {
+        "summary": "Post Zone Bundle Cancel",
+        "operationId": "post_zone_bundle_cancel_api_zones_bundles_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneBundleCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneBundleCancelled"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/zones/{zone_id}/bundle/summary": {
       "get": {
         "summary": "Get Zone Bundle Summary",
@@ -3354,14 +3503,19 @@
           },
           "title": {
             "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
             "title": "Title"
           },
           "version": {
             "type": "string",
+            "pattern": "^\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}$",
             "title": "Version"
           },
           "lessonCount": {
             "type": "integer",
+            "maximum": 12.0,
+            "minimum": 1.0,
             "title": "Lessoncount"
           },
           "hasPythonExercise": {
@@ -3369,6 +3523,7 @@
             "title": "Haspythonexercise"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "id",
@@ -7265,6 +7420,58 @@
         ],
         "title": "ValidationError"
       },
+      "ZoneBundleCancelRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ZoneBundleCancelRequest"
+      },
+      "ZoneBundleCancelled": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean",
+            "const": true,
+            "title": "Cancelled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ZoneBundleCancelled"
+      },
+      "ZoneBundleConfirmRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Token"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "upgrade",
+              "copy"
+            ],
+            "title": "Mode",
+            "default": "auto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ZoneBundleConfirmRequest"
+      },
       "ZoneBundleExportRequest": {
         "properties": {
           "author": {
@@ -7407,6 +7614,270 @@
         ],
         "title": "ZoneBundleExportSummary"
       },
+      "ZoneBundleGitHubPreviewRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ZoneBundleGitHubPreviewRequest"
+      },
+      "ZoneBundleInstalled": {
+        "properties": {
+          "zoneId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Zoneid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "title": "Nodecount"
+          },
+          "notedNodeCount": {
+            "type": "integer",
+            "title": "Notednodecount"
+          },
+          "courseIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "title": "Courseids"
+          },
+          "upgraded": {
+            "type": "boolean",
+            "title": "Upgraded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "zoneId",
+          "title",
+          "version",
+          "nodeCount",
+          "notedNodeCount",
+          "courseIds",
+          "upgraded"
+        ],
+        "title": "ZoneBundleInstalled"
+      },
+      "ZoneBundleManifest": {
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schemaversion",
+            "default": 1
+          },
+          "bundleId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Bundleid"
+          },
+          "zoneId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Zoneid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Summary",
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}$",
+            "title": "Version"
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Author"
+          },
+          "license": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "License"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Tags"
+          },
+          "exportedAt": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Exportedat"
+          },
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/BundleCourseMeta"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Courses"
+          },
+          "filesSha256": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Filessha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bundleId",
+          "zoneId",
+          "title",
+          "version",
+          "author",
+          "license",
+          "exportedAt"
+        ],
+        "title": "ZoneBundleManifest"
+      },
+      "ZoneBundlePreview": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "zip",
+              "github"
+            ],
+            "title": "Sourcekind"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ZoneBundleManifest"
+          },
+          "nodeCount": {
+            "type": "integer",
+            "title": "Nodecount"
+          },
+          "notedNodeCount": {
+            "type": "integer",
+            "title": "Notednodecount"
+          },
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/BundleCourseMeta"
+            },
+            "type": "array",
+            "title": "Courses"
+          },
+          "pythonExerciseCount": {
+            "type": "integer",
+            "title": "Pythonexercisecount"
+          },
+          "conflict": {
+            "type": "string",
+            "enum": [
+              "none",
+              "builtin",
+              "existing_custom"
+            ],
+            "title": "Conflict"
+          },
+          "existingTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existingtitle"
+          },
+          "existingVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existingversion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "sourceKind",
+          "sourceRef",
+          "manifest",
+          "nodeCount",
+          "notedNodeCount",
+          "courses",
+          "pythonExerciseCount",
+          "conflict"
+        ],
+        "title": "ZoneBundlePreview"
+      },
       "ZoneCreate": {
         "properties": {
           "title": {
@@ -7451,6 +7922,11 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Revision"
+          },
+          "cascade": {
+            "type": "boolean",
+            "title": "Cascade",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7472,6 +7948,21 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,39}$",
             "title": "Id"
+          },
+          "removedCourseIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "title": "Removedcourseids"
+          },
+          "removedDraftIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removeddraftids"
           }
         },
         "additionalProperties": false,
