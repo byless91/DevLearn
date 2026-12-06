@@ -538,12 +538,17 @@ export interface TutorContextBarProps {
   showingGraph?: boolean;
   graphContext?: GraphMentorContext;
   file?: string;
+  plainReading?: boolean;
   chapterNumber?: number;
   title?: string;
   selection: string;
+  selectionSource?: "editor" | "reading";
   autoCodePath?: string;
   autoCodeActive?: boolean;
   onDismissAutoCode?: () => void;
+  hasLessonContent?: boolean;
+  includeLessonContext?: boolean;
+  onToggleLessonContext?: (include: boolean) => void;
   testSummary?: string;
   testPassed?: boolean;
   nodeContext?: NodeMentorContext;
@@ -557,12 +562,17 @@ export function TutorContextBar({
   showingGraph,
   graphContext,
   file,
+  plainReading,
   chapterNumber,
   title,
   selection,
+  selectionSource,
   autoCodePath,
   autoCodeActive,
   onDismissAutoCode,
+  hasLessonContent,
+  includeLessonContext,
+  onToggleLessonContext,
   testSummary,
   testPassed,
   nodeContext,
@@ -586,18 +596,40 @@ export function TutorContextBar({
           {graphContext ? `图谱 · ${graphContext.nodeTitle}` : "图谱 · 全局问答"}
         </span>
       ) : nodeContext ? (
-        <span className="tutor-context-chip">
-          知识点 · {nodeContext.title}
-        </span>
+        <>
+          <span className="tutor-context-chip">
+            知识点 · {nodeContext.title}
+          </span>
+          {trimmed && (
+            <span className="tutor-context-chip is-selection">
+              <span>已引用正文 · {chars} 字</span>
+              {onClearSelection && (
+                <button
+                  type="button"
+                  className="tutor-context-clear"
+                  aria-label="清除引用选区"
+                  title="清除引用选区"
+                  onClick={onClearSelection}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          )}
+        </>
       ) : trimmed ? (
         <span className="tutor-context-chip is-selection">
-          <span>{fileLabel} · 已选 {lines} 行（{chars} 字）</span>
+          <span>
+            {selectionSource === "reading"
+              ? `已引用正文 · ${chars} 字`
+              : `${fileLabel} · 已选 ${lines} 行（${chars} 字）`}
+          </span>
           {onClearSelection && (
             <button
               type="button"
               className="tutor-context-clear"
-              aria-label="清除代码选区"
-              title="清除代码选区"
+              aria-label={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
+              title={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
               onClick={onClearSelection}
             >
               ×
@@ -621,8 +653,35 @@ export function TutorContextBar({
         </span>
       ) : (
         <span className="tutor-context-chip">
-          {fileLabel} · {stepLabel}
+          {plainReading ? stepLabel : `${fileLabel} · ${stepLabel}`}
         </span>
+      )}
+      {!showingGraph && !nodeContext && hasLessonContent && (
+        includeLessonContext ? (
+          <span className="tutor-context-chip is-lesson">
+            <span>已感知本章正文</span>
+            {onToggleLessonContext && (
+              <button
+                type="button"
+                className="tutor-context-clear"
+                aria-label="取消附带教材正文"
+                title="本步暂不附带当前章教材正文"
+                onClick={() => onToggleLessonContext(false)}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="tutor-context-chip is-lesson-off"
+            title="重新附带当前章教材正文供导师参考"
+            onClick={() => onToggleLessonContext?.(true)}
+          >
+            + 附带教材正文
+          </button>
+        )
       )}
       {boundLocal && (
         <span

@@ -349,11 +349,41 @@ hr {
   padding: 24px clamp(18px, 3vw, 40px) 38px;
 }
 .lesson-guide {
+  position: relative;
   min-width: 0;
   max-width: min(42em, 100%);
   overflow-wrap: anywhere;
   font-size: var(--fs-base);
   line-height: 1.85;
+}
+.reading-ask-popover {
+  position: absolute;
+  z-index: 15;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.16), 0 1px 2px rgba(15, 118, 110, 0.24);
+  cursor: pointer;
+}
+.reading-ask-popover:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #ffffff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reading-ask-popover:active:not(:disabled) {
+    transform: translateX(-50%) translateY(1px);
+  }
 }
 .lesson-guide h2,
 .lesson-guide h3 {
@@ -2708,6 +2738,28 @@ summary { color: var(--muted); cursor: pointer; }
 }
 .tutor-context-chip.is-auto-code {
   background: color-mix(in srgb, var(--selection) 55%, var(--surface));
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.tutor-context-chip.is-lesson {
+  background: color-mix(in srgb, var(--selection) 68%, var(--surface));
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.tutor .tutor-context-chip.is-lesson-off {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px dashed var(--field-line);
+  box-shadow: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  cursor: pointer;
+}
+.tutor .tutor-context-chip.is-lesson-off:hover:not(:disabled) {
+  background: var(--selection);
+  border-style: solid;
   border-color: var(--control-hover-line);
   color: var(--accent-strong);
 }

@@ -6258,6 +6258,11 @@
             ],
             "title": "Teachingstyle"
           },
+          "includeLessonContext": {
+            "type": "boolean",
+            "title": "Includelessoncontext",
+            "default": true
+          },
           "codeContext": {
             "anyOf": [
               {

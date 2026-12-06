@@ -83,6 +83,7 @@ class Start(BaseModel):
     node: NodeRef | None = None
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
+    includeLessonContext: bool = True
     codeContext: str | None = Field(default=None, max_length=2048)
     codeContextPath: str | None = Field(default=None, max_length=120)
     testSummary: str | None = Field(default=None, max_length=1200)
@@ -114,11 +115,167 @@ class Start(BaseModel):
         return cleaned
 
 
+MAX_LESSON_CONTEXT_CHARS = 3000
+MAX_DYNAMIC_CONTEXT_CHARS = 8000
+_BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
+_LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
+
+
 def _truncate_utf8(text: str, max_bytes: int) -> str:
     encoded = text.encode("utf-8")
     if len(encoded) <= max_bytes:
         return text
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _crop_markdown(text: str, max_chars: int = MAX_LESSON_CONTEXT_CHARS) -> tuple[str, bool]:
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned, False
+    marker = _LESSON_TRUNCATION_MARKER
+    if max_chars <= len(marker) + 16:
+        return cleaned[: max(0, max_chars)], True
+    budget = max_chars - len(marker)
+    candidate = cleaned[:budget]
+    for sep in ("\n\n", "\n"):
+        cut = candidate.rfind(sep)
+        if cut >= int(budget * 0.6):
+            candidate = candidate[:cut]
+            break
+    return candidate.rstrip() + marker, True
+
+
+def _trim_text_to_budget(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= len(_BUDGET_TRUNCATION_MARKER) + 16:
+        return text[: max(0, max_chars)]
+    budget = max_chars - len(_BUDGET_TRUNCATION_MARKER)
+    candidate = text[:budget]
+    cut = candidate.rfind("\n")
+    if cut >= int(budget * 0.7):
+        candidate = candidate[:cut]
+    return candidate.rstrip() + _BUDGET_TRUNCATION_MARKER
+
+
+def _json_str_len(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False)) - 2
+
+
+def _trim_json_str(text: str, max_json_chars: int) -> str:
+    if _json_str_len(text) <= max_json_chars:
+        return text
+    if max_json_chars <= _json_str_len(_BUDGET_TRUNCATION_MARKER) + 16:
+        out = text[: max(0, max_json_chars)]
+        while out and _json_str_len(out) > max_json_chars:
+            out = out[: -max(1, (_json_str_len(out) - max_json_chars + 1) // 2)]
+        return out
+    candidate = _trim_text_to_budget(text, max_json_chars)
+    while _json_str_len(candidate) > max_json_chars and len(candidate) > len(_BUDGET_TRUNCATION_MARKER):
+        excess = _json_str_len(candidate) - max_json_chars
+        base = (
+            candidate[: -len(_BUDGET_TRUNCATION_MARKER)]
+            if candidate.endswith(_BUDGET_TRUNCATION_MARKER)
+            else candidate
+        )
+        next_len = max(0, len(base) - max(1, excess))
+        candidate = base[:next_len].rstrip() + _BUDGET_TRUNCATION_MARKER
+    return candidate
+
+
+def _apply_dynamic_context_budget(
+    *,
+    code_context: str | None,
+    test_summary: str | None,
+    lesson_context: dict | None,
+    node_context: dict | None,
+    graph_context: dict | None,
+    project_context: dict | None,
+    max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
+) -> tuple[str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
+    remaining = max(0, max_chars)
+
+    if code_context:
+        if len(code_context) > remaining:
+            code_context = _trim_text_to_budget(code_context, remaining) if remaining >= 32 else None
+        if code_context:
+            remaining -= len(code_context)
+
+    if test_summary:
+        if len(test_summary) > remaining:
+            test_summary = _trim_text_to_budget(test_summary, remaining) if remaining >= 32 else None
+        if test_summary:
+            remaining -= len(test_summary)
+
+    if lesson_context:
+        md = lesson_context["markdown"]
+        if len(md) > remaining:
+            if remaining >= 64:
+                cropped, _ = _crop_markdown(md, remaining)
+                lesson_context = {**lesson_context, "markdown": cropped, "truncated": True}
+            else:
+                lesson_context = None
+        if lesson_context:
+            remaining -= len(lesson_context["markdown"])
+
+    if node_context:
+        serialized = json.dumps(node_context, ensure_ascii=False)
+        if len(serialized) > remaining:
+            base_len = len(json.dumps({**node_context, "markdown": ""}, ensure_ascii=False))
+            md_budget = max(0, remaining - base_len)
+            node_context = {
+                **node_context,
+                "markdown": _trim_text_to_budget(node_context["markdown"], md_budget),
+            }
+            serialized = json.dumps(node_context, ensure_ascii=False)
+        remaining = max(0, remaining - len(serialized))
+
+    if graph_context:
+        serialized = json.dumps(graph_context, ensure_ascii=False)
+        if len(serialized) > remaining and graph_context.get("neighbors"):
+            trimmed_neighbors = list(graph_context["neighbors"])
+            while trimmed_neighbors and len(json.dumps({**graph_context, "neighbors": trimmed_neighbors}, ensure_ascii=False)) > remaining:
+                trimmed_neighbors.pop()
+            graph_context = {**graph_context, "neighbors": trimmed_neighbors}
+            serialized = json.dumps(graph_context, ensure_ascii=False)
+        remaining = max(0, remaining - len(serialized))
+
+    if project_context:
+        serialized = json.dumps(project_context, ensure_ascii=False)
+        if len(serialized) > remaining:
+            skeleton = {
+                "sourceType": project_context["sourceType"],
+                "sourceRef": project_context["sourceRef"],
+                "tree": "",
+                "files": [
+                    {"path": f["path"], "reason": f["reason"], "content": ""}
+                    for f in project_context.get("files", [])
+                ],
+            }
+            overhead = len(json.dumps(skeleton, ensure_ascii=False))
+            avail = max(0, remaining - overhead)
+            raw_tree = project_context.get("tree", "")
+            raw_tree_jlen = _json_str_len(raw_tree)
+            tree_budget = min(raw_tree_jlen, max(200, avail // 4)) if avail >= 120 else min(raw_tree_jlen, avail)
+            trimmed_tree = _trim_json_str(raw_tree, tree_budget) if tree_budget > 0 else ""
+            avail = max(0, avail - _json_str_len(trimmed_tree))
+            trimmed_files = []
+            for item in project_context.get("files", []):
+                content = item.get("content", "")
+                if avail >= 64 and content:
+                    kept = _trim_json_str(content, min(_json_str_len(content), avail))
+                    avail = max(0, avail - _json_str_len(kept))
+                else:
+                    kept = ""
+                trimmed_files.append({"path": item["path"], "reason": item["reason"], "content": kept})
+            project_context = {
+                "sourceType": project_context["sourceType"],
+                "sourceRef": project_context["sourceRef"],
+                "tree": trimmed_tree,
+                "files": trimmed_files,
+            }
+
+    return code_context, test_summary, lesson_context, node_context, graph_context, project_context
 
 
 class Run:
@@ -563,6 +720,8 @@ class Manager:
                 )
                 if getattr(body, field) is None
             }
+            if body.includeLessonContext:
+                signature_fields["includeLessonContext"] = True
             if body.relation and body.relation.graphId is None:
                 signature_fields["relation"] = {"graphId"}
             signature = hashlib.sha256(
@@ -588,7 +747,7 @@ class Manager:
                     expected = hashlib.sha256(
                         legacy.model_dump_json(exclude={
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
-                            "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                            "teachingStyle", "includeLessonContext", "codeContext", "codeContextPath", "testSummary",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -791,6 +950,33 @@ class Manager:
                 if body.testSummary and body.testSummary.strip() and not relation and body.node is None and body.graph is None
                 else None
             )
+            lesson_context = None
+            if body.node is None and body.graph is None and relation is None and not checking and body.includeLessonContext:
+                current_lesson = next((item for item in course.lessons if item.id == body.step), None)
+                if current_lesson and current_lesson.markdown.strip():
+                    cropped_md, was_truncated = _crop_markdown(current_lesson.markdown, MAX_LESSON_CONTEXT_CHARS)
+                    lesson_context = {
+                        "stepId": current_lesson.id,
+                        "title": current_lesson.title,
+                        "markdown": cropped_md,
+                        "truncated": was_truncated,
+                    }
+            (
+                auto_code,
+                test_summary,
+                lesson_context,
+                node_context,
+                graph_context,
+                project_context,
+            ) = _apply_dynamic_context_budget(
+                code_context=auto_code,
+                test_summary=test_summary,
+                lesson_context=lesson_context,
+                node_context=node_context,
+                graph_context=graph_context,
+                project_context=project_context,
+            )
+            auto_code_path = auto_code_path if auto_code else None
             dispatch_fields = dict(
                 mode=body.mode,
                 context=run.context,
@@ -808,6 +994,7 @@ class Manager:
                 **({"canSuggest": can_suggest} if current else {}),
                 **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
                 **({"projectContext": project_context} if project_context else {}),
+                **({"lessonContext": lesson_context} if lesson_context else {}),
                 **({"nodeContext": node_context} if node_context else {}),
                 **({"graphContext": graph_context} if graph_context else {}),
                 **({"readOnlyCourse": True} if (body.node is not None or body.graph is not None or relation is not None or not course.built_in) else {}),

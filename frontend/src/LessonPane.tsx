@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { api } from "./api";
 import { CheckResultCard, ExercisePanel, type CheckCase, type CheckResult } from "./ExercisePanel";
-import { extractProgressiveHints, LessonReading } from "./LessonReading";
+import { extractProgressiveHints, LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import type { NodeStudyData } from "./NodeStudy";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
 import type { Knowledge } from "./Graph";
@@ -63,6 +63,29 @@ export type ChangeError = { text: string; retryProposal?: string; reload?: boole
 
 export const tabLabels = { 指导: "指导", 编辑: "编辑", Diff: "修改对比", 测试: "测试" } as const;
 export type LessonTab = keyof typeof tabLabels;
+
+export function isPlainReadingCourse(course: Course): boolean {
+  if (course.builtIn) return false;
+  if (course.file !== "reading.txt") return false;
+  const normalized = course.starter.replaceAll("\r\n", "\n").trim();
+  const title = course.title.trim();
+  const chapterBlock = course.lessons
+    .map((lesson, idx) =>
+      lesson.objective.trim()
+        ? `${idx + 1}. ${lesson.title.trim()}\n${lesson.objective.trim()}`
+        : `${idx + 1}. ${lesson.title.trim()}`,
+    )
+    .join("\n");
+  if (!chapterBlock) return false;
+  if (normalized === `${title}\n\n${chapterBlock}`) return true;
+  const prefix = `${title}\n`;
+  const suffix = `\n\n${chapterBlock}`;
+  if (normalized.startsWith(prefix) && normalized.endsWith(suffix)) {
+    const middle = normalized.slice(prefix.length, normalized.length - suffix.length).trim();
+    return middle.length > 0 && middle.length <= 500;
+  }
+  return false;
+}
 
 const reviewLabels: Record<NonNullable<Change["reviewStatus"]>, string> = {
   applied: "已应用 · 只读查看这次修改",
@@ -224,6 +247,7 @@ export interface LessonPaneProps {
   onShowGraph: (id?: string, pack?: string) => void;
   onOpenNodeStudy: (packId: string, nodeId: string) => void;
   onAskTutor: (question: string, selectionOverride?: string) => void;
+  onQuoteToTutor?: (snippet: string) => void;
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;
   onComplete: () => void;
@@ -276,6 +300,7 @@ export function LessonPane({
   onShowGraph,
   onOpenNodeStudy,
   onAskTutor,
+  onQuoteToTutor,
   onChooseWorkspace,
   onOpenBindingDialog,
   onComplete,
@@ -314,6 +339,7 @@ export function LessonPane({
   const quickConceptSeqRef = useRef(0);
   const quickConceptTriggerRef = useRef<HTMLButtonElement | null>(null);
   const quickConceptCardRef = useRef<HTMLDivElement | null>(null);
+  const guideRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
@@ -1085,6 +1111,13 @@ export function LessonPane({
   };
 
   const taskCollapsed = sameScreen && tab !== "指导" && !taskExpanded;
+  const plainReading = lessonTabs.length <= 1;
+  const readingAskEnabled = Boolean(onQuoteToTutor && (sameScreen ? !taskCollapsed : tab === "指导"));
+  const readingAsk = useReadingSelectionAsk(
+    guideRef,
+    readingAskEnabled,
+    `${lessonKey}/${tab}/${taskCollapsed}`,
+  );
   const mergedResources = (() => {
     const seen = new Set<string>();
     const list: CourseResource[] = [];
@@ -1209,7 +1242,7 @@ export function LessonPane({
         );
       })()}
 
-      {!sameScreen && viewTabs(false)}
+      {!sameScreen && !plainReading && viewTabs(false)}
 
       {appliedHere && (
         <div className="file-change-notice" ref={appliedStatusRef} tabIndex={-1} role="status">
@@ -1263,7 +1296,12 @@ export function LessonPane({
                 </div>
               </div>
             ) : (
-              <article className="lesson-guide">
+              <article className="lesson-guide" ref={guideRef}>
+                <ReadingSelectionPopover
+                  popover={readingAsk.popover}
+                  onAsk={onQuoteToTutor}
+                  onDismiss={readingAsk.dismiss}
+                />
                 <div className="lesson-task-bar">
                   {tab === "指导" && (
                     <div className="actions lesson-entry">
@@ -1336,10 +1374,17 @@ export function LessonPane({
           )}
           {tab === "测试" ? null : tab === "指导" ? (
             <>
-              <article className="lesson-guide">
-                <div className="actions lesson-entry">
-                  <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                </div>
+              <article className="lesson-guide" ref={guideRef}>
+                <ReadingSelectionPopover
+                  popover={readingAsk.popover}
+                  onAsk={onQuoteToTutor}
+                  onDismiss={readingAsk.dismiss}
+                />
+                {!plainReading && (
+                  <div className="actions lesson-entry">
+                    <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
+                  </div>
+                )}
                 <LessonReading
                   key={lessonKey}
                   chapterKey={lessonKey}
@@ -1349,7 +1394,7 @@ export function LessonPane({
                 >
                   {chapter.markdown}
                 </LessonReading>
-                {!course.builtIn && course.starter.trim() && (
+                {!course.builtIn && !plainReading && course.starter.trim() && (
                   <details key={`source-${lessonKey}`} className="reading-source-panel">
                     <summary>
                       <span className="reading-source-title">对照原稿</span>

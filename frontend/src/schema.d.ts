@@ -2197,6 +2197,11 @@ export interface components {
             graph?: components["schemas"]["GraphRef"] | null;
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
+            /**
+             * Includelessoncontext
+             * @default true
+             */
+            includeLessonContext: boolean;
             /** Codecontext */
             codeContext?: string | null;
             /** Codecontextpath */

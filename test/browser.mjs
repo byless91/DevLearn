@@ -440,17 +440,15 @@ try {
     )
     .first()
     .waitFor({ state: "attached" });
-  await page.getByLabel("获取本步反馈").check();
-  const approvalResponse = page.waitForResponse((response) =>
+  assert.equal(await page.getByLabel(/获取本步反馈|审批工具演练/).count(), 0);
+  const normalResponse = page.waitForResponse((response) =>
     response.request().method() === "POST" && response.url().endsWith("/api/runs"));
-  await ask("请给我本步练习反馈");
-  const submittedApproval = await approvalResponse;
-  assert.equal(submittedApproval.request().postDataJSON().exercise, true);
-  assert.equal(submittedApproval.status(), 200, await submittedApproval.text());
-  await page.getByRole("button", { name: "允许一次" }).waitFor();
-  await loop.click();
-  assert.equal(await page.getByRole("button", { name: "允许一次" }).count(), 0);
-  await tools.click();
+  await ask("请给我本步排查思路");
+  const submittedNormal = await normalResponse;
+  assert.equal(submittedNormal.request().postDataJSON().exercise, false);
+  assert.equal(submittedNormal.status(), 200, await submittedNormal.text());
+  const latestTurn = page.locator('.tutor-turn[data-latest="true"]');
+  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
   const beforeReload = await page.evaluate(() => sessionStorage.getItem("devlearn.last"));
   let resubmitted = 0;
   const countSubmissions = (r) => {
@@ -459,44 +457,18 @@ try {
   page.on("request", countSubmissions);
   await page.reload();
   await tools.click();
-  await practiceDirectory.press("Enter");
-  await page.getByRole("button", { name: "允许一次" }).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem("devlearn.last")), beforeReload);
   assert.equal(resubmitted, 0);
   page.off("request", countSubmissions);
-  const latestTurn = page.locator('.tutor-turn[data-latest="true"]');
-  await page.getByRole("button", { name: "允许一次" }).click();
-  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await latestTurn.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
-  const exercise = page.getByLabel("获取本步反馈");
-  const approve = page.getByRole("button", { name: "允许一次" });
-  const interrupted = latestTurn.getByText("工具 · exercise_feedback · 已中断", { exact: true });
-  await exercise.check();
-  await ask("测试取消执行");
-  await approve.waitFor();
-  await page.getByRole("button", { name: "取消执行" }).click();
-  await latestTurn.getByText("模拟 · 已取消", { exact: true }).waitFor();
-  await interrupted.waitFor();
-  await page.screenshot({ path: join(dir, "tool-cancelled.png") });
 
-  await ask("测试中断恢复");
-  await approve.waitFor();
   process.kill(workerPid);
-  await latestTurn.getByText("模拟 · 失败", { exact: true }).waitFor();
-  await interrupted.waitFor();
-  await page.screenshot({ path: join(dir, "tool-interrupted.png") });
-
   await ask("测试重新执行");
-  await approve.waitFor();
-  await approve.click();
   await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await latestTurn.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "tool-recovered.png") });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".monaco-editor").first().waitFor();
   await page.screenshot({ path: join(dir, "workspace.png") });
   if (live) {
-    await page.getByLabel("获取本步反馈").uncheck();
     await page.getByLabel("调用方式").selectOption("real");
     await ask("请说明工具调用这一步需要注意什么？");
     await page

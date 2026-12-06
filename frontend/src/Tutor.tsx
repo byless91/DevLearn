@@ -20,9 +20,12 @@ export interface TutorProps {
   step: string;
   lessons?: { id: string; title: string }[];
   file?: string;
+  plainReading?: boolean;
+  hasLessonContent?: boolean;
   chapterNumber?: number;
   chapterObjective?: string;
   selection: string;
+  selectionSource?: "editor" | "reading";
   autoCodeContext?: string;
   autoCodePath?: string;
   testSummary?: string;
@@ -49,6 +52,7 @@ type SessionResetResponse = components["schemas"]["SessionResetResponse"];
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
   ask: (question: string, selectionOverride?: string) => void;
+  focusInput: () => void;
 }
 
 const MAX_MEMORY_TURNS = 40;
@@ -111,15 +115,16 @@ export function Tutor(props: TutorProps) {
   const [credentialConfigured, setCredentialConfigured] = useState<boolean | null>(null);
   const [configuredModel, setConfiguredModel] = useState<string | null>(null);
   const [teachingStyle, setTeachingStyle] = useState<"guided" | "direct">("guided");
-  const [exercise, setExercise] = useState(false);
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
+  const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
   const [busy, setBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
   const stream = useRef<EventSource | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const notifiedRuns = useRef(new Set<string>());
   const scopeEpochs = useRef<Record<string, number>>({});
   const isNode = Boolean(props.nodeContext);
@@ -179,6 +184,10 @@ export function Tutor(props: TutorProps) {
 
   const { onBusy } = props;
   useEffect(() => onBusy(busy), [busy, onBusy]);
+
+  useEffect(() => {
+    setIncludeLessonContext(true);
+  }, [lessonContextKey]);
 
   useEffect(() => {
     if (!props.sessionsClearedTick) return;
@@ -494,6 +503,7 @@ export function Tutor(props: TutorProps) {
               mode: actualMode,
               question: outgoing,
               teachingStyle,
+              ...(outgoingSelection.trim() ? { selection: outgoingSelection } : {}),
               node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
             }
             : {
@@ -505,7 +515,8 @@ export function Tutor(props: TutorProps) {
               selection: outgoingSelection,
               version: props.version,
               mode: actualMode,
-              exercise: props.disk || props.offlineOnly ? false : exercise,
+              exercise: false,
+              includeLessonContext: Boolean(props.hasLessonContent && includeLessonContext),
               question: outgoing,
               ...(props.disk
                 ? {
@@ -537,6 +548,7 @@ export function Tutor(props: TutorProps) {
   useImperativeHandle(props.ref, () => ({
     explain: (relation) => { void send(relation); },
     ask: (question, selectionOverride) => { void send(undefined, question, selectionOverride); },
+    focusInput: () => { textareaRef.current?.focus(); },
   }));
 
   const turns = threads[canonicalScope] ?? [];
@@ -635,7 +647,7 @@ export function Tutor(props: TutorProps) {
         title={props.nodeContext ? undefined : props.title}
         currentStep={props.nodeContext || props.showingGraph ? undefined : props.step}
         lessons={props.nodeContext || props.showingGraph ? undefined : props.lessons}
-        file={props.nodeContext ? undefined : props.file}
+        file={props.nodeContext || props.plainReading ? undefined : props.file}
         autoCodePath={props.autoCodePath}
         autoCodeActive={autoCodeActive}
         busy={busy}
@@ -660,24 +672,30 @@ export function Tutor(props: TutorProps) {
           showingGraph={props.showingGraph}
           graphContext={props.graphContext}
           file={props.file}
+          plainReading={props.plainReading}
           chapterNumber={props.chapterNumber}
           title={props.title}
-          selection={isNode || props.showingGraph ? "" : props.selection}
+          selection={props.showingGraph ? "" : props.selection}
+          selectionSource={props.selectionSource}
           autoCodePath={props.autoCodePath}
           autoCodeActive={autoCodeActive}
           onDismissAutoCode={() =>
             setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
           }
+          hasLessonContent={!isNode && !props.showingGraph && Boolean(props.hasLessonContent)}
+          includeLessonContext={includeLessonContext}
+          onToggleLessonContext={setIncludeLessonContext}
           testSummary={isNode || props.showingGraph ? undefined : props.testSummary}
           testPassed={isNode || props.showingGraph ? undefined : props.testPassed}
           nodeContext={props.nodeContext}
           projectDigest={props.showingGraph ? null : props.projectDigest}
           boundLocal={boundLocal}
           actualMode={actualMode}
-          onClearSelection={isNode || props.showingGraph ? undefined : props.onClearSelection}
+          onClearSelection={props.showingGraph ? undefined : props.onClearSelection}
         />
         <div className="tutor-composer-box">
           <textarea
+            ref={textareaRef}
             aria-label="导师问题"
             maxLength={MAX_QUESTION_CHARS}
             value={prompt}
@@ -767,20 +785,6 @@ export function Tutor(props: TutorProps) {
                       直接讲解
                     </button>
                   </div>
-                  {!isNode && !props.showingGraph && !props.offlineOnly && (
-                    <label
-                      className="tutor-tool-check"
-                      title="勾选后将演示一次工具调用审批流程（读取本步参考反馈，仅用于审批演练）"
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label="审批工具演练（获取本步反馈）"
-                        checked={exercise}
-                        onChange={(e) => setExercise(e.target.checked)}
-                      />
-                      <span>审批工具演练</span>
-                    </label>
-                  )}
                 </>
               )}
             </div>

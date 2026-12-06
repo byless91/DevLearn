@@ -109,6 +109,107 @@ def test_real_accepts_custom_question_and_enforces_bounds(client, monkeypatch):
         )
 
 
+def test_p14a_lesson_context_toggle_and_dynamic_budget(client, tmp_path, monkeypatch):
+    manager = app.state.manager
+    sent = []
+
+    async def intercept(kind, **fields):
+        if kind == "start":
+            sent.append(fields)
+            manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+
+    monkeypatch.setattr(manager.worker, "send", intercept)
+
+    # 1. Built-in course default includeLessonContext=True attaches lessonContext <= 3000 chars.
+    rid1 = start(client, step="tools", question="请结合本章教材讲解工具调用")
+    assert outcome(client, rid1)[0]["status"] == "completed"
+    assert "lessonContext" in sent[0]
+    assert sent[0]["lessonContext"]["stepId"] == "tools"
+    assert len(sent[0]["lessonContext"]["markdown"]) <= 3000
+    assert sent[0]["lessonContext"]["markdown"].strip()
+
+    # 2. includeLessonContext=False omits lessonContext cleanly; reusing key with flipped flag -> 409.
+    key2 = str(uuid.uuid4())
+    res2 = client.post(
+        "/api/runs",
+        json={"key": key2, "step": "tools", "question": "暂不附带正文", "includeLessonContext": False},
+    )
+    assert res2.status_code == 200, res2.text
+    assert outcome(client, res2.json()["runId"])[0]["status"] == "completed"
+    assert "lessonContext" not in sent[1]
+    assert (
+        client.post(
+            "/api/runs",
+            json={"key": key2, "step": "tools", "question": "暂不附带正文", "includeLessonContext": True},
+        ).status_code
+        == 409
+    )
+
+    # 3. Authored reading course with > 4500-char Markdown crops cleanly <= 3000 chars & enforces <= 8000 total budget.
+    draft = client.post("/api/author/drafts", json={"knowledgePack": "agent-development"}).json()
+    doc = draft["document"]
+    doc["title"] = "长正文裁剪与预算测试课"
+    doc["chapters"][0]["title"] = "长正文测试章"
+    long_paragraphs = "\n\n".join(
+        f"第 {idx} 段：这是一段用于验证智能段落边界裁剪与动态上下文总预算控制的教学正文。"
+        for idx in range(1, 140)
+    )
+    assert len(long_paragraphs) > 4500
+    doc["chapters"][0]["markdown"] = long_paragraphs
+    saved = client.post(
+        f"/api/author/drafts/{draft['id']}",
+        json={"revision": draft["revision"], "document": doc},
+    ).json()
+    preview = client.post(
+        f"/api/author/drafts/{draft['id']}/publication",
+        json={"revision": saved["revision"]},
+    ).json()
+    assert preview["issues"] == []
+    published = client.post(
+        f"/api/author/drafts/{draft['id']}/publish",
+        json={"revision": saved["revision"], "token": preview["token"]},
+    ).json()
+    course_id = published["publishedId"]
+    course_view = client.get(f"/api/projects/{course_id}?workspace=practice-a").json()
+
+    # Sync a large local project digest (~14 KiB) to test combined 8000-char dynamic context budget.
+    big_repo = tmp_path / "big-repo"
+    (big_repo / "src").mkdir(parents=True)
+    (big_repo / "README.md").write_text("# Huge Repo\n" + ("Overview line.\n" * 350), encoding="utf-8")
+    (big_repo / "src" / "main.py").write_text("def main():\n" + ("    x = 1\n" * 700), encoding="utf-8")
+    sync_res = client.post(
+        f"/api/projects/{course_id}/digest/sync",
+        json={"kind": "local", "target": str(big_repo)},
+    )
+    assert sync_res.status_code == 200, sync_res.text
+
+    rid3 = start(
+        client,
+        project=course_id,
+        step=course_view["lessons"][0]["id"],
+        packVersion=course_view["version"],
+        question="请结合长正文和代码回答",
+        codeContext="def helper():\n" + ("    pass\n" * 160),
+        codeContextPath="solution.py",
+        testSummary="本步测试未通过（通过 0/2）；首条失败用例「边界校验」",
+    )
+    assert outcome(client, rid3)[0]["status"] == "completed"
+    payload3 = sent[2]
+    assert payload3["lessonContext"]["truncated"] is True
+    assert len(payload3["lessonContext"]["markdown"]) <= 3000
+    assert "正文较长，已按上限裁剪" in payload3["lessonContext"]["markdown"]
+    assert "def helper():" in payload3["codeContext"]
+    assert "边界校验" in payload3["testSummary"]
+    total_dynamic = (
+        len(payload3.get("codeContext", ""))
+        + len(payload3.get("testSummary", ""))
+        + len(payload3["lessonContext"]["markdown"])
+        + len(json.dumps(payload3["projectContext"], ensure_ascii=False))
+    )
+    assert total_dynamic <= 8000, f"Expected <= 8000 total dynamic chars, got {total_dynamic}"
+    assert [f["path"] for f in payload3["projectContext"]["files"]] == ["README.md", "src/main.py"]
+
+
 @pytest.mark.skipif(
     os.getenv("DEVLEARN_TEST_REAL") != "1", reason="explicit live provider check"
 )

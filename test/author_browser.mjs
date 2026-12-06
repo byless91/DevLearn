@@ -423,6 +423,12 @@ async function verifyVisual(service) {
   await button(page, "课程与内容").press("Enter");
   await button(page, "继续编课").press("Enter");
   await page.setViewportSize({ width: 1440, height: 960 });
+  // P14-A: draft with populated document.material auto-expands 高级：共享阅读材料 in 课程设置.
+  await button(page, "课程设置").click();
+  const populatedDrawer = page.getByRole("complementary", { name: "课程设置" });
+  await populatedDrawer.waitFor();
+  assert.notEqual(await populatedDrawer.locator(".author-advanced-material").getAttribute("open"), null);
+  await button(populatedDrawer, "关闭设置").click();
   const second = button(page, "02　定位工具结果");
   await second.press("Enter");
   await page.getByText("工具结果", { exact: true }).waitFor();
@@ -814,6 +820,9 @@ async function verifyWorkbench(service) {
   assert.equal(await quickPrompts.locator(".tutor-prompt-icon").count(), 3);
   assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 3);
   await page.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
+  await page.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
+  assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 0);
+  assert.equal(await page.getByLabel(/审批工具演练|获取本步反馈/).count(), 0);
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p13a-welcome-desktop.png") });
   await button(page, "取消自动附带本步代码").click();
@@ -925,21 +934,69 @@ async function verifyWorkbench(service) {
   await page.locator('.tutor-status-pill[data-live="true"]').getByText("DeepSeek Flash", { exact: true }).waitFor();
   await page.getByLabel("调用方式").selectOption("simulated");
   await page.locator('.tutor-status-pill[data-live="false"]').getByText("离线演示", { exact: true }).waitFor();
-  await tutorPrompt.fill("如何把助手回复放回消息列表？");
-  await page.getByLabel("获取本步反馈").check();
-  await button(page, "发送提问").press("Enter");
-  const approval = page.getByRole("group", { name: "允许读取本步练习反馈？" });
-  await approval.waitFor();
-  assert.equal(await tutorPrompt.inputValue(), "");
-  await capture("tutor-approval", ".tutor-approval", "rgb(255, 255, 255)");
-  await button(approval, "允许一次").press("Enter");
   const tutor = page.locator(".tutor");
+  // P14-A: floating text-selection 问导师 inside lesson reading prose (Esc dismiss + click quotes & focuses input).
+  const selectReadingText = async (containerSelector) => {
+    await page.evaluate((selector) => {
+      const root = document.querySelector(selector);
+      if (!root) throw new Error("Reading container missing: " + selector);
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest("button, textarea, input, summary, .reading-ask-popover")) continue;
+        const text = node.textContent?.trim() ?? "";
+        if (text.length >= 8) {
+          const range = new Range();
+          const start = node.textContent.indexOf(text);
+          range.setStart(node, start);
+          range.setEnd(node, Math.min(node.textContent.length, start + 14));
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+          root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+          return;
+        }
+      }
+      throw new Error("No selectable prose text found in " + selector);
+    }, containerSelector);
+  };
+  await selectReadingText(".lesson-guide");
+  const readingAskPopover = page.locator(".lesson-guide .reading-ask-popover");
+  await readingAskPopover.waitFor();
+  await page.keyboard.press("Escape");
+  await readingAskPopover.waitFor({ state: "hidden" });
+  await selectReadingText(".lesson-guide");
+  await readingAskPopover.waitFor();
+  await readingAskPopover.click();
+  await readingAskPopover.waitFor({ state: "hidden" });
+  await tutor.locator(".tutor-context-chip.is-selection").getByText(/已引用正文 · \d+ 字/).waitFor();
+  assert.ok(await tutorPrompt.evaluate((el) => el === document.activeElement));
+  await button(tutor, "清除引用选区").click();
+  assert.equal(await tutor.locator(".tutor-context-chip.is-selection").count(), 0);
+  // P14-A: 审批工具演练 checkbox removed; dismissible 已感知本章正文 × toggles includeLessonContext.
+  assert.equal(await tutor.locator('input[type="checkbox"]').count(), 0);
+  await button(tutor, "取消附带教材正文").click();
+  await button(tutor, "+ 附带教材正文").waitFor();
+  const ch1NoLessonReq = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
+  await tutorPrompt.fill("如何把助手回复放回消息列表？");
+  await button(page, "发送提问").press("Enter");
+  const ch1NoLessonPayload = (await ch1NoLessonReq).postDataJSON();
+  assert.equal(ch1NoLessonPayload.exercise, false);
+  assert.equal(ch1NoLessonPayload.includeLessonContext, false);
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await tutor.getByText("工具 · exercise_feedback · 已结束", { exact: true }).waitFor();
+  assert.equal(await tutorPrompt.inputValue(), "");
   await page.screenshot({ path: join(screenshots, "desktop-tutor-feedback.png") });
-  await page.getByLabel("获取本步反馈").uncheck();
+  await button(tutor, "+ 附带教材正文").click();
+  await tutor.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
+  const ch1WithLessonReq = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
   await tutorPrompt.fill("帮我拆解这一步的检查思路");
   await tutorPrompt.press("Control+Enter");
+  assert.equal((await ch1WithLessonReq).postDataJSON().includeLessonContext, true);
   await tutor.locator(".tutor-user-bubble").getByText("帮我拆解这一步的检查思路", { exact: true }).waitFor();
   await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutorPrompt.inputValue(), "");
@@ -1353,6 +1410,15 @@ async function verifyWorkbench(service) {
   // P10-B: link-driven authoring (GitHub + video links without manual source/rights) -> publish -> local read-only project digest -> tutor Q&A.
   await button(page, "课程设置").click();
   const p10bDrawer = page.getByRole("complementary", { name: "课程设置" });
+  // P14-A: empty 共享阅读材料 defaults collapsed inside <details> and expands cleanly on click.
+  const advancedMaterial = p10bDrawer.locator(".author-advanced-material");
+  await advancedMaterial.waitFor();
+  assert.equal(await advancedMaterial.getAttribute("open"), null);
+  await advancedMaterial.locator("summary").click();
+  assert.notEqual(await advancedMaterial.getAttribute("open"), null);
+  await p10bDrawer.getByLabel("共享阅读材料（可选）").waitFor();
+  await advancedMaterial.locator("summary").click();
+  assert.equal(await advancedMaterial.getAttribute("open"), null);
   await p10bDrawer.getByLabel("课程名称").fill("链接驱动项目实战课");
   await p10bDrawer.getByLabel("课程目标").fill("结合项目仓库与视频梳理启动主线");
   const courseLinks = p10bDrawer.getByRole("region", { name: "课程学习链接" });
@@ -1398,6 +1464,12 @@ async function verifyWorkbench(service) {
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
   await button(page, "开始学习").click();
   await page.getByRole("heading", { name: "定位核心入口", exact: true }).waitFor();
+  // P14-A: plain authored reading course hides redundant 指导 / 编辑 tabs & 打开 reading.txt, while showing 已感知本章正文 ×.
+  assert.equal(await page.locator(".lesson-tabs").count(), 0);
+  assert.equal(await button(page, "原稿").count(), 0);
+  assert.equal(await button(page, "编辑").count(), 0);
+  assert.equal(await button(page, "打开 reading.txt").count(), 0);
+  await page.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (2)" }).click();
   assert.equal(await page.locator(".resource-strip .resource-pill").count(), 2);
   assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
@@ -1478,9 +1550,22 @@ async function verifyWorkbench(service) {
 
   await tutorPane.locator(".tutor-context-bar").getByText("知识点 · 工具调用", { exact: true }).waitFor();
   await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目已读 · 2 文件", { exact: true }).waitFor();
+  // P14-A: floating text-selection 问导师 inside node micro-lesson reading body quotes selection into Tutor & focuses input.
+  await selectReadingText(".node-study-reading");
+  const nodeAskPopover = nodeStudyPane.locator(".reading-ask-popover");
+  await nodeAskPopover.waitFor();
+  await nodeAskPopover.click();
+  await nodeAskPopover.waitFor({ state: "hidden" });
+  await tutorPane.locator(".tutor-context-chip.is-selection").getByText(/已引用正文 · \d+ 字/).waitFor();
   const nodePrompt = tutorPane.getByLabel("导师问题");
+  assert.ok(await nodePrompt.evaluate((el) => el === document.activeElement));
+  const nodeRunReq = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
   await nodePrompt.fill("用大白话结合源码说明工具调用");
   await nodePrompt.press("Control+Enter");
+  const nodeRunPayload = (await nodeRunReq).postDataJSON();
+  assert.ok(nodeRunPayload.selection && nodeRunPayload.selection.length >= 2);
   await tutorPane.locator(".tutor-response").getByText(/工具调用/).first().waitFor();
   await tutorPane.locator(".tutor-response").getByText(/README\.md/).first().waitFor();
   await tutorPane.locator(".tutor-response").getByText(/src\/main\.py/).first().waitFor();

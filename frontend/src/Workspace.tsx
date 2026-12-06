@@ -14,6 +14,7 @@ import {
   ensureScratchBuffer,
   extractAutoCodeContext,
   formatTestSummary,
+  isPlainReadingCourse,
   LessonPane,
   type Binding,
   type BufferDraft as Draft,
@@ -140,7 +141,12 @@ export function Workspace() {
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
   const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
-  const [selected, setSelected] = useState({ key: "", selection: "", version: 1 });
+  const [selected, setSelected] = useState<{
+    key: string;
+    selection: string;
+    version: number;
+    source: "editor" | "reading";
+  }>({ key: "", selection: "", version: 1, source: "editor" });
   const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
   const [scratchResetTick, setScratchResetTick] = useState(0);
   const [codeChangeTick, setCodeChangeTick] = useState(0);
@@ -182,8 +188,9 @@ export function Workspace() {
   const appliedHere = !dirty && applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
   const progress = course?.progress[step] ?? "new";
   const status = completion?.key === lessonKey ? completion : undefined;
+  const plainReading = Boolean(course && isPlainReadingCourse(course));
   const lessonTabs: LessonTab[] = !course?.builtIn
-    ? ["指导", "编辑"]
+    ? (plainReading ? ["指导"] : ["指导", "编辑"])
     : binding?.writable
       ? ["指导", "编辑", "Diff", "测试"]
       : ["指导", "编辑", "Diff"];
@@ -204,6 +211,11 @@ export function Workspace() {
       setTab(course?.builtIn ? "编辑" : "指导");
     }
   }, [tab, binding?.writable, course?.builtIn]);
+  useEffect(() => {
+    if (plainReading && tab !== "指导") {
+      setTab("指导");
+    }
+  }, [plainReading, tab]);
   useEffect(() => {
     if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
   }, [rail, right]);
@@ -294,7 +306,7 @@ export function Workspace() {
   }, [binding, diskRetry]);
 
   function chooseWorkspace(id: string) {
-    setSelected({ key: "", selection: "", version: 1 });
+    setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setDiskError("");
     setChange(undefined);
     setChangeError(undefined);
@@ -384,7 +396,7 @@ export function Workspace() {
     if (!course?.builtIn || binding) return;
     clearScratch(bufferKey);
     buffers.current.delete(bufferKey);
-    setSelected({ key: "", selection: "", version: 1 });
+    setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setScratchResetTick((value) => value + 1);
   }
 
@@ -730,7 +742,7 @@ export function Workspace() {
       setStep("messages");
       setTab("指导");
       setLinkVersion(undefined);
-      setSelected({ key: "", selection: "", version: 1 });
+      setSelected({ key: "", selection: "", version: 1, source: "editor" });
       setChange(undefined);
       setChangeError(undefined);
       setDiskError("");
@@ -770,7 +782,7 @@ export function Workspace() {
       setTab("指导");
     }
     setLinkVersion(version);
-    setSelected({ key: "", selection: "", version: 1 });
+    setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setNodeStudyTarget(null);
     setGraphVisible(false);
     setContentVisible(false);
@@ -780,7 +792,7 @@ export function Workspace() {
   function go(id: string) {
     const target = course?.lessons.find((lesson) => lesson.id === id);
     if (!target) return;
-    setSelected({ key: "", selection: "", version: 1 });
+    setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setChange(undefined);
     setChangeError(undefined);
     setStep(target.id);
@@ -907,6 +919,23 @@ export function Workspace() {
   const currentTestPassed = currentLessonCheck?.passed;
 
   const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
+  const selectionScopeKey = nodeStudyActive && nodeStudyTarget
+    ? `node/${nodeStudyTarget.packId}/${nodeStudyTarget.nodeId}`
+    : lessonKey;
+
+  function quoteToTutor(snippet: string) {
+    const trimmed = snippet.trim().slice(0, 1200);
+    if (!trimmed) return;
+    setSelected({
+      key: selectionScopeKey,
+      selection: trimmed,
+      version: buffers.current.get(scope)?.version ?? 1,
+      source: "reading",
+    });
+    setPanel("导师");
+    requestAnimationFrame(() => tutor.current?.focusInput());
+  }
+
   const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
   const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
   const headerContext = contentVisible
@@ -1165,6 +1194,7 @@ export function Workspace() {
               });
             }}
             onDigestChange={(digest) => setNodeStudy((previous) => previous ? { ...previous, digest } : previous)}
+            onQuoteToTutor={quoteToTutor}
           />
         )}
         <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>
@@ -1230,6 +1260,7 @@ export function Workspace() {
               setPanel("导师");
               tutor.current?.ask(question, selectionOverride);
             }}
+            onQuoteToTutor={quoteToTutor}
             onChooseWorkspace={chooseWorkspace}
             onOpenBindingDialog={openBindingDialog}
             onComplete={() => void complete()}
@@ -1237,7 +1268,7 @@ export function Workspace() {
             onDiskChange={(operation, proposal) => void diskChange(operation, proposal)}
             onReloadFile={reloadFile}
             onCancelPending={() => { setChange(undefined); setTab("编辑"); }}
-            onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version })}
+            onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version, source: "editor" })}
             onCodeChange={() => setCodeChangeTick((value) => value + 1)}
             onPageCheckChange={(key, result) => {
               setLatestPageChecks((previous) => {
@@ -1283,7 +1314,9 @@ export function Workspace() {
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
           projectDigest={nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest}
-          step={step} lessons={lessonSummaries} file={course?.file} chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
+          step={step} lessons={lessonSummaries} file={course?.file} plainReading={plainReading}
+          hasLessonContent={Boolean(chapter?.markdown?.trim())}
+          chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}
           disk={binding ? { writable: binding.writable, dirty, revision: diskError ? undefined : diskFile?.revision } : undefined}
@@ -1291,7 +1324,8 @@ export function Workspace() {
           sessionsClearedTick={sessionsClearedTick}
           onOpenSettings={() => setSettingsOpen(true)}
           onProposal={(id) => void diskChange("proposal", id)}
-          selection={selected.key === lessonKey ? selected.selection : ""}
+          selection={selected.key === selectionScopeKey ? selected.selection : ""}
+          selectionSource={selected.key === selectionScopeKey ? selected.source : undefined}
           autoCodeContext={autoCodeInfo.context}
           autoCodePath={autoCodeInfo.path}
           testSummary={currentTestSummary}

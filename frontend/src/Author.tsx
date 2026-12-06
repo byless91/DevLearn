@@ -140,6 +140,7 @@ export function Author({ initial, packs, close, learn }: {
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
   const [reviewPending, setReviewPending] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [materialExpanded, setMaterialExpanded] = useState(() => Boolean(initial.document.material.trim()));
   const [selectionLen, setSelectionLen] = useState(0);
   const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
@@ -552,6 +553,7 @@ export function Author({ initial, packs, close, learn }: {
   function openSettings() {
     setPicking(undefined);
     setConfirmDeleteDraft(false);
+    setMaterialExpanded(Boolean(document.material.trim()));
     setSettingsOpen(true);
     requestAnimationFrame(() => settingsHeading.current?.focus({ preventScroll: true }));
   }
@@ -1187,8 +1189,23 @@ export function Author({ initial, packs, close, learn }: {
           <label>课程目标（可选）<textarea ref={field("course", "objective")} maxLength={500} rows={2} value={document.objective} placeholder="可选：简述本课程适合谁学、学完能掌握什么" onChange={(e) => patch({ objective: e.target.value })} /></label>
           <label>内容来源（可选）<input ref={field("course", "source")} maxLength={300} value={document.source} placeholder="可选：留空默认「本机自编课程」" onChange={(e) => patch({ source: e.target.value })} /></label>
           <label>使用说明（可选）<input ref={field("course", "rights")} maxLength={300} value={document.rights} placeholder="可选：留空默认「作者原创学习笔记」" onChange={(e) => patch({ rights: e.target.value })} /></label>
-          <label>共享阅读材料（可选）<textarea maxLength={16000} rows={4} value={document.material}
-            onChange={(e) => patch({ material: e.target.value })} /></label>
+          <details
+            className="author-advanced-material"
+            open={materialExpanded}
+            onToggle={(event) => setMaterialExpanded(event.currentTarget.open)}
+          >
+            <summary>高级：共享阅读材料（多章共用原稿时使用）</summary>
+            <label>
+              共享阅读材料（可选）
+              <textarea
+                maxLength={16000}
+                rows={4}
+                value={document.material}
+                placeholder="仅当多章需要对照同一份共享原稿或轨迹日志时填写"
+                onChange={(e) => patch({ material: e.target.value })}
+              />
+            </label>
+          </details>
           <label>知识包<select value={document.knowledgePack} onChange={(e) => {
             const pack = packs.find((item) => item.kind === "knowledge" && item.id === e.target.value);
             if (!pack) return;

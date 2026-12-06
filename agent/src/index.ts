@@ -11,6 +11,13 @@ export interface ProjectContext {
   files: { path: string; reason: string; content: string }[];
 }
 
+export interface LessonContext {
+  stepId: string;
+  title: string;
+  markdown: string;
+  truncated?: boolean;
+}
+
 export interface NodeContext {
   packId: string;
   packTitle: string;
@@ -115,6 +122,7 @@ export interface Start {
   skillVersion?: string;
   author?: AuthorPrompt;
   projectContext?: ProjectContext;
+  lessonContext?: LessonContext;
   nodeContext?: NodeContext;
   graphContext?: GraphContext;
   readOnlyCourse?: boolean;
@@ -288,6 +296,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
       const chunks = [
         simulateNodeGuidance(cmd.nodeContext, cmd.projectContext, {
           question: cmd.question,
+          selection: cmd.context.selection,
           teachingStyle: cmd.teachingStyle,
           skillVersion: cmd.skillVersion,
         }),

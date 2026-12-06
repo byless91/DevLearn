@@ -1,6 +1,168 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import Markdown from "react-markdown";
 import type { components } from "./schema";
+
+export type ReadingSelectionPopoverState = {
+  text: string;
+  top: number;
+  left: number;
+};
+
+const MIN_SELECTION_ASK_CHARS = 2;
+const MAX_SELECTION_ASK_CHARS = 1200;
+
+function isInsideIgnoredSelectionTarget(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(el?.closest("textarea, input, button, .monaco-editor, .reading-ask-popover"));
+}
+
+export function useReadingSelectionAsk(
+  containerRef: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  resetKey: string,
+): {
+  popover: ReadingSelectionPopoverState | null;
+  dismiss: () => void;
+} {
+  const [popover, setPopover] = useState<ReadingSelectionPopoverState | null>(null);
+
+  useEffect(() => {
+    setPopover(null);
+  }, [enabled, resetKey]);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    function syncSelection() {
+      const container = containerRef.current;
+      if (!container) {
+        setPopover(null);
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setPopover(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (
+        !container.contains(range.commonAncestorContainer)
+        || isInsideIgnoredSelectionTarget(range.startContainer)
+        || isInsideIgnoredSelectionTarget(range.endContainer)
+      ) {
+        setPopover(null);
+        return;
+      }
+      const trimmed = sel.toString().trim();
+      const charLen = [...trimmed].length;
+      if (charLen < MIN_SELECTION_ASK_CHARS || charLen > MAX_SELECTION_ASK_CHARS) {
+        setPopover(null);
+        return;
+      }
+      const containerRect = container.getBoundingClientRect();
+      if (containerRect.width <= 0) {
+        setPopover(null);
+        return;
+      }
+      let rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        const firstRect = range.getClientRects()[0];
+        if (!firstRect) {
+          setPopover(null);
+          return;
+        }
+        rect = firstRect;
+      }
+      const halfWidth = 48;
+      const rawLeft = rect.left - containerRect.left + rect.width / 2;
+      const minLeft = Math.min(halfWidth, containerRect.width / 2);
+      const maxLeft = Math.max(minLeft, containerRect.width - halfWidth);
+      const left = Math.round(Math.max(minLeft, Math.min(maxLeft, rawLeft)));
+      const aboveTop = rect.top - containerRect.top - 36;
+      const top = Math.round(aboveTop >= 4 ? aboveTop : rect.bottom - containerRect.top + 6);
+      setPopover({ text: trimmed, top, left });
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPopover(null);
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Escape") return;
+      syncSelection();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest(".reading-ask-popover")) return;
+      const container = containerRef.current;
+      if (!container || !(target instanceof Node) || !container.contains(target)) {
+        setPopover(null);
+      }
+    };
+
+    document.addEventListener("selectionchange", syncSelection);
+    document.addEventListener("mouseup", syncSelection);
+    document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("selectionchange", syncSelection);
+      document.removeEventListener("mouseup", syncSelection);
+      document.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [containerRef, enabled, resetKey]);
+
+  return {
+    popover,
+    dismiss: () => setPopover(null),
+  };
+}
+
+export function ReadingSelectionPopover({
+  popover,
+  onAsk,
+  onDismiss,
+}: {
+  popover: ReadingSelectionPopoverState | null;
+  onAsk?: (snippet: string) => void;
+  onDismiss: () => void;
+}) {
+  if (!popover || !onAsk) return null;
+  return (
+    <button
+      type="button"
+      className="reading-ask-popover"
+      style={{ top: `${popover.top}px`, left: `${popover.left}px` }}
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={() => {
+        const snippet = popover.text.slice(0, MAX_SELECTION_ASK_CHARS);
+        onDismiss();
+        window.getSelection()?.removeAllRanges();
+        onAsk(snippet);
+      }}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="6" />
+        <polygon points="10.4,5.6 9.1,9.1 5.6,10.4 6.9,6.9" fill="currentColor" stroke="none" />
+      </svg>
+      <span>问导师</span>
+    </button>
+  );
+}
 
 const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "strong", "em", "blockquote"];
 type Question = components["schemas"]["SelfTest"];

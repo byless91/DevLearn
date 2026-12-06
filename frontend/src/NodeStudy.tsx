@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { LessonReading } from "./LessonReading";
+import { LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import {
   ProjectResourcesPanel,
   ResourceLinksEditor,
@@ -116,6 +116,7 @@ export interface NodeStudyMainProps {
   onRetry: () => void;
   onUpdated: (next: NodeStudyData) => void;
   onDigestChange: (digest: ProjectDigest | null) => void;
+  onQuoteToTutor?: (snippet: string) => void;
 }
 
 export function NodeStudyMain({
@@ -125,6 +126,7 @@ export function NodeStudyMain({
   onRetry,
   onUpdated,
   onDigestChange,
+  onQuoteToTutor,
 }: NodeStudyMainProps) {
   const [editing, setEditing] = useState(false);
   const [draftMarkdown, setDraftMarkdown] = useState("");
@@ -132,6 +134,12 @@ export function NodeStudyMain({
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const readingRef = useRef<HTMLElement | null>(null);
+  const readingAsk = useReadingSelectionAsk(
+    readingRef,
+    Boolean(onQuoteToTutor && !editing && !loading && !error && node),
+    `${node?.packId ?? ""}/${node?.nodeId ?? ""}/${editing}`,
+  );
 
   useEffect(() => {
     setEditing(false);
@@ -274,7 +282,12 @@ export function NodeStudyMain({
             digest={node.digest ?? null}
             onDigestChange={onDigestChange}
           />
-          <article className="lesson-guide node-study-reading">
+          <article className="lesson-guide node-study-reading" ref={readingRef}>
+            <ReadingSelectionPopover
+              popover={readingAsk.popover}
+              onAsk={onQuoteToTutor}
+              onDismiss={readingAsk.dismiss}
+            />
             <LessonReading key={`${node.packId}/${node.nodeId}/${node.updatedAt ?? "default"}`}>
               {node.markdown}
             </LessonReading>

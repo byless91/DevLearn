@@ -425,6 +425,27 @@
 }
 .author-settings-drawer h2 { margin: 0; font-size: var(--fs-md); }
 .author-settings-drawer > header button { font-size: var(--fs-sm); color: var(--muted); border-color: var(--line); background: var(--control-surface); }
+.author-advanced-material {
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.author-advanced-material > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--detail);
+  list-style-position: inside;
+}
+.author-advanced-material[open] > summary {
+  margin-bottom: 8px;
+  color: var(--accent-strong);
+}
+.author-advanced-material label {
+  font-size: var(--fs-sm);
+  color: var(--detail);
+}
 .author-danger-zone {
   margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line);
 }
