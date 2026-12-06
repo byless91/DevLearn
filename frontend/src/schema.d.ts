@@ -674,6 +674,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/append": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Append Node Study */
+        post: operations["append_node_study_api_knowledge_nodes__pack_id___node_id__append_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/nodes/{pack_id}/{node_id}/digest": {
         parameters: {
             query?: never;
@@ -1740,6 +1757,13 @@ export interface components {
             /** Nodeid */
             nodeId: string;
         };
+        /** NodeStudyAppend */
+        NodeStudyAppend: {
+            /** Markdown */
+            markdown: string;
+            /** Heading */
+            heading?: string | null;
+        };
         /** NodeStudyUpdate */
         NodeStudyUpdate: {
             /** Markdown */
@@ -2202,6 +2226,13 @@ export interface components {
              * @default true
              */
             includeLessonContext: boolean;
+            /** References */
+            references?: components["schemas"]["TutorReference"][];
+            /**
+             * Includefullprojectdigest
+             * @default false
+             */
+            includeFullProjectDigest: boolean;
             /** Codecontext */
             codeContext?: string | null;
             /** Codecontextpath */
@@ -2292,6 +2323,18 @@ export interface components {
             nodeId: string;
             /** Nodetitle */
             nodeTitle: string;
+        };
+        /** TutorReference */
+        TutorReference: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "node" | "project_file";
+            /** Id */
+            id: string;
+            /** Packid */
+            packId?: string | null;
         };
         /** TutorSettings */
         TutorSettings: {
@@ -4043,6 +4086,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStudyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    append_node_study_api_knowledge_nodes__pack_id___node_id__append_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeStudyAppend"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -173,6 +173,8 @@ export interface ProjectResourcesPanelProps {
   digestBasePath?: string;
   resources: CourseResource[];
   digest: ProjectDigest | null;
+  includeFullDigest?: boolean;
+  onIncludeFullDigestChange?: (include: boolean) => void;
   leading?: ReactNode;
   onDigestChange: (digest: ProjectDigest | null) => void;
 }
@@ -182,6 +184,8 @@ export function ProjectResourcesPanel({
   digestBasePath,
   resources,
   digest,
+  includeFullDigest = false,
+  onIncludeFullDigestChange,
   leading,
   onDigestChange,
 }: ProjectResourcesPanelProps) {
@@ -214,7 +218,7 @@ export function ProjectResourcesPanel({
       onDigestChange(updated);
       setPanelOpen(false);
       setDigestOpen(true);
-      setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），现在可以结合源码向导师提问。`);
+      setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），默认注入目录索引；可在右侧输入 @文件名 点读源码。`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取项目失败，请重试");
     } finally {
@@ -483,6 +487,22 @@ export function ProjectResourcesPanel({
                 <button type="button" disabled={busy} onClick={() => setPanelOpen(false)}>取消</button>
               </div>
             </form>
+          )}
+
+          {digest && onIncludeFullDigestChange && (
+            <div className="project-digest-mode">
+              <label className="project-digest-optin">
+                <input
+                  type="checkbox"
+                  checked={includeFullDigest}
+                  onChange={(event) => onIncludeFullDigestChange(event.target.checked)}
+                />
+                <span>每轮附带全部核心源码摘要</span>
+              </label>
+              <small className="project-digest-hint">
+                默认仅注入目录树与文件索引；需细读具体源码时可在右侧输入 @文件名 点读
+              </small>
+            </div>
           )}
 
           {digest && (

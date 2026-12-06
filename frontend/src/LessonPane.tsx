@@ -239,6 +239,8 @@ export interface LessonPaneProps {
   changeBusy: boolean;
   changeError?: ChangeError;
   projectDigest: ProjectDigest | null;
+  includeFullProjectDigest?: boolean;
+  onIncludeFullProjectDigestChange?: (include: boolean) => void;
   trustedCustomCourse: boolean;
   onTrustCustomCourse: () => void;
   onProjectDigestChange: (digest: ProjectDigest | null) => void;
@@ -292,6 +294,8 @@ export function LessonPane({
   changeBusy,
   changeError,
   projectDigest,
+  includeFullProjectDigest,
+  onIncludeFullProjectDigestChange,
   trustedCustomCourse,
   onTrustCustomCourse,
   onProjectDigestChange,
@@ -1143,6 +1147,8 @@ export function LessonPane({
         projectId={course.id}
         resources={mergedResources}
         digest={projectDigest}
+        includeFullDigest={includeFullProjectDigest}
+        onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
         onDigestChange={onProjectDigestChange}
         leading={
           chapter.knowledgeIds.length > 0 ? (

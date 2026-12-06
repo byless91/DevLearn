@@ -1490,14 +1490,72 @@ async function verifyWorkbench(service) {
   await digestBar.locator(".project-digest-details > summary").click();
   await digestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
   const tutorPane = page.locator(".tutor");
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目已读 · 2 文件").waitFor();
-  await tutorPane.getByLabel("导师问题").fill("请结合已读项目梳理核心入口");
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
+  const fullDigestCheck = digestBar.getByLabel("每轮附带全部核心源码摘要");
+  assert.equal(await fullDigestCheck.isChecked(), false);
+  // P14-B: @ keyboard picker, + 引用 button, chip removal, auto-clear, project digest slimming toggle, 复制回答 & 存为笔记.
+  const digestPrompt = tutorPane.getByLabel("导师问题");
+  await digestPrompt.click();
+  await digestPrompt.type("请结合已读项目梳理入口 @main");
+  const refPopover = tutorPane.locator(".tutor-ref-popover");
+  await refPopover.waitFor();
+  await refPopover.locator(".tutor-ref-option").filter({ hasText: "src/main.py" }).waitFor();
+  await page.keyboard.press("Enter");
+  await refPopover.waitFor({ state: "hidden" });
+  await tutorPane.locator(".tutor-context-chip.is-reference").getByText("@src/main.py", { exact: true }).waitFor();
+  await button(tutorPane, "+ 引用 (1/3)").click();
+  await refPopover.waitFor();
+  await refPopover.getByLabel("筛选引用资料").fill("README");
+  await page.keyboard.press("Enter");
+  await refPopover.waitFor({ state: "hidden" });
+  await tutorPane.locator(".tutor-context-chip.is-reference").getByText("@README.md", { exact: true }).waitFor();
+  await button(tutorPane, "移除引用 README.md").click();
+  assert.equal(await tutorPane.locator(".tutor-context-chip.is-reference").count(), 1);
+  const p14bIndexReq = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
   await button(tutorPane, "发送提问").click();
+  const p14bIndexPayload = (await p14bIndexReq).postDataJSON();
+  assert.deepEqual(p14bIndexPayload.references, [{ kind: "project_file", id: "src/main.py" }]);
+  assert.equal(Boolean(p14bIndexPayload.includeFullProjectDigest), false);
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutorPane.getByText(/文件：src\/main\.py/).first().waitFor();
   await tutorPane.getByText(/README\.md/).first().waitFor();
-  await tutorPane.getByText(/src\/main\.py/).first().waitFor();
-  assert.equal(await tutorPane.getByLabel("导师问题").inputValue(), "");
+  assert.equal(await tutorPane.locator(".tutor-context-chip.is-reference").count(), 0);
+  assert.equal(await digestPrompt.inputValue(), "");
+  // Toggle opt-in full project digest -> context strip switches and payload sets includeFullProjectDigest=true.
+  await fullDigestCheck.check();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目全量摘要 · 2 文件", { exact: true }).waitFor();
+  const p14bFullReq = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/runs"),
+  );
+  await digestPrompt.fill("按全量源码摘要对比入口");
+  await digestPrompt.press("Control+Enter");
+  assert.equal((await p14bFullReq).postDataJSON().includeFullProjectDigest, true);
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await fullDigestCheck.uncheck();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
+  // Reply action bar: 复制回答 & 存为笔记.
+  const latestCardActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
+  await latestCardActions.waitFor();
+  await button(latestCardActions, "复制回答").click();
+  await button(latestCardActions, "已复制").waitFor();
+  await button(latestCardActions, "存为笔记").click();
+  await button(latestCardActions, "✓ 已存笔记").waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p10b-project-digest.png") });
+  await page.screenshot({ path: join(screenshots, "p14b-tutor-actions-desktop.png") });
+  // Mobile 390×844 check with @ reference popover & reply actions bar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(mobilebar, "导师").click();
+  await page.locator(".mentor.mobile-active").waitFor();
+  await button(tutorPane, "+ 引用").click();
+  await refPopover.waitFor();
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p14b-tutor-mobile.png") });
+  await page.keyboard.press("Escape");
+  await refPopover.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1440, height: 960 });
 
   await zoneSelect.selectOption("agent-development");
   await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
@@ -1549,7 +1607,7 @@ async function verifyWorkbench(service) {
   await nodeDigestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
 
   await tutorPane.locator(".tutor-context-bar").getByText("知识点 · 工具调用", { exact: true }).waitFor();
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目已读 · 2 文件", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
   // P14-A: floating text-selection 问导师 inside node micro-lesson reading body quotes selection into Tutor & focuses input.
   await selectReadingText(".node-study-reading");
   const nodeAskPopover = nodeStudyPane.locator(".reading-ask-popover");
@@ -1570,6 +1628,11 @@ async function verifyWorkbench(service) {
   await tutorPane.locator(".tutor-response").getByText(/README\.md/).first().waitFor();
   await tutorPane.locator(".tutor-response").getByText(/src\/main\.py/).first().waitFor();
   assert.equal(await nodePrompt.inputValue(), "");
+  // P14-B: clicking 存为笔记 on Node Study appends directly and updates live markdown without reload!
+  const nodeReplyActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
+  await button(nodeReplyActions, "存为笔记").click();
+  await button(nodeReplyActions, "✓ 已存笔记").waitFor();
+  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
   // P13-A: resetting node tutor session clears ONLY this node scope, leaving Mini Agent course turns intact.
@@ -1589,6 +1652,7 @@ async function verifyWorkbench(service) {
   );
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
   await button(nodeStudyPane, "恢复默认").click();
   await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
   await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();

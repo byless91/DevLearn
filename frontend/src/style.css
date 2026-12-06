@@ -2508,6 +2508,90 @@ summary { color: var(--muted); cursor: pointer; }
   flex-wrap: wrap;
   gap: 6px;
 }
+.tutor-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.history .tutor-card-action-btn {
+  margin: 0;
+  padding: 2px 9px;
+  border-radius: var(--radius-control);
+  font-size: var(--fs-xs);
+  color: var(--detail);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.history .tutor-card-action-btn:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.history .tutor-card-action-btn.is-saved {
+  background: var(--success-surface);
+  border-color: color-mix(in srgb, var(--success) 28%, var(--line));
+  color: var(--success);
+  font-weight: var(--fw-semibold);
+}
+.tutor-save-wrap {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+.tutor-save-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 12;
+  min-width: 170px;
+  max-width: min(240px, 78vw);
+  max-height: 200px;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 8px 24px rgba(24, 24, 27, 0.12);
+}
+.tutor-save-menu-head {
+  padding: 3px 8px 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2px;
+}
+.history .tutor-save-menu-item {
+  width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  text-align: left;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history .tutor-save-menu-item:hover:not(:disabled) {
+  background: var(--selection);
+  color: var(--accent-strong);
+}
+.tutor-action-error {
+  flex: 1 0 100%;
+  font-size: var(--fs-xs);
+  color: var(--danger);
+}
 .history .tutor-followup-chip {
   margin: 0;
   padding: 3px 10px;
@@ -2782,6 +2866,136 @@ summary { color: var(--muted); cursor: pointer; }
   background: var(--canvas);
   border-color: var(--line);
   color: var(--detail);
+}
+.tutor-context-chip.is-reference {
+  background: var(--selection);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  font-weight: var(--fw-semibold);
+}
+.tutor-context-chip.is-reference > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tutor-composer-wrap {
+  position: relative;
+  min-width: 0;
+}
+.tutor-ref-popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 15;
+  display: grid;
+  gap: 4px;
+  max-height: 248px;
+  overflow: hidden;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--control-hover-line);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 10px 28px rgba(24, 24, 27, 0.12);
+}
+.tutor-ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tutor-ref-head.is-mention {
+  padding: 2px 6px 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--accent-strong);
+  font-weight: var(--fw-semibold);
+}
+.tutor-ref-head.is-mention small {
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tutor .tutor-ref-search {
+  width: 100%;
+  padding: 4px 8px;
+  font-size: var(--fs-xs);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.tutor-ref-list {
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 192px;
+  padding-right: 2px;
+}
+.tutor-ref-group {
+  display: grid;
+  gap: 2px;
+}
+.tutor-ref-group-label {
+  padding: 2px 6px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+}
+.tutor .tutor-ref-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  text-align: left;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+.tutor .tutor-ref-option.is-active,
+.tutor .tutor-ref-option:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.tutor-ref-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tutor-ref-option-sub {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tutor-ref-empty {
+  margin: 0;
+  padding: 8px 6px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.tutor .tutor-ref-trigger {
+  padding: 3px 8px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-strong);
+  background: var(--surface);
+  border: 1px solid var(--control-hover-line);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.tutor .tutor-ref-trigger:hover:not(:disabled),
+.tutor .tutor-ref-trigger[aria-expanded="true"] {
+  background: var(--selection);
+  border-color: var(--accent);
 }
 .tutor-style-toggle {
   display: inline-flex;
@@ -3526,6 +3740,26 @@ summary { color: var(--muted); cursor: pointer; }
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-size: var(--fs-xs);
+}
+.project-digest-mode {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.project-digest-optin {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  cursor: pointer;
+}
+.project-digest-hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
 }
 .project-digest-details > summary {
   cursor: pointer;

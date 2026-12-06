@@ -6,7 +6,7 @@
 
 > **明确范围边界**：网页 URL 自动抓取不纳入 `P14` 实现范围（文末附录给出轻量现成工具评估备忘，供后续按需单议）。
 
-**状态**　**2026-12-06：`P14-A` 已由用户签核通过并提交；`P14-B` 已获批启动实施中**。阶段起始提交 `7847c39`（已完成公开前安全加固与历史路径脱敏，并推送至 `origin/main`）。
+**状态**　**2026-12-06：`P14-A`（`0214e81`）与 `P14-B` 均已由用户签核通过并提交推送至 `origin/main`，`P14` 全阶段收官**。阶段起始提交 `7847c39`。
 
 > **工程护栏（遵循 D-01–D-08 与公开仓库安全基线 `7847c39`）**：
 > - **零新增运行依赖**：前后端不引入任何新 npm/Python 运行库或图标库；
@@ -152,4 +152,41 @@
 
 ### 4. 验收建议与用户签核
 - **规划/验收官建议**：`P14-A` 全部功能、护栏、自动化测试与桌面（`1440×960`）/移动（`390×844`）实机截图核验均达标，**建议验收通过并提交推送后进入 `P14-B`**。
-- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P14-A`，批准提交推送至 `origin/main` 并直接启动 `P14-B`**。
+- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P14-A`，已提交推送至 `origin/main`（提交 `0214e81`），并直接启动 `P14-B`**。
+
+---
+
+## 六、P14-B 验收记录与签核状态（2026-12-06）
+
+### 1. 工程护栏与安全核验
+- **零新增运行依赖**：`package.json`、`pyproject.toml`、`pnpm-lock.yaml` 未修改；
+- **零新增源码文件**：全部改动收敛在既有模块（20 个代码/契约/测试文件）；
+- **零数据库迁移**：`backend/app/storage.py` 未改动，`PRAGMA user_version = 11` 不变；
+- **安全与敏感文件防线**：
+  - `Manager._resolve_references` 对 `chapter` / `node` / `project_file` 实施严格服务端白名单解析，`project_file` 直接复用 `backend/app/project_sources.py` 的 `is_sensitive_project_path` / `is_skipped_project_path`，拒绝路径穿越、未同步路径及 `.env` / `credentials.json` 等敏感文件（`422`）；
+  - `POST /api/knowledge/nodes/{pack_id}/{node_id}/append` 受全局 CSRF / Host / Origin 防护，保留既有 `resources`，超 `32 KiB`（`MAX_DOC_BYTES`）明确返回 `422` 拒绝而非静默截断；
+  - `<referenced_context>` 经 `before_agent_start` 动态注入且排在 `8000` 字动态上下文预算最高优先级，不落盘 Pi `.jsonl`；
+- **独立编辑保护**：用户未提交的 `docs/DevLearn-guide-V1.2/MASTER_GUIDE.md` 全程未触碰；
+- **视觉与 Token 审计**：`frontend/src/style.css` 与 `frontend/src/author.css` 通过 P9-D CSS Token 审计（`0` 违规）。
+
+### 2. 独立复跑命令与结果
+| 检验项 | 实际命令 | 结果 |
+|---|---|---|
+| OpenAPI 类型契约检查 | `pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | 退出 `0` |
+| Agent 构建 | `pnpm --filter devlearn-agent build` | 退出 `0` |
+| 前端类型检查与构建 | `pnpm --filter devlearn-web build`（`tsc --noEmit && vite build`） | 退出 `0`（`index-BMd9sKRU.js` / `index-BQYRmyWM.css`） |
+| CSS Token 审计 | `style.css` & `author.css` 正则审计 | 退出 `0`（`CSS token violations: 0`） |
+| Node 单元测试 | `node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | 退出 `0`（`24 passed, 0 failed`） |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q` | 退出 `0`（`89 passed, 2 skipped`） |
+| Edge 视觉回归（工作台） | `node test/author_browser.mjs frontend/dist --workbench-visual` | 退出 `0` |
+| Edge 编课与伴读回归 | `node test/author_browser.mjs frontend/dist --assistant` | 退出 `0` |
+| Edge 动效与排版回归 | `node test/author_browser.mjs frontend/dist --visual` | 退出 `0` |
+| Edge 正式课程回归 | `node test/course_browser.mjs frontend/dist` | 退出 `0` |
+
+### 3. 未验证项与风险说明
+- 因本机 `127.0.0.1:8765` 正由运行中的本地服务占用，未执行绑定 `8765` 端口的 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`。
+- 未设置 `DEVLEARN_TEST_REAL`，所有测试均离线运行，未触发真实外部付费模型调用。
+
+### 4. 验收建议与用户签核
+- **规划/验收官建议**：`P14-B` 全部功能、安全护栏、自动化测试与桌面（`1440×960`）/移动（`390×844`）实机截图复核均达标，**建议验收通过并提交推送至 `origin/main`，至此 `P14` 全阶段收官**。
+- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P14-B`，批准提交推送至 `origin/main`，并批准进入 `P15` 正式调研**。

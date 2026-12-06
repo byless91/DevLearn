@@ -1005,3 +1005,223 @@ test("buildDynamicContextBlocks enforces <= 8000 char budget by priority with cl
   assert.ok(result.text.includes("test_loop_exit"));
   assert.ok(result.text.includes("已按上下文预算裁剪"));
 });
+
+test("P14-B: referencedContext gets TOP priority in dynamic budget, stays out of Pi .jsonl, and indexOnly mode injects lightweight policy", async () => {
+  process.env.PI_OFFLINE = "1";
+  const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p14b-ref-"));
+  const seenSystemPrompts = [];
+  const runtime = await sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => assert.fail("writes disabled"),
+      delete: async () => assert.fail("delete disabled"),
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  });
+  runtime.registerProvider("do-code", {
+    baseUrl: "http://127.0.0.1:1",
+    api: "p14b-fixture",
+    models: [{
+      id: "deepseek-v4.1-flash",
+      name: "deepseek-v4.1-flash",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 32768,
+      maxTokens: 2048,
+    }],
+    streamSimple(model, context) {
+      const system = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+        .join("\n");
+      seenSystemPrompts.push(system);
+      const message = {
+        role: "assistant",
+        content: [{ type: "text", text: "已结合引用资料作答。" }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason: "stop",
+        timestamp: Date.now(),
+        usage: {
+          input: 100,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 120,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      };
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "start", partial: { ...message, content: [] } };
+          yield { type: "done", reason: "stop", message };
+        },
+        async result() { return message; },
+      };
+    },
+  });
+  await runtime.setRuntimeApiKey("do-code", "P14B_FIXTURE_KEY");
+  const model = runtime.getModel("do-code", "deepseek-v4.1-flash");
+
+  const refMarker = "P14B_EXPLICIT_REF_MARKER_888";
+  const indexProject = {
+    sourceType: "local",
+    sourceRef: "demo/index-repo",
+    tree: "README.md\nsrc/main.py",
+    indexOnly: true,
+    files: [
+      { path: "README.md", reason: "项目说明", bytes: 40, content: "" },
+      { path: "src/main.py", reason: "核心入口", bytes: 80, content: "" },
+    ],
+  };
+
+  // 1. Priority test: referencedContext (5600 chars) + huge code + lesson + project -> referenced stays intact & FIRST.
+  const priorityCmd = {
+    exercise: false,
+    question: "对比引用内容",
+    referencedContext: [
+      {
+        kind: "project_file",
+        id: "src/main.py",
+        label: "文件：src/main.py",
+        content: `${refMarker}\n` + "def step(): pass\n".repeat(310),
+        truncated: false,
+      },
+    ],
+    codeContext: "def local_code():\n" + "    y = 2\n".repeat(160),
+    codeContextPath: "loop.py",
+    lessonContext: {
+      stepId: "loop",
+      title: "Agent Loop",
+      markdown: "章节长正文说明。\n".repeat(200),
+      truncated: false,
+    },
+    projectContext: {
+      sourceType: "local",
+      sourceRef: "demo/full",
+      tree: "src/main.py",
+      files: [{ path: "src/main.py", reason: "核心入口", content: "print('full')\n".repeat(400) }],
+    },
+    context: { step: "loop", file: "loop.py", selection: "" },
+  };
+  const blocks = buildDynamicContextBlocks(priorityCmd);
+  assert.ok(blocks.text.length <= MAX_DYNAMIC_CONTEXT_CHARS);
+  assert.ok(blocks.kinds.has("referenced"));
+  assert.ok(blocks.text.startsWith("<referenced_context>\n"));
+  assert.ok(blocks.text.includes(refMarker));
+  assert.ok(!buildTeachingPrompt(priorityCmd).includes(refMarker));
+
+  // 2. indexOnly mode emits <external_project_context mode="index"> and @文件名 guidance policy.
+  const indexSys = buildDynamicSystemPrompt({
+    exercise: false,
+    question: "项目入口在哪里？",
+    projectContext: indexProject,
+    context: { step: "tools", selection: "" },
+  });
+  assert.ok(indexSys.includes('<external_project_context mode="index">\n'));
+  assert.ok(indexSys.includes("@文件名"));
+
+  const fullSys = buildDynamicSystemPrompt({
+    exercise: false,
+    question: "项目入口在哪里？",
+    projectContext: { ...indexProject, indexOnly: false },
+    context: { step: "tools", selection: "" },
+  });
+  assert.ok(fullSys.includes("<external_project_context>\n"));
+  assert.ok(!fullSys.includes('mode="index"'));
+
+  // 3. Pi session .jsonl persistence check: referencedContext & index project never persist into .jsonl.
+  const turnCmd = {
+    v: 1,
+    type: "start",
+    runId: "p14b-t1",
+    requestId: "req-p14b-1",
+    mode: "real",
+    exercise: false,
+    question: "结合引用文件解释入口",
+    sessionScope: "course:mini-agent:1.0.0:practice-a",
+    sessionEpoch: 0,
+    modelId: "deepseek-v4.1-flash",
+    referencedContext: [
+      {
+        kind: "project_file",
+        id: "src/main.py",
+        label: "文件：src/main.py",
+        content: `def main(): return "${refMarker}"`,
+        truncated: false,
+      },
+    ],
+    projectContext: indexProject,
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      objective: "理解入口",
+      file: "loop.py",
+      version: 1,
+      selection: "",
+      packVersion: "1.0.0",
+    },
+  };
+  const { session } = await createTeachingSession(turnCmd, root, runtime, model, []);
+  try {
+    await runPrompt(session, turnCmd, [], signal, async () => {});
+  } finally {
+    session.dispose();
+  }
+  assert.equal(seenSystemPrompts.length, 1);
+  assert.ok(seenSystemPrompts[0].includes("<referenced_context>"));
+  assert.ok(seenSystemPrompts[0].includes(refMarker));
+  assert.ok(seenSystemPrompts[0].includes('<external_project_context mode="index">'));
+
+  const sessionDirs = await readdir(join(root, "sessions"));
+  const files = await readdir(join(root, "sessions", sessionDirs[0]));
+  const jsonlFile = files.find((f) => f.endsWith(".jsonl"));
+  const transcript = await readFile(join(root, "sessions", sessionDirs[0], jsonlFile), "utf8");
+  assert.ok(!transcript.includes("<referenced_context>"));
+  assert.ok(!transcript.includes(refMarker));
+  assert.ok(!transcript.includes("<external_project_context"));
+  assert.ok(transcript.includes("结合引用文件解释入口"));
+
+  // 4. Offline simulated replies cite @ references & index mode cleanly.
+  const courseReply = simulateCourseGuidance(turnCmd).join("");
+  assert.ok(courseReply.includes("文件：src/main.py"));
+  assert.ok(courseReply.includes("轻量目录索引模式"));
+
+  const nodeReply = simulateNodeGuidance(
+    {
+      packId: "agent-development",
+      packTitle: "Agent 开发",
+      nodeId: "tools",
+      title: "工具调用",
+      type: "concept",
+      summary: "摘要",
+      markdown: "正文",
+    },
+    indexProject,
+    {
+      question: "对比入口",
+      referencedContext: turnCmd.referencedContext,
+    },
+  );
+  assert.ok(nodeReply.includes("文件：src/main.py"));
+  assert.ok(nodeReply.includes("轻量目录索引模式"));
+
+  const graphReply = simulateGraphGuidance(
+    {
+      packId: "agent-development",
+      packTitle: "Agent 开发",
+      packSummary: "概述",
+      neighbors: [],
+    },
+    "对比节点",
+    { referencedContext: [{ kind: "node", id: "loop", label: "知识点：Agent Loop", content: "正文" }] },
+  ).join("");
+  assert.ok(graphReply.includes("知识点：Agent Loop"));
+});

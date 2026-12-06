@@ -116,6 +116,8 @@ export interface NodeStudyMainProps {
   onRetry: () => void;
   onUpdated: (next: NodeStudyData) => void;
   onDigestChange: (digest: ProjectDigest | null) => void;
+  includeFullProjectDigest?: boolean;
+  onIncludeFullProjectDigestChange?: (include: boolean) => void;
   onQuoteToTutor?: (snippet: string) => void;
 }
 
@@ -126,6 +128,8 @@ export function NodeStudyMain({
   onRetry,
   onUpdated,
   onDigestChange,
+  includeFullProjectDigest,
+  onIncludeFullProjectDigestChange,
   onQuoteToTutor,
 }: NodeStudyMainProps) {
   const [editing, setEditing] = useState(false);
@@ -280,6 +284,8 @@ export function NodeStudyMain({
             digestBasePath={nodePath}
             resources={node.resources}
             digest={node.digest ?? null}
+            includeFullDigest={includeFullProjectDigest}
+            onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
             onDigestChange={onDigestChange}
           />
           <article className="lesson-guide node-study-reading" ref={readingRef}>

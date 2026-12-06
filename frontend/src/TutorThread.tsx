@@ -16,6 +16,24 @@ export type TutorTurn = {
   reply: TutorReply;
 };
 
+export type TutorReferenceOption = {
+  kind: "chapter" | "node" | "project_file";
+  id: string;
+  packId?: string;
+  label: string;
+  sublabel?: string;
+};
+
+export type SaveNoteTarget = {
+  packId: string;
+  nodeId: string;
+  title: string;
+};
+
+export function referenceOptionKey(item: Pick<TutorReferenceOption, "kind" | "id" | "packId">): string {
+  return `${item.kind}:${item.packId ?? ""}:${item.id}`;
+}
+
 type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
 type QuickPromptItem = { text: string; intent: QuickPromptIntent };
 
@@ -71,6 +89,32 @@ function extractNodeText(node: ReactNode): string {
   return "";
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand when clipboard API is blocked.
+  }
+  try {
+    const helper = document.createElement("textarea");
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.opacity = "0";
+    document.body.appendChild(helper);
+    helper.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(helper);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -82,25 +126,10 @@ function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) 
   async function handleCopy() {
     const text = extractNodeText(children).replace(/\n$/, "");
     if (!text) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const helper = document.createElement("textarea");
-        helper.value = text;
-        helper.setAttribute("readonly", "");
-        helper.style.position = "fixed";
-        helper.style.opacity = "0";
-        document.body.appendChild(helper);
-        helper.select();
-        document.execCommand("copy");
-        document.body.removeChild(helper);
-      }
+    if (await copyTextToClipboard(text)) {
       setCopied(true);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard may be restricted.
     }
   }
 
@@ -115,6 +144,135 @@ function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) 
         {copied ? "已复制" : "复制"}
       </button>
       <pre {...rest}>{children}</pre>
+    </div>
+  );
+}
+
+function TutorReplyActions({
+  text,
+  saveTargets,
+  onSaveToNote,
+}: {
+  text: string;
+  saveTargets?: SaveNoteTarget[];
+  onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedLabel, setSavedLabel] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  const saveWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && saveWrapRef.current?.contains(event.target)) return;
+      setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  async function handleCopyReply() {
+    if (await copyTextToClipboard(text)) {
+      setCopied(true);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    }
+  }
+
+  async function handleSaveTarget(target: SaveNoteTarget) {
+    if (!onSaveToNote || saving) return;
+    setSaving(true);
+    setSaveError("");
+    setMenuOpen(false);
+    try {
+      await onSaveToNote(target, text);
+      setSavedLabel(saveTargets && saveTargets.length === 1 ? "✓ 已存笔记" : `✓ 已存入「${target.title}」`);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "保存笔记失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const targets = saveTargets ?? [];
+  const canSave = Boolean(onSaveToNote && targets.length > 0);
+  const singleTarget = targets.length === 1 ? targets[0] : undefined;
+
+  return (
+    <div className="tutor-card-actions" role="group" aria-label="回复操作">
+      <button
+        type="button"
+        className="tutor-card-action-btn"
+        onClick={() => void handleCopyReply()}
+      >
+        {copied ? "已复制" : "复制回答"}
+      </button>
+      {canSave && (
+        <div className="tutor-save-wrap" ref={saveWrapRef}>
+          {singleTarget ? (
+            <button
+              type="button"
+              className={"tutor-card-action-btn" + (savedLabel ? " is-saved" : "")}
+              disabled={saving}
+              title={`追加到「${singleTarget.title}」个人笔记`}
+              onClick={() => void handleSaveTarget(singleTarget)}
+            >
+              {saving ? "保存中…" : savedLabel || "存为笔记"}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={"tutor-card-action-btn" + (savedLabel ? " is-saved" : "")}
+                disabled={saving}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => {
+                  setMenuOpen((value) => !value);
+                  setSaveError("");
+                }}
+              >
+                {saving ? "保存中…" : savedLabel || "存为笔记 ▾"}
+              </button>
+              {menuOpen && (
+                <div className="tutor-save-menu" role="menu" aria-label="选择目标知识点">
+                  <small className="tutor-save-menu-head">追加到知识点笔记</small>
+                  {targets.map((target) => (
+                    <button
+                      key={`${target.packId}/${target.nodeId}`}
+                      type="button"
+                      role="menuitem"
+                      className="tutor-save-menu-item"
+                      onClick={() => void handleSaveTarget(target)}
+                    >
+                      {target.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {saveError && <small className="tutor-action-error" role="alert">{saveError}</small>}
     </div>
   );
 }
@@ -145,6 +303,8 @@ export interface TutorThreadProps {
   onExplainRelation: (relation: components["schemas"]["RelationRef"]) => void;
   onApprove: (runId: string, callId: string, allow: boolean) => void;
   onProposal: (id: string) => void;
+  saveNoteTargets?: SaveNoteTarget[];
+  onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
 }
 
 function buildQuickPrompts(
@@ -225,6 +385,8 @@ export function TutorThread({
   onExplainRelation,
   onApprove,
   onProposal,
+  saveNoteTargets,
+  onSaveToNote,
 }: TutorThreadProps) {
   const [showEarlier, setShowEarlier] = useState(false);
   const logRef = useRef<HTMLElement>(null);
@@ -364,6 +526,13 @@ export function TutorThread({
                 </small>
               )}
             </details>
+          )}
+          {visible.status === "completed" && visible.text.trim() && (
+            <TutorReplyActions
+              text={visible.text}
+              saveTargets={saveNoteTargets}
+              onSaveToNote={onSaveToNote}
+            />
           )}
         </div>
         {isLatest && visible.status === "completed" && !busy && canSend && (
@@ -553,6 +722,9 @@ export interface TutorContextBarProps {
   testPassed?: boolean;
   nodeContext?: NodeMentorContext;
   projectDigest?: ProjectDigest | null;
+  includeFullProjectDigest?: boolean;
+  references?: TutorReferenceOption[];
+  onRemoveReference?: (key: string) => void;
   boundLocal?: boolean;
   actualMode?: "simulated" | "real";
   onClearSelection?: () => void;
@@ -577,6 +749,9 @@ export function TutorContextBar({
   testPassed,
   nodeContext,
   projectDigest,
+  includeFullProjectDigest,
+  references,
+  onRemoveReference,
   boundLocal,
   actualMode,
   onClearSelection,
@@ -706,10 +881,38 @@ export function TutorContextBar({
         </span>
       )}
       {projectDigest && !showingGraph && (
-        <span className="tutor-context-chip is-project" title={projectDigest.sourceRef}>
-          项目已读 · {projectDigest.files.length} 文件
+        <span
+          className="tutor-context-chip is-project"
+          title={
+            includeFullProjectDigest
+              ? `${projectDigest.sourceRef} · 每轮附带全部核心源码摘要`
+              : `${projectDigest.sourceRef} · 默认仅注入目录树与文件索引，可用 @文件名 点读源码`
+          }
+        >
+          {includeFullProjectDigest
+            ? `项目全量摘要 · ${projectDigest.files.length} 文件`
+            : `项目索引 · ${projectDigest.files.length} 文件`}
         </span>
       )}
+      {references && references.map((item) => {
+        const key = referenceOptionKey(item);
+        return (
+          <span key={key} className="tutor-context-chip is-reference" title={item.sublabel ? `${item.sublabel} · ${item.label}` : item.label}>
+            <span>@{item.label}</span>
+            {onRemoveReference && (
+              <button
+                type="button"
+                className="tutor-context-clear"
+                aria-label={`移除引用 ${item.label}`}
+                title={`移除引用 ${item.label}`}
+                onClick={() => onRemoveReference(key)}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        );
+      })}
     </div>
   );
 }

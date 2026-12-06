@@ -385,3 +385,97 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert db.execute("PRAGMA user_version").fetchone() == (11,)
 
 
+def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    with TestClient(app, base_url=BASE) as client:
+        # Unpaired request -> 403
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/append",
+            json={"markdown": "未登录追加"},
+            headers={"Origin": BASE},
+        ).status_code == 403
+
+        pair(client)
+        # Invalid CSRF -> 403
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/append",
+            json={"markdown": "无效 CSRF"},
+            headers={"X-CSRF-Token": "invalid"},
+        ).status_code == 403
+
+        # Missing node / pack -> 404
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/nonexistent/append",
+            json={"markdown": "内容"},
+        ).status_code == 404
+        assert client.post(
+            "/api/knowledge/nodes/nonexistent-pack/tools/append",
+            json={"markdown": "内容"},
+        ).status_code == 404
+
+        # Blank / null-byte / invalid heading -> 422
+        for bad_body in (
+            {"markdown": "   \n  "},
+            {"markdown": "contains\x00null"},
+            {"markdown": "valid", "heading": "bad\nheading"},
+            {"markdown": "valid", "extra": 1},
+        ):
+            assert client.post(
+                "/api/knowledge/nodes/agent-development/tools/append",
+                json=bad_body,
+            ).status_code == 422, bad_body
+
+        # Happy path: appends standard heading & preserves default resources, lights up graph notedNodeIds.
+        before = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert before["hasOverride"] is False
+        orig_resources = before["resources"]
+
+        appended = client.post(
+            "/api/knowledge/nodes/agent-development/tools/append",
+            json={"markdown": "- 工具调用把模型决策和宿主执行解耦。\n- 通过 `call_id` 关联返回结果。"},
+        )
+        assert appended.status_code == 200, appended.text
+        view = appended.json()
+        assert view["hasOverride"] is True
+        assert view["resources"] == orig_resources
+        assert "### 导师要点（" in view["markdown"]
+        assert "工具调用把模型决策和宿主执行解耦" in view["markdown"]
+        assert "tools" in client.get("/api/knowledge/graph?pack=agent-development").json()["notedNodeIds"]
+
+        # Custom heading append also works.
+        appended2 = client.post(
+            "/api/knowledge/nodes/agent-development/tools/append",
+            json={"markdown": "补充一条避坑要点。", "heading": "实战避坑"},
+        )
+        assert appended2.status_code == 200, appended2.text
+        assert "### 实战避坑\n\n补充一条避坑要点。" in appended2.json()["markdown"]
+
+        # Overflow > 32 KiB -> 422 without silently truncating or modifying existing content!
+        large_base = "a" * 31_500
+        assert client.put(
+            "/api/knowledge/nodes/agent-development/loop",
+            json={"markdown": large_base, "resources": []},
+        ).status_code == 200
+        overflow = client.post(
+            "/api/knowledge/nodes/agent-development/loop/append",
+            json={"markdown": "b" * 1_500},
+        )
+        assert overflow.status_code == 422, overflow.text
+        assert "32 KiB" in overflow.json()["detail"]
+        unchanged = client.get("/api/knowledge/nodes/agent-development/loop").json()
+        assert unchanged["markdown"] == large_base
+
+    # Persists across server restart without DB migration.
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        reloaded = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert reloaded["hasOverride"] is True
+        assert "工具调用把模型决策和宿主执行解耦" in reloaded["markdown"]
+        assert "### 实战避坑" in reloaded["markdown"]
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (11,)
+
+

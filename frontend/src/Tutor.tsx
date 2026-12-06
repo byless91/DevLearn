@@ -1,10 +1,19 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
 import { api } from "./api";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
-import { TutorBadgeIcon, TutorContextBar, TutorThread, type TutorReply, type TutorTurn } from "./TutorThread";
+import {
+  referenceOptionKey,
+  TutorBadgeIcon,
+  TutorContextBar,
+  TutorThread,
+  type SaveNoteTarget,
+  type TutorReferenceOption,
+  type TutorReply,
+  type TutorTurn,
+} from "./TutorThread";
 
 export interface TutorProps {
   ref?: Ref<TutorControls>;
@@ -17,6 +26,10 @@ export interface TutorProps {
   project: string;
   offlineOnly: boolean;
   projectDigest?: ProjectDigest | null;
+  includeFullProjectDigest?: boolean;
+  referenceOptions?: TutorReferenceOption[];
+  saveNoteTargets?: SaveNoteTarget[];
+  onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
   step: string;
   lessons?: { id: string; title: string }[];
   file?: string;
@@ -57,6 +70,13 @@ export interface TutorControls {
 
 const MAX_MEMORY_TURNS = 40;
 const MAX_QUESTION_CHARS = 1500;
+const MAX_REFERENCES = 3;
+const REF_GROUP_ORDER = ["chapter", "node", "project_file"] as const;
+const REF_GROUP_LABELS: Record<TutorReferenceOption["kind"], string> = {
+  chapter: "章节",
+  node: "知识点",
+  project_file: "项目文件",
+};
 const terminal = (s: string) => ["completed", "failed", "cancelled"].includes(s);
 const labels: Record<TutorReply["status"], string> = {
   starting: "正在启动",
@@ -118,6 +138,13 @@ export function Tutor(props: TutorProps) {
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
+  const [selectedRefsByScope, setSelectedRefsByScope] = useState<Record<string, TutorReferenceOption[]>>({});
+  const [refPicker, setRefPicker] = useState<
+    | null
+    | { mode: "mention"; start: number; end: number; query: string }
+    | { mode: "button"; query: string }
+  >(null);
+  const [refActiveIndex, setRefActiveIndex] = useState(0);
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
@@ -125,6 +152,8 @@ export function Tutor(props: TutorProps) {
   const [resetting, setResetting] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerBoxRef = useRef<HTMLDivElement>(null);
+  const refSearchInputRef = useRef<HTMLInputElement>(null);
   const notifiedRuns = useRef(new Set<string>());
   const scopeEpochs = useRef<Record<string, number>>({});
   const isNode = Boolean(props.nodeContext);
@@ -162,6 +191,36 @@ export function Tutor(props: TutorProps) {
     !isNode && !props.showingGraph && !props.selection.trim()
     && props.autoCodeContext?.trim() && !dismissedAutoCode[lessonContextKey],
   );
+  const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
+  const activeRefs = (selectedRefsByScope[canonicalScope] ?? []).filter((item) =>
+    item.kind !== "project_file" || (!props.showingGraph && validProjectFilePaths.has(item.id)),
+  );
+  const activeRefKeys = new Set(activeRefs.map(referenceOptionKey));
+  const referenceOptions = props.referenceOptions ?? [];
+  const filteredRefGroups = (() => {
+    const q = (refPicker?.query ?? "").trim().toLowerCase();
+    const groups: { kind: TutorReferenceOption["kind"]; label: string; items: TutorReferenceOption[] }[] = [];
+    for (const kind of REF_GROUP_ORDER) {
+      const items = referenceOptions.filter((option) => {
+        if (option.kind !== kind) return false;
+        if (activeRefKeys.has(referenceOptionKey(option))) return false;
+        if (!q) return true;
+        return (
+          option.label.toLowerCase().includes(q)
+          || option.id.toLowerCase().includes(q)
+          || (option.sublabel ?? "").toLowerCase().includes(q)
+        );
+      });
+      if (items.length > 0) {
+        groups.push({ kind, label: REF_GROUP_LABELS[kind], items });
+      }
+    }
+    return groups;
+  })();
+  const flatFilteredRefs = filteredRefGroups.flatMap((group) => group.items);
+  const safeRefActiveIndex = flatFilteredRefs.length > 0
+    ? Math.min(refActiveIndex, flatFilteredRefs.length - 1)
+    : 0;
 
   useEffect(() => {
     let active = true;
@@ -187,7 +246,18 @@ export function Tutor(props: TutorProps) {
 
   useEffect(() => {
     setIncludeLessonContext(true);
+    setRefPicker(null);
   }, [lessonContextKey]);
+
+  useEffect(() => {
+    if (!refPicker) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && composerBoxRef.current?.contains(event.target)) return;
+      setRefPicker(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [refPicker]);
 
   useEffect(() => {
     if (!props.sessionsClearedTick) return;
@@ -195,6 +265,8 @@ export function Tutor(props: TutorProps) {
     scopeEpochs.current = {};
     setThreads({});
     setDrafts({});
+    setSelectedRefsByScope({});
+    setRefPicker(null);
     setCompactionByScope({});
     setFailure(undefined);
     show(undefined);
@@ -444,6 +516,13 @@ export function Tutor(props: TutorProps) {
       scopeEpochs.current[result.scope] = result.sessionEpoch;
       setThreads((previous) => ({ ...previous, [result.scope]: [] }));
       setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
+      setSelectedRefsByScope((previous) => {
+        if (!(result.scope in previous)) return previous;
+        const next = { ...previous };
+        delete next[result.scope];
+        return next;
+      });
+      setRefPicker(null);
       setCompactionByScope((previous) => {
         if (!(result.scope in previous)) return previous;
         const next = { ...previous };
@@ -461,6 +540,78 @@ export function Tutor(props: TutorProps) {
     }
   }
 
+  function pickReference(item: TutorReferenceOption) {
+    if (activeRefs.length >= MAX_REFERENCES) {
+      setRefPicker(null);
+      return;
+    }
+    const itemKey = referenceOptionKey(item);
+    setSelectedRefsByScope((previous) => {
+      const list = previous[canonicalScope] ?? [];
+      if (list.some((existing) => referenceOptionKey(existing) === itemKey) || list.length >= MAX_REFERENCES) {
+        return previous;
+      }
+      return { ...previous, [canonicalScope]: [...list, item] };
+    });
+    if (refPicker?.mode === "mention") {
+      const before = prompt.slice(0, refPicker.start);
+      const after = prompt.slice(refPicker.end);
+      const nextText = (before.endsWith(" ") && after.startsWith(" "))
+        ? before + after.slice(1)
+        : before + after;
+      setDrafts((previous) => ({ ...previous, [canonicalScope]: nextText }));
+      const nextCaret = before.length;
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
+    } else {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+    setRefPicker(null);
+    setRefActiveIndex(0);
+  }
+
+  function removeReference(key: string) {
+    setSelectedRefsByScope((previous) => {
+      const list = previous[canonicalScope] ?? [];
+      const next = list.filter((item) => referenceOptionKey(item) !== key);
+      if (next.length === list.length) return previous;
+      return { ...previous, [canonicalScope]: next };
+    });
+  }
+
+  function handleReferenceKeyNavigation(event: ReactKeyboardEvent): boolean {
+    if (!refPicker) return false;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setRefPicker(null);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return true;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setRefActiveIndex((idx) => (flatFilteredRefs.length > 0 ? (idx + 1) % flatFilteredRefs.length : 0));
+      return true;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setRefActiveIndex((idx) => (flatFilteredRefs.length > 0 ? (idx - 1 + flatFilteredRefs.length) % flatFilteredRefs.length : 0));
+      return true;
+    }
+    if ((event.key === "Enter" && !event.ctrlKey && !event.metaKey) || (event.key === "Tab" && refPicker.mode === "mention")) {
+      if (flatFilteredRefs.length > 0 && activeRefs.length < MAX_REFERENCES) {
+        event.preventDefault();
+        pickReference(flatFilteredRefs[safeRefActiveIndex]);
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function send(relation?: RelationRef, overrideQuestion?: string, selectionOverride?: string) {
     const outgoing = (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
     const outgoingSelection = selectionOverride !== undefined ? selectionOverride.slice(0, 2048) : props.selection;
@@ -468,6 +619,7 @@ export function Tutor(props: TutorProps) {
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
     setBusy(true);
+    setRefPicker(null);
     fail("");
     setCompactionByScope((previous) => {
       if (!(canonicalScope in previous)) return previous;
@@ -480,6 +632,16 @@ export function Tutor(props: TutorProps) {
         !relation && !isNode && !props.showingGraph && !outgoingSelection.trim() && autoCodeActive && props.autoCodeContext?.trim(),
       );
       const attachTestSummary = Boolean(!relation && !isNode && !props.showingGraph && props.testSummary?.trim());
+      const outgoingRefs = !relation && activeRefs.length > 0
+        ? activeRefs.map((item) => ({
+            kind: item.kind,
+            id: item.id,
+            ...(item.kind === "node" && item.packId ? { packId: item.packId } : {}),
+          }))
+        : undefined;
+      const includeFullDigest = Boolean(
+        !relation && !props.showingGraph && props.projectDigest && props.includeFullProjectDigest,
+      );
       const payload = relation
         ? {
           key: crypto.randomUUID(),
@@ -492,6 +654,7 @@ export function Tutor(props: TutorProps) {
             mode: actualMode,
             question: outgoing,
             teachingStyle,
+            ...(outgoingRefs ? { references: outgoingRefs } : {}),
             graph: {
               packId: graphPackId,
               ...(props.graphContext?.nodeId ? { nodeId: props.graphContext.nodeId } : {}),
@@ -504,6 +667,8 @@ export function Tutor(props: TutorProps) {
               question: outgoing,
               teachingStyle,
               ...(outgoingSelection.trim() ? { selection: outgoingSelection } : {}),
+              ...(outgoingRefs ? { references: outgoingRefs } : {}),
+              ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
             }
             : {
@@ -517,6 +682,8 @@ export function Tutor(props: TutorProps) {
               mode: actualMode,
               exercise: false,
               includeLessonContext: Boolean(props.hasLessonContent && includeLessonContext),
+              ...(outgoingRefs ? { references: outgoingRefs } : {}),
+              ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               question: outgoing,
               ...(props.disk
                 ? {
@@ -533,6 +700,9 @@ export function Tutor(props: TutorProps) {
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
         setDrafts((previous) => ({ ...previous, [canonicalScope]: "" }));
+      }
+      if (outgoingRefs) {
+        setSelectedRefsByScope((previous) => ({ ...previous, [canonicalScope]: [] }));
       }
       await attach(
         created,
@@ -660,6 +830,8 @@ export function Tutor(props: TutorProps) {
           void api("/runs/" + runId + "/approval", { callId, allow }).catch((e) => fail(String(e)));
         }}
         onProposal={props.onProposal}
+        saveNoteTargets={props.saveNoteTargets}
+        onSaveToNote={props.onSaveToNote}
       />
       <form
         className="tutor-composer"
@@ -689,10 +861,76 @@ export function Tutor(props: TutorProps) {
           testPassed={isNode || props.showingGraph ? undefined : props.testPassed}
           nodeContext={props.nodeContext}
           projectDigest={props.showingGraph ? null : props.projectDigest}
+          includeFullProjectDigest={props.includeFullProjectDigest}
+          references={activeRefs}
+          onRemoveReference={removeReference}
           boundLocal={boundLocal}
           actualMode={actualMode}
           onClearSelection={props.showingGraph ? undefined : props.onClearSelection}
         />
+        <div className="tutor-composer-wrap" ref={composerBoxRef}>
+          {refPicker && (
+            <div className="tutor-ref-popover" role="listbox" aria-label="选择引用资料">
+              {refPicker.mode === "button" ? (
+                <div className="tutor-ref-head">
+                  <input
+                    ref={refSearchInputRef}
+                    type="search"
+                    className="tutor-ref-search"
+                    aria-label="筛选引用资料"
+                    placeholder="搜索章节、知识点或项目文件…"
+                    value={refPicker.query}
+                    onChange={(event) => {
+                      setRefPicker({ mode: "button", query: event.target.value });
+                      setRefActiveIndex(0);
+                    }}
+                    onKeyDown={(event) => {
+                      handleReferenceKeyNavigation(event);
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="tutor-ref-head is-mention">
+                  <span>引用资料{refPicker.query ? `：@${refPicker.query}` : ""}</span>
+                  <small>↑↓ 选择 · Enter 确认</small>
+                </div>
+              )}
+              {activeRefs.length >= MAX_REFERENCES ? (
+                <p className="tutor-ref-empty">本轮已达到最多 {MAX_REFERENCES} 项引用上限，请先移除已有标签。</p>
+              ) : filteredRefGroups.length === 0 ? (
+                <p className="tutor-ref-empty">无匹配的章节、知识点或已读项目文件。</p>
+              ) : (
+                <div className="tutor-ref-list">
+                  {filteredRefGroups.map((group) => (
+                    <div key={group.kind} className="tutor-ref-group">
+                      <small className="tutor-ref-group-label">{group.label}</small>
+                      {group.items.map((item) => {
+                        const flatIdx = flatFilteredRefs.indexOf(item);
+                        const isActive = flatIdx === safeRefActiveIndex;
+                        return (
+                          <button
+                            key={referenceOptionKey(item)}
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            className={"tutor-ref-option" + (isActive ? " is-active" : "")}
+                            onMouseEnter={() => setRefActiveIndex(flatIdx)}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              pickReference(item);
+                            }}
+                          >
+                            <span className="tutor-ref-option-label">{item.label}</span>
+                            {item.sublabel && <small className="tutor-ref-option-sub">{item.sublabel}</small>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         <div className="tutor-composer-box">
           <textarea
             ref={textareaRef}
@@ -702,13 +940,16 @@ export function Tutor(props: TutorProps) {
             placeholder={
               props.showingGraph
                 ? (props.graphContext
-                  ? `围绕「${props.graphContext.nodeTitle}」或当前图谱自由提问（Ctrl+Enter 发送）`
-                  : "针对当前知识图谱自由提问（Ctrl+Enter 发送）")
+                  ? `围绕「${props.graphContext.nodeTitle}」或当前图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）`
+                  : "针对当前知识图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）")
                 : props.nodeContext
-                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（Ctrl+Enter 发送）`
-                  : (props.courseQuestion || "输入你想问的问题（Ctrl+Enter 发送）")
+                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
+                  : (props.courseQuestion || "输入你想问的问题（输入 @ 引用，Ctrl+Enter 发送）")
             }
             onKeyDown={(e) => {
+              if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) {
+                return;
+              }
               if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                 e.preventDefault();
                 void send();
@@ -717,10 +958,46 @@ export function Tutor(props: TutorProps) {
             onChange={(e) => {
               const text = e.target.value;
               setDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
+              if (!diskAssist && referenceOptions.length > 0) {
+                const caret = e.target.selectionStart ?? text.length;
+                const before = text.slice(0, caret);
+                const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+                if (match) {
+                  const query = match[1];
+                  const start = caret - query.length - 1;
+                  setRefPicker({ mode: "mention", start, end: caret, query });
+                  setRefActiveIndex(0);
+                  return;
+                }
+              }
+              if (refPicker?.mode === "mention") {
+                setRefPicker(null);
+              }
             }}
           />
           <div className="tutor-composer-foot">
             <div className="tutor-composer-controls">
+              {!diskAssist && referenceOptions.length > 0 && (
+                <button
+                  type="button"
+                  className="tutor-ref-trigger"
+                  aria-haspopup="listbox"
+                  aria-expanded={Boolean(refPicker)}
+                  disabled={busy || activeRefs.length >= MAX_REFERENCES}
+                  title={activeRefs.length >= MAX_REFERENCES ? "单轮最多挂载 3 项引用" : "按 @ 或点击挂载章节、知识点或项目文件"}
+                  onClick={() => {
+                    if (refPicker) {
+                      setRefPicker(null);
+                    } else {
+                      setRefPicker({ mode: "button", query: "" });
+                      setRefActiveIndex(0);
+                      requestAnimationFrame(() => refSearchInputRef.current?.focus());
+                    }
+                  }}
+                >
+                  + 引用{activeRefs.length > 0 ? ` (${activeRefs.length}/3)` : ""}
+                </button>
+              )}
               {boundLocal ? (
                 <>
                   <select
@@ -792,6 +1069,7 @@ export function Tutor(props: TutorProps) {
               发送提问
             </button>
           </div>
+        </div>
         </div>
         {realBlocked && !diskAssist && (
           <small className="tutor-tool-note">未配置 DoCode 密钥，当前仅可使用离线演示。</small>

@@ -1968,6 +1968,66 @@
         }
       }
     },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/append": {
+      "post": {
+        "summary": "Append Node Study",
+        "operationId": "append_node_study_api_knowledge_nodes__pack_id___node_id__append_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeStudyAppend"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStudyView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/knowledge/nodes/{pack_id}/{node_id}/digest": {
       "get": {
         "summary": "Get Node Digest",
@@ -5033,6 +5093,34 @@
         ],
         "title": "NodeRef"
       },
+      "NodeStudyAppend": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Markdown"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "markdown"
+        ],
+        "title": "NodeStudyAppend"
+      },
       "NodeStudyUpdate": {
         "properties": {
           "markdown": {
@@ -6263,6 +6351,19 @@
             "title": "Includelessoncontext",
             "default": true
           },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/TutorReference"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "References"
+          },
+          "includeFullProjectDigest": {
+            "type": "boolean",
+            "title": "Includefullprojectdigest",
+            "default": false
+          },
           "codeContext": {
             "anyOf": [
               {
@@ -6607,6 +6708,44 @@
           "nodeTitle"
         ],
         "title": "TaggedNode"
+      },
+      "TutorReference": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chapter",
+              "node",
+              "project_file"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "packId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "TutorReference"
       },
       "TutorSettings": {
         "properties": {

@@ -3,6 +3,7 @@ import { api } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
 import { Tutor, type TutorControls } from "./Tutor";
+import type { SaveNoteTarget, TutorReferenceOption } from "./TutorThread";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
@@ -83,6 +84,7 @@ export function Workspace() {
   const [zoneDraftError, setZoneDraftError] = useState("");
   const [project, setProject] = useState(initialZone === defaultZone ? builtin : "");
   const [projectDigest, setProjectDigest] = useState<ProjectDigest | null>(null);
+  const [fullProjectDigestByScope, setFullProjectDigestByScope] = useState<Record<string, boolean>>({});
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [contentVisible, setContentVisible] = useState(false);
@@ -922,6 +924,150 @@ export function Workspace() {
   const selectionScopeKey = nodeStudyActive && nodeStudyTarget
     ? `node/${nodeStudyTarget.packId}/${nodeStudyTarget.nodeId}`
     : lessonKey;
+  const activeDigestScope = nodeStudyActive && nodeStudy
+    ? `node:${nodeStudy.packId}:${nodeStudy.nodeId}`
+    : `course:${project}`;
+  const activeProjectDigest = nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest;
+  const includeFullProjectDigest = Boolean(activeProjectDigest && fullProjectDigestByScope[activeDigestScope]);
+
+  function setIncludeFullProjectDigestFor(scopeKey: string, next: boolean) {
+    setFullProjectDigestByScope((previous) => ({ ...previous, [scopeKey]: next }));
+  }
+
+  const tutorReferenceOptions = useMemo<TutorReferenceOption[]>(() => {
+    const items: TutorReferenceOption[] = [];
+    if (!graphVisible && !nodeStudyActive && course) {
+      course.lessons.forEach((lesson, idx) => {
+        if (lesson.id === step) return;
+        items.push({
+          kind: "chapter",
+          id: lesson.id,
+          label: lesson.title,
+          sublabel: `第 ${idx + 1} 章`,
+        });
+      });
+    }
+    if (graphVisible) {
+      if (knowledge) {
+        for (const node of knowledge.nodes) {
+          items.push({
+            kind: "node",
+            id: node.id,
+            packId: knowledge.packId,
+            label: node.title,
+            sublabel: knowledge.title,
+          });
+        }
+      }
+    } else if (nodeStudyActive && nodeStudy) {
+      if (knowledge && knowledge.packId === nodeStudy.packId) {
+        for (const node of knowledge.nodes) {
+          if (node.id === nodeStudy.nodeId) continue;
+          items.push({
+            kind: "node",
+            id: node.id,
+            packId: knowledge.packId,
+            label: node.title,
+            sublabel: knowledge.title,
+          });
+        }
+      } else {
+        const seenNodes = new Set<string>();
+        for (const neighbor of nodeStudy.neighbors) {
+          if (seenNodes.has(neighbor.id)) continue;
+          seenNodes.add(neighbor.id);
+          items.push({
+            kind: "node",
+            id: neighbor.id,
+            packId: nodeStudy.packId,
+            label: neighbor.title,
+            sublabel: nodeStudy.packTitle,
+          });
+        }
+      }
+    } else if (course && knowledge && knowledge.packId === course.knowledgePack) {
+      for (const node of knowledge.nodes) {
+        items.push({
+          kind: "node",
+          id: node.id,
+          packId: knowledge.packId,
+          label: node.title,
+          sublabel: knowledge.title,
+        });
+      }
+    }
+    if (!graphVisible && activeProjectDigest) {
+      for (const fileItem of activeProjectDigest.files) {
+        items.push({
+          kind: "project_file",
+          id: fileItem.path,
+          label: fileItem.path,
+          sublabel: fileItem.reason,
+        });
+      }
+    }
+    return items;
+  }, [graphVisible, nodeStudyActive, nodeStudy, course, step, knowledge, activeProjectDigest]);
+
+  const saveNoteTargets = useMemo<SaveNoteTarget[]>(() => {
+    if (nodeStudyActive && nodeStudy) {
+      return [{ packId: nodeStudy.packId, nodeId: nodeStudy.nodeId, title: nodeStudy.title }];
+    }
+    if (graphVisible) {
+      if (graphContext?.nodeId) {
+        return [{
+          packId: knowledge?.packId ?? graphPack,
+          nodeId: graphContext.nodeId,
+          title: graphContext.nodeTitle,
+        }];
+      }
+      if (knowledge) {
+        return knowledge.nodes.map((node) => ({
+          packId: knowledge.packId,
+          nodeId: node.id,
+          title: node.title,
+        }));
+      }
+      return [];
+    }
+    if (course && chapter) {
+      const packId = course.knowledgePack;
+      if (chapter.knowledgeIds.length > 0) {
+        return chapter.knowledgeIds.map((id) => {
+          const matched = knowledge?.packId === packId
+            ? knowledge.nodes.find((node) => node.id === id)
+            : undefined;
+          return { packId, nodeId: id, title: matched?.title ?? id };
+        });
+      }
+      if (knowledge && knowledge.packId === packId) {
+        return knowledge.nodes.map((node) => ({
+          packId: knowledge.packId,
+          nodeId: node.id,
+          title: node.title,
+        }));
+      }
+    }
+    return [];
+  }, [nodeStudyActive, nodeStudy, graphVisible, graphContext, knowledge, graphPack, course, chapter]);
+
+  async function handleSaveReplyToNote(target: SaveNoteTarget, markdown: string) {
+    const updated: NodeStudyData = await api(
+      `/knowledge/nodes/${target.packId}/${target.nodeId}/append`,
+      { markdown },
+    );
+    setNodeStudy((previous) => (
+      previous && previous.packId === updated.packId && previous.nodeId === updated.nodeId
+        ? updated
+        : previous
+    ));
+    setKnowledge((previous) => {
+      if (!previous || previous.packId !== updated.packId) return previous;
+      const currentIds = previous.notedNodeIds ?? [];
+      if (currentIds.includes(updated.nodeId)) return previous;
+      return { ...previous, notedNodeIds: [...currentIds, updated.nodeId].sort() };
+    });
+  }
 
   function quoteToTutor(snippet: string) {
     const trimmed = snippet.trim().slice(0, 1200);
@@ -1193,7 +1339,18 @@ export function Workspace() {
                 return previous;
               });
             }}
-            onDigestChange={(digest) => setNodeStudy((previous) => previous ? { ...previous, digest } : previous)}
+            onDigestChange={(digest) => {
+              setNodeStudy((previous) => previous ? { ...previous, digest } : previous);
+              if (!digest && nodeStudy) {
+                setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, false);
+              }
+            }}
+            includeFullProjectDigest={Boolean(nodeStudy && fullProjectDigestByScope[`node:${nodeStudy.packId}:${nodeStudy.nodeId}`])}
+            onIncludeFullProjectDigestChange={(include) => {
+              if (nodeStudy) {
+                setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, include);
+              }
+            }}
             onQuoteToTutor={quoteToTutor}
           />
         )}
@@ -1247,11 +1404,16 @@ export function Workspace() {
             changeBusy={changeBusy}
             changeError={changeError}
             projectDigest={projectDigest}
+            includeFullProjectDigest={Boolean(fullProjectDigestByScope[`course:${project}`])}
+            onIncludeFullProjectDigestChange={(include) => setIncludeFullProjectDigestFor(`course:${project}`, include)}
             trustedCustomCourse={trustedCustomCourses.includes(course.id)}
             onTrustCustomCourse={() =>
               setTrustedCustomCourses((previous) => (previous.includes(course.id) ? previous : [...previous, course.id]))
             }
-            onProjectDigestChange={setProjectDigest}
+            onProjectDigestChange={(digest) => {
+              setProjectDigest(digest);
+              if (!digest) setIncludeFullProjectDigestFor(`course:${project}`, false);
+            }}
             onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
@@ -1313,7 +1475,11 @@ export function Workspace() {
           } : undefined}
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
-          projectDigest={nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest}
+          projectDigest={activeProjectDigest}
+          includeFullProjectDigest={includeFullProjectDigest}
+          referenceOptions={tutorReferenceOptions}
+          saveNoteTargets={saveNoteTargets}
+          onSaveToNote={handleSaveReplyToNote}
           step={step} lessons={lessonSummaries} file={course?.file} plainReading={plainReading}
           hasLessonContent={Boolean(chapter?.markdown?.trim())}
           chapterNumber={chapterNumber} chapterObjective={chapter?.objective}

@@ -73,6 +73,34 @@ class NodeStudyUpdate(BaseModel):
         return value
 
 
+class NodeStudyAppend(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    markdown: str = Field(min_length=1, max_length=16_000)
+    heading: str | None = Field(default=None, max_length=80)
+
+    @field_validator("markdown")
+    @classmethod
+    def valid_markdown(cls, value: str) -> str:
+        if "\0" in value:
+            raise ValueError("笔记内容不能包含空字符")
+        if not value.strip():
+            raise ValueError("笔记内容不能为空白")
+        return value
+
+    @field_validator("heading")
+    @classmethod
+    def valid_heading(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if "\0" in cleaned or "\n" in cleaned or "\r" in cleaned:
+            raise ValueError("笔记标题格式无效")
+        return cleaned
+
+
 def node_digest_scope(pack_id: str, node_id: str) -> str:
     return f"node:{pack_id}:{node_id}"
 
@@ -257,6 +285,39 @@ async def save_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudyUp
             )
     except sqlite3.Error as exc:
         raise HTTPException(503, "保存知识点内容失败，请重试") from exc
+    view, _ = resolve_node_study(manager, pack_id, node_id)
+    return view
+
+
+@router.post("/{pack_id}/{node_id}/append", response_model=NodeStudyView)
+async def append_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudyAppend, request: Request):
+    manager = request.app.state.manager
+    current_view, _ = resolve_node_study(manager, pack_id, node_id)
+    stamp = datetime.now().astimezone().strftime("%m-%d %H:%M")
+    section_heading = body.heading or f"导师要点（{stamp}）"
+    base = current_view.markdown.rstrip()
+    snippet = body.markdown.strip()
+    addition = f"### {section_heading}\n\n{snippet}"
+    combined = f"{base}\n\n---\n\n{addition}" if base else addition
+    if len(combined.encode("utf-8")) > MAX_DOC_BYTES:
+        raise HTTPException(
+            422,
+            "追加后将超过 32 KiB 知识点正文上限，请先精简该知识点笔记后再保存",
+        )
+    updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    encoded_resources = json.dumps([item.model_dump() for item in current_view.resources], ensure_ascii=False)
+    try:
+        with manager.history.db:
+            manager.history.db.execute(
+                """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)
+                ON CONFLICT(pack_id, node_id) DO UPDATE SET
+                    markdown=excluded.markdown,
+                    resources=excluded.resources,
+                    updated_at=excluded.updated_at""",
+                (pack_id, node_id, combined, encoded_resources, updated_at),
+            )
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "保存知识点笔记失败，请重试") from exc
     view, _ = resolve_node_study(manager, pack_id, node_id)
     return view
 

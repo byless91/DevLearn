@@ -8,7 +8,16 @@ export interface ProjectContext {
   sourceType: "github" | "local";
   sourceRef: string;
   tree: string;
-  files: { path: string; reason: string; content: string }[];
+  indexOnly?: boolean;
+  files: { path: string; reason: string; bytes?: number; content: string }[];
+}
+
+export interface ReferencedContextItem {
+  kind: "chapter" | "node" | "project_file";
+  id: string;
+  label: string;
+  content: string;
+  truncated?: boolean;
 }
 
 export interface LessonContext {
@@ -121,6 +130,7 @@ export interface Start {
   modelId?: string;
   skillVersion?: string;
   author?: AuthorPrompt;
+  referencedContext?: ReferencedContextItem[];
   projectContext?: ProjectContext;
   lessonContext?: LessonContext;
   nodeContext?: NodeContext;
@@ -234,7 +244,10 @@ async function execute(cmd: Start, signal: AbortSignal) {
         : cmd.canSuggest
           ? "已定位本步骤的练习缺口。请在 Diff 中核对候选修改。"
           : "未能从当前选区定位本步骤的原稿 TODO。可清除选区后重试。";
-      for (const text of [cmd.context.objective + "。\n", help ?? "请对照本步骤目标检查选区。", ...skillHint]) {
+      const refHint = cmd.referencedContext?.length
+        ? [`\n已结合你通过 @ 引用的资料：${cmd.referencedContext.map((item) => `「${item.label}」`).join("、")}。`]
+        : [];
+      for (const text of [cmd.context.objective + "。\n", help ?? "请对照本步骤目标检查选区。", ...refHint, ...skillHint]) {
         await delay(35, undefined, { signal });
         await emit("delta", { text });
       }
@@ -275,6 +288,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
         for (const text of simulateGraphGuidance(cmd.graphContext, cmd.question, {
           teachingStyle: cmd.teachingStyle,
           skillVersion: cmd.skillVersion,
+          referencedContext: cmd.referencedContext,
         })) {
           await delay(35, undefined, { signal });
           await emit("delta", { text });
@@ -299,6 +313,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
           selection: cmd.context.selection,
           teachingStyle: cmd.teachingStyle,
           skillVersion: cmd.skillVersion,
+          referencedContext: cmd.referencedContext,
         }),
         ...skillHint,
       ];

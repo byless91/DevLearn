@@ -219,7 +219,22 @@ def fetch_github_bytes(url: str, *, accept: str = "application/vnd.github+json",
 github_fetch = fetch_github_bytes
 
 
-def _is_skipped_path(rel_path: str) -> bool:
+def is_sensitive_project_path(rel_path: str) -> bool:
+    posix = PurePosixPath(rel_path)
+    parts = [part.lower() for part in posix.parts]
+    if not parts:
+        return True
+    name = parts[-1]
+    if name in SENSITIVE_FILES:
+        return True
+    if name.startswith(".env.") and name not in ALLOWED_ENV_TEMPLATES:
+        return True
+    if any(name.endswith(ext) for ext in SENSITIVE_EXTS):
+        return True
+    return False
+
+
+def is_skipped_project_path(rel_path: str) -> bool:
     posix = PurePosixPath(rel_path)
     parts = [part.lower() for part in posix.parts]
     if not parts:
@@ -229,15 +244,32 @@ def _is_skipped_path(rel_path: str) -> bool:
     name = parts[-1]
     if name in SKIP_FILES:
         return True
-    if name in SENSITIVE_FILES:
-        return True
-    if name.startswith(".env.") and name not in ALLOWED_ENV_TEMPLATES:
-        return True
-    if any(name.endswith(ext) for ext in SENSITIVE_EXTS):
+    if is_sensitive_project_path(rel_path):
         return True
     if any(name.endswith(ext) for ext in BINARY_EXTS):
         return True
     return False
+
+
+_is_skipped_path = is_skipped_project_path
+
+
+def build_project_index_context(digest_view: ProjectDigestView, payload: dict) -> dict:
+    return {
+        "sourceType": payload["sourceType"],
+        "sourceRef": payload["sourceRef"],
+        "tree": payload.get("tree", ""),
+        "indexOnly": True,
+        "files": [
+            {
+                "path": item.path,
+                "reason": item.reason,
+                "bytes": item.bytes,
+                "content": "",
+            }
+            for item in digest_view.files
+        ],
+    }
 
 
 def _rank_path(rel_path: str) -> tuple[int, int, str, str]:

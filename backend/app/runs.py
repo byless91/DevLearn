@@ -21,7 +21,12 @@ from .knowledge_notes import resolve_node_study
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
-from .project_sources import load_project_digest
+from .project_sources import (
+    build_project_index_context,
+    is_sensitive_project_path,
+    is_skipped_project_path,
+    load_project_digest,
+)
 from .tutor_settings import SKILL, preferences
 
 router = APIRouter(prefix="/api/runs")
@@ -51,6 +56,21 @@ class GraphRef(BaseModel):
 
     packId: ContentId = BUILTIN_GRAPH
     nodeId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
+
+
+class TutorReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: Literal["chapter", "node", "project_file"]
+    id: str = Field(min_length=1, max_length=240)
+    packId: ContentId | None = None
+
+    @field_validator("id")
+    @classmethod
+    def no_control_chars(cls, value: str) -> str:
+        if "\0" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("引用标识不能包含控制字符")
+        return value
 
 
 def canonical_course_scope(project: str, pack_version: str, workspace: str) -> str:
@@ -84,6 +104,8 @@ class Start(BaseModel):
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
     includeLessonContext: bool = True
+    references: list[TutorReference] = Field(default_factory=list, max_length=3)
+    includeFullProjectDigest: bool = False
     codeContext: str | None = Field(default=None, max_length=2048)
     codeContextPath: str | None = Field(default=None, max_length=120)
     testSummary: str | None = Field(default=None, max_length=1200)
@@ -116,9 +138,69 @@ class Start(BaseModel):
 
 
 MAX_LESSON_CONTEXT_CHARS = 3000
+MAX_REFERENCED_CONTEXT_CHARS = 6000
 MAX_DYNAMIC_CONTEXT_CHARS = 8000
 _BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
 _LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
+
+
+def _validate_project_file_ref(raw_path: str) -> str:
+    if (
+        not raw_path
+        or "\\" in raw_path
+        or raw_path.startswith("/")
+        or raw_path.endswith("/")
+        or ":" in raw_path
+        or "//" in raw_path
+        or "\0" in raw_path
+        or any(ord(ch) < 32 for ch in raw_path)
+    ):
+        raise HTTPException(422, "项目文件路径格式无效")
+    parts = raw_path.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise HTTPException(422, "项目文件路径包含不支持的相对片段")
+    if is_sensitive_project_path(raw_path):
+        raise HTTPException(422, "出于安全原因，禁止引用敏感或凭据文件")
+    if is_skipped_project_path(raw_path):
+        raise HTTPException(422, "该路径属于跳过目录或不支持的文件类型")
+    return raw_path
+
+
+def _cap_referenced_items(
+    items: list[dict],
+    max_chars: int = MAX_REFERENCED_CONTEXT_CHARS,
+) -> list[dict]:
+    if not items or max_chars <= 0:
+        return []
+    total = sum(len(item["content"]) for item in items)
+    if total <= max_chars:
+        return items
+    budgets = [0] * len(items)
+    remaining_indices = list(range(len(items)))
+    budget_left = max_chars
+    while remaining_indices:
+        share = budget_left // len(remaining_indices)
+        settled = [idx for idx in remaining_indices if len(items[idx]["content"]) <= share]
+        if not settled:
+            extra = budget_left % len(remaining_indices)
+            for pos, idx in enumerate(remaining_indices):
+                budgets[idx] = share + (1 if pos < extra else 0)
+            break
+        for idx in settled:
+            size = len(items[idx]["content"])
+            budgets[idx] = size
+            budget_left -= size
+        remaining_indices = [idx for idx in remaining_indices if idx not in settled]
+    capped: list[dict] = []
+    for idx, item in enumerate(items):
+        limit = budgets[idx]
+        content = item["content"]
+        if len(content) <= limit:
+            capped.append(item)
+        else:
+            cropped, _ = _crop_markdown(content, limit)
+            capped.append({**item, "content": cropped, "truncated": True})
+    return capped
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
@@ -185,6 +267,7 @@ def _trim_json_str(text: str, max_json_chars: int) -> str:
 
 def _apply_dynamic_context_budget(
     *,
+    referenced_context: list[dict] | None = None,
     code_context: str | None,
     test_summary: str | None,
     lesson_context: dict | None,
@@ -192,8 +275,15 @@ def _apply_dynamic_context_budget(
     graph_context: dict | None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
-) -> tuple[str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
+) -> tuple[list[dict] | None, str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
     remaining = max(0, max_chars)
+
+    if referenced_context:
+        ref_total = sum(len(item["content"]) for item in referenced_context)
+        if ref_total > remaining:
+            referenced_context = _cap_referenced_items(referenced_context, remaining) if remaining >= 64 else None
+        if referenced_context:
+            remaining = max(0, remaining - sum(len(item["content"]) for item in referenced_context))
 
     if code_context:
         if len(code_context) > remaining:
@@ -243,12 +333,19 @@ def _apply_dynamic_context_budget(
     if project_context:
         serialized = json.dumps(project_context, ensure_ascii=False)
         if len(serialized) > remaining:
+            is_index_only = bool(project_context.get("indexOnly"))
             skeleton = {
                 "sourceType": project_context["sourceType"],
                 "sourceRef": project_context["sourceRef"],
                 "tree": "",
+                **({"indexOnly": True} if is_index_only else {}),
                 "files": [
-                    {"path": f["path"], "reason": f["reason"], "content": ""}
+                    {
+                        "path": f["path"],
+                        "reason": f["reason"],
+                        **({"bytes": f["bytes"]} if "bytes" in f else {}),
+                        "content": "",
+                    }
                     for f in project_context.get("files", [])
                 ],
             }
@@ -256,26 +353,32 @@ def _apply_dynamic_context_budget(
             avail = max(0, remaining - overhead)
             raw_tree = project_context.get("tree", "")
             raw_tree_jlen = _json_str_len(raw_tree)
-            tree_budget = min(raw_tree_jlen, max(200, avail // 4)) if avail >= 120 else min(raw_tree_jlen, avail)
+            tree_budget = min(raw_tree_jlen, avail if is_index_only else (max(200, avail // 4) if avail >= 120 else avail))
             trimmed_tree = _trim_json_str(raw_tree, tree_budget) if tree_budget > 0 else ""
             avail = max(0, avail - _json_str_len(trimmed_tree))
             trimmed_files = []
             for item in project_context.get("files", []):
-                content = item.get("content", "")
+                content = "" if is_index_only else item.get("content", "")
                 if avail >= 64 and content:
                     kept = _trim_json_str(content, min(_json_str_len(content), avail))
                     avail = max(0, avail - _json_str_len(kept))
                 else:
                     kept = ""
-                trimmed_files.append({"path": item["path"], "reason": item["reason"], "content": kept})
+                trimmed_files.append({
+                    "path": item["path"],
+                    "reason": item["reason"],
+                    **({"bytes": item["bytes"]} if "bytes" in item else {}),
+                    "content": kept,
+                })
             project_context = {
                 "sourceType": project_context["sourceType"],
                 "sourceRef": project_context["sourceRef"],
                 "tree": trimmed_tree,
+                **({"indexOnly": True} if is_index_only else {}),
                 "files": trimmed_files,
             }
 
-    return code_context, test_summary, lesson_context, node_context, graph_context, project_context
+    return referenced_context, code_context, test_summary, lesson_context, node_context, graph_context, project_context
 
 
 class Run:
@@ -667,6 +770,95 @@ class Manager:
             )
             return run
 
+    def _resolve_references(
+        self,
+        body: Start,
+        course: Course,
+        loaded_digest: tuple | None,
+    ) -> list[dict] | None:
+        if not body.references:
+            return None
+        resolved: list[dict] = []
+        seen: set[tuple[str, str | None, str]] = set()
+        digest_files: dict[str, dict] = {}
+        if loaded_digest is not None:
+            for entry in loaded_digest[1].get("files", []):
+                path = entry.get("path")
+                if isinstance(path, str):
+                    digest_files[path] = entry
+        for ref in body.references:
+            if ref.kind == "chapter":
+                if body.node is not None or body.graph is not None or body.relation is not None:
+                    raise HTTPException(422, "当前场景不支持引用课程章节")
+                if ref.packId is not None:
+                    raise HTTPException(422, "章节引用不支持指定知识专区参数")
+                if ref.id not in course.steps:
+                    raise HTTPException(422, f"引用的课程章节不存在：{ref.id}")
+                dedup_key = ("chapter", None, ref.id)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                lesson = next((item for item in course.lessons if item.id == ref.id), None)
+                title = lesson.title if lesson else course.steps[ref.id].title
+                markdown = (lesson.markdown.strip() if lesson and lesson.markdown else "") or course.steps[ref.id].objective
+                resolved.append({
+                    "kind": "chapter",
+                    "id": ref.id,
+                    "label": f"章节：{title}",
+                    "content": markdown,
+                    "truncated": False,
+                })
+            elif ref.kind == "node":
+                target_pack = ref.packId or (
+                    body.node.packId
+                    if body.node is not None
+                    else body.graph.packId
+                    if body.graph is not None
+                    else course.manifest.knowledgePack
+                )
+                dedup_key = ("node", target_pack, ref.id)
+                if dedup_key in seen:
+                    continue
+                try:
+                    gview = graph_for(self, target_pack)
+                except HTTPException as exc:
+                    if exc.status_code == 404:
+                        raise HTTPException(422, f"引用的知识专区不存在：{target_pack}") from exc
+                    raise
+                if not any(item.id == ref.id for item in gview.nodes):
+                    raise HTTPException(422, f"引用的知识点不存在：{ref.id}")
+                seen.add(dedup_key)
+                nview, _ = resolve_node_study(self, target_pack, ref.id)
+                content = f"所属专区：{nview.packTitle}\n简介：{nview.summary}\n\n{nview.markdown.strip()}"
+                resolved.append({
+                    "kind": "node",
+                    "id": nview.nodeId,
+                    "label": f"知识点：{nview.title}",
+                    "content": content,
+                    "truncated": False,
+                })
+            elif ref.kind == "project_file":
+                if ref.packId is not None:
+                    raise HTTPException(422, "项目文件引用不支持指定知识专区参数")
+                safe_path = _validate_project_file_ref(ref.id)
+                if loaded_digest is None:
+                    raise HTTPException(422, "当前尚未同步项目读码，无法引用项目文件")
+                entry = digest_files.get(safe_path)
+                if entry is None:
+                    raise HTTPException(422, f"引用的项目文件不在已同步清单中：{safe_path}")
+                dedup_key = ("project_file", None, safe_path)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                resolved.append({
+                    "kind": "project_file",
+                    "id": safe_path,
+                    "label": f"文件：{safe_path}",
+                    "content": str(entry.get("content", "")),
+                    "truncated": False,
+                })
+        return _cap_referenced_items(resolved, MAX_REFERENCED_CONTEXT_CHARS) or None
+
     async def start(self, body, owner):
         async with self.lock:
             course = (
@@ -688,6 +880,7 @@ class Manager:
                 or body.disk is not None or body.exercise or body.selection
                 or body.codeContext is not None or body.codeContextPath is not None
                 or body.testSummary is not None or body.question is None
+                or body.includeFullProjectDigest
             ):
                 raise HTTPException(422, "图谱自由提问仅支持只读问答与问题正文")
             if body.node is None and body.graph is None and body.relation is None and not course.built_in and (
@@ -699,6 +892,7 @@ class Manager:
                 or body.selection or body.exercise or body.question is not None or body.version != 1
                 or body.packVersion is None or body.teachingStyle is not None
                 or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
+                or body.references or body.includeFullProjectDigest
             ):
                 raise HTTPException(422, "测试需要本机练习和有效的单次授权")
             if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
@@ -722,6 +916,10 @@ class Manager:
             }
             if body.includeLessonContext:
                 signature_fields["includeLessonContext"] = True
+            if not body.references:
+                signature_fields["references"] = True
+            if not body.includeFullProjectDigest:
+                signature_fields["includeFullProjectDigest"] = True
             if body.relation and body.relation.graphId is None:
                 signature_fields["relation"] = {"graphId"}
             signature = hashlib.sha256(
@@ -747,7 +945,8 @@ class Manager:
                     expected = hashlib.sha256(
                         legacy.model_dump_json(exclude={
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
-                            "teachingStyle", "includeLessonContext", "codeContext", "codeContextPath", "testSummary",
+                            "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
+                            "codeContext", "codeContextPath", "testSummary",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -789,6 +988,7 @@ class Manager:
                     or body.question is not None or body.version != 1
                     or body.teachingStyle is not None or body.codeContext is not None
                     or body.codeContextPath is not None or body.testSummary is not None
+                    or body.references or body.includeFullProjectDigest
                 ):
                     raise HTTPException(422, "图谱关系解释仅接受指定关系参数")
                 relation = relation_for(self, body.relation)
@@ -867,11 +1067,19 @@ class Manager:
                 question = body.question or f"请用通俗语言解释「{node_view.title}」的核心要点。"
                 if node_view.digest is not None and node_payload is not None:
                     loaded_digest = (node_view.digest, node_payload)
-            if self.active:
-                raise HTTPException(409, "当前已有执行中的提问")
             if body.node is None and body.graph is None and not checking and relation is None:
                 loaded_digest = load_project_digest(self.history.db, course.manifest.id)
-            project_context = loaded_digest[1] if loaded_digest else None
+            referenced_context = self._resolve_references(body, course, loaded_digest)
+            if self.active:
+                raise HTTPException(409, "当前已有执行中的提问")
+            if loaded_digest:
+                project_context = (
+                    loaded_digest[1]
+                    if body.includeFullProjectDigest
+                    else build_project_index_context(loaded_digest[0], loaded_digest[1])
+                )
+            else:
+                project_context = None
             check_ticket = None
             if checking:
                 with file_errors():
@@ -962,6 +1170,7 @@ class Manager:
                         "truncated": was_truncated,
                     }
             (
+                referenced_context,
                 auto_code,
                 test_summary,
                 lesson_context,
@@ -969,6 +1178,7 @@ class Manager:
                 graph_context,
                 project_context,
             ) = _apply_dynamic_context_budget(
+                referenced_context=referenced_context,
                 code_context=auto_code,
                 test_summary=test_summary,
                 lesson_context=lesson_context,
@@ -985,6 +1195,7 @@ class Manager:
                 **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None else {}),
                 **({"teachingStyle": effective_style} if not relation and not checking else {}),
                 **({"stepIndex": step_index} if step_index is not None else {}),
+                **({"referencedContext": referenced_context} if referenced_context else {}),
                 **({"codeContext": auto_code} if auto_code else {}),
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
                 **({"testSummary": test_summary} if test_summary else {}),

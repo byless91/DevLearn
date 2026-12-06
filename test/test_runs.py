@@ -208,6 +208,156 @@ def test_p14a_lesson_context_toggle_and_dynamic_budget(client, tmp_path, monkeyp
     )
     assert total_dynamic <= 8000, f"Expected <= 8000 total dynamic chars, got {total_dynamic}"
     assert [f["path"] for f in payload3["projectContext"]["files"]] == ["README.md", "src/main.py"]
+    assert payload3["projectContext"]["indexOnly"] is True
+    assert all(f["content"] == "" for f in payload3["projectContext"]["files"])
+
+
+def test_p14b_references_whitelist_security_and_project_digest_slimming(client, tmp_path, monkeypatch):
+    manager = app.state.manager
+    sent = []
+
+    async def intercept(kind, **fields):
+        if kind == "start":
+            sent.append(fields)
+            manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+
+    monkeypatch.setattr(manager.worker, "send", intercept)
+
+    # Sync a local project digest to mini-agent (including a sensitive .env that sync itself skips).
+    repo = tmp_path / "p14b-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "README.md").write_text("# P14B Repo\nOverview marker.\n", encoding="utf-8")
+    (repo / "src" / "main.py").write_text("def entry():\n    return 'P14B_SOURCE_BODY'\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=must-never-leak\n", encoding="utf-8")
+    (repo / "credentials.json").write_text('{"token":"nope"}\n', encoding="utf-8")
+    sync_res = client.post(
+        "/api/projects/mini-agent/digest/sync",
+        json={"kind": "local", "target": str(repo)},
+    )
+    assert sync_res.status_code == 200, sync_res.text
+
+    # 1. Default run omits full file content (indexOnly=True), while @chapter + @node + @project_file resolve cleanly & deduplicate.
+    rid1 = start(
+        client,
+        step="messages",
+        question="对比其他章节、知识点与入口源码",
+        references=[
+            {"kind": "chapter", "id": "loop"},
+            {"kind": "node", "id": "tools", "packId": "agent-development"},
+            {"kind": "project_file", "id": "src/main.py"},
+        ],
+    )
+    assert outcome(client, rid1)[0]["status"] == "completed"
+    p1 = sent[0]
+    assert p1["projectContext"]["indexOnly"] is True
+    assert all(f["content"] == "" for f in p1["projectContext"]["files"])
+    refs1 = p1["referencedContext"]
+    assert [r["kind"] for r in refs1] == ["chapter", "node", "project_file"]
+    assert [r["id"] for r in refs1] == ["loop", "tools", "src/main.py"]
+    assert "P14B_SOURCE_BODY" in refs1[2]["content"]
+    assert sum(len(r["content"]) for r in refs1) <= 6000
+
+    # 2. Deduplication + opt-in includeFullProjectDigest=True injects full file contents!
+    key2 = str(uuid.uuid4())
+    res2 = client.post(
+        "/api/runs",
+        json={
+            "key": key2,
+            "step": "messages",
+            "question": "查看全量源码摘要",
+            "includeFullProjectDigest": True,
+            "references": [
+                {"kind": "project_file", "id": "src/main.py"},
+                {"kind": "project_file", "id": "src/main.py"},
+            ],
+        },
+    )
+    assert res2.status_code == 200, res2.text
+    assert outcome(client, res2.json()["runId"])[0]["status"] == "completed"
+    p2 = sent[1]
+    assert len(p2["referencedContext"]) == 1
+    assert p2["projectContext"].get("indexOnly") is not True
+    src_entry = next(f for f in p2["projectContext"]["files"] if f["path"] == "src/main.py")
+    assert "P14B_SOURCE_BODY" in src_entry["content"]
+    # Reusing key2 with flipped includeFullProjectDigest -> 409.
+    assert (
+        client.post(
+            "/api/runs",
+            json={
+                "key": key2,
+                "step": "messages",
+                "question": "查看全量源码摘要",
+                "includeFullProjectDigest": False,
+                "references": [{"kind": "project_file", "id": "src/main.py"}],
+            },
+        ).status_code
+        == 409
+    )
+
+    # 3. Invalid IDs, traversal paths, non-synced files, and sensitive files -> 422!
+    bad_refs = [
+        [{"kind": "chapter", "id": "nonexistent-step"}],
+        [{"kind": "chapter", "id": "loop", "packId": "agent-development"}],
+        [{"kind": "node", "id": "nonexistent-node"}],
+        [{"kind": "node", "id": "tools", "packId": "nonexistent-pack"}],
+        [{"kind": "project_file", "id": "../secret.py"}],
+        [{"kind": "project_file", "id": "src/../../etc/passwd"}],
+        [{"kind": "project_file", "id": "/etc/passwd"}],
+        [{"kind": "project_file", "id": "src\\main.py"}],
+        [{"kind": "project_file", "id": ".env"}],
+        [{"kind": "project_file", "id": ".env.local"}],
+        [{"kind": "project_file", "id": "credentials.json"}],
+        [{"kind": "project_file", "id": "certs/server.key"}],
+        [{"kind": "project_file", "id": "models.json"}],
+        [{"kind": "project_file", "id": "not_in_digest.py"}],
+        # Exceeds max_length=3
+        [
+            {"kind": "chapter", "id": "messages"},
+            {"kind": "chapter", "id": "loop"},
+            {"kind": "chapter", "id": "tools"},
+            {"kind": "chapter", "id": "guardrails"},
+        ],
+    ]
+    for refs in bad_refs:
+        bad_res = client.post(
+            "/api/runs",
+            json={"key": str(uuid.uuid4()), "step": "messages", "question": "测试拒绝", "references": refs},
+        )
+        assert bad_res.status_code == 422, (refs, bad_res.status_code, bad_res.text)
+
+    # 4. Node mode allows @node & rejects @chapter; unsynced node digest rejects @project_file.
+    rid_node = start(
+        client,
+        question="对比 Agent Loop",
+        node={"packId": "agent-development", "nodeId": "tools"},
+        references=[{"kind": "node", "id": "loop"}],
+    )
+    assert outcome(client, rid_node)[0]["status"] == "completed"
+    assert sent[2]["referencedContext"][0]["id"] == "loop"
+    assert (
+        client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "question": "节点不能引用章节",
+                "node": {"packId": "agent-development", "nodeId": "tools"},
+                "references": [{"kind": "chapter", "id": "loop"}],
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "question": "未同步项目不能引用文件",
+                "node": {"packId": "agent-development", "nodeId": "tools"},
+                "references": [{"kind": "project_file", "id": "src/main.py"}],
+            },
+        ).status_code
+        == 422
+    )
 
 
 @pytest.mark.skipif(
