@@ -44,6 +44,12 @@ async def lifespan(app):
     finally:
         await app.state.folder_picker.close()
         manager = app.state.manager
+        if manager.deadline:
+            manager.deadline.cancel()
+            manager.deadline = None
+        if manager.grace_deadline:
+            manager.grace_deadline.cancel()
+            manager.grace_deadline = None
         try:
             active = manager.runs.get(manager.active)
             if active and active.body.testToken:

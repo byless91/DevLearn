@@ -360,6 +360,63 @@ def test_p14b_references_whitelist_security_and_project_digest_slimming(client, 
     )
 
 
+def test_p15b_timeout_cancels_gracefully_preserving_worker_pid(client):
+    manager = app.state.manager
+    assert manager.worker.process is not None
+    pid_before = manager.worker.process.pid
+    manager.run_timeout = 0.25
+    manager.cancel_grace = 2.0
+
+    # exercise=True pauses waiting for human approval in the real Node Worker, so run_timeout fires deterministically.
+    rid = start(client, exercise=True)
+    state, _ = outcome(client, rid)
+    assert state["status"] == "failed"
+    assert state["reason"] == "model_timeout"
+    assert manager.active is None
+    assert manager.grace_deadline is None
+    # Worker stayed alive with the exact same PID (no cold-start restart!).
+    assert manager.worker.process is not None
+    assert manager.worker.process.returncode is None
+    assert manager.worker.process.pid == pid_before
+
+    # Next run executes smoothly on the exact same Worker process.
+    manager.run_timeout = 10.0
+    next_rid = start(client)
+    next_state, _ = outcome(client, next_rid)
+    assert next_state["status"] == "completed"
+    assert manager.worker.process.pid == pid_before
+
+
+def test_p15b_timeout_kills_hung_worker_after_grace_period(client, monkeypatch):
+    manager = app.state.manager
+    manager.run_timeout = 0.1
+    manager.cancel_grace = 0.15
+    sent_kinds = []
+    closed = []
+
+    async def hung_send(kind, **fields):
+        sent_kinds.append(kind)
+        # Simulate a hung worker that never responds to start or cancel.
+
+    real_close = manager.worker.close
+
+    async def tracked_close():
+        closed.append(True)
+        await real_close()
+        manager.exited()
+
+    monkeypatch.setattr(manager.worker, "send", hung_send)
+    monkeypatch.setattr(manager.worker, "close", tracked_close)
+
+    rid = start(client)
+    state, _ = outcome(client, rid)
+    assert state["status"] == "failed"
+    assert state["reason"] == "model_timeout"
+    assert sent_kinds[:2] == ["start", "cancel"]
+    assert len(closed) >= 1
+    assert manager.active is None
+
+
 @pytest.mark.skipif(
     os.getenv("DEVLEARN_TEST_REAL") != "1", reason="explicit live provider check"
 )

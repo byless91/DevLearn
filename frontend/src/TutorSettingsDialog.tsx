@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, errorMessage } from "./api";
 import type { components } from "./schema";
 
 type TutorSettings = components["schemas"]["TutorSettings"];
@@ -53,7 +53,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
       setDraft(current.preferences);
       setApiKeyInput("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -81,7 +81,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
       setNotice(options?.clearApiKey ? "已清除该服务商已保存的 API Key。" : "导师设置已保存。");
       onSaved?.(current);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -95,15 +95,20 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
     setTestResult(null);
     try {
       const trimmedKey = apiKeyInput.trim();
-      const result: ConnectionTestResult = await api("/settings/tutor/test", {
-        provider: draft.provider,
-        baseUrl: draft.baseUrl,
-        modelId: draft.modelId,
-        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
-      });
+      const result: ConnectionTestResult = await api(
+        "/settings/tutor/test",
+        {
+          provider: draft.provider,
+          baseUrl: draft.baseUrl,
+          modelId: draft.modelId,
+          ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+        },
+        "POST",
+        { timeoutMs: 35_000 },
+      );
       setTestResult(result);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setTesting(false);
     }
@@ -120,7 +125,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
       setNotice("已清空全部导师对话缓存（进度、代码与笔记均已保留）。");
       onSessionsCleared?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     } finally {
       setClearing(false);
     }

@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { api } from "./api";
+import { api, errorMessage } from "./api";
 import type { components } from "./schema";
 
 export type CourseResource = components["schemas"]["CourseResource"];
@@ -211,16 +211,18 @@ export function ProjectResourcesPanel({
     setError("");
     setNotice("");
     try {
-      const updated: ProjectDigest = await api(`${basePath}/digest/sync`, {
-        kind,
-        target: clean,
-      });
+      const updated: ProjectDigest = await api(
+        `${basePath}/digest/sync`,
+        { kind, target: clean },
+        "POST",
+        { timeoutMs: 35_000 },
+      );
       onDigestChange(updated);
       setPanelOpen(false);
       setDigestOpen(true);
       setNotice(`已读取 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}），默认注入目录索引；可在右侧输入 @文件名 点读源码。`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "读取项目失败，请重试");
+      setError(errorMessage(cause, "读取项目失败，请重试"));
     } finally {
       setBusy(false);
     }
@@ -237,7 +239,7 @@ export function ProjectResourcesPanel({
         setTarget(selection.path);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法打开文件夹选择器，请手动粘贴绝对路径");
+      setError(errorMessage(cause, "无法打开文件夹选择器，请手动粘贴绝对路径"));
     } finally {
       setPicking(false);
     }
@@ -253,7 +255,7 @@ export function ProjectResourcesPanel({
       onDigestChange(null);
       setNotice("已清除本项目源码读取缓存。");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "清除缓存失败，请重试");
+      setError(errorMessage(cause, "清除缓存失败，请重试"));
     } finally {
       setBusy(false);
     }

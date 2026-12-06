@@ -50,15 +50,20 @@ def _dir_latest_mtime(path: Path) -> float:
     return latest
 
 
+CURRENT_DB_VERSION = 12
+
+
 class History:
     """Only the authenticated local profile owns this database."""
 
     def __init__(self, directory):
         Path(directory).mkdir(parents=True, exist_ok=True)
         self.log_path = Path(directory) / "runs.jsonl"
-        self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=2)
+        self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=5)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=5000")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
+        if version < 0 or version > CURRENT_DB_VERSION:
             self.db.close()
             raise RuntimeError("不支持的数据库版本")
         interrupted = []
@@ -98,7 +103,19 @@ class History:
             self.db.execute("""CREATE TABLE IF NOT EXISTS tutor_sessions (
                 scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL)""")
-            self.db.execute("PRAGMA user_version=11")
+            if version < 11:
+                self.db.execute("PRAGMA user_version = 11")
+                version = 11
+            if version < 12:
+                self.db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_runs_scope_epoch "
+                    "ON runs(json_extract(view, '$.scope'), COALESCE(json_extract(view, '$.sessionEpoch'), 0))"
+                )
+                self.db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_runs_workspace_step "
+                    "ON runs(workspace, step)"
+                )
+                self.db.execute(f"PRAGMA user_version = {CURRENT_DB_VERSION}")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
@@ -115,6 +132,38 @@ class History:
                 interrupted.append(view)
         for view in interrupted:
             self.log_terminal(view)
+        self.prune_old_runs()
+
+    def prune_old_runs(self, max_total: int = 500, keep_per_scope: int = 30) -> int:
+        with self.db:
+            self.db.execute(
+                """
+                DELETE FROM runs
+                WHERE rowid IN (
+                    WITH ranked AS (
+                        SELECT
+                            rowid AS run_rowid,
+                            id,
+                            ROW_NUMBER() OVER (ORDER BY rowid DESC) AS global_rank,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(json_extract(view, '$.scope'), workspace)
+                                ORDER BY rowid DESC
+                            ) AS scope_rank,
+                            json_extract(view, '$.status') AS status,
+                            json_extract(view, '$.proposal') AS proposal_id
+                        FROM runs
+                    )
+                    SELECT run_rowid FROM ranked
+                    WHERE global_rank > ?
+                      AND scope_rank > ?
+                      AND (status IS NULL OR status NOT IN ('starting', 'running', 'cancelling'))
+                      AND id NOT IN (SELECT id FROM file_changes)
+                      AND (proposal_id IS NULL OR proposal_id NOT IN (SELECT id FROM file_changes))
+                )
+                """,
+                (max_total, keep_per_scope),
+            )
+            return int(self.db.execute("SELECT changes()").fetchone()[0])
 
     def knowledge_tags(self):
         return self.db.execute("""SELECT name,pack_id,pack_version,node_id FROM knowledge_tags

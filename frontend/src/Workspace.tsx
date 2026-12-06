@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, ApiError, errorMessage } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
 import { Tutor, type TutorControls } from "./Tutor";
@@ -715,8 +715,9 @@ export function Workspace() {
       }
     } catch (error) {
       if (lessonRef.current !== lessonKey) return;
-      const interrupted = error instanceof TypeError;
-      const detail = interrupted ? "连接暂时中断。" : error instanceof Error ? error.message : String(error);
+      const interrupted =
+        error instanceof TypeError || (error instanceof ApiError && (error.status === 0 || error.status === 408));
+      const detail = interrupted ? "连接暂时中断。" : errorMessage(error);
       if (operation === "proposal") {
         setChange(undefined);
         setChangeError({ text: "修改提案暂时无法读取。" + detail, retryProposal: interrupted ? proposal : undefined });
@@ -795,7 +796,7 @@ export function Workspace() {
         showBindingForm(false);
       }
     } catch (error) {
-      setBindingError(error instanceof Error ? error.message : String(error));
+      setBindingError(errorMessage(error));
       if (operation !== "choose") setBindingPreview(undefined);
     } finally {
       setBindingOperation(undefined);

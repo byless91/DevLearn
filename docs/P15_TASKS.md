@@ -4,7 +4,7 @@
 1. **P15-A（可插拔 OpenAI 兼容模型配置、离线演示硬边界与 Hash URL 现场保持）**：解除真实模型对 `docode.cc` 的硬编码绑定，支持 OpenAI / DeepSeek / Ollama / DoCode / 任意 OpenAI 兼容端点（BYOK），提供服务端独立密钥存储与连通性测试；彻底划清离线演示与真实 AI 边界、清理 `simulateReview` 假题污染并禁止采纳离线兜底题；引入零依赖 Hash URL 同步解决刷新即失忆。
 2. **P15-B（请求与 Worker 稳定性、SQLite 正规化与开源工程卫生）**：加固前端 `api()` 非 JSON / 超时容错与中文错误文案统一；修复超时直接杀 Worker 的问题（先 `cancel` 宽限再止损）；升级 SQLite（`WAL`、`runs` 索引、历史条数保留上限与显式逐级迁移 `v11 → v12`）；移除零使用的 Tailwind 死依赖并补最小 CSS 重置；补齐最小 GitHub Actions CI、同步 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [DECISIONS.md](DECISIONS.md)（D-05 / D-08），并更新 [README.md](../README.md) 快速上手路径。
 
-**状态**　**2026-12-06：`P15-A` 已由用户签核通过并提交；`P15-B` 已获批启动实施中**。阶段起始提交 `5f0cb75`（`P14-A/B` 全部已验收签核并推送至 `origin/main`）。
+**状态**　**2026-12-06：`P15-A`（`e5122f3`）与 `P15-B` 均已由用户签核通过并提交推送至 `origin/main`，`P15` 全阶段收官**。阶段起始提交 `5f0cb75`。
 
 > **工程护栏（遵循 D-01–D-08 与公开仓库安全基线）**：
 > - **零新增运行依赖**：不引入 `react-router`、ORM、新图标库或 HTTP 客户端（反而在 `P15-B` **净减少** `@tailwindcss/vite` 与 `tailwindcss` 两个闲置依赖）；
@@ -178,4 +178,39 @@
 
 ### 4. 验收建议与用户签核
 - **规划/验收官建议**：`P15-A` 所有功能、SSRF/凭据安全边界、自动化回归与桌面（`1440×960`）/移动（`390×844`）实机截图核验均达标，**建议验收通过并提交推送至 `origin/main` 后进入 `P15-B`**。
-- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P15-A`，批准提交推送至 `origin/main` 并直接启动 `P15-B`**。
+- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P15-A`，已提交推送至 `origin/main`（提交 `e5122f3`），并直接启动 `P15-B`**。
+
+---
+
+## 六、P15-B 验收记录与签核状态（2026-12-06）
+
+### 1. 工程护栏与变更核验
+- **依赖净减**：移除零使用的 `tailwindcss` 与 `@tailwindcss/vite`（`pnpm-lock.yaml` 净减 14 个依赖包，构建 CSS 产物由 `134.03 kB` 降至 `127.61 kB`），零新增运行依赖；
+- **数据库平滑升级**：`backend/app/storage.py` 开启 `WAL` + `busy_timeout=5000`，以显式逐级迁移将 `PRAGMA user_version` 升至 `12`，补齐 `idx_runs_scope_epoch` / `idx_runs_workspace_step` 索引与启动 `prune_old_runs(max_total=500, keep_per_scope=30)` 清理（保护未终结与 `file_changes` 关联记录）；
+- **Worker 超时止损**：`Manager.timeout_run` 超时先发 `cancel` 宽限 `5s`，确认收敛后保留原 Worker 进程 PID（仅真卡死超宽限期才回退 `worker.close()`）；
+- **离线 CI 与文档脱敏**：新增 `.github/workflows/ci.yml`（`windows-latest`、`PI_OFFLINE=1`、Python `3.13` + `uv sync --locked` + Node `24` + `pnpm`），同步更新 `docs/ARCHITECTURE.md`、`docs/DECISIONS.md`（D-05 / D-08）与 `README.md`，本机绝对路径扫描 `0` 检出；
+- **独立编辑保护**：用户未提交的 `docs/DevLearn-guide-V1.2/MASTER_GUIDE.md` 全程未触碰；
+- **视觉与 Token 审计**：去 Tailwind 补 `@layer base` 最小重置后，CSS Token 审计 `0` 违规，桌面与移动端截图逐页对比零视觉偏移。
+
+### 2. 独立复跑命令与结果
+| 检验项 | 实际命令 | 结果 |
+|---|---|---|
+| OpenAPI 类型契约检查 | `pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | 退出 `0` |
+| Agent 构建 | `pnpm --filter devlearn-agent build` | 退出 `0` |
+| 前端类型检查与构建 | `pnpm --filter devlearn-web build`（`tsc --noEmit && vite build`） | 退出 `0`（`index-DbDXN35o.js` / `index-DI_5rMIo.css`） |
+| CSS Token 审计 | `style.css` & `author.css` 正则审计 | 退出 `0`（`CSS token violations: 0`） |
+| 文档与 CI 路径脱敏审计 | `Select-String` 检查 `README.md` / `ARCHITECTURE.md` / `DECISIONS.md` / `ci.yml` | 退出 `0`（`0` 检出） |
+| Node 单元测试 | `node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | 退出 `0`（`26 passed, 0 failed`，含 `frontend/src/api.ts` 超时/非 JSON/422 实测） |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q` | 退出 `0`（`94 passed, 2 skipped`，含 WAL/v12 迁移/索引命中/清理及超时保 PID 实测） |
+| Edge 视觉回归（工作台） | `node test/author_browser.mjs frontend/dist --workbench-visual` | 退出 `0` |
+| Edge 编课与伴读回归 | `node test/author_browser.mjs frontend/dist --assistant` | 退出 `0` |
+| Edge 动效与排版回归 | `node test/author_browser.mjs frontend/dist --visual` | 退出 `0`（首跑 `reload` 短暂超时，复跑稳定退出 `0`） |
+| Edge 正式课程回归 | `node test/course_browser.mjs frontend/dist` | 退出 `0` |
+
+### 3. 未验证项与风险说明
+- 因本机 `127.0.0.1:8765` 正由运行中的本地服务占用，未运行绑定 `8765` 端口的 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`。
+- 新增 `.github/workflows/ci.yml` 已做语法与本地等价命令核验，实际 GitHub Actions 云端跑通将在提交推送至 `origin/main` 后首次触发验证。
+
+### 4. 验收建议与用户签核
+- **规划/验收官建议**：`P15-B` 所有稳定性、存储正规化、去 Tailwind 视觉零退化、CI 与文档同步均已独立验收达标，**建议验收通过并提交推送至 `origin/main`，至此 `P15` 全阶段收官**。
+- **用户签核状态**：**2026-12-06 用户已明确签核通过 `P15-B`，批准提交推送至 `origin/main`，并批准进入 `P16` 正式调研**。

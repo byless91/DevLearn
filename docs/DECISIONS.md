@@ -1,4 +1,4 @@
-# DevLearn 有效决策记录（P0–P8）
+# DevLearn 有效决策记录（P0–P15）
 
 > 本文档汇总当前仍在生效的核心架构、安全与产品决策，便于新会话快速校准边界。若早期 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已批准阶段任务书存在差异，**以本文档及最新经用户确认的阶段任务书为准**。
 
@@ -36,13 +36,17 @@
 - **重新评估条件**：若未来转向多用户部署或局域网共享，必须重新设计完整身份认证、传输加密与权限隔离方案。
 - **关联源码与任务书**：[serve.py](../backend/serve.py)、[security.py](../backend/app/security.py)、[api.ts](../frontend/src/api.ts)、[main.tsx](../frontend/src/main.tsx)、[vite.config.ts](../frontend/vite.config.ts)、[P0 验收](P0_ACCEPTANCE.md)、[P5 任务与签核](P5_TASKS.md)
 
-## D-05：默认离线模拟与真实外部模型调用约束
+## D-05：默认离线演示与可插拔 OpenAI 兼容模型边界（BYOK / Ollama）
 
-- **决定**：导师、图谱关系解释与编课助手默认使用本机离线模拟响应；真实外部模型调用（DoCode 预设 `deepseek-v4.1-flash` / `glm-5.3-flashx`）须显式选择——经 P8（`a6cefeb`）、P10-B（`f9380b4`）与 P11-A 逐步放开后，编课助手及全课程学习导师（含内置 `mini-agent` 与自编/导入/只读预置课程）均支持显式选择「真实模型（DoCode）」进行自由提问（≤500 字）与代码选区（≤2048 字）只读问答，默认仍为离线模拟、零自动写盘、外部项目摘要封装在 `<external_project_context>` 不可信数据边界内。本机可写磁盘绑定与图谱关系解释当前仍走离线链路；服务端未实测网关或未知用量/成本时如实显示未知，不伪造为 0。
-- **原因与权衡**：保证日常启动、回归测试和离线练习零外部费用且可重复验证，防止意外把本机私有代码或未审阅长文本外发给第三方模型。
-- **生效范围与限制**：自动化测试默认不得设置 `DEVLEARN_TEST_REAL`；模型凭据仅由后端从 `DOCODE_API_KEY` 或受限 `~/.pi/agent/models.json` 读取并注入 Worker 环境，不向浏览器暴露。
-- **重新评估条件**：在用户明确批准真实模型评测并验证内容质量、成本控制与外发范围后，再评估放开编课助手或更多场景的真实调用。
-- **关联源码与任务书**：[tutor_settings.py](../backend/app/tutor_settings.py)、[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[P4 任务与签核](P4_TASKS.md)、[P8 任务与签核](P8_TASKS.md)
+- **决定**：导师、图谱问答与编课助手默认以本机离线演示模式启动（界面清晰展示「离线演示模式」提示条与「配置模型」入口，且离线编课禁止生成或采纳示例假题）；真实 AI 调用采用**可插拔 OpenAI 兼容协议**，内置 `OpenAI`、`DeepSeek`、`Ollama（本机）`、`DoCode` 与`自定义兼容端点`五类预设，支持用户在「导师设置」中自带 API Key（BYOK）或接入本机 Ollama / LM Studio / vLLM 并执行 `/models` 连通性探测。
+- **安全与隐私边界**：
+  - 用户保存的 API Key 原子落盘于独立 `<DATA_DIR>/provider-credentials.json`（与 `learning.db` 彻底隔离，绝不写入数据库、日志或 `runs.jsonl`，也不向浏览器回传明文，仅返回末 4 位脱敏掩码与来源类型）；
+  - 自定义 `baseUrl` 仅允许远端 `https://`（拦截内网私有 IP、链路本地与云元数据地址及 SSRF 重定向）或本机回环 `http://127.0.0.1[:port]` / `http://localhost[:port]`；
+  - 真实模式保持零自动写盘（本机可写工作区的 `Assist` 修改提案仍走离线 Diff 预览与人工确认）；外部项目摘要封装在 `<external_project_context>` 不可信数据边界内，默认仅注入目录索引并支持 `@文件名` 按需点读；服务端未知用量/成本时如实显示未知，不伪造为 0。
+- **原因与权衡**：既保留“开箱即用零费用、自动化测试 100% 离线可重复”的工程底线，又彻底解除单一厂商网关锁定，让任何个人用户都能用自己的云端密钥或本机开源模型获得真实 AI 伴读与编课体验。
+- **生效范围与限制**：自动化测试严禁设置 `DEVLEARN_TEST_REAL` 或访问真实付费外网模型，真实协议链路通过本机临时 `127.0.0.1` OpenAI 兼容桩服务完成离线端到端回归；Worker 内 Pi `ModelRuntime` 始终保持 `allowModelNetwork: false`。
+- **重新评估条件**：若后续需要接入非 OpenAI 兼容协议（如原生 Anthropic / Gemini SDK）或流式多模态图片输入，应作为可选适配器扩展，不破坏当前零依赖 OpenAI 兼容底座与离线演示边界。
+- **关联源码与任务书**：[tutor_settings.py](../backend/app/tutor_settings.py)、[bridge.py](../backend/app/bridge.py)、[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[TutorSettingsDialog.tsx](../frontend/src/TutorSettingsDialog.tsx)、[P15 任务与签核](P15_TASKS.md)
 
 ## D-06：全站统一浅色暖纸白与工程深青绿主题（覆盖总指导书 §9.1 深色默认）
 
@@ -60,10 +64,10 @@
 - **重新评估条件**：真人编课实际出现多前置依赖分支或原地修订已发布课程的强需求时，再评估是否引入版本迁移或关系画布。
 - **关联源码与任务书**：[author.py](../backend/app/author.py)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[P8 任务与签核](P8_TASKS.md)
 
-## D-08：个人可维护单仓库与 500+ 行文件演进护栏
+## D-08：个人可维护单仓库与渐进式模块抽离护栏
 
-- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），拒绝提前引入 Monorepo 编排框架、数据库 ORM、向量检索、消息队列或额外 UI 组件库；对当前 6 个 500–800 行核心文件（`style.css`、`Workspace.tsx`、`workspaces.py`、`runs.py`、`Author.tsx`、`Graph.tsx`）采取“新职责优先抽离独立子模块、不做无需求驱动的大重构”原则。
-- **原因与权衡**：降低依赖升级、排查与 Windows 离线部署成本，避免为了抽象而制造跨文件跳转负担，同时防止核心文件随后续阶段持续膨胀难以维护。
+- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），拒绝提前引入重型 Monorepo 编排框架、前端路由库、数据库 ORM、向量检索、消息队列或额外 CSS/UI 框架（并在 P15-B 净移除了零使用的 `tailwindcss` / `@tailwindcss/vite` 死依赖）。面对随功能演进增长的核心文件（当前 `style.css` 约 4850 行、`Workspace.tsx` 约 1950 行、`LessonPane.tsx` 约 1430 行、`runs.py` 约 1360 行、`Author.tsx` 约 1290 行、`Graph.tsx` 约 1200 行、`Tutor.tsx` 约 1120 行，详见 [架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)），采取**“新职责优先抽离独立子模块、按痛点克制重构、不做无业务需求驱动的大拆大改”**原则。
+- **原因与权衡**：降低依赖升级、排查与 Windows 离线部署成本，避免为形式化行数指标制造过度碎片化跳转；同时通过每次新增独立能力时自然抽出高内聚子模块（如 `LessonPane.tsx`、`NodeStudy.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`ResourceLinks.tsx`、`GraphEditor.tsx`、`zones.py`、`knowledge_notes.py`、`project_sources.py`），控制主容器复杂度。
 - **生效范围与限制**：引入任何新的运行依赖或跨层架构调整前，均须说明成本与替代方案并获得确认。
-- **重新评估条件**：当单模块承担多套独立状态机导致回归成本显著上升，或项目超出个人本地工具边界时，再按具体痛点局部演进。
-- **关联源码与任务书**：[架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)、[AGENTS.md](../AGENTS.md)
+- **重新评估条件**：当单模块承担多套紧耦合状态机导致回归成本显著上升，或单个样式/路由容器明显拖慢日常迭代时，再围绕具体痛点做局部抽离。
+- **关联源码与任务书**：[架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)、[AGENTS.md](../AGENTS.md)、[P15 任务与签核](P15_TASKS.md)

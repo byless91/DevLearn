@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
-import { api } from "./api";
+import { api, errorMessage } from "./api";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
@@ -315,7 +315,7 @@ export function Tutor(props: TutorProps) {
         });
       })
       .catch((e) => {
-        if (current) fail(String(e), canonicalScope);
+        if (current) fail(errorMessage(e), canonicalScope);
       });
     return () => {
       current = false;
@@ -392,7 +392,7 @@ export function Tutor(props: TutorProps) {
         remember(latest, question);
         notifyArrival(latest);
       } catch (e) {
-        fail(String(e));
+        fail(errorMessage(e));
       }
       setBusy(false);
     };
@@ -413,7 +413,7 @@ export function Tutor(props: TutorProps) {
       } catch {
         source.close();
         void api(base).then((r) => attach(r, live, question)).catch((err) => {
-          fail(String(err));
+          fail(errorMessage(err));
           setBusy(false);
         });
         return;
@@ -537,7 +537,7 @@ export function Tutor(props: TutorProps) {
         sessionStorage.removeItem("devlearn.last");
       }
     } catch (e) {
-      fail(String(e));
+      fail(errorMessage(e));
     } finally {
       setResetting(false);
     }
@@ -713,7 +713,7 @@ export function Tutor(props: TutorProps) {
         relation ? undefined : outgoing,
       );
     } catch (e) {
-      fail(String(e));
+      fail(errorMessage(e));
       setBusy(false);
     }
   }
@@ -849,7 +849,7 @@ export function Tutor(props: TutorProps) {
         onQuickAsk={(question) => void send(undefined, question)}
         onExplainRelation={(relation) => void send(relation)}
         onApprove={(runId, callId, allow) => {
-          void api("/runs/" + runId + "/approval", { callId, allow }).catch((e) => fail(String(e)));
+          void api("/runs/" + runId + "/approval", { callId, allow }).catch((e) => fail(errorMessage(e)));
         }}
         onProposal={props.onProposal}
         saveNoteTargets={props.saveNoteTargets}
@@ -1111,7 +1111,7 @@ export function Tutor(props: TutorProps) {
           <button
             type="button"
             onClick={() =>
-              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(String(e)))
+              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(errorMessage(e)))
             }
           >
             取消执行

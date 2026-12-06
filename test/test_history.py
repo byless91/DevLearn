@@ -152,7 +152,7 @@ def test_p13a_v10_to_v11_migration_shared_course_turns_and_reset_isolation(tmp_p
         assert [t["runId"] for t in reloaded["turns"]] == [r3["runId"]]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (11,)
+        assert db.execute("PRAGMA user_version").fetchone() == (12,)
         assert db.execute("SELECT epoch FROM tutor_sessions WHERE scope=?", ("course:mini-agent:1.0.0:practice-a",)).fetchone() == (1,)
         assert db.execute("SELECT markdown FROM knowledge_notes WHERE pack_id='agent-development' AND node_id='tools'").fetchone() == ("## 已有笔记",)
 
@@ -325,3 +325,149 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
         settings = c.get("/api/settings/tutor").json()
         assert settings["preferences"]["modelId"] == "glm-5.3-flashx"
         assert settings["preferences"]["skillEnabled"] is False
+
+
+def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
+    from backend.app.storage import CURRENT_DB_VERSION, History
+
+    assert CURRENT_DB_VERSION == 12
+
+    # 1. Legacy v0, v10, v11 databases migrate cleanly to v12 with WAL mode & indexes.
+    for seed_version in (0, 10, 11):
+        subdir = tmp_path / f"v{seed_version}"
+        subdir.mkdir()
+        if seed_version > 0:
+            with sqlite3.connect(subdir / "learning.db") as db:
+                db.execute(f"PRAGMA user_version = {seed_version}")
+        store = History(subdir)
+        try:
+            assert store.db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+            assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+            assert store.db.execute("PRAGMA user_version").fetchone() == (12,)
+
+            # Verify EXPLAIN QUERY PLAN uses idx_runs_scope_epoch & idx_runs_workspace_step.
+            plan_scope = " ".join(
+                str(row)
+                for row in store.db.execute(
+                    "EXPLAIN QUERY PLAN SELECT view FROM runs "
+                    "WHERE json_extract(view, '$.scope') = ? "
+                    "AND COALESCE(json_extract(view, '$.sessionEpoch'), 0) = ?",
+                    ("course:mini-agent:1.0.0:practice-a", 1),
+                ).fetchall()
+            )
+            assert "idx_runs_scope_epoch" in plan_scope, plan_scope
+
+            plan_ws = " ".join(
+                str(row)
+                for row in store.db.execute(
+                    "EXPLAIN QUERY PLAN SELECT view FROM runs WHERE workspace = ? AND step = ?",
+                    ("practice-a", "tools"),
+                ).fetchall()
+            )
+            assert "idx_runs_workspace_step" in plan_ws, plan_ws
+        finally:
+            store.db.close()
+
+    # 2. Future version v13 and negative version are rejected cleanly.
+    future_dir = tmp_path / "v13"
+    future_dir.mkdir()
+    with sqlite3.connect(future_dir / "learning.db") as db:
+        db.execute("PRAGMA user_version = 13")
+    with pytest.raises(RuntimeError, match="不支持的数据库版本"):
+        History(future_dir)
+
+    # 3. prune_old_runs trims excess terminal rows while keeping newest max_total globally,
+    #    newest keep_per_scope per scope, non-terminal runs, and file_changes-referenced rows.
+    prune_dir = tmp_path / "prune"
+    store = History(prune_dir)
+    try:
+        with store.db:
+            # Insert 5 old terminal runs for scope B (older than all scope A runs).
+            for i in range(5):
+                rid = f"scope-b-{i}"
+                view = {
+                    "runId": rid,
+                    "scope": "course:beta:1.0.0:practice-a",
+                    "sessionEpoch": 0,
+                    "status": "completed",
+                    "seq": 1,
+                }
+                store.db.execute(
+                    "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                    (rid, f"k-{rid}", "sig", "practice-a", "tools", json.dumps(view)),
+                )
+            # Insert 1 old run referenced in file_changes (must be preserved even if old!).
+            audit_rid = "audit-linked-run"
+            store.db.execute(
+                "INSERT INTO file_changes VALUES(?,?,?,?,?,NULL,'applied')",
+                (audit_rid, "practice-a", "assist", "a", "b"),
+            )
+            store.db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                (
+                    audit_rid,
+                    f"k-{audit_rid}",
+                    "sig",
+                    "practice-a",
+                    "tools",
+                    json.dumps(
+                        {
+                            "runId": audit_rid,
+                            "scope": "course:alpha:1.0.0:practice-a",
+                            "sessionEpoch": 0,
+                            "status": "completed",
+                            "seq": 1,
+                        }
+                    ),
+                ),
+            )
+            # Insert 1 old running (non-terminal) run (must never be pruned!).
+            running_rid = "still-running-run"
+            store.db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                (
+                    running_rid,
+                    f"k-{running_rid}",
+                    "sig",
+                    "practice-a",
+                    "tools",
+                    json.dumps(
+                        {
+                            "runId": running_rid,
+                            "scope": "course:alpha:1.0.0:practice-a",
+                            "sessionEpoch": 0,
+                            "status": "running",
+                            "seq": 1,
+                        }
+                    ),
+                ),
+            )
+            # Insert 12 newer terminal runs for scope A.
+            for i in range(12):
+                rid = f"scope-a-{i}"
+                view = {
+                    "runId": rid,
+                    "scope": "course:alpha:1.0.0:practice-a",
+                    "sessionEpoch": 0,
+                    "status": "completed",
+                    "seq": 1,
+                }
+                store.db.execute(
+                    "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                    (rid, f"k-{rid}", "sig", "practice-a", "tools", json.dumps(view)),
+                )
+
+        deleted = store.prune_old_runs(max_total=10, keep_per_scope=3)
+        remaining = {row[0] for row in store.db.execute("SELECT id FROM runs").fetchall()}
+        # Scope A: newest 10 survive (global_rank <= 10), oldest 2 deleted.
+        # Scope B: newest 3 survive (scope_rank <= 3), oldest 2 deleted.
+        # Audit-linked & running rows survive despite global_rank > 10 & scope_rank > 3.
+        assert deleted == 4
+        assert audit_rid in remaining
+        assert running_rid in remaining
+        assert {"scope-b-2", "scope-b-3", "scope-b-4"}.issubset(remaining)
+        assert "scope-b-0" not in remaining and "scope-b-1" not in remaining
+        assert "scope-a-0" not in remaining and "scope-a-1" not in remaining
+        assert {f"scope-a-{i}" for i in range(2, 12)}.issubset(remaining)
+    finally:
+        store.db.close()

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, errorMessage } from "./api";
 import type { components } from "./schema";
 
 type CheckRun = components["schemas"]["State"];
@@ -203,7 +203,7 @@ export function ExercisePanel(props: Props) {
           setError("");
         }
       } catch (e) {
-        if (stream.current === source) setError(String(e));
+        if (stream.current === source) setError(errorMessage(e));
       }
     }
     source.addEventListener("update", (event) => {
@@ -239,7 +239,7 @@ export function ExercisePanel(props: Props) {
         await api("/runs/" + run.runId + "/cancel", {});
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
       if (type === "start") setPreview(undefined);
     } finally {
       setSubmitting(false);

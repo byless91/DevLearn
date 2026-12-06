@@ -64,3 +64,111 @@ test("the real Vite port rejects an invalid original Host before forwarding", as
     }
   }
 });
+
+test("frontend api() handles non-JSON HTML, timeouts, JSON 422, network failures, and errorMessage()", async () => {
+  const { api, ApiError, errorMessage } = await import("../frontend/src/api.ts");
+  assert.equal(errorMessage(new ApiError("请求参数无效", 422)), "请求参数无效");
+  assert.equal(errorMessage(new Error("Error: 嵌套前缀")), "嵌套前缀");
+  assert.equal(errorMessage("Error: 字符串前缀"), "字符串前缀");
+  assert.equal(errorMessage(null, "兜底提示"), "兜底提示");
+
+  const timers = new Set();
+  const server = createHttpServer((req, res) => {
+    if (req.url === "/api/html-502") {
+      res.writeHead(502, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><body><h1>502 Bad Gateway</h1></body></html>");
+      return;
+    }
+    if (req.url === "/api/slow") {
+      const t = setTimeout(() => {
+        timers.delete(t);
+        if (!res.writableEnded) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        }
+      }, 2000);
+      timers.add(t);
+      res.on("close", () => {
+        clearTimeout(t);
+        timers.delete(t);
+      });
+      return;
+    }
+    if (req.url === "/api/json-422") {
+      res.writeHead(422, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "字段格式不正确" }));
+      return;
+    }
+    if (req.url === "/api/ok") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ hello: "world" }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "未找到" }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const target = typeof input === "string" && input.startsWith("/") ? baseUrl + input : input;
+    return originalFetch(target, init);
+  };
+  try {
+    // 1. Valid JSON 200
+    assert.deepEqual(await api("/ok"), { hello: "world" });
+
+    // 2. Non-JSON 502 HTML -> clean Chinese ApiError, never SyntaxError: Unexpected token <
+    await assert.rejects(
+      () => api("/html-502"),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 502);
+        assert.match(err.message, /本地服务返回了异常响应（HTTP 502）/);
+        assert.doesNotMatch(err.message, /Unexpected token/i);
+        assert.doesNotMatch(errorMessage(err), /^Error:/);
+        return true;
+      },
+    );
+
+    // 3. Timeout via AbortController -> 408 Chinese ApiError
+    await assert.rejects(
+      () => api("/slow", undefined, "POST", { timeoutMs: 80 }),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 408);
+        assert.match(err.message, /请求超时/);
+        return true;
+      },
+    );
+
+    // 4. JSON 422 -> detail preserved without Error: prefix
+    await assert.rejects(
+      () => api("/json-422", { bad: true }),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 422);
+        assert.equal(err.message, "字段格式不正确");
+        assert.equal(errorMessage(err), "字段格式不正确");
+        return true;
+      },
+    );
+
+    // 5. Network failure -> status 0 Chinese ApiError
+    globalThis.fetch = () => Promise.reject(new TypeError("fetch failed"));
+    await assert.rejects(
+      () => api("/ok"),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 0);
+        assert.match(err.message, /无法连接本地服务/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const t of timers) clearTimeout(t);
+    await new Promise((done) => server.close(done));
+  }
+});

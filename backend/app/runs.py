@@ -581,7 +581,10 @@ class Manager:
         self.checks = ExerciseChecks(self.workspaces)
         self.page_check_semaphore = asyncio.Semaphore(2)
         self.check_task = None
+        self.run_timeout = 150.0
+        self.cancel_grace = 5.0
         self.deadline = None
+        self.grace_deadline = None
         self.cleanup_sessions()
 
     def cleanup_sessions(self) -> int:
@@ -661,6 +664,10 @@ class Manager:
                 self.active = None
                 if self.deadline:
                     self.deadline.cancel()
+                    self.deadline = None
+                if self.grace_deadline:
+                    self.grace_deadline.cancel()
+                    self.grace_deadline = None
                 if run.author_kind:
                     self.history.log_terminal(run.view(), context_size=run.author_context_bytes)
                     return
@@ -713,6 +720,29 @@ class Manager:
         if self.active == run.id:
             self.receive({"runId": run.id, "type": "cancelled", "payload": {"reason": "cancelled"}})
 
+    async def timeout_run(self, run_id: str):
+        async with self.lock:
+            if self.active != run_id:
+                return
+            run = self.runs[run_id]
+            if run.status in TERMINAL:
+                return
+            run.timed_out = True
+            run.status = "cancelling"
+            run.pending = None
+            try:
+                await self.worker.send("cancel", runId=run_id)
+            except (OSError, RuntimeError, TimeoutError, ValueError):
+                await self.worker.close()
+                return
+            if self.active == run_id:
+                if self.grace_deadline:
+                    self.grace_deadline.cancel()
+                self.grace_deadline = asyncio.get_running_loop().call_later(
+                    self.cancel_grace,
+                    lambda: asyncio.create_task(self.stop_slow(run_id, timed_out=True)),
+                )
+
     async def stop_slow(self, run_id, *, timed_out=False):
         async with self.lock:
             if self.active == run_id:
@@ -734,8 +764,11 @@ class Manager:
         try:
             await self.worker.send("start", runId=run.id, **fields)
             if self.active == run.id:
+                if self.deadline:
+                    self.deadline.cancel()
                 self.deadline = asyncio.get_running_loop().call_later(
-                    150, lambda: asyncio.create_task(self.stop_slow(run.id, timed_out=True)),
+                    self.run_timeout,
+                    lambda: asyncio.create_task(self.timeout_run(run.id)),
                 )
         except (OSError, RuntimeError, TimeoutError, ValueError):
             self.exited()
@@ -1275,8 +1308,10 @@ async def cancel(run_id: str, request: Request):
             await manager.stop_check(run)
             return {"status": run.status}
         await manager.worker.send("cancel", runId=run.id)
-        asyncio.get_running_loop().call_later(
-            5, lambda: asyncio.create_task(manager.stop_slow(run.id))
+        if manager.grace_deadline:
+            manager.grace_deadline.cancel()
+        manager.grace_deadline = asyncio.get_running_loop().call_later(
+            manager.cancel_grace, lambda: asyncio.create_task(manager.stop_slow(run.id))
         )
     return {"status": run.status}
 

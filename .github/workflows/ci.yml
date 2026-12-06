@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      PI_OFFLINE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --project backend --locked --python 3.13
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Agent Worker
+        shell: pwsh
+        run: pnpm --filter devlearn-agent build
+
+      - name: Check OpenAPI schema & TypeScript contract
+        shell: pwsh
+        run: |
+          backend/.venv/Scripts/python.exe scripts/export_api.py
+          git diff --exit-code frontend/openapi.json
+          pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
+
+      - name: Typecheck & build frontend
+        shell: pwsh
+        run: pnpm --filter devlearn-web build
+
+      - name: Run Node unit tests
+        shell: pwsh
+        run: node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+
+      - name: Run offline backend pytest suite
+        shell: pwsh
+        run: backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q

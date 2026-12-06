@@ -1,5 +1,4 @@
 import { defineConfig } from "vite";
-import tailwindcss from "@tailwindcss/vite";
 
 const host = "127.0.0.1";
 const port = 5173;
@@ -7,7 +6,6 @@ const authority = `${host}:${port}`;
 
 export default defineConfig({
   plugins: [
-    tailwindcss(),
     {
       name: "devlearn-local-host",
       configureServer(server) {
