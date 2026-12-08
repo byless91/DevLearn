@@ -1495,9 +1495,6 @@ export function Workspace() {
           </option>
         ))}
       </select>
-      <button type="button" className="app-zone-new" onClick={openCreateZoneDialog}>
-        + 新建专区
-      </button>
     </div>
   ) : null;
 
@@ -1549,7 +1546,7 @@ export function Workspace() {
             onSelectNeighbor={(nextId) => nodeStudyTarget && openNodeStudy(nodeStudyTarget.packId, nextId)}
             onOpenLesson={(id, owner, version) => openProject(owner, id, version)}
           />
-        ) : course && (() => {
+        ) : !(graphVisible && !contentVisible) && course && (() => {
           const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
           const totalCount = course.lessons.length;
           const pct = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;

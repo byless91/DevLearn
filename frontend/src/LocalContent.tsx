@@ -433,7 +433,7 @@ export function LocalContent({
                 <div className="content-card-main">
                   <div className="content-card-title-row">
                     <strong>读懂一次 Agent 调用轨迹</strong>
-                    <span className="content-badge" data-kind="reading">内置体验阅读课</span>
+                    <span className="content-badge" data-kind="reading">示例阅读课</span>
                   </div>
                   <small>2 章 · 离线轨迹分析与调用 ID 配对练习</small>
                 </div>

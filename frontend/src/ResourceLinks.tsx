@@ -23,6 +23,20 @@ function formatKb(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+export function formatDisplaySourceRef(sourceType: string, sourceRef: string): string {
+  const clean = sourceRef.trim();
+  if (!clean) return "";
+  const isLocalPath = sourceType === "local" || /^[A-Za-z]:[\\/]|^\//.test(clean);
+  if (!isLocalPath) return clean;
+  const trimmed = clean.replace(/[\\/]+$/, "");
+  const segments = trimmed
+    .split(/[\\/]+/)
+    .filter((segment) => segment.length > 0 && !/^[A-Za-z]:$/.test(segment));
+  if (segments.length === 0) return trimmed || clean;
+  if (segments.length <= 2) return segments.join("/");
+  return segments.slice(-2).join("/");
+}
+
 function formatSyncTargetLabel(kind: "github" | "local", rawTarget: string): string {
   const clean = rawTarget.trim();
   if (kind === "github") {
@@ -42,13 +56,15 @@ function formatSyncTargetLabel(kind: "github" | "local", rawTarget: string): str
     } catch {
       // Fall through to trimmed fallback when URL parsing fails.
     }
+    return clean.replace(/[\\/]+$/, "") || clean;
   }
-  return clean.replace(/[\\/]+$/, "") || clean;
+  return formatDisplaySourceRef("local", clean);
 }
 
 interface DigestNotice {
   kind: "success" | "info";
   title: string;
+  titleTooltip?: string;
   detail?: string;
 }
 
@@ -261,9 +277,11 @@ export function ProjectResourcesPanel({
       setPanelOpen(false);
       setDigestOpen(true);
       const sourceKindLabel = updated.sourceType === "github" ? "开源项目" : "本机目录";
+      const displayRef = formatDisplaySourceRef(updated.sourceType, updated.sourceRef);
       setNotice({
         kind: "success",
-        title: `已成功读取${sourceKindLabel}「${updated.sourceRef}」· 共 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}）`,
+        title: `已成功读取${sourceKindLabel}「${displayRef}」· 共 ${updated.files.length} 个核心文件（${formatKb(updated.totalBytes)}）`,
+        titleTooltip: updated.sourceRef,
         detail: "右侧 AI 导师已接入目录索引，可直接提问，或在右侧输入框输入 @文件名 点读具体源码。",
       });
     } catch (cause) {
@@ -502,7 +520,7 @@ export function ProjectResourcesPanel({
                 </svg>
               )}
               <div className="project-digest-feedback-body">
-                <strong>{notice.title}</strong>
+                <strong title={notice.titleTooltip}>{notice.title}</strong>
                 {notice.detail && <p>{notice.detail}</p>}
               </div>
               <button
@@ -520,10 +538,11 @@ export function ProjectResourcesPanel({
             {digest ? (
               <>
                 <span className="project-digest-badge">
-                  Agent 已读取 {digest.files.length} 个文件 · {formatKb(digest.totalBytes)}
+                  已读取 {digest.files.length} 个文件
                 </span>
+                <span className="project-digest-size">{formatKb(digest.totalBytes)}</span>
                 <span className="project-digest-ref" title={digest.sourceRef}>
-                  {digest.sourceType === "github" ? "GitHub" : "本机只读"} · {digest.sourceRef}
+                  {digest.sourceType === "github" ? "GitHub" : "本机只读"} · {formatDisplaySourceRef(digest.sourceType, digest.sourceRef)}
                 </span>
                 <div className="project-digest-actions">
                   <button

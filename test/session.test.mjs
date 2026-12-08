@@ -8,6 +8,7 @@ import {
   compactionSettingsForWindow,
   createProviderRuntime,
   createTeachingSession,
+  formatDisplaySourceRef,
   MAX_DYNAMIC_CONTEXT_CHARS,
   runPrompt,
   simulateCourseGuidance,
@@ -184,17 +185,30 @@ test("buildTeachingPrompt omits external project context from persisted user pro
   assert.ok(miniWithProject.includes("请结合同步的项目代码回答我的自定义问题"));
 });
 
-test("simulateProjectGuidance cites synced source reference and concrete filenames", () => {
+test("formatDisplaySourceRef compacts local absolute paths to last two segments while preserving GitHub refs", () => {
+  assert.equal(
+    formatDisplaySourceRef("local", "C:\\Users\\alice\\AppData\\Local\\Temp\\devlearn-123\\sample-repo"),
+    "devlearn-123/sample-repo",
+  );
+  assert.equal(formatDisplaySourceRef("local", "D:\\projects\\demo\\"), "projects/demo");
+  assert.equal(formatDisplaySourceRef("local", "D:\\demo"), "demo");
+  assert.equal(formatDisplaySourceRef("local", "/home/alice/work/my-app/"), "work/my-app");
+  assert.equal(formatDisplaySourceRef("github", "octocat/hello-world"), "octocat/hello-world");
+});
+
+test("simulateProjectGuidance cites compact source reference and concrete filenames without exposing raw absolute path", () => {
   const summary = simulateProjectGuidance({
     sourceType: "local",
-    sourceRef: "D:\\projects\\demo",
+    sourceRef: "C:\\Users\\alice\\AppData\\Local\\Temp\\devlearn-p17\\demo",
     tree: "README.md\nsrc/app.py",
     files: [
       { path: "README.md", reason: "项目说明", content: "# Demo" },
       { path: "src/app.py", reason: "核心入口", content: "print('ok')" },
     ],
   });
-  assert.ok(summary.includes("D:\\projects\\demo"));
+  assert.ok(summary.includes("devlearn-p17/demo"));
+  assert.ok(!summary.includes("C:\\Users\\"));
+  assert.ok(!summary.includes("AppData"));
   assert.ok(summary.includes("共 2 个关键文件"));
   assert.ok(summary.includes("README.md"));
   assert.ok(summary.includes("src/app.py"));

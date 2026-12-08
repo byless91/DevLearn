@@ -934,6 +934,8 @@ async function verifyWorkbench(service) {
   });
   assert.ok(shellGeometry.headerHeight >= 48 && shellGeometry.headerHeight <= 54, JSON.stringify(shellGeometry));
   assert.ok(shellGeometry.navAboveChapters, JSON.stringify(shellGeometry));
+  // P17-A: no duplicate "+ 新建专区" button in top .app-header.
+  assert.equal(await page.locator(".app-header").getByRole("button", { name: "+ 新建专区" }).count(), 0);
   await page.locator('.lesson-task-card[data-collapsed="false"]').waitFor();
   await page.locator(".editor .monaco-editor").first().waitFor();
   assert.equal(await page.getByLabel("当前练习目录").count(), 0);
@@ -976,6 +978,8 @@ async function verifyWorkbench(service) {
   await statusPill.click();
   const tutorSettingsFromPill = page.getByRole("dialog", { name: "导师设置" });
   await tutorSettingsFromPill.waitFor();
+  await tutorSettingsFromPill.locator(".settings-credential-pill").getByText("已从环境变量读取密钥", { exact: true }).waitFor();
+  await button(tutorSettingsFromPill, "重新检测配置").waitFor();
   await page.keyboard.press("Escape");
   await tutorSettingsFromPill.waitFor({ state: "hidden" });
   await button(tutorPaneInit, "新对话").waitFor();
@@ -986,7 +990,7 @@ async function verifyWorkbench(service) {
   assert.equal(await quickPrompts.locator(".tutor-prompt-icon").count(), 3);
   assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 3);
   await page.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
-  await page.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
+  await page.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
   assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 0);
   assert.equal(await page.getByLabel(/审批工具演练|获取本步反馈/).count(), 0);
   assert.ok(await viewportFits());
@@ -1151,10 +1155,10 @@ async function verifyWorkbench(service) {
   assert.ok(await tutorPrompt.evaluate((el) => el === document.activeElement));
   await button(tutor, "清除引用选区").click();
   assert.equal(await tutor.locator(".tutor-context-chip.is-selection").count(), 0);
-  // P14-A: 审批工具演练 checkbox removed; dismissible 已感知本章正文 × toggles includeLessonContext.
+  // P14-A / P17-A: 审批工具演练 checkbox removed; dismissible 附带本章内容 × toggles includeLessonContext.
   assert.equal(await tutor.locator('input[type="checkbox"]').count(), 0);
-  await button(tutor, "取消附带教材正文").click();
-  await button(tutor, "+ 附带教材正文").waitFor();
+  await button(tutor, "取消附带本章内容").click();
+  await button(tutor, "+ 附带本章内容").waitFor();
   const ch1NoLessonReq = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -1164,10 +1168,13 @@ async function verifyWorkbench(service) {
   assert.equal(ch1NoLessonPayload.exercise, false);
   assert.equal(ch1NoLessonPayload.includeLessonContext, false);
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  // P17-A: offline yellow banner hides once >= 1 turn exists; Skill version lives inside collapsed 调用详情.
+  assert.equal(await tutor.locator(".tutor-offline-banner").count(), 0);
+  assert.equal(await tutor.locator(".tutor-meta-line").filter({ hasText: /Skill/ }).count(), 0);
   assert.equal(await tutorPrompt.inputValue(), "");
   await page.screenshot({ path: join(screenshots, "desktop-tutor-feedback.png") });
-  await button(tutor, "+ 附带教材正文").click();
-  await tutor.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
+  await button(tutor, "+ 附带本章内容").click();
+  await tutor.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
   const ch1WithLessonReq = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -1231,6 +1238,8 @@ async function verifyWorkbench(service) {
   await graphButton.press("Enter");
   const graph = page.locator(".graph");
   await graph.waitFor();
+  // P17-A: Knowledge Graph hides irrelevant course chapter list in left rail.
+  assert.equal(await page.locator(".rail .chapter-list").count(), 0);
   const canvasTones = [[15, 118, 110], [109, 40, 217], [24, 24, 27]];
   await page.waitForFunction((tones) => {
     const matched = new Set();
@@ -1262,7 +1271,7 @@ async function verifyWorkbench(service) {
   assert.ok(await viewportFits());
   await page.keyboard.press("Escape");
   await page.locator('.graph-stage[data-fullscreen="false"]').waitFor();
-  // P12-C: desktop graph defaults to wide two-column canvas with hidden tutor and single-line top toolbar.
+  // P12-C / P17-A: desktop graph defaults to wide canvas with hidden tutor, floating detail overlay never shrinks canvas (<65% of 1440px), and 专区操作 menu works cleanly.
   assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
   assert.equal(await tutor.isVisible(), false, "Right tutor pane should default hidden on desktop graph");
   const topToolbar = page.locator(".graph-canvas-top");
@@ -1271,7 +1280,26 @@ async function verifyWorkbench(service) {
   const wideStageBox = await page.locator(".graph-stage").boundingBox();
   const wideCanvasBox = await graph.boundingBox();
   assert.ok(wideStageBox && wideStageBox.width >= 1000, `Expected wide graph stage >= 1000px, got ${wideStageBox?.width}`);
-  assert.ok(wideCanvasBox && wideCanvasBox.width >= 700, `Expected wide graph canvas >= 700px, got ${wideCanvasBox?.width}`);
+  assert.ok(wideCanvasBox && wideCanvasBox.width >= Math.round(1440 * 0.65), `Expected floating detail overlay to preserve graph canvas >= 65% of 1440px (936px), got ${wideCanvasBox?.width}`);
+  const detailOverlayPosition = await page.locator(".graph-detail-overlay").evaluate((el) => getComputedStyle(el).position);
+  assert.equal(detailOverlayPosition, "absolute");
+  await button(page, "收起详情").click();
+  await page.locator(".graph-detail").waitFor({ state: "hidden" });
+  const closedDetailCanvasBox = await graph.boundingBox();
+  assert.ok(
+    closedDetailCanvasBox && wideCanvasBox && Math.abs(closedDetailCanvasBox.width - wideCanvasBox.width) <= 2,
+    `Expected detail overlay toggle not to resize canvas (${wideCanvasBox?.width} vs ${closedDetailCanvasBox?.width})`,
+  );
+  await page.locator(".graph-results summary").click();
+  await page.locator(".graph-results").getByRole("button", { name: "Agent 开发", exact: true }).click();
+  await page.locator(".graph-detail").waitFor({ state: "visible" });
+  const zoneMenuTrigger = topToolbar.getByRole("button", { name: /^专区操作/ });
+  await zoneMenuTrigger.click();
+  assert.equal(await zoneMenuTrigger.getAttribute("aria-expanded"), "true");
+  await topToolbar.locator(".graph-zone-menu").getByRole("menuitem", { name: "编辑图谱", exact: true }).waitFor();
+  await topToolbar.locator(".graph-zone-menu").getByRole("menuitem", { name: "导出专区包", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await zoneMenuTrigger.getAttribute("aria-expanded"), "false");
   await capture("graph-desktop", ".graph", "rgb(255, 255, 255)");
   await button(page, "打开图谱导师").click();
   assert.equal(await page.locator(".shell").getAttribute("data-view"), null);
@@ -1524,48 +1552,50 @@ async function verifyWorkbench(service) {
   await button(vibeZoneRow, "进入图谱").click();
   await page.locator(".graph-heading").getByText("Vibe Coding · 1.0.0").waitFor();
   assert.equal(await zoneSelect.inputValue(), "vibe-coding");
-  await page.locator(".chapter-list h2").getByText("Vibe Coding 实战入门", { exact: true }).waitFor();
+  assert.equal(await page.locator(".rail .chapter-list").count(), 0);
   await button(page, "返回课程").click();
   await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+  await page.locator(".chapter-list h2").getByText("Vibe Coding 实战入门", { exact: true }).waitFor();
   await button(page, "课程与内容").click();
   const agentZoneRow = zoneListSection.locator(".course-row").filter({ hasText: "Agent 开发" });
   await button(agentZoneRow, "进入图谱").click();
   await page.locator(".graph-heading").getByText("Agent 开发 · 1.0.0").waitFor();
   assert.equal(await zoneSelect.inputValue(), "agent-development");
-  await page.locator(".chapter-list h2").getByText("Mini Agent", { exact: true }).waitFor();
-  assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
+  assert.equal(await page.locator(".rail .chapter-list").count(), 0);
   await button(page, "返回课程").click();
   await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  await page.locator(".chapter-list h2").getByText("Mini Agent", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
 
   // P10-A: switch to Vibe Coding zone, verify external resources, clone zone, edit graph CRUD, and create course draft.
   await zoneSelect.selectOption("vibe-coding");
   await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
-  // P12-B: spec-first.md wording fix + in-place collapsible 对照原稿 panel on reading lessons.
+  // P17-A: reading lessons keep 指导/原稿 tabs + top 打开 <file> CTA and remove redundant bottom 对照原稿 panel; expanded meta trigger stays soft active teal.
   await page.locator(".lesson-guide").getByText(/对照下方原稿/).waitFor();
   assert.equal(await page.locator(".lesson-guide").getByText(/对照右侧原稿/).count(), 0);
-  const readingSourcePanel = page.locator(".reading-source-panel");
-  await readingSourcePanel.waitFor();
-  assert.equal(await readingSourcePanel.getAttribute("open"), null);
-  await readingSourcePanel.locator("summary").click();
-  assert.notEqual(await readingSourcePanel.getAttribute("open"), null);
-  await readingSourcePanel.locator(".reading-source-pre").waitFor();
-  await readingSourcePanel.locator("summary").click();
-  assert.equal(await readingSourcePanel.getAttribute("open"), null);
+  assert.equal(await page.locator(".reading-source-panel").count(), 0);
+  await button(page, "打开 spec.md").waitFor();
   const vibeResourcesTrigger = page.locator(".lesson-meta-triggers").getByRole("button", { name: /^参考资源 \(/ });
   assert.equal(await page.locator(".lesson-meta-triggers .meta-strip-icon").count(), 2);
   await vibeResourcesTrigger.click();
   assert.equal(await vibeResourcesTrigger.getAttribute("aria-expanded"), "true");
+  const expandedMetaBg = await vibeResourcesTrigger.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.equal(expandedMetaBg, "rgb(230, 244, 241)", `Expected soft active teal --selection on expanded meta trigger, got ${expandedMetaBg}`);
   const resourceLinks = page.locator(".resource-strip .resource-pill");
   assert.ok(await resourceLinks.count() >= 2);
   assert.equal(await resourceLinks.first().getAttribute("target"), "_blank");
   assert.match(String(await resourceLinks.first().getAttribute("href")), /^https:\/\//);
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "zone-vibe.png") });
+  const openGraphZoneAction = async (label) => {
+    const trigger = page.locator(".graph-canvas-top").getByRole("button", { name: /^专区操作/ });
+    await trigger.click();
+    await page.locator(".graph-zone-menu").getByRole("menuitem", { name: label, exact: true }).click();
+  };
   await button(page, "知识关系图谱").press("Enter");
   await page.locator(".graph-heading").getByText("Vibe Coding · 1.0.0").waitFor();
-  // P12-C refinement: built-in zone supports incremental editing with locked built-in nodes/edges.
-  await button(page, "编辑图谱").waitFor();
-  await button(page, "编辑图谱").click();
+  // P12-C / P17-A: built-in zone incremental editing entered via compact 专区操作 menu.
+  await openGraphZoneAction("编辑图谱");
   const builtinEditor = page.locator(".graph-editor");
   await builtinEditor.waitFor();
   const lockBanner = builtinEditor.getByRole("note", { name: "内置专区增量编辑说明" });
@@ -1589,7 +1619,7 @@ async function verifyWorkbench(service) {
   assert.equal(await button(builtinEditor, "删除当前节点").isVisible(), true);
   await button(lockBanner, "复制为我的专区").click();
   await page.locator(".graph-heading").getByText(/Vibe Coding（我的副本）/).waitFor();
-  await button(page, "编辑图谱").click();
+  await openGraphZoneAction("编辑图谱");
   const graphEditor = page.locator(".graph-editor");
   await graphEditor.waitFor();
   const graphSplitter = page.getByRole("separator", { name: "调整图谱侧边栏宽度" });
@@ -1698,7 +1728,7 @@ async function verifyWorkbench(service) {
   assert.equal(await button(page, "原稿").count(), 0);
   assert.equal(await button(page, "编辑").count(), 0);
   assert.equal(await button(page, "打开 reading.txt").count(), 0);
-  await page.locator(".tutor-context-chip.is-lesson").getByText("已感知本章正文", { exact: true }).waitFor();
+  await page.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (2)" }).click();
   assert.equal(await page.locator(".resource-strip .resource-pill").count(), 2);
   assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
@@ -1714,12 +1744,21 @@ async function verifyWorkbench(service) {
   await button(digestBar, "本机只读目录").click();
   await digestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(digestBar, "开始读取项目").click();
-  await digestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await digestBar.locator(".project-digest-badge").getByText("已读取 2 个文件", { exact: true }).waitFor();
+  // P17-A: local path shows compact 2-segment ref in feedback banner and sync bar while preserving raw path in title tooltip.
+  const digestFeedbackTitle = (await digestBar.locator(".project-digest-feedback.is-success strong").textContent()) ?? "";
+  assert.match(digestFeedbackTitle, /\/p10b-sample-repo/);
+  assert.equal(digestFeedbackTitle.includes(sampleProject), false);
+  const digestRefEl = digestBar.locator(".project-digest-ref");
+  const digestRefText = (await digestRefEl.textContent()) ?? "";
+  assert.match(digestRefText, /\/p10b-sample-repo/);
+  assert.equal(digestRefText.includes(sampleProject), false);
+  assert.equal(await digestRefEl.getAttribute("title"), sampleProject);
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
   await digestBar.locator(".project-digest-details > summary").click();
   await digestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
   const tutorPane = page.locator(".tutor");
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
   const fullDigestCheck = digestBar.getByLabel("每轮附带全部核心源码摘要");
   assert.equal(await fullDigestCheck.isChecked(), false);
   // P14-B: @ keyboard picker, + 引用 button, chip removal, auto-clear, project digest slimming toggle, 复制回答 & 存为笔记.
@@ -1748,13 +1787,17 @@ async function verifyWorkbench(service) {
   assert.deepEqual(p14bIndexPayload.references, [{ kind: "project_file", id: "src/main.py" }]);
   assert.equal(Boolean(p14bIndexPayload.includeFullProjectDigest), false);
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  const latestDigestReply = (await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-response').textContent()) ?? "";
+  assert.match(latestDigestReply, /\/p10b-sample-repo/);
+  assert.equal(latestDigestReply.includes(sampleProject), false);
+  assert.equal(latestDigestReply.includes(":\\Users\\"), false);
   await tutorPane.getByText(/文件：src\/main\.py/).first().waitFor();
   await tutorPane.getByText(/README\.md/).first().waitFor();
   assert.equal(await tutorPane.locator(".tutor-context-chip.is-reference").count(), 0);
   assert.equal(await digestPrompt.inputValue(), "");
   // Toggle opt-in full project digest -> context strip switches and payload sets includeFullProjectDigest=true.
   await fullDigestCheck.check();
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目全量摘要 · 2 文件", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("全量源码 · 2 个文件", { exact: true }).waitFor();
   const p14bFullReq = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -1763,7 +1806,7 @@ async function verifyWorkbench(service) {
   assert.equal((await p14bFullReq).postDataJSON().includeFullProjectDigest, true);
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   await fullDigestCheck.uncheck();
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
   // Reply action bar: 复制回答 & 存为笔记.
   const latestCardActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
   await latestCardActions.waitFor();
@@ -1830,13 +1873,13 @@ async function verifyWorkbench(service) {
   await button(nodeDigestBar, "本机只读目录").click();
   await nodeDigestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(nodeDigestBar, "开始读取项目").click();
-  await nodeDigestBar.getByText(/Agent 已读取 2 个文件/).waitFor();
+  await nodeDigestBar.locator(".project-digest-badge").getByText("已读取 2 个文件", { exact: true }).waitFor();
   await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
   await nodeDigestBar.locator(".project-digest-details > summary").click();
   await nodeDigestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
 
   await tutorPane.locator(".tutor-context-bar").getByText("知识点 · 工具调用", { exact: true }).waitFor();
-  await tutorPane.locator(".tutor-context-chip.is-project").getByText("项目索引 · 2 文件", { exact: true }).waitFor();
+  await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
   // P14-A: floating text-selection 问导师 inside node micro-lesson reading body quotes selection into Tutor & focuses input.
   await selectReadingText(".node-study-reading");
   const nodeAskPopover = nodeStudyPane.locator(".reading-ask-popover");
@@ -1883,7 +1926,18 @@ async function verifyWorkbench(service) {
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
   await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
   await button(nodeStudyPane, "恢复默认").click();
-  await nodeStudyPane.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
+  const resetConfirm = nodeStudyPane.getByRole("group", { name: "确认恢复默认内容" });
+  await resetConfirm.waitFor();
+  await button(resetConfirm, "取消").click();
+  assert.equal(await resetConfirm.count(), 0);
+  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await button(nodeStudyPane, "恢复默认").click();
+  await resetConfirm.waitFor();
+  await button(resetConfirm, "确认恢复默认").click();
+  const resetNotice = nodeStudyPane.locator(".node-study-notice");
+  await resetNotice.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
+  await resetNotice.getByRole("button", { name: "关闭提示", exact: true }).click();
+  assert.equal(await resetNotice.count(), 0);
   await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -1907,6 +1961,41 @@ async function verifyWorkbench(service) {
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
   await tutorPane.locator(".tutor-welcome-card").waitFor();
   assert.equal(await tutorPane.locator(".tutor-turn").count(), 0);
+
+  // P17-A: verify unconfigured credential state hides disabled model dropdown & redundant missing-key note, keeps + 引用, and shows 离线演示 at most once after first turn.
+  const unconfPage = await page.context().newPage();
+  try {
+    await unconfPage.route("**/api/settings/tutor", async (route) => {
+      if (route.request().method() === "GET") {
+        const resp = await route.fetch();
+        const json = await resp.json();
+        json.credentialConfigured = false;
+        json.credentialSource = "missing";
+        json.credentialMask = null;
+        await route.fulfill({ response: resp, json });
+        return;
+      }
+      await route.continue();
+    });
+    await unconfPage.goto(service.base);
+    await unconfPage.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+    const unconfTutor = unconfPage.locator(".tutor");
+    await unconfTutor.locator(".tutor-offline-banner").waitFor();
+    assert.equal(await unconfTutor.getByLabel("调用方式").count(), 0);
+    assert.equal(await unconfTutor.locator(".tutor-tool-note").count(), 0);
+    await unconfTutor.getByRole("button", { name: /^\+ 引用/ }).waitFor();
+    await unconfTutor.getByLabel("导师问题").fill("P17-A 未配置凭据首轮提问");
+    await button(unconfTutor, "发送提问").click();
+    await unconfTutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+    assert.equal(await unconfTutor.locator(".tutor-offline-banner").count(), 0);
+    const offlineCount = ((await unconfTutor.textContent()) ?? "").match(/离线演示/g)?.length ?? 0;
+    assert.equal(offlineCount, 1, `Expected 离线演示 to appear exactly once in unconfigured Tutor after first turn, got ${offlineCount}`);
+    // Clear the single test turn via 新对话 so Mini Agent thread remains clean for subsequent steps.
+    await button(unconfTutor, "新对话").click();
+    await unconfTutor.locator(".tutor-welcome-card").waitFor();
+  } finally {
+    await unconfPage.close();
+  }
 
   // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
   const replaceMonacoCode = async (editorHost, code) => {
@@ -2082,9 +2171,9 @@ async function verifyWorkbench(service) {
     true,
   );
 
-  // P16-A: Export zone bundle modal from Graph toolbar & LocalContent, verify summary, form controls,
+  // P16-A / P17-A: Export zone bundle modal from Graph 专区操作 menu & LocalContent, verify summary, form controls,
   // real .devlearn-zone.zip download, and desktop/mobile zero horizontal overflow.
-  await button(page.locator(".graph-canvas-top"), "导出专区包").click();
+  await openGraphZoneAction("导出专区包");
   const exportDialog = page.getByRole("dialog", { name: "导出专区包" });
   await exportDialog.waitFor();
   await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
@@ -2152,7 +2241,7 @@ async function verifyWorkbench(service) {
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
 
-  await button(page.locator(".graph-canvas-top"), "导出专区包").click();
+  await openGraphZoneAction("导出专区包");
   await exportDialog.waitFor();
   await exportDialog.locator(".bundle-export-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
   await exportDialog.getByLabel("作者署名").fill("P16-B 端到端作者");
@@ -2205,7 +2294,11 @@ async function verifyWorkbench(service) {
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   const importedZoneId = await zoneSelect.inputValue();
   assert.notEqual(importedZoneId, originalCustomZoneId);
+  assert.equal(await page.locator(".rail .chapter-list").count(), 0);
+  await button(page, "返回课程").click();
   await page.locator(".chapter-list h2").getByText("链接驱动项目实战课", { exact: true }).waitFor();
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
 
   // Verify imported micro-lesson is intact on the newly imported zone.
   await page.getByLabel("搜索知识").fill("Vibe Coding");

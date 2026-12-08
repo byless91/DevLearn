@@ -115,6 +115,8 @@ try {
       await began;
       await button(page, "课程与内容").press("Enter");
       await page.getByText(traceTitle, { exact: true }).waitFor();
+      await page.getByText("示例阅读课", { exact: true }).waitFor();
+      assert.equal(await page.locator(".app-header").getByRole("button", { name: "+ 新建专区" }).count(), 0);
       await page.screenshot({ path: join(artifacts, "discover.png") });
       await button(page, "预览轨迹课").press("Enter");
       await page.getByText(/DevLearn 原创合成教学轨迹/).waitFor();
@@ -146,6 +148,7 @@ try {
   await button(page, "发送提问").press("Enter");
   await tutor.locator(".tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  assert.equal(await tutor.locator(".tutor-offline-banner").count(), 0);
   assert.equal(await prompt.inputValue(), "");
   await button(page, "标记完成").press("Enter");
   await button(page, "已完成").waitFor();
@@ -166,6 +169,7 @@ try {
   await miniDraft.waitFor();
   assert.equal(await prompt.inputValue(), "");
   await button(page, "知识关系图谱").press("Enter");
+  assert.equal(await page.locator(".rail .chapter-list").count(), 0);
   await page.getByLabel("搜索知识").fill("工具调用");
   await button(page, "工具调用").press("Enter");
   const miniLink = "Mini Agent／学习：实现工具调用";

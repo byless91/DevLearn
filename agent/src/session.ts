@@ -84,6 +84,20 @@ function formatReferencedNotice(items?: ReferencedContextItem[]): string {
   return `已结合你通过 @ 引用的资料：${labels}。`;
 }
 
+export function formatDisplaySourceRef(sourceType: string, sourceRef: string): string {
+  const clean = sourceRef.trim();
+  if (!clean) return "";
+  const isLocalPath = sourceType === "local" || /^[A-Za-z]:[\\/]|^\//.test(clean);
+  if (!isLocalPath) return clean;
+  const trimmed = clean.replace(/[\\/]+$/, "");
+  const segments = trimmed
+    .split(/[\\/]+/)
+    .filter((segment) => segment.length > 0 && !/^[A-Za-z]:$/.test(segment));
+  if (segments.length === 0) return trimmed || clean;
+  if (segments.length <= 2) return segments.join("/");
+  return segments.slice(-2).join("/");
+}
+
 export function simulateProjectGuidance(projectContext: ProjectContext): string {
   const names = projectContext.files.slice(0, 5).map((item) => item.path);
   const more = projectContext.files.length > names.length ? ` 等 ${projectContext.files.length} 个文件` : "";
@@ -95,7 +109,8 @@ export function simulateProjectGuidance(projectContext: ProjectContext): string 
   const indexNote = projectContext.indexOnly
     ? "（当前为轻量目录索引模式，可在输入框输入 @文件名 点读具体源码）"
     : "";
-  return `已读取项目 ${projectContext.sourceRef}（共 ${projectContext.files.length} 个关键文件：${names.join("、")}${more}）。${focus}${indexNote}`;
+  const displayRef = formatDisplaySourceRef(projectContext.sourceType, projectContext.sourceRef);
+  return `已读取项目 ${displayRef}（共 ${projectContext.files.length} 个关键文件：${names.join("、")}${more}）。${focus}${indexNote}`;
 }
 
 export function simulateNodeGuidance(

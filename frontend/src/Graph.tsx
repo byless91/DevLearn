@@ -367,12 +367,15 @@ export function Graph({
   const [tagsRetry, setTagsRetry] = useState(0);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(true);
+  const [zoneMenuOpen, setZoneMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const [locateNotice, setLocateNotice] = useState("");
   const tagsButton = useRef<HTMLButtonElement>(null);
+  const zoneMenuRef = useRef<HTMLDivElement>(null);
+  const zoneMenuButtonRef = useRef<HTMLButtonElement>(null);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const tagsHeading = useRef<HTMLHeadingElement>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
@@ -453,16 +456,19 @@ export function Graph({
     const ink = color("--text");
     const accent = color("--accent");
     const emphasis = color("--accent-strong");
+    const selectionBg = color("--selection");
+    const hoverLine = color("--control-hover-line");
+    const detailColor = color("--detail");
     const edgeColor = color("--graph-edge");
-    const masteredColor = color("--graph-mastered") || "#059669";
-    const notedColor = color("--graph-noted") || "#d97706";
+    const masteredColor = color("--graph-mastered") || accent;
+    const notedColor = color("--graph-noted") || emphasis;
     setHasPositions(saved.size > 0);
     setLayoutStatus("");
     const cy = cytoscape({
       container: element,
       layout: { name: "preset", fit: false },
       autounselectify: true,
-      minZoom: 0.22,
+      minZoom: 0.45,
       maxZoom: 2.5,
       elements: [
         ...data.nodes.map((item) => ({
@@ -474,16 +480,17 @@ export function Graph({
       style: [
         { selector: "node", style: {
           "background-color": "data(color)", label: "data(label)", color: ink,
-          "font-family": theme.fontFamily, "font-size": 14, width: 22, height: 22, "text-margin-y": 7,
-          "text-valign": "bottom", "text-outline-width": 2.5, "text-outline-color": paper,
+          "font-family": theme.fontFamily, "font-size": 15, "min-zoomed-font-size": 0,
+          width: 24, height: 24, "text-margin-y": 7,
+          "text-valign": "bottom", "text-outline-width": 3, "text-outline-color": paper,
           "border-width": 1.5, "border-color": paper, "overlay-opacity": 0,
         } },
         { selector: 'node[nodeType = "domain"]', style: {
-          width: 34, height: 34, "font-size": 15.5, "font-weight": 700,
+          width: 36, height: 36, "font-size": 17, "font-weight": 700,
           "underlay-color": accent, "underlay-padding": 8, "underlay-opacity": 0.14, "underlay-shape": "ellipse",
         } },
         { selector: 'node[nodeType = "project"]', style: {
-          width: 28, height: 28, shape: "round-rectangle", "font-weight": 600,
+          width: 28, height: 28, shape: "round-rectangle", "font-size": 15.5, "font-weight": 600,
         } },
         { selector: "node.tagged", style: {
           "border-width": 2.5, "border-color": accent, "border-opacity": 0.65, "border-position": "outside",
@@ -519,16 +526,16 @@ export function Graph({
         } },
         { selector: "edge.hovered", style: {
           label: "data(label)", "line-color": accent, "target-arrow-color": accent,
-          width: 2.5, color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5,
-          "text-background-color": "#e6f4f1", "text-background-opacity": 0.96,
+          width: 2.5, color: emphasis, "font-family": theme.fontFamily, "font-size": 13,
+          "text-background-color": selectionBg, "text-background-opacity": 0.96,
           "text-background-shape": "roundrectangle", "text-background-padding": "3px",
-          "text-border-width": 1, "text-border-color": "#99d5cc", "text-border-opacity": 0.85,
+          "text-border-width": 1, "text-border-color": hoverLine, "text-border-opacity": 0.85,
           "z-index": 8,
         } },
         { selector: "edge.chosen", style: {
           label: "data(label)", width: 3.2, "line-color": emphasis, "target-arrow-color": emphasis,
-          color: emphasis, "font-family": theme.fontFamily, "font-size": 12.5, "font-weight": 700,
-          "text-background-color": "#e6f4f1", "text-background-opacity": 0.98,
+          color: emphasis, "font-family": theme.fontFamily, "font-size": 13, "font-weight": 700,
+          "text-background-color": selectionBg, "text-background-opacity": 0.98,
           "text-background-shape": "roundrectangle", "text-background-padding": "3px",
           "text-border-width": 1, "text-border-color": emphasis, "text-border-opacity": 0.9,
           "z-index": 10,
@@ -538,7 +545,7 @@ export function Graph({
           "border-opacity": 0.45,
           "underlay-opacity": 0,
           "text-opacity": 0.72,
-          color: "#52525b",
+          color: detailColor,
         } },
         { selector: "edge.dim, edge.hover-dim", style: { opacity: 0.14 } },
         { selector: ".filtered", style: { display: "none" } },
@@ -716,11 +723,28 @@ export function Graph({
   }, [tutorOpen]);
 
   useEffect(() => {
-    if (!tagsOpen && !fullscreen) return;
+    setZoneMenuOpen(false);
+  }, [data.packId]);
+
+  useEffect(() => {
+    if (!zoneMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && zoneMenuRef.current?.contains(event.target)) return;
+      setZoneMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [zoneMenuOpen]);
+
+  useEffect(() => {
+    if (!tagsOpen && !fullscreen && !zoneMenuOpen) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      if (tagsOpen) {
+      if (zoneMenuOpen) {
+        setZoneMenuOpen(false);
+        zoneMenuButtonRef.current?.focus({ preventScroll: true });
+      } else if (tagsOpen) {
         setTagsOpen(false);
         tagsButton.current?.focus({ preventScroll: true });
       } else if (fullscreen) {
@@ -730,7 +754,7 @@ export function Graph({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [tagsOpen, fullscreen]);
+  }, [tagsOpen, fullscreen, zoneMenuOpen]);
 
   useEffect(() => {
     const cy = graph.current;
@@ -945,6 +969,8 @@ export function Graph({
   }
 
   const maxDrawerWidth = maxDrawerLimit();
+  const hasActiveFilter = Boolean(query || type || local || selected || relation);
+  const hasZoneActions = Boolean(data.editable || onCloneZone || onExportZone);
 
   return <div className="knowledge-graph">
     {layoutStatus && <p className="hint" role="status">{layoutStatus}</p>}
@@ -974,34 +1000,6 @@ export function Graph({
           <button type="button" disabled={!selected && !local} aria-pressed={local} onClick={() => setLocal(!local)}>
             局部探索
           </button>
-          <button type="button" aria-label="清除筛选与选择" title="清除筛选与选择" onClick={clear}>清除</button>
-          {data.editable ? (
-            <button
-              type="button"
-              aria-pressed={editing}
-              onClick={() => {
-                setEditing((value) => {
-                  const next = !value;
-                  if (next) {
-                    setTagsOpen(false);
-                    setDetailOpen(true);
-                  }
-                  return next;
-                });
-              }}
-            >
-              编辑图谱
-            </button>
-          ) : onCloneZone ? (
-            <button type="button" disabled={cloning} onClick={() => void handleClone()}>
-              {cloning ? "正在复制…" : "复制为我的专区"}
-            </button>
-          ) : null}
-          {onExportZone && (
-            <button type="button" onClick={() => onExportZone(data.packId)}>
-              导出专区包
-            </button>
-          )}
           <button
             type="button"
             className="graph-tags-toggle"
@@ -1012,6 +1010,81 @@ export function Graph({
           >
             我的标签{tags && <span className="graph-tag-count" aria-hidden="true">{tags.length}</span>}
           </button>
+          <button
+            type="button"
+            className="graph-clear-btn"
+            disabled={!hasActiveFilter}
+            aria-label="清除筛选与选择"
+            title="清除筛选与选择"
+            onClick={clear}
+          >
+            清除
+          </button>
+          {hasZoneActions && (
+            <div className="graph-zone-menu-wrap" ref={zoneMenuRef}>
+              <button
+                ref={zoneMenuButtonRef}
+                type="button"
+                className="graph-zone-menu-trigger"
+                aria-haspopup="menu"
+                aria-expanded={zoneMenuOpen}
+                onClick={() => setZoneMenuOpen((value) => !value)}
+              >
+                <span>专区操作</span>
+                <span aria-hidden="true">{zoneMenuOpen ? "▴" : "▾"}</span>
+              </button>
+              {zoneMenuOpen && (
+                <div className="graph-zone-menu" role="menu" aria-label="专区操作">
+                  {data.editable ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="graph-zone-menu-item"
+                      onClick={() => {
+                        setZoneMenuOpen(false);
+                        setEditing((value) => {
+                          const next = !value;
+                          if (next) {
+                            setTagsOpen(false);
+                            setDetailOpen(true);
+                          }
+                          return next;
+                        });
+                      }}
+                    >
+                      {editing ? "完成编辑图谱" : "编辑图谱"}
+                    </button>
+                  ) : onCloneZone ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="graph-zone-menu-item"
+                      disabled={cloning}
+                      onClick={() => {
+                        setZoneMenuOpen(false);
+                        void handleClone();
+                      }}
+                    >
+                      {cloning ? "正在复制…" : "复制为我的专区"}
+                    </button>
+                  ) : null}
+                  {onExportZone && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="graph-zone-menu-item"
+                      onClick={() => {
+                        setZoneMenuOpen(false);
+                        onExportZone(data.packId);
+                      }}
+                    >
+                      导出专区包
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {onToggleTutor && !tutorOpen && (
             <button
               type="button"
@@ -1042,11 +1115,11 @@ export function Graph({
           </button>
         </div>
       </div>
+      <div className="graph-detail-overlay" hidden={!detailVisible}>
       <div
         className="graph-drawer-splitter"
         role="separator"
         tabIndex={0}
-        hidden={!detailVisible}
         aria-orientation="vertical"
         aria-label="调整图谱侧边栏宽度"
         aria-valuemin={DRAWER_MIN}
@@ -1061,7 +1134,7 @@ export function Graph({
         onDoubleClick={resetDrawerWidth}
         onKeyDown={keyDrawerResize}
       />
-      <section ref={drawerRef} aria-label="图谱详情" className="graph-detail graph-detail-drawer" hidden={!detailVisible}>
+      <section ref={drawerRef} aria-label="图谱详情" className="graph-detail graph-detail-drawer">
         {editorVisible ? (
           <GraphEditor
             data={data}
@@ -1147,6 +1220,7 @@ export function Graph({
           </section>}
         </>}
       </section>
+      </div>
       <aside className="graph-tag-panel" id="graph-tags-panel" aria-labelledby="graph-tags-heading" hidden={!tagsOpen}>
         <header>
           <h2 id="graph-tags-heading" ref={tagsHeading} tabIndex={-1}>我的标签</h2>

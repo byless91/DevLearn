@@ -1400,15 +1400,6 @@ export function LessonPane({
                 >
                   {chapter.markdown}
                 </LessonReading>
-                {!course.builtIn && !plainReading && course.starter.trim() && (
-                  <details key={`source-${lessonKey}`} className="reading-source-panel">
-                    <summary>
-                      <span className="reading-source-title">对照原稿</span>
-                      <code className="reading-source-file">{course.file}</code>
-                    </summary>
-                    <pre className="reading-source-pre"><code>{course.starter}</code></pre>
-                  </details>
-                )}
                 {!isCustomPython && completionActions}
                 {!isCustomPython && footerMeta}
               </article>

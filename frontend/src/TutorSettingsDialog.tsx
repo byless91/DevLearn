@@ -14,13 +14,17 @@ export interface TutorSettingsDialogProps {
   onSessionsCleared?: () => void;
 }
 
-function credentialBadgeText(settings: TutorSettings): { text: string; tone: "ok" | "local" | "warn" } {
+function credentialBadgeText(settings: TutorSettings): { text: string; tone: "ok" | "local" | "warn"; title?: string } {
   const mask = settings.credentialMask ? `（${settings.credentialMask}）` : "";
   switch (settings.credentialSource) {
     case "saved":
       return { text: `已保存密钥${mask}`, tone: "ok" };
     case "env":
-      return { text: `环境变量已配置${mask}`, tone: "ok" };
+      return {
+        text: "已从环境变量读取密钥",
+        tone: "ok",
+        title: settings.credentialMask ? `环境变量密钥 ${settings.credentialMask}` : undefined,
+      };
     case "pi_config":
       return { text: `兼容配置已加载${mask}`, tone: "ok" };
     case "optional_local":
@@ -217,7 +221,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
               <div className="settings-credential-bar">
                 {sameProviderAsSaved && badge ? (
                   <>
-                    <span className={`settings-credential-pill is-${badge.tone}`}>{badge.text}</span>
+                    <span className={`settings-credential-pill is-${badge.tone}`} title={badge.title}>{badge.text}</span>
                     {settings.credentialSource === "saved" && (
                       <button
                         type="button"
@@ -335,7 +339,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
                 {testing ? "测试连接中…" : "测试连接"}
               </button>
               <button type="button" className="btn-ghost" disabled={locked} onClick={() => void loadSettings()}>
-                检查本地配置
+                重新检测配置
               </button>
             </div>
 
@@ -381,7 +385,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
           </form>
         ) : (
           <div className="actions">
-            <button type="button" disabled={locked} onClick={() => void loadSettings()}>检查本地配置</button>
+            <button type="button" disabled={locked} onClick={() => void loadSettings()}>重新检测配置</button>
           </div>
         )}
         <div className="settings-cache-section">

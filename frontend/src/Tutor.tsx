@@ -769,17 +769,28 @@ export function Tutor(props: TutorProps) {
           </div>
         </div>
         <div className="tutor-header-actions">
-          <button
-            type="button"
-            className="tutor-status-pill"
-            data-live={liveModelActive ? "true" : "false"}
-            title={statusPillTitle}
-            aria-label={`导师状态：${statusPillLabel}，点击打开导师设置`}
-            onClick={() => props.onOpenSettings?.()}
-          >
-            <span className="tutor-status-dot" aria-hidden="true" />
-            <span>{statusPillLabel}</span>
-          </button>
+          {props.onOpenSettings ? (
+            <button
+              type="button"
+              className="tutor-status-pill"
+              data-live={liveModelActive ? "true" : "false"}
+              title={statusPillTitle}
+              aria-label={`导师状态：${statusPillLabel}，打开导师设置`}
+              onClick={props.onOpenSettings}
+            >
+              <span className="tutor-status-dot" aria-hidden="true" />
+              <span>{statusPillLabel}</span>
+            </button>
+          ) : (
+            <span
+              className="tutor-status-pill"
+              data-live={liveModelActive ? "true" : "false"}
+              title={statusPillTitle}
+            >
+              <span className="tutor-status-dot" aria-hidden="true" />
+              <span>{statusPillLabel}</span>
+            </span>
+          )}
           {latestContextUsage && latestContextUsage.percent !== null && (
             <span
               className="tutor-context-pill"
@@ -810,7 +821,7 @@ export function Tutor(props: TutorProps) {
           )}
         </div>
       </header>
-      {actualMode === "simulated" && !diskAssist && (
+      {actualMode === "simulated" && !diskAssist && turns.length === 0 && (
         <div className="tutor-offline-banner" role="note" aria-label="离线演示模式说明">
           <span>离线演示模式 · 回复为本地模板示例，不连接真实模型</span>
           {props.onOpenSettings && (
@@ -1032,7 +1043,7 @@ export function Tutor(props: TutorProps) {
                     <option value="guided">Guided · 分级提示</option>
                     <option value="assist" disabled={!props.disk?.writable}>Assist · 修改提案</option>
                   </select>
-                  {tutorMode === "guided" && (
+                  {tutorMode === "guided" && realAllowed && (
                     <select
                       className="tutor-mode-select"
                       aria-label="调用方式"
@@ -1044,33 +1055,31 @@ export function Tutor(props: TutorProps) {
                       }}
                     >
                       <option value="simulated">离线演示（模板）</option>
-                      <option value="real" disabled={!realAllowed}>
-                        {realBlocked
-                          ? `真实模型（${configuredProviderLabel} · 未配置密钥）`
-                          : `真实模型（${providerSummary}）`}
+                      <option value="real">
+                        {`真实模型（${providerSummary}）`}
                       </option>
                     </select>
                   )}
                 </>
               ) : (
                 <>
-                  <select
-                    className="tutor-mode-select"
-                    aria-label="调用方式"
-                    value={actualMode}
-                    onChange={(e) => {
-                      const next = e.target.value === "real" ? "real" : "simulated";
-                      setMode(next);
-                      writeStoredTutorMode(next);
-                    }}
-                  >
-                    <option value="simulated">离线演示（模板）</option>
-                    <option value="real" disabled={!realAllowed}>
-                      {realBlocked
-                        ? `真实模型（${configuredProviderLabel} · 未配置密钥）`
-                        : `真实模型（${providerSummary}）`}
-                    </option>
-                  </select>
+                  {realAllowed && (
+                    <select
+                      className="tutor-mode-select"
+                      aria-label="调用方式"
+                      value={actualMode}
+                      onChange={(e) => {
+                        const next = e.target.value === "real" ? "real" : "simulated";
+                        setMode(next);
+                        writeStoredTutorMode(next);
+                      }}
+                    >
+                      <option value="simulated">离线演示（模板）</option>
+                      <option value="real">
+                        {`真实模型（${providerSummary}）`}
+                      </option>
+                    </select>
+                  )}
                   <div className="tutor-style-toggle" role="group" aria-label="教学风格">
                     <button
                       type="button"
@@ -1098,9 +1107,6 @@ export function Tutor(props: TutorProps) {
           </div>
         </div>
         </div>
-        {realBlocked && !diskAssist && (
-          <small className="tutor-tool-note">未配置 {configuredProviderLabel} 密钥，请点击上方「配置模型」填写 API Key 或切换本机 Ollama。</small>
-        )}
         {diskAssist && (
           <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>
         )}

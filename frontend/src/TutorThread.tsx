@@ -490,7 +490,6 @@ export function TutorThread({
             </div>
           )}
           {visible.execution?.model && <small className="tutor-meta-line">本次模型 {visible.execution.model}</small>}
-          {visible.execution?.skillVersion && <small className="tutor-meta-line">分级提示 Skill {visible.execution.skillVersion}</small>}
           {visible.mode === "real" && (
             <small className="tutor-meta-line">
               成本 {visible.metrics.cost ?? "未知"}
@@ -521,9 +520,12 @@ export function TutorThread({
                   : "执行中"}
             </small>
           )}
-          {(visible.metrics.totalMs !== null || visible.metrics.usage) && (
+          {(visible.metrics.totalMs !== null || visible.metrics.usage || visible.execution?.skillVersion) && (
             <details className="run-details">
               <summary>调用详情</summary>
+              {visible.execution?.skillVersion && (
+                <small>分级提示 Skill {visible.execution.skillVersion}</small>
+              )}
               {visible.metrics.totalMs !== null && (
                 <small>
                   总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
@@ -845,13 +847,13 @@ export function TutorContextBar({
       {!showingGraph && !nodeContext && hasLessonContent && (
         includeLessonContext ? (
           <span className="tutor-context-chip is-lesson">
-            <span>已感知本章正文</span>
+            <span>附带本章内容</span>
             {onToggleLessonContext && (
               <button
                 type="button"
                 className="tutor-context-clear"
-                aria-label="取消附带教材正文"
-                title="本步暂不附带当前章教材正文"
+                aria-label="取消附带本章内容"
+                title="本步暂不附带本章内容"
                 onClick={() => onToggleLessonContext(false)}
               >
                 ×
@@ -862,10 +864,10 @@ export function TutorContextBar({
           <button
             type="button"
             className="tutor-context-chip is-lesson-off"
-            title="重新附带当前章教材正文供导师参考"
+            title="重新附带本章内容供导师参考"
             onClick={() => onToggleLessonContext?.(true)}
           >
-            + 附带教材正文
+            + 附带本章内容
           </button>
         )
       )}
@@ -901,8 +903,8 @@ export function TutorContextBar({
           }
         >
           {includeFullProjectDigest
-            ? `项目全量摘要 · ${projectDigest.files.length} 文件`
-            : `项目索引 · ${projectDigest.files.length} 文件`}
+            ? `全量源码 · ${projectDigest.files.length} 个文件`
+            : `已索引 ${projectDigest.files.length} 个项目文件`}
         </span>
       )}
       {references && references.map((item) => {

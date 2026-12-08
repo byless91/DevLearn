@@ -73,7 +73,7 @@ export function NodeStudyRail({
                       >
                         <span className="node-rail-neighbor-title">
                           <i className="knowledge-pill-dot" style={{ background: nMeta.color }} aria-hidden="true" />
-                          <span>{neighbor.title}</span>
+                          <span className="node-rail-neighbor-name">{neighbor.title}</span>
                         </span>
                         <small className="node-rail-rel">{dirLabel}</small>
                       </button>
@@ -136,6 +136,7 @@ export function NodeStudyMain({
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [draftResources, setDraftResources] = useState<CourseResource[]>([]);
   const [busy, setBusy] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
   const readingRef = useRef<HTMLElement | null>(null);
@@ -147,9 +148,28 @@ export function NodeStudyMain({
 
   useEffect(() => {
     setEditing(false);
+    setConfirmingReset(false);
     setSaveError("");
     setNotice("");
   }, [node?.packId, node?.nodeId]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!confirmingReset) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        event.preventDefault();
+        setConfirmingReset(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmingReset, busy]);
 
   if (error) {
     return (
@@ -171,6 +191,7 @@ export function NodeStudyMain({
     if (!node) return;
     setDraftMarkdown(node.markdown);
     setDraftResources(node.resources);
+    setConfirmingReset(false);
     setSaveError("");
     setNotice("");
     setEditing(true);
@@ -206,6 +227,7 @@ export function NodeStudyMain({
       const restored: NodeStudyData = await api(nodePath, {}, "DELETE");
       onUpdated(restored);
       setEditing(false);
+      setConfirmingReset(false);
       setNotice(restored.hasDefault ? "已恢复内置默认教材。" : "已恢复默认知识点摘要。");
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : "恢复默认内容失败，请重试");
@@ -238,7 +260,16 @@ export function NodeStudyMain({
                   编辑内容
                 </button>
                 {node.hasOverride && (
-                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => void resetToDefault()}>
+                  <button
+                    type="button"
+                    className="danger-ghost node-study-reset-btn"
+                    disabled={busy}
+                    aria-expanded={confirmingReset}
+                    onClick={() => {
+                      setSaveError("");
+                      setConfirmingReset((value) => !value);
+                    }}
+                  >
                     恢复默认
                   </button>
                 )}
@@ -250,7 +281,42 @@ export function NodeStudyMain({
         <p className="chapter-objective"><strong>核心简介</strong>{node.summary}</p>
       </header>
 
-      {notice && <p className="hint" role="status">{notice}</p>}
+      {confirmingReset && node.hasOverride && !editing && (
+        <div className="inline-confirm" role="group" aria-label="确认恢复默认内容">
+          <p>确认恢复为默认内容？当前的个人笔记与自定义学习链接将被清除，且无法撤销。</p>
+          <div className="actions">
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={() => void resetToDefault()}
+            >
+              {busy ? "正在恢复…" : "确认恢复默认"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmingReset(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div className="node-study-notice" role="status" aria-live="polite">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="node-study-notice-close"
+            aria-label="关闭提示"
+            onClick={() => setNotice("")}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {saveError && <p role="alert">{saveError}</p>}
 
       {editing ? (
