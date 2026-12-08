@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档对应 `P15-B` 落地后的当前仓库真实实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
+> 本文档对应 `P17-B` 落地后的当前仓库真实实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -23,7 +23,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
    │  • 默认离线演示；显式切至真实模型时经可插拔 OpenAI 兼容端点调用（OpenAI / DeepSeek / Ollama / DoCode / 自定义兼容端点）
 ```
 
-- **正式启动入口**：[backend/serve.py](../backend/serve.py) 先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 `node`，以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后再启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。
+- **正式启动入口**：[backend/serve.py](../backend/serve.py)（以及 Windows 一键启动封装 [scripts/start.ps1](../scripts/start.ps1)）先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 `node`，以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后再启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。交互终端启动或传入 `--open`（且未传 `--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，在端口监听就绪后于后台守护线程自动打开 `http://127.0.0.1:8765/#pair=<16-char>`。
 - **静态托管与 API 隔离**：[backend/app/main.py](../backend/app/main.py) 禁用 `/docs`、`/redoc`、`/openapi.json`；存在 `frontend/dist` 时在 `/` 挂载 `StaticFiles(..., html=True)`。
 - **契约与离线 CI**：通过 `scripts/export_api.py` 导出 `frontend/openapi.json`，由 `openapi-typescript` 校验/生成 [frontend/src/schema.d.ts](../frontend/src/schema.d.ts)；[.github/workflows/ci.yml](../.github/workflows/ci.yml) 在 `windows-latest` 上执行纯离线全套契约、构建、Node 单测与 `pytest` 回归。
 
@@ -36,6 +36,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | [workspaces.py](../backend/app/workspaces.py) | `/api/workspaces`：`GET ""`、`POST /folder-picker`、`POST /preview`、`POST /confirm`、`GET /{workspace}/file`、`POST /{workspace}/unbind`、`POST /{workspace}/save/preview`、`POST /{workspace}/undo/preview`、`GET /{workspace}/changes/{change_id}`、`GET /{workspace}/recovery`、`POST /{workspace}/commit` | NTFS 本机目录校验与绑定、Windows 文件夹选择器、文件读写/哈希核对、保存/Assist/撤销预览、统一落盘与中断恢复比较 |
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel` | 已安装项目包与知识包列表、内置轨迹课（`agent-trace`）及本机目录预览校验与只读快照入库 |
 | [zones.py](../backend/app/zones.py) | `/api/zones`：`GET/POST ""`、`GET/PUT /{zone_id}`、`POST /{zone_id}/remove` 等 | 多知识学习专区管理、自定义专区图谱节点与关系 CRUD、课程跨专区挂载与归属 |
+| [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zone-bundles`：导出预览/下载、导入预览/确认与冲突策略 | 开放学习专区包（`.devlearn-zone.json` / `.zip`）打包导出、结构与安全校验、一键导入与回滚 |
 | [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT ""`、`POST /digest/sync`、`DELETE /digest` | 知识点微课详情、个人 Markdown 笔记与参考链接持久化（支持导师回复一键沉淀）、节点级项目读码缓存 |
 | [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /sync`、`DELETE ""` | GitHub 公开仓库或本机只读项目目录核心源码精选、敏感文件过滤（`.env`/密钥等）与目录树索引生成 |
 | [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /test` | 可插拔 OpenAI 兼容服务商偏好（OpenAI / DeepSeek / Ollama / DoCode / 自定义兼容端点）、`baseUrl` 防 SSRF 校验、独立凭据读写与 `/models` 连通性探测 |
@@ -85,15 +86,16 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 - **唯一磁盘写路径与受控检查**（[workspaces.py](../backend/app/workspaces.py)、[exercise_runner.py](../backend/app/exercise_runner.py)）：
   - 本机目录须为固定 NTFS 盘上的普通目录（拒绝重解析点与硬链接），操作期间用 `CreateFileW` 句柄锁定祖先目录；写入全部经临时文件 `fsync` + 原子替换，并前后校验文件身份与 SHA-256。
   - 练习测试与自编 Python 代码自测将已保存副本写入临时目录，在 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）下执行（5 s 超时、4 KiB 输出上限）。
-- **HTTP、前端请求与会话边界**（[security.py](../backend/app/security.py)、[api.ts](../frontend/src/api.ts)、[main.tsx](../frontend/src/main.tsx)）：
+- **HTTP、前端请求与会话边界**（[security.py](../backend/app/security.py)、[serve.py](../backend/serve.py)、[api.ts](../frontend/src/api.ts)、[hashRoute.ts](../frontend/src/hashRoute.ts)、[main.tsx](../frontend/src/main.tsx)）：
   - 校验 `Host`（仅 `127.0.0.1:8765`，`DEVLEARN_DEV_PROXY=1` 时增加 `127.0.0.1:5173`）与 `Origin`；配对码为 16 字符 URL-safe 随机串（5 分钟有效、最多 5 次尝试、兑换即失效）；鉴权采用 `HttpOnly; SameSite=Strict; Path=/api` Cookie + 写请求 `X-CSRF-Token`，并下发 CSP、`nosniff`、`no-referrer`、`no-store`。
+  - 交互终端启动（或显式 `--open`）自动打开 `http://127.0.0.1:8765/#pair=<code>`；`#pair=` 位于浏览器本地 URL fragment，不随 HTTP 请求发送也不入服务端日志；[main.tsx](../frontend/src/main.tsx) 通过 `extractAutoPairCode()` 提取后在任何网络请求前立即以 `history.replaceState` 擦除地址栏片段，仅在未鉴权（`403`）时单次兑换，失败则零重试回落至手动配对表单并保持正常 `#/zone/...` 业务路由不受干扰。
   - 前端 `api()` 统一配备 `AbortController` 超时保护（默认 `15s`，项目读码同步与模型连通探测 `35s`）、非 JSON HTML 响应保护及中文错误格式化 `errorMessage()`；会话失效返回 `403` 时在顶部展示保留当前页面的 `.session-notice` 保稿条。
 
 ## 5. 前端视图与主题边界
 
 - **主要视图模块**：
-  - 入口与会话恢复：[frontend/src/main.tsx](../frontend/src/main.tsx)（连接检测、服务不可达重试、配对表单、会话失效保稿条）。
-  - 学习工作台与 Hash 现场同步：[frontend/src/Workspace.tsx](../frontend/src/Workspace.tsx)（多专区切换、原生 `location.hash` 现场恢复与前进/后退、三栏可拖拽布局、课程/图谱/微课/内容/编课路由协调；核心子模块含 [AppHeader.tsx](../frontend/src/AppHeader.tsx)、[LessonPane.tsx](../frontend/src/LessonPane.tsx)、[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[NodeStudy.tsx](../frontend/src/NodeStudy.tsx)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[ExercisePanel.tsx](../frontend/src/ExercisePanel.tsx)、[Editor.tsx](../frontend/src/Editor.tsx)、[BindingDialog.tsx](../frontend/src/BindingDialog.tsx)）。
+  - 入口与会话恢复：[frontend/src/main.tsx](../frontend/src/main.tsx)（连接检测、`#pair=` 一次性免复制自动配对与即时片段擦除、服务不可达重试、手动配对兜底、会话失效保稿条）。
+  - 单源视图路由与工作台：[frontend/src/hashRoute.ts](../frontend/src/hashRoute.ts)（零 React 纯函数路由解析/格式化/等价判定与 `#pair=` 提取）、[frontend/src/useHashRoute.ts](../frontend/src/useHashRoute.ts)（监听 `popstate`/`hashchange` 的零依赖单源视图 Hook）与 [frontend/src/Workspace.tsx](../frontend/src/Workspace.tsx)（以 `useHashRoute()` 为唯一视图真相协调课程/图谱/微课/内容/编课视图、多专区切换、三栏可拖拽布局、绑定/差异/进度协调；核心子模块含 [AppHeader.tsx](../frontend/src/AppHeader.tsx)、[LessonPane.tsx](../frontend/src/LessonPane.tsx)、[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[NodeStudy.tsx](../frontend/src/NodeStudy.tsx)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[ExercisePanel.tsx](../frontend/src/ExercisePanel.tsx)、[Editor.tsx](../frontend/src/Editor.tsx)、[BindingDialog.tsx](../frontend/src/BindingDialog.tsx)、[ZoneBundleExportDialog.tsx](../frontend/src/ZoneBundleExportDialog.tsx)）。
   - 连续会话学习导师与设置：[frontend/src/Tutor.tsx](../frontend/src/Tutor.tsx)、[TutorThread.tsx](../frontend/src/TutorThread.tsx)（多轮对话流、上下文压缩条、`@` 引用选择器、一键沉淀至知识点笔记、离线演示提示条）、[TutorSettingsDialog.tsx](../frontend/src/TutorSettingsDialog.tsx)（OpenAI / DeepSeek / Ollama / DoCode / 自定义端点配置、连通测试与清空对话缓存）。
   - 多专区知识图谱与编辑：[frontend/src/Graph.tsx](../frontend/src/Graph.tsx)、[GraphEditor.tsx](../frontend/src/GraphEditor.tsx)（Cytoscape 宽屏画布、拖拽坐标本地持久化、自定义节点/关系编辑、搜索筛选、个人标签抽屉、双向跳转微课与课程）。
   - 课程与内容管理：[frontend/src/LocalContent.tsx](../frontend/src/LocalContent.tsx)（课程与草稿列表、知识包、本机目录导入预览）。
@@ -104,22 +106,30 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 
 ## 6. 模块演进护栏
 
-经 P9–P15 迭代沉淀后，当前仓库中 500+ 行核心关注文件如下（按 `P15-B` 当前代码实测统计）：
+经 P9–P17 迭代沉淀后，当前仓库中 500+ 行核心关注文件如下（按 `P17-B` 当前代码实测统计，不含自动生成的 `schema.d.ts`）：
 
 | 文件 | 当前行数 | 主要职责 |
 |---|---|---|
-| [frontend/src/style.css](../frontend/src/style.css) | 4851 | 全站 `@layer base` 重置、CSS Token、三栏工作台、微课、导师、弹窗与响应式样式 |
-| [frontend/src/Workspace.tsx](../frontend/src/Workspace.tsx) | 1952 | 多专区学习工作台主容器、Hash URL 同步、视图切换、绑定/差异/进度协调 |
-| [frontend/src/LessonPane.tsx](../frontend/src/LessonPane.tsx) | 1428 | 课程中栏阅读、代码/Diff/测试 Tab 编排与页面 Python 代码自测 |
+| [frontend/src/style.css](../frontend/src/style.css) | 5562 | 全站 `@layer base` 重置、CSS Token、三栏工作台、宽屏图谱浮层、微课、导师、弹窗与响应式样式 |
+| [frontend/src/Workspace.tsx](../frontend/src/Workspace.tsx) | 2037 | 多专区学习工作台主容器（基于 `useHashRoute()` 单源视图路由）、绑定/差异/进度协调 |
+| [backend/app/zone_bundles.py](../backend/app/zone_bundles.py) | 1596 | 开放学习专区包导出打包、导入安全校验、冲突策略与事务入库 |
+| [frontend/src/LessonPane.tsx](../frontend/src/LessonPane.tsx) | 1419 | 课程中栏阅读、代码/Diff/测试 Tab 编排与页面 Python 代码自测 |
 | [backend/app/runs.py](../backend/app/runs.py) | 1361 | 单任务槽、动态上下文预算、`@` 引用解析、优雅超时取消与 SSE 流式分发 |
 | [frontend/src/Author.tsx](../frontend/src/Author.tsx) | 1286 | 编课目录、章节编辑、试学、原地再发布与助手编排 |
-| [frontend/src/Graph.tsx](../frontend/src/Graph.tsx) | 1195 | Cytoscape 宽屏画布、拖拽布局、关系详情与个人标签抽屉 |
-| [frontend/src/Tutor.tsx](../frontend/src/Tutor.tsx) | 1123 | 伴读导师状态机、连续会话流、模式/风格切换与 `@` 引用选择器 |
-| [agent/src/session.ts](../agent/src/session.ts) | 934 | Pi SDK 1.6.0 可插拔 `ModelRuntime`、动态上下文注入、自动压缩与离线模拟 |
-| [frontend/src/TutorThread.tsx](../frontend/src/TutorThread.tsx) | 929 | 导师对话线程渲染、上下文指示条与一键沉淀至知识点笔记 |
+| [frontend/src/Graph.tsx](../frontend/src/Graph.tsx) | 1278 | Cytoscape 宽屏画布、拖拽布局、悬浮关系详情、专区操作菜单与个人标签抽屉 |
+| [frontend/src/Tutor.tsx](../frontend/src/Tutor.tsx) | 1129 | 伴读导师状态机、连续会话流、模式/风格切换与 `@` 引用选择器 |
+| [agent/src/session.ts](../agent/src/session.ts) | 949 | Pi SDK 1.6.0 可插拔 `ModelRuntime`、动态上下文注入、自动压缩与离线模拟 |
+| [frontend/src/TutorThread.tsx](../frontend/src/TutorThread.tsx) | 931 | 导师对话线程渲染、上下文指示条、调用详情折叠与一键沉淀至知识点笔记 |
 | [frontend/src/author.css](../frontend/src/author.css) | 917 | 编课与试学专用排版与表单样式 |
+| [frontend/src/ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx) | 707 | 参考资源条、项目读码交互面板与紧凑路径脱敏展示 |
+| [frontend/src/LocalContent.tsx](../frontend/src/LocalContent.tsx) | 642 | 课程与内容管理页、专区列表、专区包导入与本机内容包导入预览 |
 | [backend/app/tutor_settings.py](../backend/app/tutor_settings.py) | 624 | 可插拔服务商预设、防 SSRF 校验、独立凭据读写与连通性探测 |
+| [backend/app/project_sources.py](../backend/app/project_sources.py) | 598 | GitHub 与本机只读项目读码精选、敏感文件过滤与目录索引 |
 | [backend/app/workspaces.py](../backend/app/workspaces.py) | 586 | NTFS 路径校验、绑定、文件读写、预览、落盘与恢复 |
+| [backend/app/zones.py](../backend/app/zones.py) | 585 | 多知识学习专区 CRUD、图谱增量编辑与课程归属管理 |
+| [backend/app/author.py](../backend/app/author.py) | 573 | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与编课助手任务 |
+| [frontend/src/GraphEditor.tsx](../frontend/src/GraphEditor.tsx) | 569 | 知识图谱可视化节点/关系增删改抽屉与内置专区增量编辑锁定 |
+| [backend/app/knowledge.py](../backend/app/knowledge.py) | 535 | 知识图谱结构校验、加载合并与个人标签管理 |
 | [backend/app/storage.py](../backend/app/storage.py) | 502 | SQLite WAL 初始化、显式逐级迁移（v12）、会话历史查询与保留裁剪 |
 
-**演进原则**：遵循“业务驱动、增量抽离、不做无需求的机械重写”原则——P9–P15 已按独立职责陆续抽离出 `AppHeader.tsx`、`LessonPane.tsx`、`NodeStudy.tsx`、`ResourceLinks.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`BindingDialog.tsx`、`GraphEditor.tsx`、`zones.py`、`knowledge_notes.py`、`project_sources.py` 等子模块；后续在 `style.css`、`Workspace.tsx`、`runs.py` 新增成块独立功能时，继续优先下沉到独立子模块或专用样式文件，避免单文件耦合失控。
+**演进原则**：遵循“业务驱动、增量抽离、不做无需求的机械重写”原则——P9–P17 已按独立职责陆续抽离出 `hashRoute.ts`、`useHashRoute.ts`、`AppHeader.tsx`、`LessonPane.tsx`、`NodeStudy.tsx`、`ResourceLinks.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`BindingDialog.tsx`、`GraphEditor.tsx`、`ZoneBundleExportDialog.tsx`、`zones.py`、`zone_bundles.py`、`knowledge_notes.py`、`project_sources.py` 等子模块；后续在 `style.css`、`Workspace.tsx`、`runs.py` 新增成块独立功能时，继续优先下沉到独立子模块或专用样式文件，避免单文件耦合失控。

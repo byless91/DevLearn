@@ -3,6 +3,7 @@ import "@fontsource/jetbrains-mono/latin-600.css";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, authorizationRejected, pair } from "./api";
+import { extractAutoPairCode } from "./hashRoute";
 import { Workspace } from "./Workspace";
 import "./style.css";
 
@@ -16,16 +17,44 @@ function App() {
   const [pairing, setPairing] = useState(false);
   const [codeValue, setCodeValue] = useState("");
   const codeInput = useRef<HTMLInputElement>(null);
-  async function checkConnection() {
+  const autoPairConsumed = useRef(false);
+
+  async function checkConnection(autoCode: string | null = null) {
     setScreen("checking");
     try {
       await api("/health");
       setScreen("connected");
     } catch (cause) {
-      setScreen(cause instanceof ApiError && cause.status === 403 ? "pairing" : "unavailable");
+      if (cause instanceof ApiError && cause.status === 403) {
+        if (autoCode) {
+          try {
+            await pair(autoCode);
+            await api("/health");
+            setMessage("");
+            setScreen("connected");
+            return;
+          } catch {
+            setMessage("自动配对未成功（配对码可能已过期或已使用）。请从启动窗口复制 16 位配对码，或重启 DevLearn。");
+          }
+        }
+        setScreen("pairing");
+      } else {
+        setScreen("unavailable");
+      }
     }
   }
-  useEffect(() => { void checkConnection(); }, []);
+
+  useEffect(() => {
+    let autoCode: string | null = null;
+    if (!autoPairConsumed.current) {
+      autoPairConsumed.current = true;
+      autoCode = extractAutoPairCode(window.location.hash);
+      if (autoCode) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    }
+    void checkConnection(autoCode);
+  }, []);
 
   useEffect(() => {
     if (screen === "pairing") {

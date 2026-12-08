@@ -357,7 +357,11 @@ export function Graph({
   const fitViewport = useRef<() => void>(null);
   const [hasPositions, setHasPositions] = useState(false);
   const [layoutStatus, setLayoutStatus] = useState("");
-  const [selected, select] = useState(data.nodes.find((item) => item.id === "agent")?.id ?? data.nodes[0].id);
+  const [selected, select] = useState(
+    () => (target?.id && data.nodes.some((item) => item.id === target.id) ? target.id : undefined)
+      ?? data.nodes.find((item) => item.id === "agent")?.id
+      ?? data.nodes[0].id,
+  );
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [local, setLocal] = useState(false);

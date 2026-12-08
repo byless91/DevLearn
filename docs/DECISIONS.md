@@ -1,4 +1,4 @@
-# DevLearn 有效决策记录（P0–P15）
+# DevLearn 有效决策记录（P0–P17）
 
 > 本文档汇总当前仍在生效的核心架构、安全与产品决策，便于新会话快速校准边界。若早期 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已批准阶段任务书存在差异，**以本文档及最新经用户确认的阶段任务书为准**。
 
@@ -28,13 +28,13 @@
 - **重新评估条件**：需要跨平台支持（macOS/Linux）或引入需要读取用户现有工程的可写模式时，另行设计平台路径锁定与权限模型。
 - **关联源码与任务书**：[workspaces.py](../backend/app/workspaces.py)、[folder_picker.py](../backend/app/folder_picker.py)、[exercise_runner.py](../backend/app/exercise_runner.py)、[P3 任务与签核](P3_TASKS.md)、[P5 任务与签核](P5_TASKS.md)
 
-## D-04：Local Web 本地信任与会话恢复边界
+## D-04：Local Web 本地信任、`#pair=` 自动配对与会话恢复边界
 
-- **决定**：正式服务仅监听 `127.0.0.1:8765`（Windows 下启用 `SO_EXCLUSIVEADDRUSE`），强制校验 `Host` 与 `Origin` 白名单；每次启动生成 16 字符一次性配对码（5 分钟有效、最多 5 次尝试、兑换即失效），兑换后下发 `HttpOnly; SameSite=Strict; Path=/api` Cookie 并对所有写请求校验 `X-CSRF-Token`。会话失效时前端不直接清空界面，而是展示顶部 `.session-notice` 保稿条引导复制后再重配。
-- **原因与权衡**：防止本机其他网页通过 DNS Rebinding 或跨站请求操作本地学习服务与磁盘文件；会话过期保稿条减少重启服务导致正在编辑内容丢失的风险。
-- **生效范围与限制**：仅服务单机单用户；开发模式需显式开启 `DEVLEARN_DEV_PROXY=1` 才额外放行 `127.0.0.1:5173`，Vite 侧同样拦截非法 `Host`。
+- **决定**：正式服务仅监听 `127.0.0.1:8765`（Windows 下启用 `SO_EXCLUSIVEADDRUSE`），强制校验 `Host` 与 `Origin` 白名单；每次启动生成 16 字符一次性配对码（5 分钟有效、最多 5 次尝试、兑换即失效），兑换后下发 `HttpOnly; SameSite=Strict; Path=/api` Cookie 并对所有写请求校验 `X-CSRF-Token`。自 P17-B 起，交互终端启动 `python -m backend.serve` 或通过 `scripts/start.ps1`（`--open`）启动且未显式禁用（`--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，在端口监听就绪后通过守护线程打开 `http://127.0.0.1:8765/#pair=<code>` 实现免复制自动配对；`#pair=` 严格置于浏览器 URL fragment（不随 HTTP 请求发送、不进入 `Referer` 或访问日志），前端在发起任何网络请求前立即以 `history.replaceState` 擦除地址栏片段，并在 `403` 未鉴权时仅执行单次兑换，失败零重试并回落至手动配对表单（保留终端两行配对码输出兼容自动化测试与手工兜底）。会话失效时前端不直接清空界面，而是展示顶部 `.session-notice` 保稿条引导复制后再重配。
+- **原因与权衡**：防止本机其他网页通过 DNS Rebinding 或跨站请求操作本地学习服务与磁盘文件；免复制 `#pair=` 自动配对在零放松既有 Cookie/CSRF/一次性配对码安全不变量的前提下显著降低日常启动摩擦；会话过期保稿条减少重启服务导致正在编辑内容丢失的风险。
+- **生效范围与限制**：仅服务单机单用户；非交互管道运行（如 `pytest` / CI）默认不打开浏览器；开发模式需显式开启 `DEVLEARN_DEV_PROXY=1` 才额外放行 `127.0.0.1:5173`，Vite 侧同样拦截非法 `Host`。
 - **重新评估条件**：若未来转向多用户部署或局域网共享，必须重新设计完整身份认证、传输加密与权限隔离方案。
-- **关联源码与任务书**：[serve.py](../backend/serve.py)、[security.py](../backend/app/security.py)、[api.ts](../frontend/src/api.ts)、[main.tsx](../frontend/src/main.tsx)、[vite.config.ts](../frontend/vite.config.ts)、[P0 验收](P0_ACCEPTANCE.md)、[P5 任务与签核](P5_TASKS.md)
+- **关联源码与任务书**：[serve.py](../backend/serve.py)、[main.py](../backend/app/main.py)、[security.py](../backend/app/security.py)、[hashRoute.ts](../frontend/src/hashRoute.ts)、[api.ts](../frontend/src/api.ts)、[main.tsx](../frontend/src/main.tsx)、[start.ps1](../scripts/start.ps1)、[vite.config.ts](../frontend/vite.config.ts)、[P0 验收](P0_ACCEPTANCE.md)、[P5 任务与签核](P5_TASKS.md)、[P17 任务与验收](P17_TASKS.md)
 
 ## D-05：默认离线演示与可插拔 OpenAI 兼容模型边界（BYOK / Ollama）
 
@@ -66,8 +66,8 @@
 
 ## D-08：个人可维护单仓库与渐进式模块抽离护栏
 
-- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），拒绝提前引入重型 Monorepo 编排框架、前端路由库、数据库 ORM、向量检索、消息队列或额外 CSS/UI 框架（并在 P15-B 净移除了零使用的 `tailwindcss` / `@tailwindcss/vite` 死依赖）。面对随功能演进增长的核心文件（当前 `style.css` 约 4850 行、`Workspace.tsx` 约 1950 行、`LessonPane.tsx` 约 1430 行、`runs.py` 约 1360 行、`Author.tsx` 约 1290 行、`Graph.tsx` 约 1200 行、`Tutor.tsx` 约 1120 行，详见 [架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)），采取**“新职责优先抽离独立子模块、按痛点克制重构、不做无业务需求驱动的大拆大改”**原则。
-- **原因与权衡**：降低依赖升级、排查与 Windows 离线部署成本，避免为形式化行数指标制造过度碎片化跳转；同时通过每次新增独立能力时自然抽出高内聚子模块（如 `LessonPane.tsx`、`NodeStudy.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`ResourceLinks.tsx`、`GraphEditor.tsx`、`zones.py`、`knowledge_notes.py`、`project_sources.py`），控制主容器复杂度。
+- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），拒绝提前引入重型 Monorepo 编排框架、前端路由库、数据库 ORM、向量检索、消息队列或额外 CSS/UI 框架（并在 P15-B 净移除了零使用的 `tailwindcss` / `@tailwindcss/vite` 死依赖，P17-B 抽出零依赖 `hashRoute.ts` / `useHashRoute.ts` 消除前端双轨视图状态同步并锁死精确生产依赖版本）。面对随功能演进增长的核心文件（当前 `style.css` 约 5560 行、`Workspace.tsx` 约 2037 行、`zone_bundles.py` 约 1596 行、`LessonPane.tsx` 约 1419 行、`runs.py` 约 1361 行、`Author.tsx` 约 1286 行、`Graph.tsx` 约 1278 行、`Tutor.tsx` 约 1129 行，详见 [架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)），采取**“新职责优先抽离独立子模块、按痛点克制重构、不做无业务需求驱动的大拆大改”**原则。
+- **原因与权衡**：降低依赖升级、排查与 Windows 离线部署成本，避免为形式化行数指标制造过度碎片化跳转；同时通过每次新增独立能力或治理高痛点状态机时自然抽出高内聚子模块（如 `hashRoute.ts`、`useHashRoute.ts`、`LessonPane.tsx`、`NodeStudy.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`ResourceLinks.tsx`、`GraphEditor.tsx`、`ZoneBundleExportDialog.tsx`、`zones.py`、`zone_bundles.py`、`knowledge_notes.py`、`project_sources.py`），控制主容器复杂度。
 - **生效范围与限制**：引入任何新的运行依赖或跨层架构调整前，均须说明成本与替代方案并获得确认。
 - **重新评估条件**：当单模块承担多套紧耦合状态机导致回归成本显著上升，或单个样式/路由容器明显拖慢日常迭代时，再围绕具体痛点做局部抽离。
-- **关联源码与任务书**：[架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)、[AGENTS.md](../AGENTS.md)、[P15 任务与签核](P15_TASKS.md)
+- **关联源码与任务书**：[架构现状 §6](ARCHITECTURE.md#6-模块演进护栏)、[AGENTS.md](../AGENTS.md)、[P15 任务与签核](P15_TASKS.md)、[P17 任务与验收](P17_TASKS.md)

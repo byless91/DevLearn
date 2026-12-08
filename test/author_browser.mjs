@@ -1290,6 +1290,30 @@ async function verifyWorkbench(service) {
     closedDetailCanvasBox && wideCanvasBox && Math.abs(closedDetailCanvasBox.width - wideCanvasBox.width) <= 2,
     `Expected detail overlay toggle not to resize canvas (${wideCanvasBox?.width} vs ${closedDetailCanvasBox?.width})`,
   );
+  // P17-B regression: clicking an off-center node on the canvas updates ?node= in hash without jumping/re-centering the graph.
+  let offCenterNodePoint = null;
+  if (closedDetailCanvasBox) {
+    const cx = closedDetailCanvasBox.x + closedDetailCanvasBox.width / 2;
+    for (let x = Math.round(cx - 95); x >= Math.round(closedDetailCanvasBox.x + 50) && !offCenterNodePoint; x -= 22) {
+      for (let y = Math.round(closedDetailCanvasBox.y + 85); y <= Math.round(closedDetailCanvasBox.y + closedDetailCanvasBox.height - 85); y += 22) {
+        await page.mouse.move(x, y);
+        const cursor = await graph.evaluate((el) => el.style.cursor);
+        if (cursor === "grab") {
+          offCenterNodePoint = { x, y };
+          break;
+        }
+      }
+    }
+  }
+  assert.ok(offCenterNodePoint, "Expected to locate an off-center left-half graph node on canvas");
+  await page.mouse.click(offCenterNodePoint.x, offCenterNodePoint.y);
+  await page.locator(".graph-detail").waitFor({ state: "visible" });
+  await page.waitForFunction(() => window.location.hash.includes("?node="));
+  await page.evaluate(() => new Promise((resolveFrame) => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+  await page.mouse.move(offCenterNodePoint.x + 2, offCenterNodePoint.y);
+  await page.mouse.move(offCenterNodePoint.x, offCenterNodePoint.y);
+  const cursorAfterClick = await graph.evaluate((el) => el.style.cursor);
+  assert.equal(cursorAfterClick, "grab", "Clicking a canvas node must not re-center/jump the node away from the pointer");
   await page.locator(".graph-results summary").click();
   await page.locator(".graph-results").getByRole("button", { name: "Agent 开发", exact: true }).click();
   await page.locator(".graph-detail").waitFor({ state: "visible" });
@@ -2370,10 +2394,54 @@ async function verifyWorkbench(service) {
   console.log("Site visual checks passed: entry, recovery, workbench, dark Diff, graph, tags, settings, import, light reading and session expiry", service.base);
 }
 
+async function verifyAutoPair(service) {
+  // 1. Invalid #pair= token must scrub URL hash immediately, attempt POST /api/pair once, and fall back to manual pairing screen.
+  const invalidContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const page = await invalidContext.newPage();
+    let pairRequests = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && req.url().endsWith("/api/pair")) pairRequests += 1;
+    });
+    await page.goto(`${service.base}/#pair=InvalidCode12345`);
+    await page.getByRole("heading", { name: "DevLearn 本机配对" }).waitFor();
+    assert.equal(await page.evaluate(() => window.location.hash), "");
+    await page.getByRole("status").filter({ hasText: /自动配对未成功/ }).waitFor();
+    assert.equal(pairRequests, 1, `Expected exactly 1 auto-pair attempt, got ${pairRequests}`);
+  } finally {
+    await invalidContext.close();
+  }
+
+  // 2. Valid #pair=<code> token must scrub URL hash and land directly in the connected workspace without manual form submission.
+  const validContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const page = await validContext.newPage();
+    await page.goto(`${service.base}/#pair=${service.code}`);
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+    const settledHash = await page.evaluate(() => window.location.hash);
+    assert.equal(settledHash.includes("pair="), false, `Expected #pair= scrubbed from hash, got ${settledHash}`);
+    assert.match(settledHash, /^#\/zone\//);
+    // 3. Normal app hash routes remain preserved and are never scrubbed.
+    await page.goto(`${service.base}/#/zone/agent-development/content`);
+    await page.getByRole("region", { name: "课程与内容" }).getByRole("heading", { name: "课程与内容" }).waitFor();
+    assert.equal(await page.evaluate(() => window.location.hash), "#/zone/agent-development/content");
+  } finally {
+    await validContext.close();
+  }
+  console.log("P17-B #pair= auto-pairing checks passed", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (workbenchBaseline || workbenchVisual) await verifyWorkbench(service);
+  if (workbenchBaseline || workbenchVisual) {
+    await verifyWorkbench(service);
+    if (workbenchVisual) {
+      await service.stop();
+      service = await launch();
+      await verifyAutoPair(service);
+    }
+  }
   else if (visual) await verifyVisual(service);
   else {
   const page = await pair(service);

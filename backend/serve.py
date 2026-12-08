@@ -1,8 +1,11 @@
 """Windows single-process entry point. Reserve the port before touching persistent state."""
 
-import socket
+from collections.abc import Mapping, Sequence
+import os
 from pathlib import Path
 from shutil import which
+import socket
+import sys
 
 import uvicorn
 
@@ -17,8 +20,25 @@ def preflight(root: Path):
         raise SystemExit("DevLearn 未找到 Node.js。请按 README 配置运行环境。")
 
 
-def main():
+def should_open_browser(
+    argv: Sequence[str],
+    env: Mapping[str, str],
+    stdout_isatty: bool,
+) -> bool:
+    if "--no-browser" in argv or env.get("DEVLEARN_NO_BROWSER") == "1":
+        return False
+    if "--open" in argv:
+        return True
+    return bool(stdout_isatty)
+
+
+def main(argv: Sequence[str] | None = None):
+    args = sys.argv[1:] if argv is None else list(argv)
     preflight(ROOT)
+    stdout_isatty = bool(getattr(sys.stdout, "isatty", lambda: False)())
+    os.environ["DEVLEARN_AUTO_OPEN_BROWSER"] = (
+        "1" if should_open_browser(args, os.environ, stdout_isatty) else "0"
+    )
     address = ("127.0.0.1", 8765)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

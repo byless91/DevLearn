@@ -24,10 +24,10 @@ $env:Path = "$devLearnBin;$env:Path"
 pnpm.cmd install --frozen-lockfile
 uv sync --project backend --locked --python 3.13
 pnpm.cmd build
-.\backend\.venv\Scripts\python.exe -m backend.serve
+.\scripts\start.ps1
 ```
 
-用 Edge 打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)，复制终端显示的 16 位「一次性配对码」（5 分钟有效，最多尝试 5 次，兑换即失效）即可进入工作台。
+启动后会自动打开默认浏览器并通过一次性 URL 片段 `#pair=<16位配对码>` 完成**免复制自动配对**（浏览器进入页面后立即擦除地址栏片段，绝不向服务端发送或写入访问日志）。如需仅启动服务不自动弹浏览器，可运行 `.\scripts\start.ps1 -NoBrowser`（或 `.\backend\.venv\Scripts\python.exe -m backend.serve --no-browser`），再手动打开 [http://127.0.0.1:8765](http://127.0.0.1:8765) 复制终端显示的 16 位「一次性配对码」（5 分钟有效，最多尝试 5 次，兑换即失效）。
 
 - 应用数据默认保存在 `%USERPROFILE%\.devlearn`（可用 `DEVLEARN_DATA_DIR` 覆盖，SQLite 开启 `WAL` 模式）。
 - 若 `8765` 端口被占用，请先在已有 DevLearn 终端按 `Ctrl+C` 停止后再启动。
@@ -71,7 +71,7 @@ pnpm --filter devlearn-agent build
 .\backend\.venv\Scripts\python.exe scripts/export_api.py
 pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
 pnpm --filter devlearn-web build
-node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+node --test test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
 .\backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q
 ```
 
@@ -98,4 +98,4 @@ node test/course_browser.mjs frontend/dist
 ## 文档与阶段记录
 
 - **架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策](docs/DECISIONS.md)
-- **阶段记录**：[P0–P15 完整目录见 AGENTS.md](AGENTS.md#阶段计划与交接) · 最新阶段：[P14 伴读上下文统一与 @ 引用](docs/P14_TASKS.md) · [P15 开放模型接入、现场保持与工程加固](docs/P15_TASKS.md)
+- **阶段记录**：[P0–P17 完整目录见 AGENTS.md](AGENTS.md#阶段计划与交接) · 最新阶段：[P16 开放学习专区包导出与一键导入](docs/P16_TASKS.md) · [P17 界面减法、状态单源化与免复制配对](docs/P17_TASKS.md)

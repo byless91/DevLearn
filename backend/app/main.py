@@ -1,8 +1,14 @@
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 import os
+import socket
 import sqlite3
+import threading
+import time
 from typing import Literal
+from urllib.parse import urlsplit
+import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +38,46 @@ from .project_sources import router as project_source_router
 from .knowledge_notes import resolve_node_study, router as knowledge_notes_router
 
 
+def schedule_browser_open(
+    code: str,
+    url_base: str = "http://127.0.0.1:8765",
+    opener: Callable[[str], object] = webbrowser.open,
+    stop_event: threading.Event | None = None,
+    *,
+    timeout: float = 5.0,
+    poll_interval: float = 0.05,
+) -> tuple[threading.Event, threading.Thread]:
+    stop = stop_event if stop_event is not None else threading.Event()
+    parsed = urlsplit(url_base)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    target_url = f"{url_base.rstrip('/')}/#pair={code}"
+
+    def _wait_and_open() -> None:
+        deadline = time.monotonic() + timeout
+        while not stop.is_set() and time.monotonic() < deadline:
+            try:
+                with socket.create_connection((host, port), timeout=0.15):
+                    pass
+            except OSError:
+                stop.wait(poll_interval)
+                continue
+            if not stop.is_set():
+                try:
+                    opener(target_url)
+                except Exception:
+                    pass
+            return
+
+    thread = threading.Thread(
+        target=_wait_and_open,
+        name="devlearn-browser-open",
+        daemon=True,
+    )
+    thread.start()
+    return stop, thread
+
+
 @asynccontextmanager
 async def lifespan(app):
     app.state.auth = Pairing()
@@ -39,10 +85,15 @@ async def lifespan(app):
     directory = Path(os.environ.get("DEVLEARN_DATA_DIR") or Path.home() / ".devlearn")
     app.state.manager = Manager(directory)
     app.state.folder_picker = FolderPicker()
+    browser_stop: threading.Event | None = None
     try:
         await app.state.manager.worker.open()
+        if os.environ.get("DEVLEARN_AUTO_OPEN_BROWSER") == "1":
+            browser_stop, _ = schedule_browser_open(app.state.auth.code)
         yield
     finally:
+        if browser_stop is not None:
+            browser_stop.set()
         await app.state.folder_picker.close()
         manager = app.state.manager
         if manager.deadline:

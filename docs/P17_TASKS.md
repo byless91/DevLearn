@@ -4,7 +4,7 @@
 1. **P17-A（界面减法、视觉层级提纯与交互细节打磨）**：聚焦导师栏去重瘦身、中栏单主按钮与路径脱敏、宽屏图谱真正释放画布、微课交互补齐，以及全站用户语言文案与胶囊/字号克制，让「每屏只有一件主要的事」重新成立。
 2. **P17-B（`Workspace.tsx` 视图状态单源化、`#pair=` 免复制配对与工程收口）**：抽出零依赖 `useHashRoute()` 消除双轨视图状态同步竞态并补齐纯函数 `node --test`；在保持 D-04 全部安全不变量的前提下支持交互启动自动打开浏览器并经 URL `#pair=` 片段完成一次性免复制配对；补齐 Windows 一键启动脚本、锁死依赖精确版本并同步 `docs/ARCHITECTURE.md` / `docs/DECISIONS.md`。
 
-**状态**　**2026-12-08：`P17-A` 已签核提交，当前 `P17-B` 实施中**。阶段起始提交 `a52c7c6`（`P16-A/B` 及项目读码反馈增强已签核推送至 `origin/main`）。
+**状态**　**2026-12-08：`P17-A`（`a9f68d7`）与 `P17-B` 均已验收签核通过，`P17` 全阶段完成**。阶段起始提交 `a52c7c6`（`P16-A/B` 及项目读码反馈增强已签核推送至 `origin/main`）。
 
 > **工程与设计护栏**：
 > - **零新增运行依赖 / 零数据库迁移**：不引入前端路由库、UI 框架或 Vitest，保持 `PRAGMA user_version = 12` 不变；
@@ -150,4 +150,42 @@
 
 ### 4. 验收建议与用户签核
 - **规划/验收官建议**：`P17-A` 全部界面减法、视觉层级提纯、宽屏图谱画布释放、微课交互补强与用户语言文案更新均已通过独立全量回归与桌面/移动实机截图核验，**建议签核通过并提交推送至 `origin/main`，随后启动 `P17-B`（`useHashRoute` 单源化、`#pair=` 免复制配对与工程收口）**。
-- **用户签核状态**：**2026-12-08 用户已明确签核通过 `P17-A`，批准提交推送至 `origin/main` 并直接启动 `P17-B`**。
+- **用户签核状态**：**2026-12-08 用户已明确签核通过 `P17-A`，批准提交推送至 `origin/main`（提交 `a9f68d7`）并直接启动 `P17-B`**。
+
+---
+
+## 六、P17-B 验收记录与签核状态（2026-12-08）
+
+### 1. 变更与护栏核验
+- **零新增运行依赖 / 零数据库迁移**：无新增第三方库，`PRAGMA user_version = 12` 不变；[frontend/package.json](../frontend/package.json) 中 `@fontsource/jetbrains-mono` 已从 `^5.3.0` 锁定为精确版本 `5.3.0`（同步 `pnpm-lock.yaml`）；
+- **前端视图状态单源化**（[hashRoute.ts](../frontend/src/hashRoute.ts)、[useHashRoute.ts](../frontend/src/useHashRoute.ts)、[Workspace.tsx](../frontend/src/Workspace.tsx)、[Graph.tsx](../frontend/src/Graph.tsx)）：
+  - 抽出零 React 依赖的纯路由模块 `hashRoute.ts`（`parseHashRoute`、`formatHashRoute`、`sameHashRoute`、`extractAutoPairCode`）与 `useHashRoute()` hook，直接作为 `Workspace.tsx` 唯一视图真相；
+  - 彻底移除旧双轨状态（`contentVisible` / `graphVisible` / `nodeStudyTarget` `useState`）与 4 个同步 ref（`applyingHashRef`、`pendingReplaceHashRef`、`lastHashRef`、`lastRouteRef`）及 `hashBootstrapped`（静态扫描 0 残留）；
+  - 验收与实机测试阶段捕获并修复了三处真实竞态：① 拆分即时 `[route]` 同步与加载后归一化，消除刷新图谱后立即 `goBack()` 卡在旧 `step` 的竞态；② `Graph.tsx` 按 `target.id` 初始化 `selected`，消除跨图谱标签跳转首帧回写覆盖目标节点的竞态；③ `Workspace.tsx` 增加 `graphSelfSyncedRef` 区分图内自选与外部跳转，切断「点选图谱节点 → 同步 `?node=` → 回写 `graphTarget` → 触发 `cy.center()` 导致整张图跳动」的回流（同时保留课程知识胶囊、我的标签、刷新与浏览器前进/后退时的定位居中）；
+- **`#pair=<16-char>` 免复制自动配对（遵循并更新 D-04）**（[serve.py](../backend/serve.py)、[main.py](../backend/app/main.py)、[main.tsx](../frontend/src/main.tsx)）：
+  - `serve.py` 新增 `should_open_browser(argv, env, stdout_isatty)`（交互终端或 `--open` 启用，`--no-browser` / `DEVLEARN_NO_BROWSER=1` / 非 TTY 管道禁用），保持标准输出前两行与既有 `test_launcher.py` 100% 兼容；
+  - `main.py` 在 `DEVLEARN_AUTO_OPEN_BROWSER=1` 时通过守护线程轮询监听就绪后打开 `http://127.0.0.1:8765/#pair=<code>`（停服时经 `stop_event` 立即中止，绝不阻塞启动与 `Ctrl+C`）；
+  - `main.tsx` 挂载时提取 `#pair=` 令牌并**在任何网络请求前**以 `history.replaceState` 立即擦除地址栏片段，未鉴权（`403`）时仅做单次自动兑换，失败零重试并清晰回落至手动配对表单，绝不干扰正常 `#/zone/...` 业务路由；
+- **一键启动脚本与文档同步**（[scripts/start.ps1](../scripts/start.ps1)、[README.md](../README.md)、[docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)、[docs/DECISIONS.md](../docs/DECISIONS.md)）：
+  - 新增兼容 Windows PowerShell 5.1 的 `scripts/start.ps1`（支持 `-NoBrowser`，检查 `.venv` / `node` / `dist` 产物完整性）；
+  - 同步更新 `ARCHITECTURE.md`（补入 `zone_bundles.py`、`hashRoute.ts` / `useHashRoute.ts` 与实测大文件行数）与 `DECISIONS.md`（D-04 与 D-08）；
+- **隐私与独立编辑保护**：P17-B 全部变更文件扫描 0 密钥 / 0 本机绝对路径；用户未提交的 `docs/DevLearn-guide-V1.2/MASTER_GUIDE.md` 全程未触碰。
+
+### 2. 独立复跑命令与结果
+| 检验项 | 实际命令 | 结果 |
+|---|---|---|
+| Agent 与前端构建 | `pnpm --filter devlearn-agent build` + `pnpm --filter devlearn-web build` | 退出 `0`（`index-ETVTTB00.js` / `index-C1OHWteZ.css`） |
+| PowerShell 启动脚本语法校验 | PowerShell AST `Parser::ParseFile('scripts/start.ps1')` | 退出 `0`（`START_PS1_AST_OK`，0 语法错误） |
+| Node 单元测试 | `node --test test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | 退出 `0`（`34 passed, 0 failed`，含 5 项路由与 `#pair=` 单测） |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest test --ignore=test/test_launcher.py -q` | 退出 `0`（`113 passed, 2 skipped`，含 `test_autopair.py` 13 项自动配对单测） |
+| Edge 工作台与 `#pair=` 回归 | `node test/author_browser.mjs frontend/dist --workbench-visual` | 退出 `0`（含 `reload` / `goBack` / `goForward`、偏心图谱节点点击防跳动断言与 `#pair=` 有效自动直达 / 无效擦除回落实测） |
+| Edge 编课与伴读回归 | `node test/author_browser.mjs frontend/dist --assistant` | 退出 `0` |
+| Edge 动效与排版回归 | `node test/author_browser.mjs frontend/dist --visual` | 退出 `0` |
+| Edge 正式课程与跨图谱标签回归 | `node test/course_browser.mjs frontend/dist` | 退出 `0` |
+
+### 3. 未验证项与风险说明
+- 因本机 `127.0.0.1:8765` 保留给用户运行中的本地服务，未运行绑定 `8765` 端口的 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；自动打开浏览器行为通过 `test/test_autopair.py`（mock `opener` 与真实回环端口）和 `author_browser.mjs`（真实 Edge 打开 `/#pair=<code>`）完成端到端覆盖，未在自动化测试中向宿主桌面弹真实窗口。
+
+### 4. 验收建议与用户签核
+- **规划/验收官建议**：`P17-B` 视图状态单源化、`#pair=` 免复制自动配对、Windows 一键启动脚本、依赖锁版本与文档同步均已通过独立全量验证，**建议签核通过并提交推送至 `origin/main`，至此 `P17` 全阶段正式收官**。
+- **用户签核状态**：**2026-12-08 用户已明确签核通过 `P17-B` 并批准提交推送至 `origin/main`**。

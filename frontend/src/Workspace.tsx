@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
@@ -11,6 +11,7 @@ import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
 import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
+import { formatHashRoute, sameHashRoute, useHashRoute, type HashRoute } from "./useHashRoute";
 import {
   clearScratch,
   ensureScratchBuffer,
@@ -35,89 +36,9 @@ import type { components } from "./schema";
 const builtin = "mini-agent";
 const defaultZone = "agent-development";
 const zoneStorageKey = "devlearn.activeZone";
-const VALID_LESSON_TABS: readonly LessonTab[] = ["指导", "编辑", "Diff", "测试"];
 type WorkspaceId = string;
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
-
-type HashRoute =
-  | { kind: "course"; zoneId: string; project: string; step: string; tab?: LessonTab }
-  | { kind: "graph"; zoneId: string; nodeId?: string }
-  | { kind: "node"; zoneId: string; packId: string; nodeId: string }
-  | { kind: "content"; zoneId: string }
-  | { kind: "author"; draftId: string };
-
-function safeDecodeSegment(raw: string): string | null {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-}
-
-function parseHashRoute(rawHash: string): HashRoute | null {
-  const body = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
-  if (!body.startsWith("/")) return null;
-  const queryIdx = body.indexOf("?");
-  const pathPart = queryIdx >= 0 ? body.slice(0, queryIdx) : body;
-  const queryPart = queryIdx >= 0 ? body.slice(queryIdx + 1) : "";
-  const rawSegments = pathPart.split("/").filter(Boolean);
-  const segments: string[] = [];
-  for (const seg of rawSegments) {
-    const decoded = safeDecodeSegment(seg);
-    if (!decoded) return null;
-    segments.push(decoded);
-  }
-  const params = new URLSearchParams(queryPart);
-  if (segments[0] === "author" && segments.length === 2) {
-    return { kind: "author", draftId: segments[1] };
-  }
-  if (segments[0] !== "zone" || segments.length < 3) return null;
-  const zoneId = segments[1];
-  const viewKind = segments[2];
-  if (viewKind === "content" && segments.length === 3) {
-    return { kind: "content", zoneId };
-  }
-  if (viewKind === "graph" && segments.length === 3) {
-    const nodeId = params.get("node") || undefined;
-    return { kind: "graph", zoneId, nodeId };
-  }
-  if (viewKind === "node" && segments.length === 5) {
-    return { kind: "node", zoneId, packId: segments[3], nodeId: segments[4] };
-  }
-  if (viewKind === "course" && segments.length === 3) {
-    return { kind: "course", zoneId, project: "", step: "" };
-  }
-  if (viewKind === "course" && segments.length === 5) {
-    const rawTab = params.get("tab");
-    const tab = rawTab && (VALID_LESSON_TABS as readonly string[]).includes(rawTab)
-      ? (rawTab as LessonTab)
-      : undefined;
-    return { kind: "course", zoneId, project: segments[3], step: segments[4], tab };
-  }
-  return null;
-}
-
-function formatHashRoute(route: HashRoute): string {
-  const enc = encodeURIComponent;
-  if (route.kind === "author") {
-    return `#/author/${enc(route.draftId)}`;
-  }
-  if (route.kind === "content") {
-    return `#/zone/${enc(route.zoneId)}/content`;
-  }
-  if (route.kind === "graph") {
-    return `#/zone/${enc(route.zoneId)}/graph` + (route.nodeId ? `?node=${enc(route.nodeId)}` : "");
-  }
-  if (route.kind === "node") {
-    return `#/zone/${enc(route.zoneId)}/node/${enc(route.packId)}/${enc(route.nodeId)}`;
-  }
-  if (!route.project) {
-    return `#/zone/${enc(route.zoneId)}/course`;
-  }
-  const tabSuffix = route.tab && route.tab !== "指导" ? `?tab=${enc(route.tab)}` : "";
-  return `#/zone/${enc(route.zoneId)}/course/${enc(route.project)}/${enc(route.step)}${tabSuffix}`;
-}
 const progressLabels: Record<Progress, string> = {
   new: "未开始",
   learning: "学习中",
@@ -151,8 +72,29 @@ function writeStoredZone(id: string) {
 }
 
 export function Workspace() {
-  const initialZone = readStoredZone();
-  const [activeZone, setActiveZone] = useState(initialZone);
+  const [initialZone] = useState(() => readStoredZone());
+  const initialFallback = useMemo<HashRoute>(
+    () => ({
+      kind: "course",
+      zoneId: initialZone,
+      project: initialZone === defaultZone ? builtin : "",
+      step: "messages",
+      tab: "指导",
+    }),
+    [initialZone],
+  );
+  const { route, navigate } = useHashRoute(initialFallback);
+  const routeRef = useRef<HashRoute>(route);
+  routeRef.current = route;
+  const contentVisible = route.kind === "content";
+  const graphVisible = route.kind === "graph";
+  const nodeStudyPackId = route.kind === "node" ? route.packId : "";
+  const nodeStudyNodeId = route.kind === "node" ? route.nodeId : "";
+  const nodeStudyTarget = useMemo(
+    () => (nodeStudyPackId && nodeStudyNodeId ? { packId: nodeStudyPackId, nodeId: nodeStudyNodeId } : null),
+    [nodeStudyPackId, nodeStudyNodeId],
+  );
+  const [activeZone, setActiveZone] = useState(() => (route.kind === "author" ? initialZone : route.zoneId));
   const [zones, setZones] = useState<ZoneSummary[]>([]);
   const [zoneDialogOpen, setZoneDialogOpen] = useState(false);
   const [zoneTitleInput, setZoneTitleInput] = useState("");
@@ -165,17 +107,20 @@ export function Workspace() {
   const exportDialogTrigger = useRef<HTMLElement | null>(null);
   const [zoneDraftBusy, setZoneDraftBusy] = useState(false);
   const [zoneDraftError, setZoneDraftError] = useState("");
-  const [project, setProject] = useState(initialZone === defaultZone ? builtin : "");
+  const [project, setProject] = useState(
+    () => (route.kind === "course" ? route.project : (initialZone === defaultZone ? builtin : "")),
+  );
   const [projectDigest, setProjectDigest] = useState<ProjectDigest | null>(null);
   const [fullProjectDigestByScope, setFullProjectDigestByScope] = useState<Record<string, boolean>>({});
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
-  const [contentVisible, setContentVisible] = useState(false);
+  const [packsLoaded, setPacksLoaded] = useState(false);
   const [author, setAuthor] = useState<AuthorDraft>();
   const [draftReload, setDraftReload] = useState(0);
   const [contentError, setContentError] = useState("");
   const contentBack = useRef<HTMLButtonElement>(null);
   const contentTrigger = useRef<HTMLButtonElement>(null);
+  const returnFromContentRef = useRef<HashRoute | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [bindingForm, showBindingForm] = useState(false);
@@ -184,17 +129,10 @@ export function Workspace() {
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [sessionsClearedTick, setSessionsClearedTick] = useState(0);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
-  const [hashBootstrapped, setHashBootstrapped] = useState(false);
-  const packsRef = useRef<Pack[]>([]);
-  packsRef.current = packs;
-  const zonesRef = useRef<ZoneSummary[]>([]);
-  zonesRef.current = zones;
   const authorRef = useRef<AuthorDraft | undefined>(author);
   authorRef.current = author;
-  const lastHashRef = useRef<string>("");
-  const lastRouteRef = useRef<HashRoute | null>(null);
-  const pendingReplaceHashRef = useRef<boolean>(true);
-  const applyingHashRef = useRef<boolean>(false);
+  const activeZoneRef = useRef(activeZone);
+  activeZoneRef.current = activeZone;
   const [bindingRoot, setBindingRoot] = useState("");
   const [bindingAction, setBindingAction] = useState("read");
   const [bindingPreview, setBindingPreview] = useState<Preview>();
@@ -209,18 +147,23 @@ export function Workspace() {
   const [applied, setApplied] = useState<{ id: string; lesson: string; file: string; revision: string }>();
   const appliedStatus = useRef<HTMLDivElement>(null);
   const diffHeading = useRef<HTMLParagraphElement>(null);
-  const [step, setStep] = useState<Step>("messages");
-  const [tab, setTab] = useState<LessonTab>("指导");
-  const [graphOpened, setGraphOpened] = useState(false);
-  const [graphVisible, setGraphVisible] = useState(false);
+  const [step, setStep] = useState<Step>(() => (route.kind === "course" && route.step ? route.step : "messages"));
+  const stepRef = useRef(step);
+  stepRef.current = route.kind === "course" && route.step ? route.step : step;
+  const [tab, setTab] = useState<LessonTab>(() => (route.kind === "course" && route.tab ? route.tab : "指导"));
+  const [graphOpened, setGraphOpened] = useState(() => route.kind === "graph");
   const [graphTutorOpen, setGraphTutorOpen] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
-  const [graphPack, setGraphPack] = useState(initialZone);
+  const knowledgePackRef = useRef(knowledge?.packId ?? "");
+  knowledgePackRef.current = knowledge?.packId ?? "";
+  const [graphPack, setGraphPack] = useState(() => (route.kind === "author" ? initialZone : route.zoneId));
   const [graphError, setGraphError] = useState("");
   const [graphRetry, setGraphRetry] = useState(0);
-  const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean }>();
+  const [graphTarget, setGraphTarget] = useState<{ id: string; fromTag?: boolean } | undefined>(
+    () => (route.kind === "graph" && route.nodeId ? { id: route.nodeId } : undefined),
+  );
+  const graphSelfSyncedRef = useRef<{ zoneId: string; nodeId?: string } | null>(null);
   const [graphContext, setGraphContext] = useState<GraphMentorContext>();
-  const [nodeStudyTarget, setNodeStudyTarget] = useState<{ packId: string; nodeId: string } | null>(null);
   const [nodeStudy, setNodeStudy] = useState<NodeStudyData | null>(null);
   const [nodeStudyLoading, setNodeStudyLoading] = useState(false);
   const [nodeStudyError, setNodeStudyError] = useState("");
@@ -305,16 +248,21 @@ export function Workspace() {
   useEffect(() => { if (panel === "导师") setTutorUnread(false); }, [panel]);
   useEffect(() => {
     if (tab === "测试" && !binding?.writable) {
-      pendingReplaceHashRef.current = true;
-      setTab(course?.builtIn ? "编辑" : "指导");
+      const nextTab: LessonTab = course?.builtIn ? "编辑" : "指导";
+      setTab(nextTab);
+      if (routeRef.current.kind === "course") {
+        navigate({ ...routeRef.current, tab: nextTab }, { replace: true });
+      }
     }
-  }, [tab, binding?.writable, course?.builtIn]);
+  }, [tab, binding?.writable, course?.builtIn, navigate]);
   useEffect(() => {
     if (plainReading && tab !== "指导") {
-      pendingReplaceHashRef.current = true;
       setTab("指导");
+      if (routeRef.current.kind === "course") {
+        navigate({ ...routeRef.current, tab: "指导" }, { replace: true });
+      }
     }
-  }, [plainReading, tab]);
+  }, [plainReading, tab, navigate]);
   useEffect(() => {
     if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
   }, [rail, right]);
@@ -350,276 +298,258 @@ export function Workspace() {
     setGraphRetry((value) => value + 1);
   }
 
-  function applyHashRoute(
-    route: HashRoute | null,
-    loadedPacks: Pack[],
-    loadedZones: ZoneSummary[],
-    options: { isInitial: boolean },
-  ) {
-    const resolveZone = (candidate?: string) => {
-      if (candidate && loadedZones.some((item) => item.id === candidate)) return candidate;
-      if (loadedZones.some((item) => item.id === defaultZone)) return defaultZone;
-      return loadedZones[0]?.id ?? defaultZone;
-    };
-    const firstCourseInZone = (zoneId: string) =>
-      loadedPacks.find((item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === zoneId)?.id ?? "";
-
-    const fallbackToDefault = () => {
-      const z = resolveZone(activeZone);
-      pendingReplaceHashRef.current = true;
-      setAuthor(undefined);
-      setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      setProject((currentProject) => {
-        const zoneCourses = loadedPacks.filter(
-          (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === z,
-        );
-        if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
-        return zoneCourses[0]?.id ?? "";
-      });
-      setGraphVisible(false);
-      setContentVisible(false);
-      setNodeStudyTarget(null);
-      if (options.isInitial) setHashBootstrapped(true);
-    };
-
-    if (!route) {
-      if (options.isInitial) {
-        const z = resolveZone(activeZone);
-        pendingReplaceHashRef.current = true;
-        if (z !== activeZone) {
-          setActiveZone(z);
-          setGraphPack(z);
-          writeStoredZone(z);
-        }
-        setProject((currentProject) => {
-          const zoneCourses = loadedPacks.filter(
-            (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === z,
-          );
-          if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
-          return zoneCourses[0]?.id ?? "";
-        });
-        setHashBootstrapped(true);
-        return;
-      }
-      fallbackToDefault();
-      return;
-    }
-
-    if (route.kind === "author") {
-      if (authorRef.current?.id === route.draftId) {
-        if (options.isInitial) setHashBootstrapped(true);
-        return;
-      }
-      void api("/author/drafts/" + encodeURIComponent(route.draftId))
-        .then((loadedDraft: AuthorDraft) => {
-          setAuthor(loadedDraft);
-          if (options.isInitial) setHashBootstrapped(true);
-        })
-        .catch(() => {
-          fallbackToDefault();
-        });
-      return;
-    }
-
-    setAuthor(undefined);
-    if (route.kind === "content") {
-      const z = resolveZone(route.zoneId);
-      if (z !== route.zoneId) pendingReplaceHashRef.current = true;
-      setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      setProject((currentProject) => {
-        const zoneCourses = loadedPacks.filter(
-          (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === z,
-        );
-        if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
-        return zoneCourses[0]?.id ?? "";
-      });
-      setContentVisible(true);
-      setGraphVisible(false);
-      setNodeStudyTarget(null);
-      setPanel("学习");
-      if (options.isInitial) setHashBootstrapped(true);
-      return;
-    }
-
-    if (route.kind === "graph") {
-      const z = resolveZone(route.zoneId);
-      if (z !== route.zoneId) pendingReplaceHashRef.current = true;
-      setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      setProject((currentProject) => {
-        const zoneCourses = loadedPacks.filter(
-          (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === z,
-        );
-        if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
-        return zoneCourses[0]?.id ?? "";
-      });
-      setGraphTarget(route.nodeId ? { id: route.nodeId } : undefined);
-      setGraphOpened(true);
-      setGraphVisible(true);
-      setContentVisible(false);
-      setNodeStudyTarget(null);
-      setPanel("学习");
-      if (options.isInitial) setHashBootstrapped(true);
-      return;
-    }
-
-    if (route.kind === "node") {
-      const validPack =
-        loadedZones.some((item) => item.id === route.packId)
-        || loadedPacks.some((item) => item.kind === "knowledge" && item.id === route.packId);
-      if (!validPack) {
-        fallbackToDefault();
-        return;
-      }
-      const z = loadedZones.some((item) => item.id === route.zoneId)
-        ? route.zoneId
-        : resolveZone(route.packId);
-      if (z !== route.zoneId) pendingReplaceHashRef.current = true;
-      setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      setProject((currentProject) => {
-        const zoneCourses = loadedPacks.filter(
-          (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === z,
-        );
-        if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
-        return zoneCourses[0]?.id ?? "";
-      });
-      setNodeStudyTarget({ packId: route.packId, nodeId: route.nodeId });
-      setGraphVisible(false);
-      setContentVisible(false);
-      setPanel("学习");
-      if (options.isInitial) setHashBootstrapped(true);
-      return;
-    }
-
-    // route.kind === "course"
-    const matchedCourse = route.project
-      ? loadedPacks.find((item) => item.kind === "project" && item.id === route.project)
-      : undefined;
-    if (matchedCourse) {
-      const z = resolveZone(matchedCourse.knowledgePack ?? route.zoneId);
-      if (z !== route.zoneId) pendingReplaceHashRef.current = true;
-      setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      setProject(matchedCourse.id);
-      if (route.step) setStep(route.step);
-      setTab(route.tab ?? "指导");
-      setLinkVersion(undefined);
-      setGraphVisible(false);
-      setContentVisible(false);
-      setNodeStudyTarget(null);
-      setPanel("学习");
-      if (options.isInitial) setHashBootstrapped(true);
-      return;
-    }
-
-    const z = resolveZone(route.zoneId);
-    const fallbackProject = firstCourseInZone(z);
-    if (z !== route.zoneId || route.project !== fallbackProject) {
-      pendingReplaceHashRef.current = true;
-    }
-    setActiveZone(z);
-    setGraphPack(z);
-    writeStoredZone(z);
-    setProject(fallbackProject);
-    setStep("messages");
-    setTab("指导");
-    setGraphVisible(false);
-    setContentVisible(false);
-    setNodeStudyTarget(null);
-    setPanel("学习");
-    if (options.isInitial) setHashBootstrapped(true);
-  }
-
   useEffect(() => {
     void Promise.all([api("/packs"), api("/zones")])
       .then(([loadedPacks, loadedZones]: [Pack[], ZoneSummary[]]) => {
         setPacks(loadedPacks);
         setZones(loadedZones);
-        const initialHash = window.location.hash;
-        lastHashRef.current = initialHash;
-        const parsed = parseHashRoute(initialHash);
-        applyHashRoute(parsed, loadedPacks, loadedZones, { isInitial: true });
+        setPacksLoaded(true);
       })
       .catch((error: Error) => {
         setContentError(error.message);
-        setHashBootstrapped(true);
+        setPacksLoaded(true);
       });
   }, []);
 
   useEffect(() => {
-    if (!hashBootstrapped) return;
-    const handleHashNavigation = () => {
-      const raw = window.location.hash;
-      if (raw === lastHashRef.current) return;
-      lastHashRef.current = raw;
-      applyingHashRef.current = true;
-      const parsed = parseHashRoute(raw);
-      applyHashRoute(parsed, packsRef.current, zonesRef.current, { isInitial: false });
-    };
-    window.addEventListener("hashchange", handleHashNavigation);
-    window.addEventListener("popstate", handleHashNavigation);
-    return () => {
-      window.removeEventListener("hashchange", handleHashNavigation);
-      window.removeEventListener("popstate", handleHashNavigation);
-    };
-  }, [hashBootstrapped]);
-
-  useEffect(() => {
-    if (!hashBootstrapped) return;
-    const currentRoute: HashRoute = author
-      ? { kind: "author", draftId: author.id }
-      : contentVisible
-        ? { kind: "content", zoneId: activeZone }
-        : nodeStudyTarget
-          ? { kind: "node", zoneId: activeZone, packId: nodeStudyTarget.packId, nodeId: nodeStudyTarget.nodeId }
-          : graphVisible
-            ? { kind: "graph", zoneId: graphPack || activeZone, nodeId: graphContext?.nodeId ?? graphTarget?.id }
-            : { kind: "course", zoneId: activeZone, project, step, tab };
-    const desiredHash = formatHashRoute(currentRoute);
-    const prevRoute = lastRouteRef.current;
-    const isGraphNodeOnlyUpdate = Boolean(
-      prevRoute?.kind === "graph"
-      && currentRoute.kind === "graph"
-      && prevRoute.zoneId === currentRoute.zoneId,
-    );
-    if (window.location.hash === desiredHash) {
-      lastHashRef.current = desiredHash;
-      lastRouteRef.current = currentRoute;
-      applyingHashRef.current = false;
-      pendingReplaceHashRef.current = false;
+    if (route.kind !== "author" && authorRef.current) {
+      setAuthor(undefined);
+    }
+    if (route.kind !== "graph") {
+      graphSelfSyncedRef.current = null;
+    }
+    if (route.kind === "course") {
+      if (route.zoneId) setActiveZone(route.zoneId);
+      if (route.project) setProject(route.project);
+      if (route.step) setStep(route.step);
+      setTab(route.tab ?? "指导");
       return;
     }
-    if (pendingReplaceHashRef.current || applyingHashRef.current || isGraphNodeOnlyUpdate) {
-      window.history.replaceState(null, "", desiredHash);
-    } else {
-      window.history.pushState(null, "", desiredHash);
+    if (route.kind === "graph") {
+      setGraphOpened(true);
+      if (route.zoneId) {
+        setGraphPack((prev) => {
+          if (prev !== route.zoneId) {
+            setKnowledge(undefined);
+            setGraphContext(undefined);
+          }
+          return route.zoneId;
+        });
+      }
+      const selfSynced = graphSelfSyncedRef.current;
+      const isSelfSynced = Boolean(
+        selfSynced
+        && selfSynced.zoneId === route.zoneId
+        && (selfSynced.nodeId ?? "") === (route.nodeId ?? ""),
+      );
+      if (!isSelfSynced) {
+        graphSelfSyncedRef.current = null;
+        setGraphTarget((prev) => {
+          if (!route.nodeId) return undefined;
+          if (prev?.id === route.nodeId) return prev;
+          return { id: route.nodeId };
+        });
+      }
+      return;
     }
-    lastHashRef.current = desiredHash;
-    lastRouteRef.current = currentRoute;
-    applyingHashRef.current = false;
-    pendingReplaceHashRef.current = false;
-  }, [
-    hashBootstrapped,
-    author,
-    contentVisible,
-    nodeStudyTarget,
-    graphVisible,
-    graphPack,
-    graphContext?.nodeId,
-    graphTarget?.id,
-    activeZone,
-    project,
-    step,
-    tab,
-  ]);
+    if (route.kind === "node" || route.kind === "content") {
+      if (route.zoneId) setActiveZone(route.zoneId);
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (!packsLoaded || zones.length === 0) return;
+
+    const resolveZone = (candidate?: string) => {
+      if (candidate && zones.some((item) => item.id === candidate)) return candidate;
+      if (zones.some((item) => item.id === defaultZone)) return defaultZone;
+      return zones[0]?.id ?? defaultZone;
+    };
+    const firstCourseInZone = (zoneId: string) =>
+      packs.find((item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === zoneId)?.id ?? "";
+    const ensureCourseForZone = (zoneId: string) => {
+      const zoneCourses = packs.filter(
+        (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === zoneId,
+      );
+      setProject((currentProject) => {
+        if (currentProject && zoneCourses.some((item) => item.id === currentProject)) return currentProject;
+        return zoneCourses[0]?.id ?? "";
+      });
+    };
+    const fallbackToDefaultCourse = () => {
+      const z = resolveZone(activeZoneRef.current);
+      const fallbackProject = firstCourseInZone(z);
+      setAuthor(undefined);
+      setActiveZone(z);
+      setGraphPack(z);
+      writeStoredZone(z);
+      setProject(fallbackProject);
+      setStep("messages");
+      setTab("指导");
+      setPanel("学习");
+      navigate(
+        {
+          kind: "course",
+          zoneId: z,
+          project: fallbackProject,
+          step: fallbackProject ? "messages" : "",
+          tab: "指导",
+        },
+        { replace: true },
+      );
+    };
+
+    if (route.kind === "author") {
+      if (authorRef.current?.id === route.draftId) {
+        if (window.location.hash !== formatHashRoute(route)) {
+          navigate(route, { replace: true });
+        }
+        return;
+      }
+      let active = true;
+      void api("/author/drafts/" + encodeURIComponent(route.draftId))
+        .then((loadedDraft: AuthorDraft) => {
+          if (active) setAuthor(loadedDraft);
+        })
+        .catch(() => {
+          if (active) fallbackToDefaultCourse();
+        });
+      return () => { active = false; };
+    }
+
+    if (authorRef.current) setAuthor(undefined);
+
+    if (route.kind === "content") {
+      const z = resolveZone(route.zoneId);
+      setActiveZone(z);
+      setGraphPack(z);
+      writeStoredZone(z);
+      ensureCourseForZone(z);
+      const normalized: HashRoute = { kind: "content", zoneId: z };
+      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+        navigate(normalized, { replace: true });
+      }
+      return;
+    }
+
+    if (route.kind === "graph") {
+      const isZone = zones.some((item) => item.id === route.zoneId);
+      const isKnowledgePack = packs.some((item) => item.kind === "knowledge" && item.id === route.zoneId);
+      const z = isZone || isKnowledgePack ? route.zoneId : resolveZone(route.zoneId);
+      if (isZone) {
+        setActiveZone(z);
+        writeStoredZone(z);
+        ensureCourseForZone(z);
+      }
+      setGraphPack((prev) => {
+        if (prev !== z) {
+          setKnowledge(undefined);
+          setGraphContext(undefined);
+        }
+        return z;
+      });
+      setGraphOpened(true);
+      const selfSynced = graphSelfSyncedRef.current;
+      const isSelfSynced = Boolean(
+        selfSynced
+        && selfSynced.zoneId === z
+        && (selfSynced.nodeId ?? "") === (route.nodeId ?? ""),
+      );
+      if (!isSelfSynced) {
+        setGraphTarget((prev) => {
+          if (!route.nodeId) return undefined;
+          if (prev?.id === route.nodeId) return prev;
+          return { id: route.nodeId };
+        });
+      }
+      const normalized: HashRoute = { kind: "graph", zoneId: z, nodeId: route.nodeId };
+      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+        navigate(normalized, { replace: true });
+      }
+      return;
+    }
+
+    if (route.kind === "node") {
+      const validPack =
+        zones.some((item) => item.id === route.packId)
+        || packs.some((item) => item.kind === "knowledge" && item.id === route.packId);
+      if (!validPack) {
+        fallbackToDefaultCourse();
+        return;
+      }
+      const z = zones.some((item) => item.id === route.zoneId)
+        ? route.zoneId
+        : resolveZone(route.packId);
+      setActiveZone(z);
+      setGraphPack(z);
+      writeStoredZone(z);
+      ensureCourseForZone(z);
+      const normalized: HashRoute = { kind: "node", zoneId: z, packId: route.packId, nodeId: route.nodeId };
+      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+        navigate(normalized, { replace: true });
+      }
+      return;
+    }
+
+    // route.kind === "course"
+    const matchedCourse = route.project
+      ? packs.find((item) => item.kind === "project" && item.id === route.project)
+      : undefined;
+    if (matchedCourse) {
+      const z = resolveZone(matchedCourse.knowledgePack ?? route.zoneId);
+      const nextStep = route.step || "messages";
+      const nextTab = route.tab ?? "指导";
+      setActiveZone(z);
+      setGraphPack(z);
+      writeStoredZone(z);
+      setProject(matchedCourse.id);
+      setStep(nextStep);
+      setTab(nextTab);
+      const normalized: HashRoute = {
+        kind: "course",
+        zoneId: z,
+        project: matchedCourse.id,
+        step: nextStep,
+        tab: nextTab,
+      };
+      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+        navigate(normalized, { replace: true });
+      }
+      return;
+    }
+
+    const z = resolveZone(route.zoneId);
+    const fallbackProject = firstCourseInZone(z);
+    const nextStep = fallbackProject ? (route.step || "messages") : "";
+    setActiveZone(z);
+    setGraphPack(z);
+    writeStoredZone(z);
+    setProject(fallbackProject);
+    setStep(nextStep || "messages");
+    setTab("指导");
+    const normalized: HashRoute = {
+      kind: "course",
+      zoneId: z,
+      project: fallbackProject,
+      step: nextStep,
+      tab: "指导",
+    };
+    if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+      navigate(normalized, { replace: true });
+    }
+  }, [route, packsLoaded, packs, zones, navigate]);
+
+  const handleGraphContextChange = useCallback((ctx?: GraphMentorContext) => {
+    setGraphContext(ctx);
+    const current = routeRef.current;
+    if (current.kind === "graph" && knowledgePackRef.current === current.zoneId) {
+      const nextNodeId = ctx?.nodeId;
+      if ((current.nodeId ?? "") !== (nextNodeId ?? "")) {
+        graphSelfSyncedRef.current = { zoneId: current.zoneId, nodeId: nextNodeId };
+        navigate({ kind: "graph", zoneId: current.zoneId, nodeId: nextNodeId }, { replace: true });
+      }
+    }
+  }, [navigate]);
 
   useEffect(() => {
     if (!zoneDialogOpen) return;
@@ -653,12 +583,19 @@ export function Workspace() {
     return () => { current = false; };
   }, [binding, diskRetry]);
 
+  function selectTab(nextTab: LessonTab, replace = false) {
+    setTab(nextTab);
+    if (routeRef.current.kind === "course") {
+      navigate({ ...routeRef.current, tab: nextTab }, { replace });
+    }
+  }
+
   function chooseWorkspace(id: string) {
     setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setDiskError("");
     setChange(undefined);
     setChangeError(undefined);
-    if (tab === "测试") setTab("指导");
+    if (tab === "测试") selectTab("指导", true);
     setWorkspace(id);
   }
 
@@ -696,7 +633,7 @@ export function Workspace() {
         if (kind === "assist") setApplied({ id, lesson: lessonKey, file, revision: updated.revision });
         if (lessonRef.current !== lessonKey) return;
         setChange(undefined);
-        setTab("编辑");
+        selectTab("编辑");
       } else {
         const view: Change = operation === "proposal"
           ? await api(base + "/changes/" + proposal)
@@ -713,7 +650,7 @@ export function Workspace() {
         if (view.reviewStatus && view.reviewStatus !== "applied") setApplied(undefined);
         previews.current.clear();
         setChange({ lesson: lessonKey, view, version: draft?.version ?? 1 });
-        setTab("Diff");
+        selectTab("Diff");
         setPanel("学习");
       }
     } catch (error) {
@@ -726,7 +663,7 @@ export function Workspace() {
         setChangeError({ text: "修改提案暂时无法读取。" + detail, retryProposal: interrupted ? proposal : undefined });
       } else if (operation === "commit") {
         setChange(undefined);
-        setTab("编辑");
+        selectTab("编辑");
         setChangeError({ text: "未能确认写入结果。请重新读取文件，核对磁盘内容。" + detail, reload: true });
       } else {
         setChangeError({ text: "无法预览变更。" + detail, reload: true });
@@ -786,8 +723,14 @@ export function Workspace() {
         setBindings((items) => [...items, added]);
         chooseWorkspace(added.id);
         setTab("编辑");
-        setGraphVisible(false);
         setPanel("学习");
+        navigate({
+          kind: "course",
+          zoneId: activeZone,
+          project,
+          step: project ? step : "",
+          tab: "编辑",
+        });
         setBindingPreview(undefined);
         setBindingRoot("");
         showBindingForm(false);
@@ -816,7 +759,7 @@ export function Workspace() {
   }, [graphPack, graphRetry]);
 
   useEffect(() => {
-    if (!nodeStudyTarget) {
+    if (!nodeStudyPackId || !nodeStudyNodeId) {
       setNodeStudy(null);
       setNodeStudyError("");
       setNodeStudyLoading(false);
@@ -825,7 +768,7 @@ export function Workspace() {
     let active = true;
     setNodeStudyLoading(true);
     setNodeStudyError("");
-    void api(`/knowledge/nodes/${nodeStudyTarget.packId}/${nodeStudyTarget.nodeId}`)
+    void api(`/knowledge/nodes/${nodeStudyPackId}/${nodeStudyNodeId}`)
       .then((loaded: NodeStudyData) => {
         if (active) setNodeStudy(loaded);
       })
@@ -839,22 +782,51 @@ export function Workspace() {
         if (active) setNodeStudyLoading(false);
       });
     return () => { active = false; };
-  }, [nodeStudyTarget, nodeStudyRetry]);
+  }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry]);
 
   function openNodeStudy(packId: string, nodeId: string) {
-    setNodeStudyTarget({ packId, nodeId });
-    setGraphVisible(false);
-    setContentVisible(false);
     setPanel("学习");
+    navigate({ kind: "node", zoneId: activeZone, packId, nodeId });
   }
 
   function returnToGraphFromNode() {
     const last = nodeStudyTarget;
-    setNodeStudyTarget(null);
     showGraph(last?.nodeId, last?.packId ?? activeZone);
   }
 
-  function syncZoneCourse(nextZoneId: string, sourcePacks: Pack[] = packs) {
+  function openContent() {
+    if (routeRef.current.kind !== "content") {
+      returnFromContentRef.current = routeRef.current;
+    }
+    setPanel("学习");
+    navigate({ kind: "content", zoneId: activeZone });
+  }
+
+  function returnFromContent() {
+    const prev = returnFromContentRef.current;
+    returnFromContentRef.current = null;
+    if (prev && prev.kind === "graph" && prev.zoneId === activeZone) {
+      navigate(prev);
+    } else if (prev && prev.kind === "node" && prev.zoneId === activeZone) {
+      navigate(prev);
+    } else {
+      navigate({
+        kind: "course",
+        zoneId: activeZone,
+        project,
+        step: project ? step : "",
+        tab,
+      });
+    }
+    requestAnimationFrame(() => contentTrigger.current?.focus());
+  }
+
+  function openAuthor(nextDraft: AuthorDraft) {
+    setAuthor(nextDraft);
+    navigate({ kind: "author", draftId: nextDraft.id });
+  }
+
+  function syncZoneCourse(nextZoneId: string, sourcePacks: Pack[] = packs): { project: string; step: Step; tab: LessonTab } {
     const zoneCourses = sourcePacks.filter(
       (item) => item.kind === "project" && (item.knowledgePack ?? defaultZone) === nextZoneId,
     );
@@ -869,21 +841,28 @@ export function Workspace() {
           saved?.step && (!cached || cached.lessons.some((lesson) => lesson.id === saved.step))
             ? saved.step
             : undefined;
+        const nextStep = validSavedStep ?? cached?.lessons[0]?.id ?? "messages";
+        const nextTab = saved?.tab ?? "指导";
         chooseWorkspace(nextWorkspace);
         setProject(targetCourse.id);
-        setStep(validSavedStep ?? cached?.lessons[0]?.id ?? "messages");
-        setTab(saved?.tab ?? "指导");
+        setStep(nextStep);
+        setTab(nextTab);
         setLinkVersion(undefined);
+        return { project: targetCourse.id, step: nextStep, tab: nextTab };
       }
-    } else if (project) {
+      return { project, step, tab };
+    }
+    if (project) {
       positions.current.set(project, { step, workspace, tab });
       chooseWorkspace("practice-a");
       setProject("");
       setLinkVersion(undefined);
     }
+    return { project: "", step: "messages", tab: "指导" };
   }
 
   function showGraph(id?: string, pack?: string, fromTag = false) {
+    graphSelfSyncedRef.current = null;
     if (!fromTag) {
       const focused = document.activeElement;
       graphTrigger.current = focused instanceof HTMLElement ? focused : null;
@@ -903,18 +882,23 @@ export function Workspace() {
       setGraphContext(undefined);
       if (!id) setGraphTarget(undefined);
     }
-    setNodeStudyTarget(null);
-    setContentVisible(false);
     if (!fromTag) setGraphTutorOpen(false);
     setGraphOpened(true);
-    setGraphVisible(true);
     setPanel("学习");
+    const targetNodeId = id ?? (targetPack === graphPack ? graphContext?.nodeId ?? graphTarget?.id : undefined);
+    navigate({ kind: "graph", zoneId: targetPack, nodeId: targetNodeId });
   }
 
   useEffect(() => { if (graphVisible) graphHeading.current?.focus(); }, [graphVisible]);
 
   function returnToCourse() {
-    setGraphVisible(false);
+    navigate({
+      kind: "course",
+      zoneId: activeZone,
+      project,
+      step: project ? step : "",
+      tab,
+    });
     requestAnimationFrame(() => (graphTrigger.current ?? graphNavButton.current)?.focus());
   }
 
@@ -944,8 +928,8 @@ export function Workspace() {
     requestAnimationFrame(() => exportDialogTrigger.current?.focus({ preventScroll: true }));
   }
 
-  function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[] }) {
-    setNodeStudyTarget(null);
+  function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[]; replace?: boolean }) {
+    graphSelfSyncedRef.current = null;
     setGraphTutorOpen(false);
     setActiveZone(nextZoneId);
     writeStoredZone(nextZoneId);
@@ -956,12 +940,29 @@ export function Workspace() {
       setGraphTarget(undefined);
       setGraphContext(undefined);
     }
-    syncZoneCourse(nextZoneId, options?.nextPacks ?? packs);
+    const nextCourse = syncZoneCourse(nextZoneId, options?.nextPacks ?? packs);
     if (options?.openGraph) {
-      setContentVisible(false);
       setGraphOpened(true);
-      setGraphVisible(true);
       setPanel("学习");
+      navigate({ kind: "graph", zoneId: nextZoneId }, { replace: options.replace });
+    } else if (routeRef.current.kind === "content") {
+      navigate({ kind: "content", zoneId: nextZoneId }, { replace: options?.replace });
+    } else if (routeRef.current.kind === "graph") {
+      setGraphOpened(true);
+      setPanel("学习");
+      navigate({ kind: "graph", zoneId: nextZoneId }, { replace: options?.replace });
+    } else {
+      setPanel("学习");
+      navigate(
+        {
+          kind: "course",
+          zoneId: nextZoneId,
+          project: nextCourse.project,
+          step: nextCourse.project ? nextCourse.step : "",
+          tab: nextCourse.tab,
+        },
+        { replace: options?.replace },
+      );
     }
   }
 
@@ -1029,9 +1030,21 @@ export function Workspace() {
       ? defaultZone
       : (nextZones[0]?.id ?? defaultZone);
     if (activeZone === zone.id || graphPack === zone.id) {
-      selectZone(fallbackZone, { nextPacks });
+      selectZone(fallbackZone, { nextPacks, replace: true });
     } else if (project && removedCourses.includes(project)) {
-      syncZoneCourse(activeZone, nextPacks);
+      const nextCourse = syncZoneCourse(activeZone, nextPacks);
+      if (routeRef.current.kind === "course") {
+        navigate(
+          {
+            kind: "course",
+            zoneId: activeZone,
+            project: nextCourse.project,
+            step: nextCourse.project ? nextCourse.step : "",
+            tab: nextCourse.tab,
+          },
+          { replace: true },
+        );
+      }
     }
   }
 
@@ -1051,7 +1064,7 @@ export function Workspace() {
     setZoneDraftError("");
     try {
       const draft: AuthorDraft = await api("/author/drafts", { knowledgePack: activeZone });
-      setAuthor(draft);
+      openAuthor(draft);
     } catch (cause) {
       setZoneDraftError(cause instanceof Error ? cause.message : "无法创建本专区课程草稿");
     } finally {
@@ -1099,17 +1112,23 @@ export function Workspace() {
           }
           return { ...previous, [viewKey]: { ...loaded, progress } };
         });
-        setStep((active) => {
-          if (loaded.lessons.some((lesson) => lesson.id === active)) return active;
-          pendingReplaceHashRef.current = true;
-          return loaded.lessons[0].id;
-        });
+        const activeStep =
+          routeRef.current.kind === "course" && routeRef.current.step
+            ? routeRef.current.step
+            : stepRef.current;
+        if (!loaded.lessons.some((lesson) => lesson.id === activeStep)) {
+          const firstStep = loaded.lessons[0].id;
+          setStep(firstStep);
+          if (routeRef.current.kind === "course" && routeRef.current.project === loaded.id) {
+            navigate({ ...routeRef.current, step: firstStep }, { replace: true });
+          }
+        }
       })
       .catch((error: Error) => {
         if (current) setLoadError(error.message);
       });
     return () => { current = false; };
-  }, [project, workspace, viewKey, linkVersion, retry]);
+  }, [project, workspace, viewKey, linkVersion, retry, navigate]);
 
   function handleRemovedProject(removedId: string) {
     positions.current.delete(removedId);
@@ -1124,7 +1143,8 @@ export function Workspace() {
       const remaining = packs.filter(
         (item) => item.kind === "project" && item.id !== removedId && (item.knowledgePack ?? defaultZone) === activeZone,
       );
-      setProject(remaining[0]?.id ?? (activeZone === defaultZone ? builtin : ""));
+      const nextProject = remaining[0]?.id ?? (activeZone === defaultZone ? builtin : "");
+      setProject(nextProject);
       setWorkspace("practice-a");
       setStep("messages");
       setTab("指导");
@@ -1133,19 +1153,31 @@ export function Workspace() {
       setChange(undefined);
       setChangeError(undefined);
       setDiskError("");
+      if (routeRef.current.kind === "course") {
+        navigate(
+          {
+            kind: "course",
+            zoneId: activeZone,
+            project: nextProject,
+            step: nextProject ? "messages" : "",
+            tab: "指导",
+          },
+          { replace: true },
+        );
+      }
     }
   }
 
   function handleRemovedGraph(removedId: string) {
     if (graphPack === removedId || activeZone === removedId) {
-      selectZone(defaultZone);
+      selectZone(defaultZone, { replace: true });
     }
   }
 
   function openProject(id: string, target?: string, version?: string, knownPacks?: Pack[]) {
     const coursePack = (knownPacks ?? packs).find((item) => item.kind === "project" && item.id === id);
-    const targetZone = coursePack?.knowledgePack ?? undefined;
-    if (targetZone && targetZone !== activeZone) {
+    const targetZone = coursePack?.knowledgePack ?? activeZone;
+    if (targetZone !== activeZone) {
       setActiveZone(targetZone);
       writeStoredZone(targetZone);
       if (targetZone !== graphPack) {
@@ -1155,25 +1187,31 @@ export function Workspace() {
         setGraphContext(undefined);
       }
     }
+    let nextStep: Step = step;
+    let nextTab: LessonTab = tab;
     if (id !== project) {
       if (project) positions.current.set(project, { step, workspace, tab });
       const saved = positions.current.get(id);
-      chooseWorkspace(saved?.workspace ?? "practice-a");
+      const nextWorkspace = saved?.workspace ?? "practice-a";
+      const cached = views[id + "/" + nextWorkspace];
+      chooseWorkspace(nextWorkspace);
       setProject(id);
-      setStep(target ?? saved?.step ?? "messages");
-      setTab(target ? "指导" : saved?.tab ?? "指导");
+      nextStep = target ?? saved?.step ?? cached?.lessons[0]?.id ?? "messages";
+      nextTab = target ? "指导" : saved?.tab ?? "指导";
+      setStep(nextStep);
+      setTab(nextTab);
     } else if (target) {
       setChange(undefined);
       setChangeError(undefined);
-      setStep(target);
-      setTab("指导");
+      nextStep = target;
+      nextTab = "指导";
+      setStep(nextStep);
+      setTab(nextTab);
     }
     setLinkVersion(version);
     setSelected({ key: "", selection: "", version: 1, source: "editor" });
-    setNodeStudyTarget(null);
-    setGraphVisible(false);
-    setContentVisible(false);
     setPanel("学习");
+    navigate({ kind: "course", zoneId: targetZone, project: id, step: nextStep, tab: nextTab });
   }
 
   function go(id: string) {
@@ -1184,8 +1222,8 @@ export function Workspace() {
     setChangeError(undefined);
     setStep(target.id);
     setTab("指导");
-    setGraphVisible(false);
     setPanel("学习");
+    navigate({ kind: "course", zoneId: activeZone, project, step: target.id, tab: "指导" });
   }
 
   function updateProgress(owner: string, target: string, id: string, version: string | null | undefined, next: Progress) {
@@ -1499,7 +1537,7 @@ export function Workspace() {
   ) : null;
 
   return (<>
-    <div className="shell" hidden={Boolean(author)} data-view={shellView}
+    <div className="shell" hidden={Boolean(author) || route.kind === "author"} data-view={shellView}
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <AppHeader
@@ -1507,10 +1545,7 @@ export function Workspace() {
         contextLabel={headerContext}
         actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
         actionRef={contentVisible ? contentBack : undefined}
-        onAction={contentVisible ? () => {
-          setContentVisible(false);
-          requestAnimationFrame(() => contentTrigger.current?.focus());
-        } : graphVisible ? returnToCourse : nodeStudyTarget ? returnToGraphFromNode : undefined}
+        onAction={contentVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? returnToGraphFromNode : undefined}
       />
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         <div className="mobilebar-tabs">
@@ -1531,13 +1566,22 @@ export function Workspace() {
           <button
             className="rail-link"
             aria-pressed={!graphVisible && !contentVisible && !nodeStudyTarget}
-            onClick={() => { setNodeStudyTarget(null); setContentVisible(false); setGraphVisible(false); setPanel("学习"); }}
+            onClick={() => {
+              setPanel("学习");
+              navigate({
+                kind: "course",
+                zoneId: activeZone,
+                project,
+                step: project ? step : "",
+                tab,
+              });
+            }}
           >
             学习
           </button>
           <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => showGraph()}>知识关系图谱</button>
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
-            onClick={() => { setContentVisible(true); setPanel("学习"); }}>课程与内容</button>
+            onClick={openContent}>课程与内容</button>
         </div>
         {nodeStudyActive ? (
           <NodeStudyRail
@@ -1652,7 +1696,7 @@ export function Workspace() {
             update={refreshPacks}
             openProject={(id) => openProject(id)}
             openGraph={(id) => showGraph(undefined, id)}
-            openDraft={setAuthor}
+            openDraft={openAuthor}
             draftReload={draftReload}
             onRemovedProject={handleRemovedProject}
             onRemovedGraph={handleRemovedGraph}
@@ -1688,7 +1732,7 @@ export function Workspace() {
             }}
             open={(id, owner, version) => openProject(owner, id, version)} target={graphTarget}
             openTaggedGraph={(pack, id) => showGraph(id, pack, true)}
-            onContextChange={setGraphContext}
+            onContextChange={handleGraphContextChange}
             onCloneZone={cloneZone}
             onExportZone={openExportZoneDialog}
             onZoneUpdated={handleZoneUpdated}
@@ -1799,7 +1843,7 @@ export function Workspace() {
               if (!digest) setIncludeFullProjectDigestFor(`course:${project}`, false);
             }}
             onResetScratch={resetScratch}
-            onSelectTab={(nextTab) => { setChange(undefined); setTab(nextTab); }}
+            onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onOpenNodeStudy={openNodeStudy}
             onAskTutor={(question, selectionOverride) => {
@@ -1813,7 +1857,7 @@ export function Workspace() {
             onGoChapter={go}
             onDiskChange={(operation, proposal) => void diskChange(operation, proposal)}
             onReloadFile={reloadFile}
-            onCancelPending={() => { setChange(undefined); setTab("编辑"); }}
+            onCancelPending={() => { setChange(undefined); selectTab("编辑"); }}
             onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version, source: "editor" })}
             onCodeChange={() => setCodeChangeTick((value) => value + 1)}
             onPageCheckChange={(key, result) => {
@@ -1974,6 +2018,7 @@ export function Workspace() {
         setAuthor(undefined);
         setDraftReload((value) => value + 1);
         setRetry((value) => value + 1);
+        navigate({ kind: "content", zoneId: activeZone });
         void refreshPacks().catch((error: Error) => setContentError(error.message));
         requestAnimationFrame(() => document.getElementById("new-reading-course")?.focus());
       }}
