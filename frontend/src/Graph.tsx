@@ -40,6 +40,11 @@ const DRAWER_WIDTH_KEY = "devlearn.graphDrawerWidth";
 const DRAWER_MIN = 260;
 const DRAWER_MAX = 720;
 const CANVAS_MIN = 240;
+const MASTERED_CHECK_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+  + '<path d="M5.5 12.6L9.9 17L18.5 7.6" stroke="#ffffff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>'
+  + "</svg>",
+)}`;
 
 function readStoredDrawerWidth(): number | null {
   try {
@@ -391,9 +396,10 @@ export function Graph({
   onOpenNodeRef.current = onOpenNode;
   const mountedFullscreen = useRef(false);
   const mountedTutorOpen = useRef(false);
+  const lastAppliedTargetRef = useRef<{ packId: string; target: Props["target"] } | null>(null);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
-  const masteredIds = useMemo(() => {
+  const courseMasteredIds = useMemo(() => {
     const ids = new Set<string>();
     if (!completedLessons || completedLessons.size === 0) return ids;
     for (const item of data.nodes) {
@@ -404,6 +410,12 @@ export function Graph({
     }
     return ids;
   }, [data.nodes, data.lessons, completedLessons]);
+  const manualMasteredIds = useMemo(() => new Set(data.masteredNodeIds ?? []), [data.masteredNodeIds]);
+  const masteredIds = useMemo(() => {
+    const ids = new Set<string>(courseMasteredIds);
+    for (const id of manualMasteredIds) ids.add(id);
+    return ids;
+  }, [courseMasteredIds, manualMasteredIds]);
   const notedIds = useMemo(() => new Set(data.notedNodeIds ?? []), [data.notedNodeIds]);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
   const neighbors = new Set([selected, ...edges.flatMap((edge) => [edge.source, edge.target])]);
@@ -412,7 +424,9 @@ export function Graph({
     && matchesTitle(item, query),
   );
   const node = matches.find((item) => item.id === selected);
-  const selectedMastered = Boolean(node && masteredIds.has(node.id));
+  const selectedManualMastered = Boolean(node && manualMasteredIds.has(node.id));
+  const selectedCourseMastered = Boolean(node && courseMasteredIds.has(node.id));
+  const selectedMastered = selectedManualMastered || selectedCourseMastered;
   const selectedNoted = Boolean(node && notedIds.has(node.id));
   const current = node && edges.find((edge) => edge.id === relation);
   const editorVisible = Boolean(data.editable && editing && !tagsOpen);
@@ -504,12 +518,30 @@ export function Graph({
           "underlay-color": notedColor, "underlay-padding": 5, "underlay-opacity": 0.14, "underlay-shape": "ellipse",
         } },
         { selector: "node.mastered", style: {
-          "border-width": 3, "border-color": masteredColor, "border-opacity": 0.96, "border-position": "outside",
-          "underlay-color": masteredColor, "underlay-padding": 7, "underlay-opacity": 0.18, "underlay-shape": "ellipse",
+          "background-image": MASTERED_CHECK_SVG,
+          "background-fit": "none",
+          "background-width": "58%",
+          "background-height": "58%",
+          "background-position-x": "50%",
+          "background-position-y": "50%",
+          "background-image-opacity": 0.96,
+          "border-width": 2.5, "border-color": paper, "border-opacity": 1, "border-position": "outside",
+          "underlay-color": masteredColor, "underlay-padding": 5, "underlay-opacity": 0.24, "underlay-shape": "ellipse",
+        } },
+        { selector: 'node[nodeType = "domain"].mastered', style: {
+          "background-width": "52%",
+          "background-height": "52%",
+          "underlay-padding": 6,
+        } },
+        { selector: 'node[nodeType = "project"].mastered', style: {
+          "underlay-shape": "round-rectangle",
         } },
         { selector: "node.mastered.noted", style: {
-          "border-width": 3, "border-color": masteredColor, "border-opacity": 0.96, "border-position": "outside",
-          "underlay-color": notedColor, "underlay-padding": 8, "underlay-opacity": 0.22, "underlay-shape": "ellipse",
+          "border-width": 2.5, "border-color": paper, "border-opacity": 1, "border-position": "outside",
+          "underlay-color": notedColor, "underlay-padding": 6, "underlay-opacity": 0.28, "underlay-shape": "ellipse",
+        } },
+        { selector: 'node[nodeType = "project"].mastered.noted', style: {
+          "underlay-shape": "round-rectangle",
         } },
         { selector: "edge", style: {
           width: 1.25, "line-color": edgeColor, "target-arrow-color": edgeColor,
@@ -521,8 +553,11 @@ export function Graph({
           "underlay-color": accent, "underlay-padding": 9, "underlay-opacity": 0.2, "underlay-shape": "ellipse",
         } },
         { selector: "node.focus.mastered", style: {
-          "border-width": 3.2, "border-color": masteredColor, "border-opacity": 1,
-          "underlay-color": masteredColor, "underlay-padding": 10, "underlay-opacity": 0.24, "underlay-shape": "ellipse",
+          "border-width": 2.8, "border-color": emphasis, "border-opacity": 1,
+          "underlay-color": masteredColor, "underlay-padding": 8, "underlay-opacity": 0.26, "underlay-shape": "ellipse",
+        } },
+        { selector: 'node[nodeType = "project"].focus.mastered', style: {
+          "underlay-shape": "round-rectangle",
         } },
         { selector: "edge.near", style: {
           "line-color": accent, "target-arrow-color": accent,
@@ -546,6 +581,7 @@ export function Graph({
         } },
         { selector: "node.dim, node.hover-dim", style: {
           "background-opacity": 0.45,
+          "background-image-opacity": 0.5,
           "border-opacity": 0.45,
           "underlay-opacity": 0,
           "text-opacity": 0.72,
@@ -681,9 +717,19 @@ export function Graph({
   }, [data.packId, data.version, data.revision]);
 
   useEffect(() => {
-    if (!target) return;
+    if (!target) {
+      lastAppliedTargetRef.current = null;
+      return;
+    }
+    if (
+      lastAppliedTargetRef.current?.packId === data.packId
+      && lastAppliedTargetRef.current?.target === target
+    ) {
+      return;
+    }
     const item = data.nodes.find((entry) => entry.id === target.id);
     if (!item) return;
+    lastAppliedTargetRef.current = { packId: data.packId, target };
     setQuery((value) => matchesTitle(item, value) ? value : "");
     setType((value) => item.type === value ? value : "");
     select(target.id);
@@ -1167,7 +1213,9 @@ export function Graph({
           {(selectedMastered || selectedNoted) && (
             <div className="graph-detail-badges" role="group" aria-label="知识点学习状态">
               {selectedMastered && (
-                <span className="graph-status-badge is-mastered" data-mastered="true">已学完关联章节</span>
+                <span className="graph-status-badge is-mastered" data-mastered="true">
+                  {selectedManualMastered ? "✓ 已学" : "✓ 已学（课程达成）"}
+                </span>
               )}
               {selectedNoted && (
                 <span className="graph-status-badge is-noted" data-noted="true">已记个人笔记</span>
@@ -1257,11 +1305,13 @@ export function Graph({
           <small aria-hidden="true">{count}</small>
         </button>;
       })}
-      {masteredIds.size > 0 && (
-        <span className="graph-legend-status is-mastered">
-          <i aria-hidden="true" />已学完 ({masteredIds.size})
-        </span>
-      )}
+      <span
+        className="graph-legend-status is-mastered"
+        data-has-mastered={masteredIds.size > 0 ? "true" : "false"}
+      >
+        <span className="graph-legend-check" aria-hidden="true">✓</span>
+        <span>已学 ({masteredIds.size} / {data.nodes.length})</span>
+      </span>
       {notedIds.size > 0 && (
         <span className="graph-legend-status is-noted">
           <i aria-hidden="true" />个人笔记 ({notedIds.size})
@@ -1273,8 +1323,21 @@ export function Graph({
     {matches.length > 0 && <details className="graph-results" open={Boolean(query || type || local)}>
       <summary>节点列表（{matches.length}）</summary>
       <div className="actions">
-        {matches.map((item) =>
-          <button key={item.id} aria-pressed={selected === item.id} onClick={() => focus(item.id)}>{item.title}</button>)}
+        {matches.map((item) => {
+          const isMastered = masteredIds.has(item.id);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={selected === item.id}
+              data-mastered={isMastered ? "true" : undefined}
+              onClick={() => focus(item.id)}
+            >
+              {isMastered && <span className="graph-node-check" aria-hidden="true">✓</span>}
+              <span>{item.title}</span>
+            </button>
+          );
+        })}
       </div>
     </details>}
   </div>;

@@ -152,7 +152,7 @@ def test_p13a_v10_to_v11_migration_shared_course_turns_and_reset_isolation(tmp_p
         assert [t["runId"] for t in reloaded["turns"]] == [r3["runId"]]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+        assert db.execute("PRAGMA user_version").fetchone() == (13,)
         assert db.execute("SELECT epoch FROM tutor_sessions WHERE scope=?", ("course:mini-agent:1.0.0:practice-a",)).fetchone() == (1,)
         assert db.execute("SELECT markdown FROM knowledge_notes WHERE pack_id='agent-development' AND node_id='tools'").fetchone() == ("## 已有笔记",)
 
@@ -330,20 +330,35 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
 def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
     from backend.app.storage import CURRENT_DB_VERSION, History
 
-    assert CURRENT_DB_VERSION == 12
+    assert CURRENT_DB_VERSION == 13
 
-    # 1. Legacy v0, v10, v11 databases migrate cleanly to v12 with WAL mode & indexes.
-    for seed_version in (0, 10, 11):
+    # 1. Legacy v0, v10, v11, v12 databases migrate cleanly to v13 with WAL mode, indexes & node_mastery.
+    for seed_version in (0, 10, 11, 12):
         subdir = tmp_path / f"v{seed_version}"
         subdir.mkdir()
         if seed_version > 0:
             with sqlite3.connect(subdir / "learning.db") as db:
+                if seed_version == 12:
+                    db.executescript(
+                        """
+                        CREATE TABLE runs (
+                            id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, signature TEXT NOT NULL,
+                            workspace TEXT NOT NULL, step TEXT NOT NULL, view TEXT NOT NULL
+                        );
+                        CREATE INDEX idx_runs_scope_epoch
+                            ON runs(json_extract(view, '$.scope'), COALESCE(json_extract(view, '$.sessionEpoch'), 0));
+                        CREATE INDEX idx_runs_workspace_step ON runs(workspace, step);
+                        """
+                    )
                 db.execute(f"PRAGMA user_version = {seed_version}")
         store = History(subdir)
         try:
             assert store.db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
             assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-            assert store.db.execute("PRAGMA user_version").fetchone() == (12,)
+            assert store.db.execute("PRAGMA user_version").fetchone() == (13,)
+            assert store.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
+            ).fetchone() == ("node_mastery",)
 
             # Verify EXPLAIN QUERY PLAN uses idx_runs_scope_epoch & idx_runs_workspace_step.
             plan_scope = " ".join(
@@ -368,11 +383,11 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         finally:
             store.db.close()
 
-    # 2. Future version v13 and negative version are rejected cleanly.
-    future_dir = tmp_path / "v13"
+    # 2. Future version v14 and negative version are rejected cleanly.
+    future_dir = tmp_path / "v14"
     future_dir.mkdir()
     with sqlite3.connect(future_dir / "learning.db") as db:
-        db.execute("PRAGMA user_version = 13")
+        db.execute("PRAGMA user_version = 14")
     with pytest.raises(RuntimeError, match="不支持的数据库版本"):
         History(future_dir)
 

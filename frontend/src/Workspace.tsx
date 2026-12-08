@@ -11,7 +11,7 @@ import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
 import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
-import { formatHashRoute, sameHashRoute, useHashRoute, type HashRoute } from "./useHashRoute";
+import { parseHashRoute, sameHashRoute, useHashRoute, type HashRoute } from "./useHashRoute";
 import {
   clearScratch,
   ensureScratchBuffer,
@@ -154,6 +154,8 @@ export function Workspace() {
   const [graphOpened, setGraphOpened] = useState(() => route.kind === "graph");
   const [graphTutorOpen, setGraphTutorOpen] = useState(false);
   const [knowledge, setKnowledge] = useState<Knowledge>();
+  const knowledgeRef = useRef<Knowledge | undefined>(knowledge);
+  knowledgeRef.current = knowledge;
   const knowledgePackRef = useRef(knowledge?.packId ?? "");
   knowledgePackRef.current = knowledge?.packId ?? "";
   const [graphPack, setGraphPack] = useState(() => (route.kind === "author" ? initialZone : route.zoneId));
@@ -359,6 +361,10 @@ export function Workspace() {
 
   useEffect(() => {
     if (!packsLoaded || zones.length === 0) return;
+    const liveHashRoute = parseHashRoute(window.location.hash);
+    if (liveHashRoute && !sameHashRoute(liveHashRoute, route)) {
+      return;
+    }
 
     const resolveZone = (candidate?: string) => {
       if (candidate && zones.some((item) => item.id === candidate)) return candidate;
@@ -401,7 +407,7 @@ export function Workspace() {
 
     if (route.kind === "author") {
       if (authorRef.current?.id === route.draftId) {
-        if (window.location.hash !== formatHashRoute(route)) {
+        if (!liveHashRoute) {
           navigate(route, { replace: true });
         }
         return;
@@ -426,7 +432,7 @@ export function Workspace() {
       writeStoredZone(z);
       ensureCourseForZone(z);
       const normalized: HashRoute = { kind: "content", zoneId: z };
-      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+      if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
       }
       return;
@@ -463,7 +469,7 @@ export function Workspace() {
         });
       }
       const normalized: HashRoute = { kind: "graph", zoneId: z, nodeId: route.nodeId };
-      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+      if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
       }
       return;
@@ -485,7 +491,7 @@ export function Workspace() {
       writeStoredZone(z);
       ensureCourseForZone(z);
       const normalized: HashRoute = { kind: "node", zoneId: z, packId: route.packId, nodeId: route.nodeId };
-      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+      if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
       }
       return;
@@ -512,7 +518,7 @@ export function Workspace() {
         step: nextStep,
         tab: nextTab,
       };
-      if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+      if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
       }
       return;
@@ -534,7 +540,7 @@ export function Workspace() {
       step: nextStep,
       tab: "指导",
     };
-    if (!sameHashRoute(route, normalized) || window.location.hash !== formatHashRoute(normalized)) {
+    if (!sameHashRoute(route, normalized) || !liveHashRoute) {
       navigate(normalized, { replace: true });
     }
   }, [route, packsLoaded, packs, zones, navigate]);
@@ -542,8 +548,19 @@ export function Workspace() {
   const handleGraphContextChange = useCallback((ctx?: GraphMentorContext) => {
     setGraphContext(ctx);
     const current = routeRef.current;
-    if (current.kind === "graph" && knowledgePackRef.current === current.zoneId) {
+    const liveRoute = typeof window !== "undefined" ? parseHashRoute(window.location.hash) : null;
+    if (
+      current.kind === "graph"
+      && liveRoute?.kind === "graph"
+      && liveRoute.zoneId === current.zoneId
+      && knowledgePackRef.current === current.zoneId
+    ) {
       const nextNodeId = ctx?.nodeId;
+      const defaultNodeId = knowledgeRef.current?.nodes.find((item) => item.id === "agent")?.id
+        ?? knowledgeRef.current?.nodes[0]?.id;
+      if (!liveRoute.nodeId && nextNodeId && nextNodeId === defaultNodeId) {
+        return;
+      }
       if ((current.nodeId ?? "") !== (nextNodeId ?? "")) {
         graphSelfSyncedRef.current = { zoneId: current.zoneId, nodeId: nextNodeId };
         navigate({ kind: "graph", zoneId: current.zoneId, nodeId: nextNodeId }, { replace: true });
@@ -1751,20 +1768,38 @@ export function Workspace() {
             node={nodeStudy}
             loading={nodeStudyLoading}
             error={nodeStudyError}
+            courseMastered={Boolean(
+              nodeStudy
+              && nodeStudy.lessons.length > 0
+              && nodeStudy.lessons.every((lesson) => completedLessons.has(`${lesson.project}::${lesson.id}`)),
+            )}
             onRetry={() => setNodeStudyRetry((value) => value + 1)}
             onUpdated={(next) => {
               setNodeStudy(next);
               setKnowledge((previous) => {
                 if (!previous || previous.packId !== next.packId) return previous;
-                const currentIds = previous.notedNodeIds ?? [];
-                const exists = currentIds.includes(next.nodeId);
-                if (next.hasOverride && !exists) {
-                  return { ...previous, notedNodeIds: [...currentIds, next.nodeId].sort() };
+                let changed = false;
+                let nextNoted = previous.notedNodeIds ?? [];
+                const notedExists = nextNoted.includes(next.nodeId);
+                if (next.hasOverride && !notedExists) {
+                  nextNoted = [...nextNoted, next.nodeId].sort();
+                  changed = true;
+                } else if (!next.hasOverride && notedExists) {
+                  nextNoted = nextNoted.filter((id) => id !== next.nodeId);
+                  changed = true;
                 }
-                if (!next.hasOverride && exists) {
-                  return { ...previous, notedNodeIds: currentIds.filter((id) => id !== next.nodeId) };
+                let nextMastered = previous.masteredNodeIds ?? [];
+                const masteredExists = nextMastered.includes(next.nodeId);
+                if (next.mastered && !masteredExists) {
+                  nextMastered = [...nextMastered, next.nodeId].sort();
+                  changed = true;
+                } else if (!next.mastered && masteredExists) {
+                  nextMastered = nextMastered.filter((id) => id !== next.nodeId);
+                  changed = true;
                 }
-                return previous;
+                return changed
+                  ? { ...previous, notedNodeIds: nextNoted, masteredNodeIds: nextMastered }
+                  : previous;
               });
             }}
             onDigestChange={(digest) => {

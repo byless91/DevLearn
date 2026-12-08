@@ -119,7 +119,7 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
         pair(client)
         assert client.portal.call(
             lambda: app.state.manager.history.db.execute("PRAGMA user_version").fetchone()[0]
-        ) == 12
+        ) == 13
 
         loaded = client.get(CONFIG).json()
         assert loaded["preferences"] == {

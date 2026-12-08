@@ -1971,6 +1971,76 @@ async function verifyWorkbench(service) {
     await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("noted")),
     false,
   );
+  // P18: manual knowledge-node mastery toggle, immediate graph badge light-up, reload persistence, and clean toggle-off.
+  const masteryLegend = page.locator(".graph-legend-status.is-mastered");
+  await masteryLegend.waitFor();
+  const parseLegendCounts = (raw) => {
+    const match = (raw ?? "").match(/已学 \((\d+)\s*\/\s*(\d+)\)/);
+    assert.ok(match, `Unexpected mastery legend text: ${raw}`);
+    return { done: Number(match[1]), total: Number(match[2]) };
+  };
+  const beforeMastery = parseLegendCounts(await masteryLegend.textContent());
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("mastered")),
+    false,
+  );
+  await button(page, "打开知识点学习").click();
+  await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  const topMasteryBtn = nodeStudyPane.locator(".node-study-actions .node-mastery-btn");
+  const bottomMasteryBtn = nodeStudyPane.locator(".node-study-footer .node-mastery-btn");
+  await topMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
+  await bottomMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
+  assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
+  await topMasteryBtn.click();
+  await topMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  await bottomMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "true");
+  await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.locator(".graph-detail").getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  await page.locator('.graph-detail [data-mastered="true"]').getByText("✓ 已学", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("mastered")),
+    true,
+  );
+  const afterMastery = parseLegendCounts(await masteryLegend.textContent());
+  assert.equal(afterMastery.done, beforeMastery.done + 1);
+  assert.equal(afterMastery.total, beforeMastery.total);
+  await page.getByLabel("搜索知识").fill("工具调用");
+  assert.equal(
+    await page.locator(".graph-results").getByRole("button", { name: "工具调用", exact: true }).getAttribute("data-mastered"),
+    "true",
+  );
+  await page.getByLabel("搜索知识").fill("");
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p18-graph-mastered-desktop.png") });
+  await page.reload();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await graph.waitFor();
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("mastered")),
+    true,
+  );
+  const reloadedMastery = parseLegendCounts(await masteryLegend.textContent());
+  assert.equal(reloadedMastery.done, beforeMastery.done + 1);
+  await page.getByLabel("搜索知识").fill("工具调用");
+  await page.locator(".graph-results").getByRole("button", { name: "工具调用", exact: true }).click();
+  await button(page, "打开知识点学习").click();
+  await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await bottomMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  await bottomMasteryBtn.click();
+  await topMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
+  assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
+  await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  await page.locator(".graph-detail").getByRole("heading", { name: "工具调用", exact: true }).waitFor();
+  assert.equal(await page.locator('.graph-detail [data-mastered="true"]').count(), 0);
+  assert.equal(
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("mastered")),
+    false,
+  );
+  const clearedMastery = parseLegendCounts(await masteryLegend.textContent());
+  assert.equal(clearedMastery.done, beforeMastery.done);
   await button(page, "返回课程").click();
   await tutorPane.locator(".tutor-turn").nth(2).waitFor();
   assert.ok((await tutorPane.locator(".tutor-turn").count()) >= 3, "Course turns must remain intact after resetting node scope");
@@ -2189,7 +2259,7 @@ async function verifyWorkbench(service) {
   await page.getByLabel("搜索知识").fill("Agent 开发");
   await page.locator(".graph-results").getByRole("button", { name: "Agent 开发", exact: true }).click();
   await page.locator(".graph-detail").getByRole("heading", { name: "Agent 开发", exact: true }).waitFor();
-  await page.locator('.graph-detail [data-mastered="true"]').getByText("已学完关联章节", { exact: true }).waitFor();
+  await page.locator('.graph-detail [data-mastered="true"]').getByText("✓ 已学（课程达成）", { exact: true }).waitFor();
   assert.equal(
     await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("agent").hasClass("mastered")),
     true,

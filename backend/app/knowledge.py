@@ -216,6 +216,7 @@ class GraphView(BaseModel):
     revision: int | None = None
     zoneKind: ZoneKind = "builtin"
     notedNodeIds: list[str] = Field(default_factory=list)
+    masteredNodeIds: list[NodeId] = Field(default_factory=list)
     lockedNodeIds: list[str] = Field(default_factory=list)
     lockedEdgeIds: list[str] = Field(default_factory=list)
 
@@ -269,6 +270,7 @@ def graph_view(
     zone_kind: ZoneKind = "builtin",
     summary: str = "",
     noted_node_ids: list[str] | None = None,
+    mastered_node_ids: list[str] | None = None,
     locked_node_ids: list[str] | None = None,
     locked_edge_ids: list[str] | None = None,
 ) -> GraphView:
@@ -298,6 +300,7 @@ def graph_view(
     valid_node_ids = links.keys()
     valid_edge_ids = {edge.id for edge in pack.edges}
     noted = sorted({node_id for node_id in (noted_node_ids or []) if node_id in valid_node_ids})
+    mastered = sorted({node_id for node_id in (mastered_node_ids or []) if node_id in valid_node_ids})
     locked_nodes = [node_id for node_id in (locked_node_ids or []) if node_id in valid_node_ids]
     locked_edges = [edge_id for edge_id in (locked_edge_ids or []) if edge_id in valid_edge_ids]
     return GraphView(
@@ -313,6 +316,7 @@ def graph_view(
         revision=revision,
         zoneKind=zone_kind,
         notedNodeIds=noted,
+        masteredNodeIds=mastered,
         lockedNodeIds=locked_nodes,
         lockedEdgeIds=locked_edges,
     )
@@ -448,6 +452,7 @@ def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
             zone_kind=zone_kind,
             summary=summary,
             noted_node_ids=manager.history.noted_nodes(pack_id),
+            mastered_node_ids=manager.history.mastered_nodes(pack_id),
             locked_node_ids=locked_node_ids,
             locked_edge_ids=locked_edge_ids,
         )

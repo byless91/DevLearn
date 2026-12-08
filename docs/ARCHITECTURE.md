@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档对应 `P17-B` 落地后的当前仓库真实实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
+> 本文档对应 `P18` 落地后的当前仓库真实实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -37,7 +37,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel` | 已安装项目包与知识包列表、内置轨迹课（`agent-trace`）及本机目录预览校验与只读快照入库 |
 | [zones.py](../backend/app/zones.py) | `/api/zones`：`GET/POST ""`、`GET/PUT /{zone_id}`、`POST /{zone_id}/remove` 等 | 多知识学习专区管理、自定义专区图谱节点与关系 CRUD、课程跨专区挂载与归属 |
 | [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zone-bundles`：导出预览/下载、导入预览/确认与冲突策略 | 开放学习专区包（`.devlearn-zone.json` / `.zip`）打包导出、结构与安全校验、一键导入与回滚 |
-| [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT ""`、`POST /digest/sync`、`DELETE /digest` | 知识点微课详情、个人 Markdown 笔记与参考链接持久化（支持导师回复一键沉淀）、节点级项目读码缓存 |
+| [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT/DELETE ""`、`POST /append`、`POST /mastery`、`POST /digest/sync`、`DELETE /digest` | 知识点微课详情、个人 Markdown 笔记与参考链接持久化（支持导师回复一键沉淀）、手动已学状态切换与节点级项目读码缓存 |
 | [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /sync`、`DELETE ""` | GitHub 公开仓库或本机只读项目目录核心源码精选、敏感文件过滤（`.env`/密钥等）与目录树索引生成 |
 | [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /test` | 可插拔 OpenAI 兼容服务商偏好（OpenAI / DeepSeek / Ollama / DoCode / 自定义兼容端点）、`baseUrl` 防 SSRF 校验、独立凭据读写与 `/models` 连通性探测 |
 | [author.py](../backend/app/author.py) | `/api/author/drafts`：`GET/POST ""`、`GET/POST /{draft_id}`、`DELETE /{draft_id}`、`POST /{draft_id}/copy`、`POST /{draft_id}/publication`、`POST /{draft_id}/publish`、`POST /{draft_id}/prepare-review`、`POST /{draft_id}/tasks`、`GET /{draft_id}/tasks/{run_id}`、`POST /{draft_id}/adopt` | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与进度平滑迁移、编课自由问答与章内拟题/审题及采纳 |
@@ -46,9 +46,9 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 
 运行数据默认保存在 `%USERPROFILE%\.devlearn`（可通过 `DEVLEARN_DATA_DIR` 覆盖），包含四类职责清晰分离的数据：
 
-### 3.1 SQLite `learning.db`（`PRAGMA journal_mode = WAL`，`PRAGMA busy_timeout = 5000`，`PRAGMA user_version = 12`）
+### 3.1 SQLite `learning.db`（`PRAGMA journal_mode = WAL`，`PRAGMA busy_timeout = 5000`，`PRAGMA user_version = 13`）
 
-由 [backend/app/storage.py](../backend/app/storage.py) 独占初始化与显式逐级迁移（平滑支持 `v0–v11 → v12`，拒绝 `> 12` 未来版本），当前共 12 张表与 2 个 `runs` 查询索引（`idx_runs_scope_epoch`、`idx_runs_workspace_step`）：
+由 [backend/app/storage.py](../backend/app/storage.py) 独占初始化与显式逐级迁移（平滑支持 `v0–v12 → v13`，拒绝 `> 13` 未来版本），当前共 13 张表与 2 个 `runs` 查询索引（`idx_runs_scope_epoch`、`idx_runs_workspace_step`）：
 
 | 表名 | 关键字段 | 职责 |
 |---|---|---|
@@ -63,6 +63,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | `custom_zones` | `id`, `revision`, `document` | 用户自建知识专区图谱与自定义节点/关系定义 |
 | `project_digests` | `scope PRIMARY KEY`, `source_type`, `source_ref`, `manifest`, `payload` | 课程或知识点关联的外部 GitHub / 本机只读项目核心源码摘要缓存 |
 | `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 知识点微课个人 Markdown 笔记与外链资源 |
+| `node_mastery` | `PRIMARY KEY (pack_id, node_id)`, `mastered_at` | 知识点微课手动「已学」状态持久化（独立于个人标签，导出专区包自动排除，删除自定义专区或节点时级联清理） |
 | `tutor_sessions` | `scope PRIMARY KEY`, `epoch`, `updated_at` | 各学习场景（课程 / 知识点 / 图谱）连续对话会话代际号，支持独立“新对话”重置 |
 
 ### 3.2 独立凭据、中断恢复与脱敏运行日志
@@ -130,6 +131,6 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | [backend/app/author.py](../backend/app/author.py) | 573 | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与编课助手任务 |
 | [frontend/src/GraphEditor.tsx](../frontend/src/GraphEditor.tsx) | 569 | 知识图谱可视化节点/关系增删改抽屉与内置专区增量编辑锁定 |
 | [backend/app/knowledge.py](../backend/app/knowledge.py) | 535 | 知识图谱结构校验、加载合并与个人标签管理 |
-| [backend/app/storage.py](../backend/app/storage.py) | 502 | SQLite WAL 初始化、显式逐级迁移（v12）、会话历史查询与保留裁剪 |
+| [backend/app/storage.py](../backend/app/storage.py) | 542 | SQLite WAL 初始化、显式逐级迁移（v13）、知识点已学持久化、会话历史查询与保留裁剪 |
 
 **演进原则**：遵循“业务驱动、增量抽离、不做无需求的机械重写”原则——P9–P17 已按独立职责陆续抽离出 `hashRoute.ts`、`useHashRoute.ts`、`AppHeader.tsx`、`LessonPane.tsx`、`NodeStudy.tsx`、`ResourceLinks.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`BindingDialog.tsx`、`GraphEditor.tsx`、`ZoneBundleExportDialog.tsx`、`zones.py`、`zone_bundles.py`、`knowledge_notes.py`、`project_sources.py` 等子模块；后续在 `style.css`、`Workspace.tsx`、`runs.py` 新增成块独立功能时，继续优先下沉到独立子模块或专用样式文件，避免单文件耦合失控。

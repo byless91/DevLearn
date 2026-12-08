@@ -113,6 +113,7 @@ export interface NodeStudyMainProps {
   node: NodeStudyData | null;
   loading: boolean;
   error: string;
+  courseMastered?: boolean;
   onRetry: () => void;
   onUpdated: (next: NodeStudyData) => void;
   onDigestChange: (digest: ProjectDigest | null) => void;
@@ -125,6 +126,7 @@ export function NodeStudyMain({
   node,
   loading,
   error,
+  courseMastered = false,
   onRetry,
   onUpdated,
   onDigestChange,
@@ -136,6 +138,7 @@ export function NodeStudyMain({
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [draftResources, setDraftResources] = useState<CourseResource[]>([]);
   const [busy, setBusy] = useState(false);
+  const [masteryBusy, setMasteryBusy] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
@@ -236,6 +239,55 @@ export function NodeStudyMain({
     }
   }
 
+  async function toggleMastery() {
+    if (busy || masteryBusy || !node) return;
+    setMasteryBusy(true);
+    setSaveError("");
+    setNotice("");
+    try {
+      const updated: NodeStudyData = await api(
+        `${nodePath}/mastery`,
+        { mastered: !node.mastered },
+        "POST",
+      );
+      onUpdated(updated);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "更新知识点已学状态失败，请重试");
+    } finally {
+      setMasteryBusy(false);
+    }
+  }
+
+  const masteryControl = node.mastered ? (
+    <button
+      type="button"
+      className="node-mastery-btn is-mastered"
+      aria-pressed="true"
+      disabled={busy || masteryBusy}
+      title="点击可取消已学标记"
+      onClick={() => void toggleMastery()}
+    >
+      {masteryBusy ? "正在更新…" : "✓ 已学"}
+    </button>
+  ) : courseMastered ? (
+    <span
+      className="node-mastery-badge is-course"
+      title="该知识点关联的所有课程章节均已学完"
+    >
+      ✓ 已学 · 课程达成
+    </span>
+  ) : (
+    <button
+      type="button"
+      className="node-mastery-btn"
+      aria-pressed="false"
+      disabled={busy || masteryBusy}
+      onClick={() => void toggleMastery()}
+    >
+      {masteryBusy ? "正在更新…" : "标记为已学"}
+    </button>
+  );
+
   return (
     <section className="node-study" aria-label={`知识点学习：${node.title}`}>
       <header className="chapter-heading node-study-head">
@@ -256,14 +308,15 @@ export function NodeStudyMain({
               </>
             ) : (
               <>
-                <button type="button" disabled={busy} onClick={beginEdit}>
+                {masteryControl}
+                <button type="button" disabled={busy || masteryBusy} onClick={beginEdit}>
                   编辑内容
                 </button>
                 {node.hasOverride && (
                   <button
                     type="button"
                     className="danger-ghost node-study-reset-btn"
-                    disabled={busy}
+                    disabled={busy || masteryBusy}
                     aria-expanded={confirmingReset}
                     onClick={() => {
                       setSaveError("");
@@ -364,7 +417,7 @@ export function NodeStudyMain({
               {node.markdown}
             </LessonReading>
           </article>
-          <footer className="lesson-footer-meta">
+          <footer className="lesson-footer-meta node-study-footer">
             <span>
               {node.hasOverride && node.updatedAt
                 ? `个人笔记已保存 · 更新于 ${node.updatedAt.replace("T", " ").replace("Z", " UTC")}`
@@ -372,6 +425,7 @@ export function NodeStudyMain({
                   ? "内置知识点教材 · 可随时点击「编辑内容」自定义"
                   : "由图谱摘要生成 · 可随时点击「编辑内容」补充笔记"}
             </span>
+            <div className="node-study-footer-actions">{masteryControl}</div>
           </footer>
         </>
       )}

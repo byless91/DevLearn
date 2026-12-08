@@ -55,7 +55,7 @@ def test_db_v9_to_v10_migration_and_default_doc_loader(tmp_path, monkeypatch):
         assert any(item["project"] == "mini-agent" for item in data["lessons"])
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+        assert db.execute("PRAGMA user_version").fetchone() == (13,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_notes'"
         ).fetchone() == ("knowledge_notes",)
@@ -199,18 +199,22 @@ def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, mo
         ).json()
         rev = updated["revision"]
 
-        # Save notes + digest on both root and cache
+        # Save notes + mastery + digest on both root and cache
         for nid in ("root", "cache"):
             assert client.put(
                 f"/api/knowledge/nodes/{zone_id}/{nid}",
                 json={"markdown": f"note for {nid}", "resources": []},
             ).status_code == 200
             assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/{nid}/mastery",
+                json={"mastered": True},
+            ).status_code == 200
+            assert client.post(
                 f"/api/knowledge/nodes/{zone_id}/{nid}/digest/sync",
                 json={"kind": "local", "target": str(sample)},
             ).status_code == 200
 
-        # Delete node "cache" -> cleans only cache's note & digest
+        # Delete node "cache" -> cleans only cache's note, mastery & digest
         after_node_del = client.put(
             f"/api/zones/{zone_id}",
             json={
@@ -226,15 +230,18 @@ def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, mo
 
         with sqlite3.connect(profile / "learning.db") as db:
             assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=? AND node_id='cache'", (zone_id,)).fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM node_mastery WHERE pack_id=? AND node_id='cache'", (zone_id,)).fetchone() == (0,)
             assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope=?", (f"node:{zone_id}:cache",)).fetchone() == (0,)
             assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=? AND node_id='root'", (zone_id,)).fetchone() == (1,)
+            assert db.execute("SELECT COUNT(*) FROM node_mastery WHERE pack_id=? AND node_id='root'", (zone_id,)).fetchone() == (1,)
             assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope=?", (f"node:{zone_id}:root",)).fetchone() == (1,)
 
-        # Delete entire custom zone -> cleans remaining root note & digest
+        # Delete entire custom zone -> cleans remaining root note, mastery & digest
         assert client.post(f"/api/zones/{zone_id}/remove", json={"revision": rev}).status_code == 200
 
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=?", (zone_id,)).fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM node_mastery WHERE pack_id=?", (zone_id,)).fetchone() == (0,)
         assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",)).fetchone() == (0,)
 
 
@@ -382,7 +389,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert after_reset.json()["notedNodeIds"] == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+        assert db.execute("PRAGMA user_version").fetchone() == (13,)
 
 
 def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_path, monkeypatch):
@@ -476,6 +483,112 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
         assert "### 实战避坑" in reloaded["markdown"]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+
+
+def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkeypatch):
+    profile = tmp_path / "profile-p18"
+    profile.mkdir()
+    # Seed a realistic v12 database without node_mastery.
+    with sqlite3.connect(profile / "learning.db") as db:
+        db.executescript("""
+        PRAGMA user_version=12;
+        CREATE TABLE progress (workspace TEXT, step TEXT, status TEXT NOT NULL, PRIMARY KEY(workspace,step));
+        CREATE TABLE knowledge_notes (
+            pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL,
+            resources TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(pack_id, node_id)
+        );
+        INSERT INTO progress VALUES('practice-a','messages','completed');
+        INSERT INTO knowledge_notes VALUES('agent-development','tools','## 已有笔记','[]','2026-12-07T00:00:00Z');
+        """)
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    with TestClient(app, base_url=BASE) as client:
+        # Unpaired -> 403
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": True},
+            headers={"Origin": BASE},
+        ).status_code == 403
+
+        pair(client)
+        # Missing/invalid CSRF -> 403
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": True},
+            headers={"X-CSRF-Token": "invalid"},
+        ).status_code == 403
+
+        # Missing node or pack -> 404
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/nonexistent/mastery",
+            json={"mastered": True},
+        ).status_code == 404
+        assert client.post(
+            "/api/knowledge/nodes/nonexistent-pack/tools/mastery",
+            json={"mastered": True},
+        ).status_code == 404
+
+        # Extra forbidden field -> 422
+        assert client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": True, "extra": 1},
+        ).status_code == 422
+
+        # Initial state: mastered=False, masteredNodeIds=[]
+        initial_graph = client.get("/api/knowledge/graph?pack=agent-development").json()
+        assert initial_graph["masteredNodeIds"] == []
+        initial_node = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert initial_node["mastered"] is False
+
+        # Toggle mastered -> True
+        marked = client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": True},
+        )
+        assert marked.status_code == 200, marked.text
+        assert marked.json()["mastered"] is True
+
+        # Idempotent second True write succeeds cleanly
+        marked_again = client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": True},
+        )
+        assert marked_again.status_code == 200
+        assert marked_again.json()["mastered"] is True
+
+        # Reflected in graph & node study, isolated by pack, zero pollution of knowledge_tags
+        graph_after = client.get("/api/knowledge/graph?pack=agent-development").json()
+        assert graph_after["masteredNodeIds"] == ["tools"]
+        other_graph = client.get("/api/knowledge/graph?pack=vibe-coding").json()
+        assert other_graph["masteredNodeIds"] == []
+        assert client.get("/api/knowledge/tags").json() == []
+
+    # Persists across full restart / DB reopen, then toggles back to False
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        assert client.get("/api/knowledge/graph?pack=agent-development").json()["masteredNodeIds"] == ["tools"]
+        assert client.get("/api/knowledge/nodes/agent-development/tools").json()["mastered"] is True
+
+        cleared = client.post(
+            "/api/knowledge/nodes/agent-development/tools/mastery",
+            json={"mastered": False},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["mastered"] is False
+        assert client.get("/api/knowledge/graph?pack=agent-development").json()["masteredNodeIds"] == []
+
+    with sqlite3.connect(profile / "learning.db") as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
+        ).fetchone() == ("node_mastery",)
+        assert db.execute("SELECT COUNT(*) FROM node_mastery").fetchone() == (0,)
+        assert db.execute(
+            "SELECT status FROM progress WHERE workspace='practice-a' AND step='messages'"
+        ).fetchone() == ("completed",)
+        assert db.execute(
+            "SELECT markdown FROM knowledge_notes WHERE pack_id='agent-development' AND node_id='tools'"
+        ).fetchone() == ("## 已有笔记",)
 
 

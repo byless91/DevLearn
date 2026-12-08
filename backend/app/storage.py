@@ -50,7 +50,7 @@ def _dir_latest_mtime(path: Path) -> float:
     return latest
 
 
-CURRENT_DB_VERSION = 12
+CURRENT_DB_VERSION = 13
 
 
 class History:
@@ -115,6 +115,17 @@ class History:
                     "CREATE INDEX IF NOT EXISTS idx_runs_workspace_step "
                     "ON runs(workspace, step)"
                 )
+                self.db.execute("PRAGMA user_version = 12")
+                version = 12
+            if version < 13:
+                self.db.execute(
+                    """CREATE TABLE IF NOT EXISTS node_mastery (
+                        pack_id TEXT NOT NULL,
+                        node_id TEXT NOT NULL,
+                        mastered_at TEXT NOT NULL,
+                        PRIMARY KEY (pack_id, node_id)
+                    )"""
+                )
                 self.db.execute(f"PRAGMA user_version = {CURRENT_DB_VERSION}")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
@@ -175,6 +186,35 @@ class History:
             (pack_id,),
         ).fetchall()
         return [row[0] for row in rows]
+
+    def mastered_nodes(self, pack_id: str) -> list[str]:
+        rows = self.db.execute(
+            "SELECT node_id FROM node_mastery WHERE pack_id=? ORDER BY node_id",
+            (pack_id,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
+    def is_node_mastered(self, pack_id: str, node_id: str) -> bool:
+        row = self.db.execute(
+            "SELECT 1 FROM node_mastery WHERE pack_id=? AND node_id=?",
+            (pack_id, node_id),
+        ).fetchone()
+        return row is not None
+
+    def set_node_mastery(self, pack_id: str, node_id: str, *, mastered: bool) -> None:
+        with self.db:
+            if mastered:
+                now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+                self.db.execute(
+                    "INSERT INTO node_mastery VALUES(?,?,?) "
+                    "ON CONFLICT(pack_id, node_id) DO UPDATE SET mastered_at = excluded.mastered_at",
+                    (pack_id, node_id, now),
+                )
+            else:
+                self.db.execute(
+                    "DELETE FROM node_mastery WHERE pack_id=? AND node_id=?",
+                    (pack_id, node_id),
+                )
 
     def change_knowledge_tag(self, name, pack_id, pack_version, node_id, *, add):
         values = (name, pack_id, pack_version, node_id)

@@ -290,7 +290,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         )
         assert run_resp.status_code == 200, run_resp.text
         outcome(client, run_resp.json()["runId"])
-        # (e) Progress via API, plus local binding path & project digest in SQLite
+        # (e) Progress & personal node mastery via API, plus local binding path & project digest in SQLite
         prog_resp = client.post(
             "/api/progress",
             json={
@@ -301,6 +301,10 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
             },
         )
         assert prog_resp.status_code == 200, prog_resp.text
+        assert client.post(
+            f"/api/knowledge/nodes/{zone_id}/root/mastery",
+            json={"mastered": True},
+        ).status_code == 200
         with sqlite3.connect(profile / "learning.db") as seed_db:
             seed_db.execute(
                 "INSERT OR REPLACE INTO bindings(id, root, identity, writable) VALUES(?,?,?,?)",
@@ -385,6 +389,8 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
             secret_digest_code,
             secret_draft_marker,
             "provider-credentials",
+            "node_mastery",
+            "masteredNodeIds",
         ):
             assert secret.encode("utf-8") not in export_resp.content, f"Leaked raw bytes: {secret}"
             assert secret not in all_text, f"Leaked text content: {secret}"
@@ -408,9 +414,9 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         assert f_proj_node.projectId is None
         f_zip.close()
 
-    # Zero SQLite schema migrations: PRAGMA user_version stays 12.
+    # SQLite schema version stays 13.
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (13,)
 
 
 def _build_zip_from_files(files: dict[str, bytes], *, prefix: str = "") -> bytes:
@@ -628,7 +634,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert "一句话说人话" in cloned_tools_note["markdown"]
 
     with sqlite3.connect(dest_profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (13,)
 
 
 def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
@@ -975,7 +981,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         i1 = client.post("/api/zones/bundles/confirm", json={"token": p1["token"], "mode": "auto"})
         assert i1.status_code == 200, i1.text
 
-        # Record learner progress AND personal knowledge tag on v1.0.0.
+        # Record learner progress, personal knowledge tag AND personal node mastery on v1.0.0.
         assert client.post(
             "/api/progress",
             json={"workspace": "practice-a", "step": step_id, "packVersion": "1.0.0", "project": course_id},
@@ -983,6 +989,10 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert client.post(
             "/api/knowledge/tags",
             json={"packId": zone_id, "packVersion": "1.0.0", "nodeId": "root", "name": "高频面试", "action": "add"},
+        ).status_code == 200
+        assert client.post(
+            f"/api/knowledge/nodes/{zone_id}/root/mastery",
+            json={"mastered": True},
         ).status_code == 200
 
         # Preview v1.2.0 -> existing_custom conflict.
@@ -1019,7 +1029,9 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert upgraded_graph["revision"] == 2
         assert upgraded_graph["version"] == "1.2.0"
         assert upgraded_graph["summary"] == "v1.2.0 升级后的协议图谱"
+        assert upgraded_graph["masteredNodeIds"] == ["root"]
         upgraded_note = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
+        assert upgraded_note["mastered"] is True
         assert "新增拥塞控制章节说明。" in upgraded_note["markdown"]
 
         upgraded_course = client.get(f"/api/projects/{course_id}?workspace=practice-a").json()
@@ -1054,6 +1066,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
 
         cp_graph = client.get(f"/api/knowledge/graph?pack={cp_inst['zoneId']}").json()
         assert cp_graph["title"] == "网络协议实战（导入副本）"
+        assert cp_graph["masteredNodeIds"] == []
         cp_lab_node = next(n for n in cp_graph["nodes"] if n["id"] == "lab-node")
         assert cp_lab_node["projectId"] == cp_inst["courseIds"][0]
         cp_course = client.get(f"/api/projects/{cp_inst['courseIds'][0]}?workspace=practice-a").json()
@@ -1117,4 +1130,4 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert copied_mini["knowledgePack"] == bi_data["zoneId"]
 
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (12,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (13,)

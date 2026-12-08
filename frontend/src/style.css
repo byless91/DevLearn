@@ -1577,6 +1577,38 @@ summary { color: var(--muted); cursor: pointer; }
   background: var(--surface);
   border: 2px solid var(--graph-mastered);
 }
+.graph-legend-status.is-mastered {
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--detail);
+  font-variant-numeric: tabular-nums;
+}
+.graph-legend-status.is-mastered[data-has-mastered="true"] {
+  background: var(--success-surface);
+  border-color: color-mix(in srgb, var(--graph-mastered) 38%, var(--line));
+  color: var(--success);
+  font-weight: var(--fw-semibold);
+}
+.graph-legend-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--graph-mastered) 16%, var(--surface));
+  color: var(--graph-mastered);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+}
+.graph-legend-status.is-mastered[data-has-mastered="true"] .graph-legend-check {
+  background: var(--graph-mastered);
+  color: var(--surface);
+}
 .graph-legend-status.is-noted > i {
   border-color: var(--graph-noted);
 }
@@ -1884,6 +1916,25 @@ summary { color: var(--muted); cursor: pointer; }
 .graph-results {
   margin-top: 10px;
   font-size: var(--fs-sm);
+}
+.graph-results .actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.graph-results .actions button[data-mastered="true"] {
+  border-color: color-mix(in srgb, var(--graph-mastered) 36%, var(--line));
+  background: color-mix(in srgb, var(--success-surface) 68%, var(--surface));
+}
+.graph-results .actions button[data-mastered="true"][aria-pressed="true"] {
+  background: var(--selection);
+  border-color: var(--accent);
+}
+.graph-node-check {
+  color: var(--graph-mastered);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  line-height: 1;
 }
 .binding-form {
   display: grid;
@@ -4412,6 +4463,57 @@ summary { color: var(--muted); cursor: pointer; }
 .node-study-actions button {
   padding: 4px 12px;
   font-size: var(--fs-sm);
+}
+button.node-mastery-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--field-line);
+  background: var(--control-surface);
+  color: var(--detail);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+button.node-mastery-btn:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+button.node-mastery-btn.is-mastered {
+  background: var(--success-surface);
+  border-color: color-mix(in srgb, var(--success) 38%, var(--line));
+  color: var(--success);
+}
+button.node-mastery-btn.is-mastered:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 56%, var(--line));
+  color: var(--success);
+}
+.node-mastery-badge.is-course {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--control-hover-line);
+  background: var(--selection);
+  color: var(--accent-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+.node-study-footer {
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.node-study-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 .node-study-reset-btn {
   opacity: 0.82;

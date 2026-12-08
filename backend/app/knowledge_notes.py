@@ -51,6 +51,7 @@ class NodeStudyView(BaseModel):
     resources: list[CourseResource]
     hasOverride: bool
     hasDefault: bool
+    mastered: bool = False
     updatedAt: str | None = None
     neighbors: list[NodeNeighbor]
     lessons: list[LessonLink]
@@ -99,6 +100,12 @@ class NodeStudyAppend(BaseModel):
         if "\0" in cleaned or "\n" in cleaned or "\r" in cleaned:
             raise ValueError("笔记标题格式无效")
         return cleaned
+
+
+class NodeMasteryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mastered: bool
 
 
 def node_digest_scope(pack_id: str, node_id: str) -> str:
@@ -253,6 +260,7 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
         resources=resources,
         hasOverride=has_override,
         hasDefault=has_default,
+        mastered=manager.history.is_node_mastered(pack_id, node_id),
         updatedAt=updated_at,
         neighbors=neighbors,
         lessons=graph.lessons.get(node.id, []),
@@ -318,6 +326,23 @@ async def append_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudy
             )
     except sqlite3.Error as exc:
         raise HTTPException(503, "保存知识点笔记失败，请重试") from exc
+    view, _ = resolve_node_study(manager, pack_id, node_id)
+    return view
+
+
+@router.post("/{pack_id}/{node_id}/mastery", response_model=NodeStudyView)
+async def set_node_mastery(
+    pack_id: ContentId,
+    node_id: NodeId,
+    body: NodeMasteryUpdate,
+    request: Request,
+):
+    manager = request.app.state.manager
+    _require_node(manager, pack_id, node_id)
+    try:
+        manager.history.set_node_mastery(pack_id, node_id, mastered=body.mastered)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "更新知识点已学状态失败，请重试") from exc
     view, _ = resolve_node_study(manager, pack_id, node_id)
     return view
 

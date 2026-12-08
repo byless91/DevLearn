@@ -810,6 +810,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/mastery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set Node Mastery */
+        post: operations["set_node_mastery_api_knowledge_nodes__pack_id___node_id__mastery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge/nodes/{pack_id}/{node_id}/digest": {
         parameters: {
             query?: never;
@@ -1756,6 +1773,8 @@ export interface components {
             zoneKind: "builtin" | "custom" | "imported";
             /** Notednodeids */
             notedNodeIds?: string[];
+            /** Masterednodeids */
+            masteredNodeIds?: string[];
             /** Lockednodeids */
             lockedNodeIds?: string[];
             /** Lockededgeids */
@@ -1853,6 +1872,11 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** NodeMasteryUpdate */
+        NodeMasteryUpdate: {
+            /** Mastered */
+            mastered: boolean;
+        };
         /** NodeNeighbor */
         NodeNeighbor: {
             /** Id */
@@ -1925,6 +1949,11 @@ export interface components {
             hasOverride: boolean;
             /** Hasdefault */
             hasDefault: boolean;
+            /**
+             * Mastered
+             * @default false
+             */
+            mastered: boolean;
             /** Updatedat */
             updatedAt?: string | null;
             /** Neighbors */
@@ -4763,6 +4792,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NodeStudyAppend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStudyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_node_mastery_api_knowledge_nodes__pack_id___node_id__mastery_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeMasteryUpdate"];
             };
         };
         responses: {
