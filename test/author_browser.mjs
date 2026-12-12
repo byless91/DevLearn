@@ -2189,19 +2189,27 @@ async function verifyWorkbench(service) {
     await button(unconfTutor, "发送提问").click();
     await unconfTutor.getByRole("alert").waitFor();
     assert.equal(await unconfTutor.getByLabel("导师问题").inputValue(), "P17-A 未配置凭据首轮提问");
+    // Hold only this retry at the existing offline approval gate. The ordinary three-part
+    // template can finish in ~105 ms, before a keyboard cancellation reaches the worker.
+    await unconfPage.route("**/api/runs", route => {
+      const body = route.request().postDataJSON();
+      assert.equal(body.mode, "simulated");
+      assert.equal(body.exercise, false);
+      return route.continue({ postData: JSON.stringify({ ...body, exercise: true }) });
+    }, {times:1});
     await button(unconfTutor, "发送提问").click();
-    // The offline worker finishes in ~105 ms. Poll each frame, before locator retry backoff.
-    await unconfPage.waitForFunction(() => {
-      const cancel = document.querySelector(".tutor-composer > button");
-      if (cancel?.textContent !== "取消执行") return false;
-      cancel.focus();
-      return document.activeElement === cancel;
-    });
-    await unconfPage.keyboard.press("Enter");
+    await unconfTutor.getByText("允许读取本步练习反馈？", {exact:true}).waitFor();
+    const cancellation = unconfPage.waitForResponse("**/api/runs/*/cancel");
+    await button(unconfTutor, "取消执行").press("Enter");
+    const cancelled = await cancellation;
+    assert.equal(cancelled.request().method(), "POST");
+    assert.equal(cancelled.status(), 200);
+    assert.ok(["cancelling", "cancelled"].includes((await cancelled.json()).status));
     await unconfTutor.getByText(/模拟 · 已取消/).waitFor();
     await unconfTutor.getByLabel("导师问题").fill("取消后再次提问");
     await unconfTutor.getByLabel("导师问题").press("Control+Enter");
     await unconfTutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+    console.log("P21-C offline approval fixture: POST cancel 200, cancelled, next ordinary question completed");
     assert.equal(await unconfTutor.locator(".tutor-offline-banner").count(), 0);
     const offlineCount = ((await unconfTutor.textContent()) ?? "").match(/离线演示/g)?.length ?? 0;
     assert.equal(offlineCount, 1, `Expected 离线演示 to appear exactly once in unconfigured Tutor after first turn, got ${offlineCount}`);
