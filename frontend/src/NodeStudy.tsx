@@ -135,7 +135,8 @@ export function NodeStudyMain({
   onIncludeFullProjectDigestChange,
   onQuoteToTutor,
 }: NodeStudyMainProps) {
-  const [base, setBase] = useState<NodeStudyData>();
+  const [base, setBase] = useState<Pick<NodeStudyData, "markdown" | "resources" | "revision">>();
+  const [personal, setPersonal] = useState(false);
   const editing = Boolean(base);
   const [conflict, setConflict] = useState(false);
   const [draftMarkdown, setDraftMarkdown] = useState("");
@@ -201,15 +202,17 @@ export function NodeStudyMain({
   const meta = nodeTypeMeta[node.type];
   const nodePath = `/knowledge/nodes/${node.packId}/${node.nodeId}`;
 
-  function beginEdit() {
+  function beginEdit(isPersonal: boolean) {
     if (!node) return;
-    setDraftMarkdown(node.markdown);
-    setDraftResources(node.resources);
+    const source = isPersonal ? node.personal : node;
+    setPersonal(isPersonal);
+    setDraftMarkdown(source.markdown);
+    setDraftResources(source.resources);
     setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
     setConflict(false);
-    setBase(node);
+    setBase(source);
   }
 
   async function saveEdit() {
@@ -221,12 +224,12 @@ export function NodeStudyMain({
     try {
       const updated: NodeStudyData = await api(
         nodePath,
-        { revision: base.revision, markdown: draftMarkdown, resources: draftResources },
+        { target: personal ? "personal" : "material", revision: base.revision, markdown: draftMarkdown, resources: draftResources },
         "PUT",
       );
       onUpdated(updated);
       setBase(undefined);
-      setNotice("知识点内容已保存。");
+      setNotice(personal ? "笔记已保存。" : "教材已保存。");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "保存知识点内容失败，请重试";
       setConflict(cause instanceof ApiError && cause.status === 409);
@@ -258,7 +261,7 @@ export function NodeStudyMain({
     setSaveError("");
     setNotice("");
     try {
-      const restored: NodeStudyData = await api(nodePath, { revision: confirmingReset }, "DELETE");
+      const restored: NodeStudyData = await api(nodePath, { target: "material", revision: confirmingReset }, "DELETE");
       onUpdated(restored);
       setBase(undefined);
       setConfirmingReset(undefined);
@@ -333,7 +336,7 @@ export function NodeStudyMain({
             {editing ? (
               <>
                 <button type="button" className="primary" disabled={busy || Boolean(sizeError)} onClick={() => void saveEdit()}>
-                  {busy ? "正在保存…" : "保存内容"}
+                  {busy ? "正在保存…" : personal ? "保存笔记" : "保存教材"}
                 </button>
                 <button type="button" disabled={busy} onClick={() => { setBase(undefined); setSaveError(""); }}>
                   {dirty ? "放弃修改" : "取消"}
@@ -342,8 +345,8 @@ export function NodeStudyMain({
             ) : (
               <>
                 {masteryControl}
-                <button type="button" disabled={busy || masteryBusy} onClick={beginEdit}>
-                  编辑内容
+                <button type="button" disabled={busy || masteryBusy} onClick={() => beginEdit(false)}>
+                  编辑教材
                 </button>
                 {node.hasOverride && (
                   <button
@@ -369,7 +372,7 @@ export function NodeStudyMain({
 
       {confirmingReset && node.hasOverride && !editing && (
         <div className="inline-confirm" role="group" aria-label="确认恢复默认内容">
-          <p>确认恢复为默认内容？当前的个人笔记与自定义学习链接将被清除，且无法撤销。</p>
+          <p>确认恢复默认教材和教材链接？此操作无法撤销。我的笔记不受影响。</p>
           <div className="actions">
             <button
               type="button"
@@ -409,12 +412,13 @@ export function NodeStudyMain({
       {editing ? (
         <div className="node-study-editor">
           <div className="node-study-editor-bar">
-            <span>Markdown 正文</span>
+            <span>{personal ? "我的笔记 · 不随专区导出" : "教材 · 可随专区分享"}</span>
             <small><span>{chars} / 32000 字符</span><span>UTF-8 {bytes} / 32768 字节</span></small>
           </div>
           {sizeError && <p role="alert">{sizeError}</p>}
           <textarea
-            aria-label="知识点正文"
+            autoFocus
+            aria-label={personal ? "笔记正文" : "知识点正文"}
             className="node-study-textarea"
             rows={16}
             disabled={busy}
@@ -423,7 +427,7 @@ export function NodeStudyMain({
             onChange={(event) => { setDraftMarkdown(event.target.value); setSaveError(""); }}
           />
           <ResourceLinksEditor
-            label="知识点学习链接"
+            label={personal ? "个人链接" : "知识点学习链接"}
             resources={draftResources}
             disabled={busy}
             onChange={setDraftResources}
@@ -450,14 +454,25 @@ export function NodeStudyMain({
             <LessonReading key={`${node.packId}/${node.nodeId}/${node.updatedAt ?? "default"}`}>
               {node.markdown}
             </LessonReading>
+            <section className="node-study-personal" aria-label="我的笔记">
+              <div className="node-study-head-top">
+                <h2>我的笔记</h2>
+                <button type="button" disabled={busy || masteryBusy} onClick={() => beginEdit(true)}>编辑笔记</button>
+              </div>
+              {node.personal.legacy && <p className="hint">原有内容，仅自己可见</p>}
+              {node.personal.markdown && <LessonReading>{node.personal.markdown}</LessonReading>}
+              {node.personal.resources.map((link) => (
+                <p key={link.url}><a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}</a> {link.note}</p>
+              ))}
+            </section>
           </article>
           <footer className="lesson-footer-meta node-study-footer">
             <span>
               {node.hasOverride && node.updatedAt
-                ? `个人笔记已保存 · 更新于 ${node.updatedAt.replace("T", " ").replace("Z", " UTC")}`
+                ? `教材已保存 · 更新于 ${node.updatedAt.replace("T", " ").replace("Z", " UTC")}`
                 : node.hasDefault
-                  ? "内置知识点教材 · 可随时点击「编辑内容」自定义"
-                  : "由图谱摘要生成 · 可随时点击「编辑内容」补充笔记"}
+                  ? "内置知识点教材 · 可随时点击「编辑教材」自定义"
+                  : "由图谱摘要生成 · 可随时点击「编辑教材」补充教材"}
             </span>
             <div className="node-study-footer-actions">{masteryControl}</div>
           </footer>

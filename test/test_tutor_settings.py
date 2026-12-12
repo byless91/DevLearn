@@ -119,7 +119,7 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
         pair(client)
         assert client.portal.call(
             lambda: app.state.manager.history.db.execute("PRAGMA user_version").fetchone()[0]
-        ) == 13
+        ) == 14
 
         loaded = client.get(CONFIG).json()
         assert loaded["preferences"] == {
@@ -286,6 +286,15 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
 
     expected_secret = "sk-local-stub-secret-77bb"
     seen_auths: list[str | None] = []
+    requests = []
+    data_dir.mkdir()
+    with sqlite3.connect(data_dir / "learning.db") as seed:
+        seed.execute("CREATE TABLE knowledge_notes (pack_id TEXT, node_id TEXT, markdown TEXT, "
+                     "resources TEXT, updated_at TEXT, PRIMARY KEY(pack_id,node_id))")
+        seed.execute("INSERT INTO knowledge_notes VALUES('agent-development','tools',?,?, 'now')",
+                     ("旧库私人标记", json.dumps([{"title": "私人网址", "kind": "doc",
+                                               "url": "https://example.org/private"}])))
+    seed.close()
 
     class StubHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -323,6 +332,7 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             auth = self.headers.get("Authorization")
             seen_auths.append(auth)
             if self.path == "/v1/chat/completions" and auth == f"Bearer {expected_secret}":
+                requests.append(json.dumps(parsed, ensure_ascii=False))
                 is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
                 content = (
                     json.dumps(
@@ -440,6 +450,24 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             assert run_state["execution"]["provider"] == "custom"
             assert run_state["execution"]["model"] == "stub-alpha"
             assert expected_secret not in json.dumps(run_state)
+
+            path = "/api/knowledge/nodes/agent-development/tools"
+            node = client.get(path).json()
+            assert node["personal"]["legacy"]
+            assert client.put(path, json={"target": "material", "revision": node["revision"],
+                                          "markdown": "可分享教材标记"}).status_code == 200
+            assert client.post(path + "/append", json={"markdown": "个人导师摘记"}).status_code == 200
+            for context in [{"node": {"packId": "agent-development", "nodeId": "tools"}},
+                            {"references": [{"kind": "node", "id": "tools", "packId": "agent-development"}]}]:
+                count = len(requests)
+                result = client.post("/api/runs", json={
+                    "key": str(uuid.uuid4()), "mode": "real", "question": "解释这个概念", **context,
+                })
+                assert result.status_code == 200, result.text
+                assert outcome(client, result.json()["runId"])[0]["status"] == "completed"
+                assert len(requests) > count and "可分享教材标记" in requests[-1]
+                for marker in ["私人网址", "旧库私人标记", "example.org/private", "个人导师摘记", expected_secret]:
+                    assert marker not in "".join(requests[count:])
 
             # Offline author review returns honest insufficient with NO fake exercise; real review returns adoptable suggestion!
             draft = client.post("/api/author/drafts", json={}).json()

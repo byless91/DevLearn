@@ -1777,10 +1777,11 @@ export function Workspace() {
                 let changed = false;
                 let nextNoted = previous.notedNodeIds ?? [];
                 const notedExists = nextNoted.includes(next.nodeId);
-                if (next.hasOverride && !notedExists) {
+                const hasNote = Boolean(next.personal.markdown || next.personal.resources.length);
+                if (hasNote && !notedExists) {
                   nextNoted = [...nextNoted, next.nodeId].sort();
                   changed = true;
-                } else if (!next.hasOverride && notedExists) {
+                } else if (!hasNote && notedExists) {
                   nextNoted = nextNoted.filter((id) => id !== next.nodeId);
                   changed = true;
                 }

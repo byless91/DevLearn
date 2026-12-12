@@ -471,7 +471,7 @@ async function verifyNativeZoom(page, service) {
     const zoom = context.pages()[0];
     if (process.argv.includes("--p19-d")) {
       await zoom.goto(page.url());
-      await button(zoom, "编辑内容").press("Enter");
+      await button(zoom, "编辑教材").press("Enter");
       await zoom.getByLabel("知识点正文").fill("临时编辑");
       await button(zoom, "返回知识图谱").press("Enter");
       await zoom.getByRole("dialog", {name:"处理未保存编辑"}).waitFor();
@@ -1899,7 +1899,7 @@ async function verifyWorkbench(service) {
   await nodeRail.getByRole("list", { name: "关联知识点" }).getByRole("button", { name: /工具调用/ }).first().click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
 
-  await button(nodeStudyPane, "编辑内容").click();
+  await button(nodeStudyPane, "编辑教材").click();
   await nodeStudyPane.getByLabel("知识点正文").fill("## 我的通俗理解\n\n模型只输出调用参数，程序执行工具并把结果塞回上下文。");
   const nodeLinksEditor = nodeStudyPane.getByRole("region", { name: "知识点学习链接" });
   await button(nodeLinksEditor, "+ 添加学习链接").click();
@@ -1908,8 +1908,8 @@ async function verifyWorkbench(service) {
   await button(nodeLinksEditor, "确认添加链接").click();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-edit.png") });
-  await button(nodeStudyPane, "保存内容").click();
-  await nodeStudyPane.getByText("知识点内容已保存。", { exact: true }).waitFor();
+  await button(nodeStudyPane, "保存教材").click();
+  await nodeStudyPane.getByText("教材已保存。", { exact: true }).waitFor();
   await nodeStudyPane.getByRole("heading", { name: "我的通俗理解", exact: true }).waitFor();
   await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (4)" }).click();
   await nodeStudyPane.locator(".resource-strip .resource-pill").filter({ hasText: "工具调用示例" }).waitFor();
@@ -1951,7 +1951,7 @@ async function verifyWorkbench(service) {
   const nodeReplyActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
   await button(nodeReplyActions, "存为笔记").click();
   await button(nodeReplyActions, "✓ 已存笔记").waitFor();
-  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
   // P13-A: resetting node tutor session clears ONLY this node scope, leaving Mini Agent course turns intact.
@@ -1959,7 +1959,7 @@ async function verifyWorkbench(service) {
   await tutorPane.getByRole("region", { name: "快捷提问" }).waitFor();
   assert.equal(await tutorPane.locator(".tutor-turn").count(), 0);
 
-  // P12-C: verify noted node lights up on the graph immediately, then clears after 恢复默认.
+  // P12-C: verify noted node lights up on the graph immediately, then persists after 恢复默认.
   assert.equal(await nodeRail.getByRole("button", { name: /返回知识图谱/ }).count(), 0);
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -1971,13 +1971,13 @@ async function verifyWorkbench(service) {
   );
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
-  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
   await button(nodeStudyPane, "恢复默认").click();
   const resetConfirm = nodeStudyPane.getByRole("group", { name: "确认恢复默认内容" });
   await resetConfirm.waitFor();
   await button(resetConfirm, "取消").click();
   assert.equal(await resetConfirm.count(), 0);
-  await nodeStudyPane.locator(".node-study-reading").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
   await button(nodeStudyPane, "恢复默认").click();
   await resetConfirm.waitFor();
   await button(resetConfirm, "确认恢复默认").click();
@@ -1989,10 +1989,10 @@ async function verifyWorkbench(service) {
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   await page.locator(".graph-detail").getByRole("heading", { name: "工具调用", exact: true }).waitFor();
-  assert.equal(await page.locator('.graph-detail [data-noted="true"]').count(), 0);
+  assert.equal(await page.locator('.graph-detail [data-noted="true"]').count(), 1);
   assert.equal(
     await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("tools").hasClass("noted")),
-    false,
+    true,
   );
   // P18: manual knowledge-node mastery toggle, immediate graph badge light-up, reload persistence, and clean toggle-off.
   const masteryLegend = page.locator(".graph-legend-status.is-mastered");
@@ -2377,13 +2377,13 @@ async function verifyWorkbench(service) {
   const exportDialog = page.getByRole("dialog", { name: "导出专区包" });
   await exportDialog.waitFor();
   await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
-  await exportDialog.locator(".bundle-export-privacy").getByText(/自动剥离本机路径/).waitFor();
+  await exportDialog.locator(".bundle-export-privacy").getByText(/不包含我的笔记/).waitFor();
   await exportDialog.locator(".bundle-export-course-list").getByText("Python 实战代码课", { exact: true }).waitFor();
   await exportDialog.locator(".bundle-export-python-note").getByText(/Python 代码自测题/).waitFor();
   await exportDialog.getByLabel("作者署名").fill("P16 验收作者");
   await button(exportDialog, "MIT").click();
   assert.equal(await exportDialog.getByLabel("共享协议", { exact: true }).inputValue(), "MIT");
-  const notesCheckbox = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
+  const notesCheckbox = exportDialog.getByLabel(/包含微课教材与教材链接/);
   assert.equal(await notesCheckbox.isChecked(), false);
   assert.ok(await viewportFits());
   assert.ok(await exportDialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
@@ -2432,10 +2432,10 @@ async function verifyWorkbench(service) {
   await button(page, "打开知识点学习").click();
   const vibeNodeStudy = page.getByRole("region", { name: "知识点学习：Vibe Coding" });
   await vibeNodeStudy.getByRole("heading", { name: "Vibe Coding", exact: true, level: 1 }).waitFor();
-  await button(vibeNodeStudy, "编辑内容").click();
+  await button(vibeNodeStudy, "编辑教材").click();
   await vibeNodeStudy.getByLabel("知识点正文").fill("## P16-B 专属微课笔记\n\n导出并导入后依然完整保留这段微课正文。");
-  await button(vibeNodeStudy, "保存内容").click();
-  await vibeNodeStudy.getByText("知识点内容已保存。", { exact: true }).waitFor();
+  await button(vibeNodeStudy, "保存教材").click();
+  await vibeNodeStudy.getByText("教材已保存。", { exact: true }).waitFor();
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
 
@@ -2443,10 +2443,10 @@ async function verifyWorkbench(service) {
   await exportDialog.waitFor();
   await exportDialog.locator(".bundle-export-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
   await exportDialog.getByLabel("作者署名").fill("P16-B 端到端作者");
-  const p16bNotesCheck = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
+  const p16bNotesCheck = exportDialog.getByLabel(/包含微课教材与教材链接/);
   assert.equal(await p16bNotesCheck.isChecked(), false);
   await p16bNotesCheck.check();
-  await exportDialog.getByText(/将包含个人修改、导师摘记/).waitFor();
+  await exportDialog.getByText(/仅分享教材和教材链接/).waitFor();
   const [p16bDownload] = await Promise.all([
     page.waitForEvent("download"),
     button(exportDialog, "下载专区包（.zip）").click(),
@@ -2456,10 +2456,10 @@ async function verifyWorkbench(service) {
   await page.keyboard.press("Escape");
   await exportDialog.waitFor({ state: "hidden" });
   await button(page, "打开知识点学习").click();
-  await button(vibeNodeStudy, "编辑内容").click();
+  await button(vibeNodeStudy, "编辑教材").click();
   await vibeNodeStudy.getByLabel("知识点正文").fill("本机后来添加的内容");
-  await button(vibeNodeStudy, "保存内容").click();
-  await vibeNodeStudy.getByText("知识点内容已保存。", { exact: true }).waitFor();
+  await button(vibeNodeStudy, "保存教材").click();
+  await vibeNodeStudy.getByText("教材已保存。", { exact: true }).waitFor();
 
   await button(page, "课程与内容").click();
   await button(catalog, "导入专区包").click();
@@ -2478,11 +2478,13 @@ async function verifyWorkbench(service) {
   await importPreview.getByText(/P16-B 端到端作者/).waitFor();
   await importPreview.locator(".bundle-import-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
   await importPreview.getByLabel("覆盖升级（保留已有章节进度与个人标签）").waitFor();
+  assert.ok(await button(importPreview, "确认导入专区").isDisabled());
+  await importPreview.getByLabel("作为教材导入正文和链接").check();
   const copyModeRadio = importPreview.getByLabel("另存为新专区副本");
   assert.equal(await copyModeRadio.isChecked(), true);
   await importPreview.getByLabel(/覆盖升级/).check();
-  await importPreview.getByText(/1 个节点的笔记有差异.*Vibe Coding/).waitFor();
-  const replaceNotes = importPreview.getByLabel(/替换上述本地笔记/);
+  await importPreview.getByText(/1 个节点的教材有差异.*Vibe Coding/).waitFor();
+  const replaceNotes = importPreview.getByLabel(/替换上述本地教材/);
   assert.equal(await replaceNotes.isChecked(), false);
   await page.screenshot({ path: join(screenshots, "p19b-conflict.png") });
   await replaceNotes.check();
@@ -2686,12 +2688,12 @@ async function verifyEditing(service) {
   await title.waitFor();
   assert.equal(await title.inputValue(), "跨历史保存");
   await page.goto(service.base + "#/zone/agent-development/node/agent-development/tools");
-  await button(page, "编辑内容").click();
+  await button(page, "编辑教材").click();
   const original = page.url();
   const input = page.getByLabel("知识点正文");
   await input.fill("中".repeat(11000));
   await page.getByText(/正文超过UTF-8/).waitFor();
-  assert.ok(await button(page, "保存内容").isDisabled());
+  assert.ok(await button(page, "保存教材").isDisabled());
   await input.fill("a".repeat(32001));
   await page.getByText(/正文超过32000/).waitFor();
   await input.fill("中🧭abc");
@@ -2708,22 +2710,40 @@ async function verifyEditing(service) {
   await page.waitForURL(url => url.href !== original);
   await page.goBack();
   await page.waitForURL(original);
-  await button(page, "编辑内容").click();
+  await button(page, "编辑教材").click();
   assert.equal(await input.inputValue(), "中🧭abc");
   const other = await page.context().newPage();
   await other.goto(original);
-  await button(other, "编辑内容").click();
+  await button(other, "编辑教材").click();
   await other.getByLabel("知识点正文").fill("另一窗口");
-  await button(other, "保存内容").click();
-  await button(other, "编辑内容").waitFor();
+  await button(other, "保存教材").click();
+  await button(other, "编辑教材").waitFor();
   await input.fill("冲突内容");
-  await button(page, "保存内容").click();
+  await button(page, "保存教材").click();
   await page.getByText(/内容已更新。请先复制/).waitFor();
   assert.equal(await input.inputValue(), "冲突内容");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({path:join(screenshots,"conflict.png")});
   await button(page, "放弃修改并重新载入").click();
-  await button(page, "编辑内容").click();
+  await button(page, "编辑教材").click();
+  assert.equal(await input.inputValue(), "另一窗口");
+  await button(page, "取消").first().click();
+  await button(page, "编辑笔记").press("Enter");
+  await button(other, "编辑笔记").click();
+  await other.getByLabel("笔记正文").fill("私人笔记 · 另一窗口");
+  await button(other, "保存笔记").click();
+  await other.getByText("笔记已保存。").waitFor();
+  const privateInput = page.getByLabel("笔记正文");
+  await privateInput.fill("私人草稿");
+  await button(page, "保存笔记").press("Enter");
+  await page.getByText(/内容已更新。请先复制/).waitFor();
+  assert.equal(await privateInput.inputValue(), "私人草稿");
+  await button(page, "放弃修改并重新载入").click();
+  await page.locator(".node-study-personal").getByText("私人笔记 · 另一窗口").waitFor();
+  await button(page, "编辑笔记").scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({path:join(screenshots,"p20-personal-mobile.png")});
+  await button(page, "编辑教材").click();
   assert.equal(await input.inputValue(), "另一窗口");
   await input.fill("放弃这一稿");
   await page.goForward();

@@ -162,8 +162,20 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
         assert c.post("/api/progress", json={"workspace": "practice-a", "step": "tools",
                                              "packVersion": "1.0.0"}).status_code == 200
     with sqlite3.connect(profile / "learning.db") as db:
-        # The only P7 schema addition is the tag table.
-        db.executescript("DROP TABLE knowledge_tags; PRAGMA user_version=5;")
+        # Keep the v5 run and progress, remove structures added in later migrations.
+        db.executescript("""
+            DROP TABLE knowledge_tags;
+            DROP TABLE course_drafts;
+            DROP TABLE custom_zones;
+            DROP TABLE project_digests;
+            DROP TABLE knowledge_notes;
+            DROP TABLE knowledge_materials;
+            DROP TABLE tutor_sessions;
+            DROP TABLE node_mastery;
+            DROP INDEX idx_runs_scope_epoch;
+            DROP INDEX idx_runs_workspace_step;
+            PRAGMA user_version=5;
+        """)
 
     root = shutil.copytree(FIXTURES / "p4-knowledge", tmp_path / "knowledge")
     path = root / "knowledge.json"
@@ -192,5 +204,5 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
         assert [group["name"] for group in last.json()] == ["项目会用"]
         assert path.read_bytes() == original_pack
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
         assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)

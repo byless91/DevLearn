@@ -26,7 +26,8 @@ export function ZoneBundleImportPanel({
   const [selectedFileName, setSelectedFileName] = useState("");
   const [preview, setPreview] = useState<BundlePreview | null>(null);
   const [conflictMode, setConflictMode] = useState<"upgrade" | "copy">("copy");
-  const [replaceNotes, setReplaceNotes] = useState(false);
+  const [importMaterials, setImportMaterials] = useState<boolean | null>(null);
+  const [replaceMaterials, setReplaceMaterials] = useState(false);
   const [installed, setInstalled] = useState<BundleInstalled | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
@@ -110,7 +111,8 @@ export function ZoneBundleImportPanel({
       const loaded: BundlePreview = await apiUploadBinary("/zones/bundles/preview/zip", file);
       setPreview(loaded);
       setConflictMode("copy");
-      setReplaceNotes(false);
+      setReplaceMaterials(false);
+      setImportMaterials(null);
     } catch (cause) {
       setError(errorMessage(cause, "专区包解析失败，请确认文件格式有效。"));
     } finally {
@@ -144,7 +146,8 @@ export function ZoneBundleImportPanel({
       );
       setPreview(loaded);
       setConflictMode("copy");
-      setReplaceNotes(false);
+      setReplaceMaterials(false);
+      setImportMaterials(null);
     } catch (cause) {
       setError(errorMessage(cause, "无法从该 GitHub 链接读取专区包，请核对仓库地址与路径。"));
     } finally {
@@ -165,7 +168,7 @@ export function ZoneBundleImportPanel({
           : preview.conflict === "builtin"
             ? "copy"
             : "auto";
-      const payload: BundleConfirmRequest = { token: preview.token, mode, replaceNotes: mode === "upgrade" && replaceNotes };
+      const payload: BundleConfirmRequest = { token: preview.token, mode, importMaterials, replaceMaterials: mode === "upgrade" && !!importMaterials && replaceMaterials };
       const result: BundleInstalled = await api("/zones/bundles/confirm", payload);
       activeTokenRef.current = null;
       setPreview(null);
@@ -386,6 +389,19 @@ export function ZoneBundleImportPanel({
             </p>
           )}
 
+          {preview.notedNodeCount > 0 && (
+            <fieldset className="bundle-import-conflict" disabled={busy}>
+              <legend>如何处理正文和链接？旧包可能含私人内容，教材可分享并供导师读取。</legend>
+              {[true, false].map((include) => (
+                <label className="bundle-import-radio" key={String(include)}>
+                  <input type="radio" name="bundle-materials" checked={importMaterials === include}
+                    onChange={() => { setImportMaterials(include); setReplaceMaterials(false); }} />
+                  <span>{include ? "作为教材导入正文和链接" : "仅导入结构与课程"}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+
           {preview.conflict === "existing_custom" && (
             <fieldset className="bundle-import-conflict">
               <legend>
@@ -410,19 +426,19 @@ export function ZoneBundleImportPanel({
                   value="copy"
                   checked={conflictMode === "copy"}
                   disabled={busy}
-                  onChange={() => { setConflictMode("copy"); setReplaceNotes(false); }}
+                  onChange={() => { setConflictMode("copy"); setReplaceMaterials(false); }}
                 />
                 <span>另存为新专区副本</span>
               </label>
               {preview.removedNotes.length > 0 && <p role="alert">
-                升级会移除 {preview.removedNotes.length} 个有笔记的节点（{preview.removedNotes.join("、")}），请另存副本。
+                升级会移除 {preview.removedNotes.length} 个有教材或笔记的节点（{preview.removedNotes.join("、")}），请另存副本。
               </p>}
-              {conflictMode === "upgrade" && preview.conflictingNotes.length > 0 && <>
-                <p>以下 {preview.conflictingNotes.length} 个节点的笔记有差异，默认保留本地内容。{preview.conflictingNotes.join("、")}</p>
+              {importMaterials && conflictMode === "upgrade" && preview.conflictingNotes.length > 0 && <>
+                <p>以下 {preview.conflictingNotes.length} 个节点的教材有差异，默认保留本地内容。{preview.conflictingNotes.join("、")}</p>
                 <label className="bundle-import-radio">
-                  <input type="checkbox" checked={replaceNotes} disabled={busy}
-                    onChange={(event) => setReplaceNotes(event.target.checked)} />
-                  <span>用包内正文和参考资料替换上述本地笔记</span>
+                  <input type="checkbox" checked={replaceMaterials} disabled={busy}
+                    onChange={(event) => setReplaceMaterials(event.target.checked)} />
+                  <span>用包内正文和参考资料替换上述本地教材，保留我的笔记</span>
                 </label>
               </>}
             </fieldset>
@@ -435,7 +451,7 @@ export function ZoneBundleImportPanel({
           )}
 
           <div className="actions bundle-import-actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => void handleConfirm()}>
+            <button type="button" className="primary" disabled={busy || (preview.notedNodeCount > 0 && importMaterials === null)} onClick={() => void handleConfirm()}>
               确认导入专区
             </button>
             <button type="button" disabled={busy} onClick={() => void handleCancelPreview()}>

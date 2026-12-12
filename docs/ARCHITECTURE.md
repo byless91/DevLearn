@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档对应 `P18` 落地后的当前仓库真实实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
+> 本文档已更新至 P20 的数据保护实现。设计取舍与有效约束见 [有效决策](DECISIONS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -36,8 +36,8 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | [workspaces.py](../backend/app/workspaces.py) | `/api/workspaces`：`GET ""`、`POST /folder-picker`、`POST /preview`、`POST /confirm`、`GET /{workspace}/file`、`POST /{workspace}/unbind`、`POST /{workspace}/save/preview`、`POST /{workspace}/undo/preview`、`GET /{workspace}/changes/{change_id}`、`GET /{workspace}/recovery`、`POST /{workspace}/commit` | NTFS 本机目录校验与绑定、Windows 文件夹选择器、文件读写/哈希核对、保存/Assist/撤销预览、统一落盘与中断恢复比较 |
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel` | 已安装项目包与知识包列表、内置轨迹课（`agent-trace`）及本机目录预览校验与只读快照入库 |
 | [zones.py](../backend/app/zones.py) | `/api/zones`：`GET/POST ""`、`GET/PUT /{zone_id}`、`POST /{zone_id}/remove` 等 | 多知识学习专区管理、自定义专区图谱节点与关系 CRUD、课程跨专区挂载与归属 |
-| [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zone-bundles`：导出预览/下载、导入预览/确认与冲突策略 | 开放学习专区包（`.devlearn-zone.json` / `.zip`）打包导出、结构与安全校验、一键导入与回滚 |
-| [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT/DELETE ""`、`POST /append`、`POST /mastery`、`POST /digest/sync`、`DELETE /digest` | 知识点微课详情、个人 Markdown 笔记与参考链接持久化（支持导师回复一键沉淀）、手动已学状态切换与节点级项目读码缓存 |
+| [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zones/{zone_id}/bundle` 与 `/api/zones/bundles`：导出预览/下载、导入预览/确认与冲突策略 | 开放学习专区包（`.devlearn-zone.json` / `.zip`）打包导出、结构与安全校验、一键导入与回滚 |
+| [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT/DELETE ""`、`POST /append`、`POST /mastery`、`POST /digest/sync`、`DELETE /digest` | 教材与个人笔记分区读写、独立修订检查、导师摘记仅追加到个人区、手动已学状态切换与节点级项目读码缓存 |
 | [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /sync`、`DELETE ""` | GitHub 公开仓库或本机只读项目目录核心源码精选、敏感文件过滤（`.env`/密钥等）与目录树索引生成 |
 | [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /test` | 可插拔 OpenAI 兼容服务商偏好（OpenAI / DeepSeek / Ollama / DoCode / 自定义兼容端点）、`baseUrl` 防 SSRF 校验、独立凭据读写与 `/models` 连通性探测 |
 | [author.py](../backend/app/author.py) | `/api/author/drafts`：`GET/POST ""`、`GET/POST /{draft_id}`、`DELETE /{draft_id}`、`POST /{draft_id}/copy`、`POST /{draft_id}/publication`、`POST /{draft_id}/publish`、`POST /{draft_id}/prepare-review`、`POST /{draft_id}/tasks`、`GET /{draft_id}/tasks/{run_id}`、`POST /{draft_id}/adopt` | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与进度平滑迁移、编课自由问答与章内拟题/审题及采纳 |
@@ -48,7 +48,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 
 ### 3.1 SQLite `learning.db`（`PRAGMA journal_mode = WAL`，`PRAGMA busy_timeout = 5000`，`PRAGMA user_version = 13`）
 
-由 [backend/app/storage.py](../backend/app/storage.py) 独占初始化与显式逐级迁移（平滑支持 `v0–v12 → v13`，拒绝 `> 13` 未来版本），当前共 13 张表与 2 个 `runs` 查询索引（`idx_runs_scope_epoch`、`idx_runs_workspace_step`）：
+由 [backend/app/storage.py](../backend/app/storage.py) 独占初始化与显式逐级迁移（平滑支持 `v0–v13 → v14`，拒绝 `> 14` 未来版本），当前共 14 张表与 2 个 `runs` 查询索引（`idx_runs_scope_epoch`、`idx_runs_workspace_step`）：
 
 | 表名 | 关键字段 | 职责 |
 |---|---|---|
@@ -62,13 +62,15 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | `course_drafts` | `id`, `revision`, `document`, `published_id` | 自编排阅读课本地草稿、递增修订号与发布课程 ID 绑定 |
 | `custom_zones` | `id`, `revision`, `document` | 用户自建知识专区图谱与自定义节点/关系定义 |
 | `project_digests` | `scope PRIMARY KEY`, `source_type`, `source_ref`, `manifest`, `payload` | 课程或知识点关联的外部 GitHub / 本机只读项目核心源码摘要缓存 |
-| `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 知识点微课个人 Markdown 笔记与外链资源 |
+| `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at`, `legacy` | 私人笔记、导师摘记及个人链接。旧库混合正文原样保留并标记来源，不随专区导出 |
+| `knowledge_materials` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 可编辑、复制或经确认导入的教材及其链接。无覆盖时读取内置教材或图谱摘要。直接提问及 `@` 引用默认只读教材与摘要 |
 | `node_mastery` | `PRIMARY KEY (pack_id, node_id)`, `mastered_at` | 知识点微课手动「已学」状态持久化（独立于个人标签，导出专区包自动排除，删除自定义专区或节点时级联清理） |
 | `tutor_sessions` | `scope PRIMARY KEY`, `epoch`, `updated_at` | 各学习场景（课程 / 知识点 / 图谱）连续对话会话代际号，支持独立“新对话”重置 |
 
 ### 3.2 独立凭据、中断恢复与脱敏运行日志
 
-- **独立凭据文件**：用户通过「导师设置」保存的 API Key 原子写入 `<DATA_DIR>/provider-credentials.json`（与 `learning.db` 彻底隔离，便于独立备份且绝不混入学习库）；浏览器仅获知 `credentialConfigured`、`credentialMask` 与来源类型，绝不回传明文。
+- **个人备份**通过 [maintenance.py](../backend/app/maintenance.py) 的 SQLite 备份接口生成独立快照，支持 v13、v14。恢复拒绝 WAL 模式或带活动日志的源文件，只向新空目录写入，绑定降为只读并清除撤销记录。
+- **模型密钥**默认只留在服务端内存。选择持久保存时以当前 Windows 用户的 DPAPI 加密，验证后原子替换 `<DATA_DIR>/provider-credentials.json`。旧明文文件须确认各项地址后迁移或清除。连接探测与实际任务均按服务商和规范化完整 Base URL 取值，设置响应只提供脱敏状态。
 - **任务中断恢复**：服务启动初始化 `History` 时，自动将 `runs` 中处于 `starting`/`running`/`cancelling` 的遗留任务置为 `failed`（`reason = "service_interrupted"`）并补记终态日志。
 - **文件写入恢复**：读取绑定文件前 `Workspaces.reconcile()` 会核对 `file_changes` 中残留的 `pending` 记录与磁盘实际 SHA-256，归类为 `applied`、`failed` 或 `conflict`，冲突项通过 `/recovery` 提供差异比对。
 - **脱敏指标日志**：终态记录追加写入 `runs.jsonl`，仅保留项目/步骤/模式/状态/服务商/模型/耗时/用量与白名单原因码（不写入正文、选区、代码、密钥或提问文本），超过 `1 MiB` 自动轮转为 `runs.previous.jsonl`。
@@ -77,7 +79,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 ## 4. Agent Harness 与安全边界
 
 - **单任务槽、动态伴读与协议护栏**（[bridge.py](../backend/app/bridge.py)、[runs.py](../backend/app/runs.py)、[agent/src/index.ts](../agent/src/index.ts)）：
-  - 启动时仅向 Worker 传递最小系统环境变量白名单、`PI_OFFLINE=1`、`PI_CODING_AGENT_DIR` 及服务端按需解析的模型凭据环境变量。
+  - 启动时仅向 Worker 传递最小系统环境变量白名单、`PI_OFFLINE=1`、`PI_CODING_AGENT_DIR`。服务端在派发时通过私有 JSONL 消息的 `runtimeKey` 传递本次任务所需密钥，Worker 不自行读取凭据文件。
   - 握手强校验 `{"v": 1, "type": "ready", "sdk": "1.6.0"}`（15 s 超时）；单帧 JSONL 上限 `262144` 字节；`Manager.active` 限制同时仅运行一个任务（任务总超时 150 s，超时先发 `cancel` 宽限 5 s 保持 Worker 常驻，仅在卡死超时未收敛时强杀；单次回答文本上限 512 KiB、SSE 内存缓冲上限 256 条 / 1 MiB）。
   - 伴读上下文通过 Pi `before_agent_start` 钩子动态注入（不污染跨轮对话历史），受控总预算 ≤ 8000 字符，支持当前章正文开关、项目索引默认轻量注入以及 `@章节` / `@知识点` / `@项目文件` 白名单精准引用（单轮最多 3 项，总长 ≤ 6000 字符）；上下文占用达 75% 时自动触发 Pi 会话压缩。
 - **可插拔模型运行时与工具收敛**（[agent/src/session.ts](../agent/src/session.ts)、[agent/src/tools.ts](../agent/src/tools.ts)、[tutor_settings.py](../backend/app/tutor_settings.py)）：
@@ -86,7 +88,7 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
   - 真实模式默认只读，零自动写盘；编课助手使用独立会话且工具集为空，离线演示模式禁止生成/采纳示例假题。
 - **唯一磁盘写路径与受控检查**（[workspaces.py](../backend/app/workspaces.py)、[exercise_runner.py](../backend/app/exercise_runner.py)）：
   - 本机目录须为固定 NTFS 盘上的普通目录（拒绝重解析点与硬链接），操作期间用 `CreateFileW` 句柄锁定祖先目录；写入全部经临时文件 `fsync` + 原子替换，并前后校验文件身份与 SHA-256。
-  - 练习测试与自编 Python 代码自测将已保存副本写入临时目录，在 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）下执行（5 s 超时、4 KiB 输出上限）。
+  - 自编 Python 题在当前页面按课程、版本、章节与测试脚本 SHA-256 记住确认。后端在执行前核验确认、版本与脚本摘要。练习测试与页面自测将本次代码写入临时目录，在 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）下执行（5 s 超时、4 KiB 输出上限）。
 - **HTTP、前端请求与会话边界**（[security.py](../backend/app/security.py)、[serve.py](../backend/serve.py)、[api.ts](../frontend/src/api.ts)、[hashRoute.ts](../frontend/src/hashRoute.ts)、[main.tsx](../frontend/src/main.tsx)）：
   - 校验 `Host`（仅 `127.0.0.1:8765`，`DEVLEARN_DEV_PROXY=1` 时增加 `127.0.0.1:5173`）与 `Origin`；配对码为 16 字符 URL-safe 随机串（5 分钟有效、最多 5 次尝试、兑换即失效）；鉴权采用 `HttpOnly; SameSite=Strict; Path=/api` Cookie + 写请求 `X-CSRF-Token`，并下发 CSP、`nosniff`、`no-referrer`、`no-store`。
   - 交互终端启动（或显式 `--open`）自动打开 `http://127.0.0.1:8765/#pair=<code>`；`#pair=` 位于浏览器本地 URL fragment，不随 HTTP 请求发送也不入服务端日志；[main.tsx](../frontend/src/main.tsx) 通过 `extractAutoPairCode()` 提取后在任何网络请求前立即以 `history.replaceState` 擦除地址栏片段，仅在未鉴权（`403`）时单次兑换，失败则零重试回落至手动配对表单并保持正常 `#/zone/...` 业务路由不受干扰。
@@ -131,6 +133,6 @@ FastAPI 0.165 / Uvicorn 0.54 (backend/serve.py → backend/app/main.py)
 | [backend/app/author.py](../backend/app/author.py) | 573 | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与编课助手任务 |
 | [frontend/src/GraphEditor.tsx](../frontend/src/GraphEditor.tsx) | 569 | 知识图谱可视化节点/关系增删改抽屉与内置专区增量编辑锁定 |
 | [backend/app/knowledge.py](../backend/app/knowledge.py) | 535 | 知识图谱结构校验、加载合并与个人标签管理 |
-| [backend/app/storage.py](../backend/app/storage.py) | 542 | SQLite WAL 初始化、显式逐级迁移（v13）、知识点已学持久化、会话历史查询与保留裁剪 |
+| [backend/app/storage.py](../backend/app/storage.py) | 542 | SQLite WAL 初始化、显式逐级迁移（v14）、知识点已学持久化、会话历史查询与保留裁剪 |
 
 **演进原则**：遵循“业务驱动、增量抽离、不做无需求的机械重写”原则——P9–P17 已按独立职责陆续抽离出 `hashRoute.ts`、`useHashRoute.ts`、`AppHeader.tsx`、`LessonPane.tsx`、`NodeStudy.tsx`、`ResourceLinks.tsx`、`TutorThread.tsx`、`TutorSettingsDialog.tsx`、`BindingDialog.tsx`、`GraphEditor.tsx`、`ZoneBundleExportDialog.tsx`、`zones.py`、`zone_bundles.py`、`knowledge_notes.py`、`project_sources.py` 等子模块；后续在 `style.css`、`Workspace.tsx`、`runs.py` 新增成块独立功能时，继续优先下沉到独立子模块或专用样式文件，避免单文件耦合失控。

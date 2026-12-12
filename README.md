@@ -47,6 +47,14 @@ pnpm.cmd build
 
 ---
 
+## 分享教材，保留我的笔记
+
+在知识点微课中，点「编辑教材」修改可分享的正文和教材链接。正文下方的「我的笔记」独立保存个人链接、手写笔记和导师摘记。恢复默认教材不会清除笔记。升级后，旧库中的混合正文与链接仍在「我的笔记」，标为「原有内容，仅自己可见」。如需分享，请自行选取并复制到教材。
+
+节点提问与 `@` 引用默认只取该知识点的摘要和教材。要讨论私人内容，请主动选中相关文字再提问。历史对话里的内容仍会保留。
+
+导出专区包默认不带微课正文。勾选后只加入教材和教材链接，分享前也要检查所选课程。导入含正文的 v1 包时，先确认是否把正文与链接作为教材，不确定可选「仅导入结构与课程」。同 ID 默认另存副本，覆盖升级时可单独确认替换教材，不替换个人笔记。
+
 ## 进阶练习：本机 NTFS 代码工作区（可选）
 
 如果希望在真实磁盘上完成 `Mini Agent` 代码练习并运行受控 Python 检查器：
@@ -68,7 +76,7 @@ pnpm.cmd build
 .\backend\.venv\Scripts\python.exe -m backend.serve --restore "D:\DevLearnBackups\学习快照.db" --into "D:\DevLearn恢复"
 ```
 
-只恢复上述命令生成的本人可信独立快照到同机同版本的新空目录。不要直接恢复原 `learning.db`，运行中的新提交可能仍在 WAL 中。原服务退出后，在新的 PowerShell 窗口从仓库根目录试开副本。
+只恢复上述命令生成的本人可信独立快照到同机的新空目录。当前维护入口支持 v13、v14 学习库。首次启动服务时会把旧库升级到 v14，建议升级前先备份。不要直接恢复原 `learning.db`，运行中的新提交可能仍在 WAL 中。原服务退出后，在新的 PowerShell 窗口从仓库根目录试开副本。
 
 ```powershell
 $env:DEVLEARN_DATA_DIR = "D:\DevLearn恢复"
@@ -101,6 +109,8 @@ node --test test/hash-route.test.mjs test/session.test.mjs test/teaching-setting
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --assistant
 node test/author_browser.mjs frontend/dist --visual
+node test/author_browser.mjs frontend/dist --p19-a
+node test/author_browser.mjs frontend/dist --p19-d
 node test/course_browser.mjs frontend/dist
 ```
 
@@ -111,7 +121,7 @@ node test/course_browser.mjs frontend/dist
 ## 安全边界与开源说明
 
 - **仅限单机本机使用**：服务仅绑定 `127.0.0.1:8765`，依赖一次性配对码、`HttpOnly; SameSite=Strict` Cookie、`X-CSRF-Token` 与 `Host`/`Origin` 白名单防护，**切勿暴露到局域网或公网**。
-- **代码自测执行边界**：内置练习测试与自编 Python 自测在临时目录通过 Windows Job Object（5 秒超时、4 KiB 输出上限）执行，**并非操作系统级安全沙箱**，仍以当前 Windows 用户权限运行；请仅运行你信任的代码与测试脚本。
+- **代码自测执行边界**：内置练习测试与自编 Python 自测在临时目录通过 Windows Job Object（5 秒超时、4 KiB 输出上限）执行，**并非操作系统级安全沙箱**，仍以当前 Windows 用户权限运行；请先展开并检查完整测试脚本。当前页面仅对同一课程、版本、章节和脚本记住确认，刷新后须重新确认。
 - **凭据隔离与防 SSRF**：新密钥默认只在本次服务内存中使用。选择“在此 Windows 账户保存”后，由用户级 DPAPI 加密写入独立的 `<DATA_DIR>/provider-credentials.json`。同账户运行的程序仍须信任。密钥按服务商和完整 Base URL 区分，临时密钥优先，服务重启后原有保存项仍生效。“清除此地址密钥”移除该地址的临时和保存项。旧版明文文件须逐项确认原地址后迁移或全部清除，迁移失败会保留原明文。服务商专用环境变量只用于对应预设地址，旧 Pi 配置只兼容原 DoCode 地址。通用 `DEVLEARN_API_KEY` 不再自动使用。自定义端点仅放行远端 `https://`（拦截私网与云元数据地址）或本机回环 `http://127.0.0.1` / `http://localhost`；项目读码会自动跳过 `.env` / `.env.*`（模板文件除外）、私钥、证书及常见凭据文件。
 - **开源许可与维护说明**：本项目采用 [MIT License](LICENSE) 开源，为个人开发维护的本地学习工具，按个人节奏持续迭代，欢迎试用与交流。
 

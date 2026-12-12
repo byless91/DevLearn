@@ -122,7 +122,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         assert bs["nodeCount"] >= 20
         assert bs["notedNodeCount"] >= 1
         assert any(c["id"] == "mini-agent" for c in bs["courses"])
-        assert "自动剥离" in bs["privacyNotice"]
+        assert "不包含我的笔记" in bs["privacyNotice"]
 
         # Course from another zone rejected with 422.
         cross_zone = client.post(
@@ -229,7 +229,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         save_note = client.put(
             f"/api/knowledge/nodes/{zone_id}/root",
             json={
-                "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
+                "target": "material", "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
                 "markdown": "## 分布式导论\n\n先理解节点故障与网络分区。",
                 "resources": [
                     {
@@ -418,7 +418,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
 
     # SQLite schema version stays 13.
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (13,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (14,)
 
 
 def _build_zip_from_files(files: dict[str, bytes], *, prefix: str = "") -> bytes:
@@ -515,7 +515,7 @@ def _create_rich_custom_zone_bundle(
         note_resp = client.put(
             f"/api/knowledge/nodes/{zone_id}/root",
             json={
-                "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
+                "target": "material", "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
                 "markdown": note_markdown,
                 "resources": [
                     {
@@ -572,7 +572,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         cancel_resp = client.post("/api/zones/bundles/cancel", json={"token": cp_data["token"]})
         assert cancel_resp.status_code == 200, cancel_resp.text
         assert cancel_resp.json() == {"cancelled": True}
-        assert client.post("/api/zones/bundles/confirm", json={"token": cp_data["token"]}).status_code == 404
+        assert client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": cp_data["token"]}).status_code == 404
 
         # 2. Import ZIP wrapped in a single common top-level directory (`repo-main/...`) strips prefix cleanly!
         prefixed_zip = _build_zip_from_files(_extract_raw_files(raw_zip), prefix="net-zone-main/")
@@ -587,7 +587,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
 
         installed_resp = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": p_data["token"], "mode": "auto"},
+            json={"importMaterials": True, "token": p_data["token"], "mode": "auto"},
         )
         assert installed_resp.status_code == 200, installed_resp.text
         installed = installed_resp.json()
@@ -600,7 +600,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert installed["upgraded"] is False
 
         # One-time token cannot be replayed.
-        assert client.post("/api/zones/bundles/confirm", json={"token": p_data["token"]}).status_code == 404
+        assert client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": p_data["token"]}).status_code == 404
 
         # Verify restored graph, micro-lesson markdown & resources, and course.
         restored_graph = client.get(f"/api/knowledge/graph?pack={zone_id}").json()
@@ -608,7 +608,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert len(restored_graph["nodes"]) == 3
         lab_node = next(n for n in restored_graph["nodes"] if n["id"] == "lab-node")
         assert lab_node["projectId"] == course_id
-        assert "root" in restored_graph["notedNodeIds"]
+        assert "root" not in restored_graph["notedNodeIds"]
 
         restored_note = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
         assert "理解 SYN、SYN-ACK 与 ACK 的状态流转。" in restored_note["markdown"]
@@ -630,14 +630,14 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert cloned_note["hasOverride"] is True
         assert cloned_note["resources"][0]["url"] == "https://datatracker.ietf.org/doc/html/rfc9293"
 
-        # Cloning a built-in zone also inherits default micro-lessons into knowledge_notes.
+        # Cloning a built-in zone also inherits default micro-lessons into knowledge_materials.
         cloned_builtin = client.post("/api/zones", json={"cloneFrom": "agent-development"}).json()
         cloned_tools_note = client.get(f"/api/knowledge/nodes/{cloned_builtin['packId']}/tools").json()
         assert cloned_tools_note["hasOverride"] is True
         assert "一句话说人话" in cloned_tools_note["markdown"]
 
     with sqlite3.connect(dest_profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (13,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (14,)
 
 
 def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
@@ -708,7 +708,7 @@ def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
 
         root_inst = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": rp["token"], "mode": "auto"},
+            json={"importMaterials": True, "token": rp["token"], "mode": "auto"},
         )
         assert root_inst.status_code == 200, root_inst.text
         assert root_inst.json()["zoneId"] == zone_id
@@ -727,7 +727,7 @@ def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
 
         sub_inst = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": sp["token"], "mode": "copy"},
+            json={"importMaterials": True, "token": sp["token"], "mode": "copy"},
         )
         assert sub_inst.status_code == 200, sub_inst.text
         copy_zone_id = sub_inst.json()["zoneId"]
@@ -767,12 +767,12 @@ def test_zone_bundle_import_security_rejections(tmp_path, monkeypatch):
         ).status_code == 403
         assert client.post(
             "/api/zones/bundles/confirm",
-            json={"token": str(uuid.uuid4())},
+            json={"importMaterials": True, "token": str(uuid.uuid4())},
             headers={"X-CSRF-Token": "wrong"},
         ).status_code == 403
 
         # Unknown token & wrong-owner / expired token checks.
-        assert client.post("/api/zones/bundles/confirm", json={"token": str(uuid.uuid4())}).status_code == 404
+        assert client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": str(uuid.uuid4())}).status_code == 404
         ok_prev = client.post(
             "/api/zones/bundles/preview/zip",
             content=valid_zip,
@@ -783,10 +783,10 @@ def test_zone_bundle_import_security_rejections(tmp_path, monkeypatch):
         pending = cache[tok]
         # Wrong session owner -> 404
         cache[tok] = replace(pending, owner="other-session-cookie")
-        assert client.post("/api/zones/bundles/confirm", json={"token": str(tok)}).status_code == 404
+        assert client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": str(tok)}).status_code == 404
         # Expired deadline -> 410
         cache[tok] = replace(pending, deadline=time.monotonic() - 1.0)
-        assert client.post("/api/zones/bundles/confirm", json={"token": str(tok)}).status_code == 410
+        assert client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": str(tok)}).status_code == 410
 
         # 1. Compressed upload > 2 MiB -> 422
         oversized = b"0" * (MAX_ZIP_UPLOAD_BYTES + 64)
@@ -940,36 +940,54 @@ def test_private_export_and_note_safe_upgrade(tmp_path, monkeypatch):
             return response.json()
 
         def confirm(item, mode="upgrade", **options):
-            return client.post("/api/zones/bundles/confirm", json={"token": item["token"], "mode": mode, **options})
+            return client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": item["token"], "mode": mode, **options})
 
-        assert confirm(preview(), "auto").status_code == 200
+        first = preview()
+        endpoint = "/api/zones/bundles/confirm"
+        assert client.post(endpoint, json={"token": first["token"]}).status_code == 422
+        assert client.post(endpoint, json={"token": first["token"], "replaceNotes": True}).status_code == 422
+        assert confirm(first, "auto").status_code == 200
+        skipped = client.post(endpoint, json={"token": preview()["token"], "mode": "copy", "importMaterials": False}).json()
+        assert skipped["notedNodeCount"] == 0
+        assert not client.get(f"/api/knowledge/nodes/{skipped['zoneId']}/root").json()["hasOverride"]
         path = f"/api/knowledge/nodes/{zone}/root"
-        export = f"/api/zones/{zone}/bundle/export"
         note = client.get(path).json()
-        private = {"markdown": "普通教材 私人标记", "revision": note["revision"],
+        private = {"target": "personal", "markdown": "私人标记", "revision": note["personal"]["revision"],
                    "resources": [{"title": "个人链接", "url": "https://example.org/private", "kind": "doc"}]}
         assert client.put(path, json=private).status_code == 200
         assert client.post(path + "/append", json={"markdown": "导师摘记"}).status_code == 200
-        for options in [{}, {"includeNodeNotes": True}]:
-            files = _extract_raw_files(client.post(export, json=options).content)
-            assert ("zone/nodes/root.md" in files) == bool(options)
-            for marker in ["普通教材", "私人标记", "导师摘记", "example.org/private"]:
-                assert (marker.encode() in b"".join(files.values())) == bool(options)
+        material = {"target": "material", "revision": note["revision"], "markdown": "本地教材",
+                    "resources": [{"title": "公开链接", "url": "https://example.org/public", "kind": "doc"}]}
+        assert client.put(path, json=material).status_code == 200
+        clone = client.post("/api/zones", json={"cloneFrom": zone}).json()["packId"]
+        cloned = client.get(f"/api/knowledge/nodes/{clone}/root").json()
+        assert cloned["personal"] == client.get(path).json()["personal"]
+        for source in [zone, clone]:
+            export = f"/api/zones/{source}/bundle/export"
+            for options in [{}, {"includeNodeNotes": True}]:
+                files = _extract_raw_files(client.post(export, json=options).content)
+                assert ("zone/nodes/root.md" in files) == bool(options)
+                raw = b"".join(files.values())
+                for marker in ["本地教材", "example.org/public"]:
+                    assert (marker.encode() in raw) == bool(options)
+                for marker in ["私人标记", "导师摘记", "example.org/private"]:
+                    assert marker.encode() not in raw
 
         first = preview()
         assert first["conflictingNotes"] == ["协议"]
         assert client.post(path + "/append", json={"markdown": "预览后新增"}).status_code == 200
         before = client.get(path).json()
-        assert confirm(first, replaceNotes=True).status_code == 409
+        assert confirm(first, replaceMaterials=True).status_code == 409
         assert client.get(path).json() == before
         copy = confirm(preview(), "copy").json()["zoneId"]
         assert client.get(f"/api/knowledge/nodes/{copy}/root").json()["markdown"] == "普通教材"
         pending = preview()
         assert confirm(preview()).status_code == 200
-        assert confirm(pending, replaceNotes=True).status_code == 409
+        assert confirm(pending, replaceMaterials=True).status_code == 409
         assert client.get(path).json()["revision"] == before["revision"]
-        assert confirm(preview(), replaceNotes=True).status_code == 200
+        assert confirm(preview(), replaceMaterials=True).status_code == 200
         assert client.get(path).json()["markdown"] == "普通教材"
+        assert client.get(path).json()["personal"] == before["personal"]
 
         graph = client.get(f"/api/knowledge/graph?pack={zone}").json()
         payload = {k: graph[k] for k in ("title", "summary", "revision", "nodes", "edges", "sources")}
@@ -977,12 +995,12 @@ def test_private_export_and_note_safe_upgrade(tmp_path, monkeypatch):
         updated = client.put(f"/api/zones/{zone}", json=payload)
         assert updated.status_code == 200, updated.text
         extra = f"/api/knowledge/nodes/{zone}/extra"
-        assert client.put(extra, json={"markdown": "保留", "revision": client.get(extra).json()["revision"]}).status_code == 200
+        assert client.put(extra, json={"target": "personal", "markdown": "保留", "revision": client.get(extra).json()["personal"]["revision"]}).status_code == 200
         blocked = preview()
         assert blocked["removedNotes"] == ["本地补充"]
-        assert confirm(blocked, replaceNotes=True).status_code == 409
+        assert confirm(blocked, replaceMaterials=True).status_code == 409
         assert confirm(blocked, "copy").status_code == 200
-        assert client.get(extra).json()["markdown"] == "保留"
+        assert client.get(extra).json()["personal"]["markdown"] == "保留"
 
 
 def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monkeypatch):
@@ -1028,7 +1046,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
             content=zip_v1,
             headers={"Content-Type": "application/zip"},
         ).json()
-        i1 = client.post("/api/zones/bundles/confirm", json={"token": p1["token"], "mode": "auto"})
+        i1 = client.post("/api/zones/bundles/confirm", json={"importMaterials": True, "token": p1["token"], "mode": "auto"})
         assert i1.status_code == 200, i1.text
 
         # Record learner progress, personal knowledge tag AND personal node mastery on v1.0.0.
@@ -1060,13 +1078,13 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         # mode="auto" rejected with 409 (and token remains valid so user can pick upgrade/copy).
         assert client.post(
             "/api/zones/bundles/confirm",
-            json={"token": p2_data["token"], "mode": "auto"},
+            json={"importMaterials": True, "token": p2_data["token"], "mode": "auto"},
         ).status_code == 409
 
         # mode="upgrade" succeeds, increments revision, updates note/version, AND preserves progress & tags!
         up = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": p2_data["token"], "mode": "upgrade", "replaceNotes": True},
+            json={"importMaterials": True, "token": p2_data["token"], "mode": "upgrade", "replaceMaterials": True},
         )
         assert up.status_code == 200, up.text
         up_data = up.json()
@@ -1104,7 +1122,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert p3["conflict"] == "existing_custom"
         copied = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": p3["token"], "mode": "copy"},
+            json={"importMaterials": True, "token": p3["token"], "mode": "copy"},
         )
         assert copied.status_code == 200, copied.text
         cp_inst = copied.json()
@@ -1139,12 +1157,12 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert bp_data["existingTitle"] == "Agent 开发"
         assert client.post(
             "/api/zones/bundles/confirm",
-            json={"token": bp_data["token"], "mode": "upgrade"},
+            json={"importMaterials": True, "token": bp_data["token"], "mode": "upgrade"},
         ).status_code == 409
 
         bi = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": bp_data["token"], "mode": "auto"},
+            json={"importMaterials": True, "token": bp_data["token"], "mode": "auto"},
         )
         assert bi.status_code == 200, bi.text
         bi_data = bi.json()
@@ -1167,7 +1185,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         ).json()
         re_copy = client.post(
             "/api/zones/bundles/confirm",
-            json={"token": re_prev["token"], "mode": "copy"},
+            json={"importMaterials": True, "token": re_prev["token"], "mode": "copy"},
         )
         assert re_copy.status_code == 200, re_copy.text
         assert re_copy.json()["title"] == "Agent 开发（导入副本）"
@@ -1180,4 +1198,4 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert copied_mini["knowledgePack"] == bi_data["zoneId"]
 
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (13,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (14,)

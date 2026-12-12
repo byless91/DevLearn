@@ -53,7 +53,7 @@ def _dir_latest_mtime(path: Path) -> float:
     return latest
 
 
-CURRENT_DB_VERSION = 13
+CURRENT_DB_VERSION = 14
 
 
 class History:
@@ -129,6 +129,14 @@ class History:
                         PRIMARY KEY (pack_id, node_id)
                     )"""
                 )
+            if version < 14:
+                # Existing rows mix notes and imported text. Never infer consent from their content.
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("ALTER TABLE knowledge_notes ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1")
+                self.db.execute("""CREATE TABLE knowledge_materials (
+                    pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL,
+                    resources TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    PRIMARY KEY(pack_id, node_id))""")
                 self.db.execute(f"PRAGMA user_version = {CURRENT_DB_VERSION}")
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"

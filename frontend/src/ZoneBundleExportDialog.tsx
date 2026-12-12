@@ -246,12 +246,12 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
                 onChange={(event) => setIncludeNodeNotes(event.target.checked)}
               />
               <span>
-                包含知识点微课正文与参考资料（{summary.notedNodeCount} 个节点）
+                包含微课教材与教材链接（{summary.notedNodeCount} 个节点）
               </span>
             </label>
             <p className="bundle-export-empty">
               {includeNodeNotes
-                ? "将包含个人修改、导师摘记与自定义链接。分享前请检查正文和参考资料。"
+                ? "仅分享教材和教材链接。我的笔记、个人链接与导师摘记不会导出。"
                 : "不含微课正文与参考资料。已发布课程按上方选择导出。"}
             </p>
 

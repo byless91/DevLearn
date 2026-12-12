@@ -5626,6 +5626,21 @@
             ],
             "title": "Revision"
           },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "material",
+                  "personal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
           "markdown": {
             "type": "string",
             "title": "Markdown"
@@ -5648,6 +5663,9 @@
       },
       "NodeStudyView": {
         "properties": {
+          "personal": {
+            "$ref": "#/components/schemas/PersonalNote"
+          },
           "packId": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,39}$",
@@ -5755,6 +5773,7 @@
         },
         "type": "object",
         "required": [
+          "personal",
           "packId",
           "packTitle",
           "nodeId",
@@ -5783,6 +5802,21 @@
               }
             ],
             "title": "Revision"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "material",
+                  "personal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           }
         },
         "additionalProperties": false,
@@ -6033,6 +6067,37 @@
           "code"
         ],
         "title": "PairCode"
+      },
+      "PersonalNote": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/CourseResource"
+            },
+            "type": "array",
+            "title": "Resources"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "legacy": {
+            "type": "boolean",
+            "title": "Legacy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "markdown",
+          "resources",
+          "revision",
+          "legacy"
+        ],
+        "title": "PersonalNote"
       },
       "Preferences": {
         "properties": {
@@ -7729,9 +7794,20 @@
             "title": "Mode",
             "default": "auto"
           },
-          "replaceNotes": {
+          "importMaterials": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Importmaterials"
+          },
+          "replaceMaterials": {
             "type": "boolean",
-            "title": "Replacenotes",
+            "title": "Replacematerials",
             "default": false
           }
         },

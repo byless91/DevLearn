@@ -41,7 +41,15 @@ class NodeNeighbor(BaseModel):
     reason: str
 
 
+class PersonalNote(BaseModel):
+    markdown: str
+    resources: list[CourseResource]
+    revision: str
+    legacy: bool
+
+
 class NodeStudyView(BaseModel):
+    personal: PersonalNote
     packId: ContentId
     packTitle: str
     nodeId: NodeId
@@ -65,6 +73,7 @@ class NoteRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     revision: str | None = None
+    target: Literal["material", "personal"] | None = None
 
 
 class NodeStudyUpdate(NoteRevision):
@@ -213,7 +222,7 @@ def validate_note_size(markdown: str) -> None:
         raise HTTPException(422, "正文超过" + "和".join(limits) + "上限，请精简后再保存。")
 
 
-def require_revision(current: NodeStudyView, revision: str | None) -> None:
+def require_revision(current: NodeStudyView | PersonalNote, revision: str | None) -> None:
     if not revision:
         raise HTTPException(409, "缺少编辑版本，请复制当前输入并刷新页面。")
     if current.revision != revision:
@@ -226,8 +235,16 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
     default_md, default_resources = load_default_node_doc(pack_id, node_id)
     has_default = default_md is not None
 
+    personal_row = db.execute(
+        "SELECT markdown,resources,legacy FROM knowledge_notes WHERE pack_id=? AND node_id=?",
+        (pack_id, node_id),
+    ).fetchone()
+    text, links, legacy = personal_row or ("", "[]", False)
+    private_links = [CourseResource.model_validate(item) for item in json.loads(links)]
+    personal = PersonalNote(markdown=text, resources=private_links, legacy=bool(legacy),
+                            revision=note_revision(text, private_links, personal_row is not None))
     row = db.execute(
-        "SELECT markdown, resources, updated_at FROM knowledge_notes WHERE pack_id=? AND node_id=?",
+        "SELECT markdown, resources, updated_at FROM knowledge_materials WHERE pack_id=? AND node_id=?",
         (pack_id, node_id),
     ).fetchone()
     if row is not None:
@@ -278,6 +295,7 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
     digest_payload = loaded_digest[1] if loaded_digest else None
 
     view = NodeStudyView(
+        personal=personal,
         packId=pack_id,
         packTitle=graph.title,
         nodeId=node.id,
@@ -312,28 +330,36 @@ def write_note(manager, pack_id: str, node_id: str, body: NodeStudyUpdate | Node
             db.execute("BEGIN IMMEDIATE")
             current, _ = resolve_node_study(manager, pack_id, node_id)
             if isinstance(body, NoteRevision):
-                require_revision(current, body.revision)
+                if not body.target:
+                    raise HTTPException(409, "请复制输入并刷新页面，再选择编辑教材或我的笔记。")
+                require_revision(current.personal if body.target == "personal" else current, body.revision)
             if isinstance(body, NodeStudyAppend):
                 stamp = datetime.now().astimezone().strftime("%m-%d %H:%M")
                 section = body.heading or f"导师要点（{stamp}）"
-                base = current.markdown.rstrip()
+                base = current.personal.markdown.rstrip()
                 addition = f"### {section}\n\n{body.markdown.strip()}"
                 markdown = f"{base}\n\n---\n\n{addition}" if base else addition
                 validate_note_size(markdown)
-                resources = current.resources
+                resources = current.personal.resources
             elif isinstance(body, NodeStudyUpdate):
                 markdown, resources = body.markdown, body.resources
             else:
-                db.execute("DELETE FROM knowledge_notes WHERE pack_id=? AND node_id=?", (pack_id, node_id))
+                if body.target != "material":
+                    raise HTTPException(422, "恢复默认仅适用于教材。")
+                db.execute("DELETE FROM knowledge_materials WHERE pack_id=? AND node_id=?", (pack_id, node_id))
                 return resolve_node_study(manager, pack_id, node_id)[0]
             updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
             encoded_resources = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
-            db.execute(
-                """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)
-                ON CONFLICT(pack_id, node_id) DO UPDATE SET
-                    markdown=excluded.markdown, resources=excluded.resources, updated_at=excluded.updated_at""",
-                (pack_id, node_id, markdown, encoded_resources, updated_at),
-            )
+            if isinstance(body, NodeStudyAppend) or body.target == "personal":
+                if not markdown and not resources:
+                    db.execute("DELETE FROM knowledge_notes WHERE pack_id=? AND node_id=?", (pack_id, node_id))
+                else:
+                    db.execute("INSERT OR REPLACE INTO knowledge_notes VALUES(?,?,?,?,?,?)",
+                               (pack_id, node_id, markdown, encoded_resources, updated_at,
+                                int(current.personal.legacy and isinstance(body, NodeStudyAppend))))
+            else:
+                db.execute("INSERT OR REPLACE INTO knowledge_materials VALUES(?,?,?,?,?)",
+                           (pack_id, node_id, markdown, encoded_resources, updated_at))
             return resolve_node_study(manager, pack_id, node_id)[0]
     except sqlite3.Error as exc:
         raise HTTPException(503, "更新知识点内容失败，请重试") from exc

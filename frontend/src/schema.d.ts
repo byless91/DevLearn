@@ -1952,6 +1952,8 @@ export interface components {
         NodeStudyUpdate: {
             /** Revision */
             revision?: string | null;
+            /** Target */
+            target?: ("material" | "personal") | null;
             /** Markdown */
             markdown: string;
             /** Resources */
@@ -1959,6 +1961,7 @@ export interface components {
         };
         /** NodeStudyView */
         NodeStudyView: {
+            personal: components["schemas"]["PersonalNote"];
             /** Packid */
             packId: string;
             /** Packtitle */
@@ -2006,6 +2009,8 @@ export interface components {
         NoteRevision: {
             /** Revision */
             revision?: string | null;
+            /** Target */
+            target?: ("material" | "personal") | null;
         };
         /** PackConfirmation */
         PackConfirmation: {
@@ -2109,6 +2114,17 @@ export interface components {
         PairCode: {
             /** Code */
             code: string;
+        };
+        /** PersonalNote */
+        PersonalNote: {
+            /** Markdown */
+            markdown: string;
+            /** Resources */
+            resources: components["schemas"]["CourseResource"][];
+            /** Revision */
+            revision: string;
+            /** Legacy */
+            legacy: boolean;
         };
         /** Preferences */
         Preferences: {
@@ -2720,11 +2736,13 @@ export interface components {
              * @enum {string}
              */
             mode: "auto" | "upgrade" | "copy";
+            /** Importmaterials */
+            importMaterials?: boolean | null;
             /**
-             * Replacenotes
+             * Replacematerials
              * @default false
              */
-            replaceNotes: boolean;
+            replaceMaterials: boolean;
         };
         /** ZoneBundleExportRequest */
         ZoneBundleExportRequest: {

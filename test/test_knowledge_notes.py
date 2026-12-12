@@ -55,7 +55,7 @@ def test_db_v9_to_v10_migration_and_default_doc_loader(tmp_path, monkeypatch):
         assert any(item["project"] == "mini-agent" for item in data["lessons"])
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_notes'"
         ).fetchone() == ("knowledge_notes",)
@@ -104,7 +104,7 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         saved = client.put(
             "/api/knowledge/nodes/agent-development/tools",
             json={
-                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "target": "material", "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
                 "markdown": "## 我的实战总结\n\n把工具当成带参数 schema 的外部函数。",
                 "resources": [
                     {
@@ -161,7 +161,7 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         assert "我的实战总结" in reloaded["markdown"]
         assert reloaded["digest"]["files"][0]["path"] == "README.md"
 
-        restored = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools", json={"revision": reloaded["revision"]})
+        restored = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools", json={"target": "material", "revision": reloaded["revision"]})
         assert restored.status_code == 200
         assert restored.json()["hasOverride"] is False
         assert "我的实战总结" not in restored.json()["markdown"]
@@ -205,7 +205,7 @@ def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, mo
             assert client.put(
                 f"/api/knowledge/nodes/{zone_id}/{nid}",
                 json={
-                    "revision": client.get(f"/api/knowledge/nodes/{zone_id}/{nid}").json()["revision"],
+                    "target": "personal", "revision": client.get(f"/api/knowledge/nodes/{zone_id}/{nid}").json()["personal"]["revision"],
                     "markdown": f"note for {nid}", "resources": [],
                 },
             ).status_code == 200
@@ -264,7 +264,7 @@ def test_tutor_node_context_offline_real_and_progress_isolation(tmp_path, monkey
         assert client.put(
             "/api/knowledge/nodes/agent-development/tools",
             json={
-                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "target": "material", "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
                 "markdown": long_markdown, "resources": [],
             },
         ).status_code == 200
@@ -376,7 +376,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         saved = client.put(
             "/api/knowledge/nodes/agent-development/tools",
             json={
-                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "target": "personal", "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["personal"]["revision"],
                 "markdown": "## 工具笔记\n\n记录一条个人笔记。", "resources": [],
             },
         )
@@ -391,7 +391,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert other_pack.status_code == 200
         assert other_pack.json()["notedNodeIds"] == []
 
-        reset = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools", json={"revision": saved.json()["revision"]})
+        reset = client.put("/api/knowledge/nodes/agent-development/tools", json={"target": "personal", "revision": saved.json()["personal"]["revision"], "markdown": ""})
         assert reset.status_code == 200, reset.text
 
         after_reset = client.get("/api/knowledge/graph?pack=agent-development")
@@ -399,7 +399,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert after_reset.json()["notedNodeIds"] == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
 
 
 def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_path, monkeypatch):
@@ -455,10 +455,10 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
         )
         assert appended.status_code == 200, appended.text
         view = appended.json()
-        assert view["hasOverride"] is True
+        assert view["hasOverride"] is False
         assert view["resources"] == orig_resources
-        assert "### 导师要点（" in view["markdown"]
-        assert "工具调用把模型决策和宿主执行解耦" in view["markdown"]
+        assert "### 导师要点（" in view["personal"]["markdown"]
+        assert "工具调用把模型决策和宿主执行解耦" in view["personal"]["markdown"]
         assert "tools" in client.get("/api/knowledge/graph?pack=agent-development").json()["notedNodeIds"]
 
         # Custom heading append also works.
@@ -467,14 +467,14 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
             json={"markdown": "补充一条避坑要点。", "heading": "实战避坑"},
         )
         assert appended2.status_code == 200, appended2.text
-        assert "### 实战避坑\n\n补充一条避坑要点。" in appended2.json()["markdown"]
+        assert "### 实战避坑\n\n补充一条避坑要点。" in appended2.json()["personal"]["markdown"]
 
         # Overflow > 32 KiB -> 422 without silently truncating or modifying existing content!
         large_base = "a" * 31_500
         assert client.put(
             "/api/knowledge/nodes/agent-development/loop",
             json={
-                "revision": client.get("/api/knowledge/nodes/agent-development/loop").json()["revision"],
+                "target": "personal", "revision": client.get("/api/knowledge/nodes/agent-development/loop").json()["personal"]["revision"],
                 "markdown": large_base, "resources": [],
             },
         ).status_code == 200
@@ -485,18 +485,18 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
         assert overflow.status_code == 422, overflow.text
         assert "32 KiB" in overflow.json()["detail"]
         unchanged = client.get("/api/knowledge/nodes/agent-development/loop").json()
-        assert unchanged["markdown"] == large_base
+        assert unchanged["personal"]["markdown"] == large_base
 
     # Persists across server restart without DB migration.
     with TestClient(app, base_url=BASE) as client:
         pair(client)
         reloaded = client.get("/api/knowledge/nodes/agent-development/tools").json()
-        assert reloaded["hasOverride"] is True
-        assert "工具调用把模型决策和宿主执行解耦" in reloaded["markdown"]
-        assert "### 实战避坑" in reloaded["markdown"]
+        assert reloaded["hasOverride"] is False
+        assert "工具调用把模型决策和宿主执行解耦" in reloaded["personal"]["markdown"]
+        assert "### 实战避坑" in reloaded["personal"]["markdown"]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
 
 
 def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkeypatch):
@@ -592,7 +592,7 @@ def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkey
         assert client.get("/api/knowledge/graph?pack=agent-development").json()["masteredNodeIds"] == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
         ).fetchone() == ("node_mastery",)
@@ -612,29 +612,29 @@ def test_note_compare_and_save(tmp_path, monkeypatch):
     with TestClient(app, base_url=BASE) as client:
         pair(client)
         initial = client.get(path).json()
-        draft = {"markdown": "个人编辑", "revision": initial["revision"]}
+        draft = {"target": "personal", "markdown": "个人编辑", "revision": initial["personal"]["revision"]}
         saved = client.put(path, json=draft)
         assert saved.status_code == 200, saved.text
         stale = client.put(path, json={**draft, "markdown": "第二个窗口"})
         assert stale.status_code == 409, stale.text
         assert "刷新" in client.put(path, json={"markdown": "旧页面"}).json()["detail"]
         assert client.delete(path).status_code == 409
-        revision = saved.json()["revision"]
+        revision = saved.json()["personal"]["revision"]
         latest = client.post(path + "/append", json={"markdown": "导师摘记"}).json()
-        assert latest["revision"] != revision
+        assert latest["personal"]["revision"] != revision
         assert client.put(path, json={**draft, "revision": revision}).status_code == 409
         assert client.request("DELETE", path, json={"revision": revision}).status_code == 409
-        assert "导师摘记" in client.get(path).json()["markdown"]
+        assert "导师摘记" in client.get(path).json()["personal"]["markdown"]
         for text, reason in [("中" * 11000, "32 KiB"), ("a" * 32001, "32000")]:
-            failure = client.put(path, json={"revision": latest["revision"], "markdown": text})
+            failure = client.put(path, json={"target": "material", "revision": latest["revision"], "markdown": text})
             assert failure.status_code == 422 and reason in failure.json()["detail"]
         mixed = "英😀" + "x" * 31998
-        result = client.put(path, json={"revision": latest["revision"], "markdown": mixed})
+        result = client.put(path, json={"target": "material", "revision": latest["revision"], "markdown": mixed})
         assert result.status_code == 200 and result.json()["markdown"] == mixed
         changed = client.put(path, json={
-            "revision": result.json()["revision"], "markdown": mixed,
+            "target": "material", "revision": result.json()["revision"], "markdown": mixed,
             "resources": [{"title": "参考", "url": "https://example.org", "kind": "doc"}],
         })
         assert changed.status_code == 200 and changed.json()["revision"] != result.json()["revision"]
-        reset = client.request("DELETE", path, json={"revision": changed.json()["revision"]})
+        reset = client.request("DELETE", path, json={"target": "material", "revision": changed.json()["revision"]})
         assert reset.json()["revision"] == initial["revision"]

@@ -33,7 +33,11 @@ def validate(db):
         raise ValueError("学习库完整性校验失败")
     if db.execute("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view')").fetchone():
         raise ValueError("学习库含非预期结构")
-    for table, names in REQUIRED.items():
+    required = REQUIRED.copy()
+    if version >= 14:
+        required["knowledge_materials"] = required["knowledge_notes"]
+        required["knowledge_notes"] += " legacy"
+    for table, names in required.items():
         columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
         if columns != names.split():
             raise ValueError(f"学习库表结构不匹配（{table}）")

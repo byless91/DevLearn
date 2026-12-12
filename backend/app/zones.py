@@ -196,7 +196,7 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
         ).fetchone()[0]
         if custom_count >= MAX_CUSTOM_ZONES:
             raise HTTPException(409, f"最多创建 {MAX_CUSTOM_ZONES} 个自定义专区")
-        cloned_notes: list[tuple[str, str, str]] = []
+        cloned_materials: list[tuple[str, str, str]] = []
         if body.cloneFrom:
             source = knowledge_pack_for(manager, body.cloneFrom)
             default_title = f"{source.title}（我的副本）"
@@ -248,7 +248,7 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
             override_rows = {
                 node_id: (raw_md, raw_res)
                 for node_id, raw_md, raw_res in db.execute(
-                    "SELECT node_id, markdown, resources FROM knowledge_notes WHERE pack_id=?",
+                    "SELECT node_id, markdown, resources FROM knowledge_materials WHERE pack_id=?",
                     (body.cloneFrom,),
                 ).fetchall()
             }
@@ -257,7 +257,7 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                     raw_md, raw_res = override_rows[node.id]
                     parsed_res = json.loads(raw_res) if raw_res else []
                     if raw_md.strip() or parsed_res:
-                        cloned_notes.append((node.id, raw_md, raw_res))
+                        cloned_materials.append((node.id, raw_md, raw_res))
                 else:
                     default_md, default_res = load_default_node_doc(body.cloneFrom, node.id)
                     if default_md is not None and (default_md.strip() or default_res):
@@ -265,7 +265,7 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                             [item.model_dump() for item in default_res],
                             ensure_ascii=False,
                         )
-                        cloned_notes.append((node.id, default_md, encoded_res))
+                        cloned_materials.append((node.id, default_md, encoded_res))
         else:
             title = (body.title or "").strip()
             summary = body.summary.strip()
@@ -294,9 +294,14 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                 "INSERT INTO custom_zones VALUES(?,1,?)",
                 (zone_id, document.model_dump_json()),
             )
-            for node_id, raw_md, raw_res in cloned_notes:
+            if body.cloneFrom:
                 db.execute(
-                    "INSERT INTO knowledge_notes VALUES(?,?,?,?,?)",
+                    "INSERT INTO knowledge_notes SELECT ?,node_id,markdown,resources,updated_at,legacy "
+                    "FROM knowledge_notes WHERE pack_id=?", (zone_id, body.cloneFrom),
+                )
+            for node_id, raw_md, raw_res in cloned_materials:
+                db.execute(
+                    "INSERT INTO knowledge_materials VALUES(?,?,?,?,?)",
                     (zone_id, node_id, raw_md, raw_res, cloned_at),
                 )
     except HTTPException:
@@ -459,6 +464,10 @@ def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
                     (zone_id, *sorted_removed),
                 )
                 db.execute(
+                    f"DELETE FROM knowledge_materials WHERE pack_id=? AND node_id IN ({placeholders})",
+                    (zone_id, *sorted_removed),
+                )
+                db.execute(
                     f"DELETE FROM knowledge_notes WHERE pack_id=? AND node_id IN ({placeholders})",
                     (zone_id, *sorted_removed),
                 )
@@ -550,6 +559,7 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
 
             db.execute("DELETE FROM knowledge_tags WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM knowledge_notes WHERE pack_id=?", (zone_id,))
+            db.execute("DELETE FROM knowledge_materials WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM node_mastery WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",))
     except HTTPException:

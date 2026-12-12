@@ -8,26 +8,49 @@ from test_runs import client, outcome, start
 from test_security import BASE
 
 
-def test_restore_rejects_live_wal(tmp_path):
+@pytest.mark.parametrize("version", [13, 14])
+def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from test_workspaces import pair
     from backend.app.maintenance import snapshot
     from backend.app.storage import History
 
     source = tmp_path / "learning.db"
-    backup, restored = tmp_path / "snapshot.db", tmp_path / "restored.db"
+    target = tmp_path / "restored"
+    target.mkdir()
+    backup, restored = tmp_path / "snapshot.db", target / "learning.db"
     db = History(tmp_path).db
     try:
+        if version == 13:
+            db.executescript("DROP TABLE knowledge_materials; ALTER TABLE knowledge_notes DROP COLUMN legacy; "
+                             "PRAGMA user_version=13;")
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         with db:
             db.execute("INSERT INTO knowledge_notes(pack_id,node_id,markdown,resources,updated_at) "
-                       "VALUES('agent-development','tools','新提交','[]','now')")
+                       "VALUES('agent-development','tools','新提交',?,'now')",
+                       (json.dumps([{"title": "旧资料", "kind": "doc", "url": "https://example.org/private"}]),))
         with pytest.raises(ValueError, match="--backup"):
             snapshot(source, restored, restore=True)
         assert not restored.exists()
-        snapshot(source, backup)
-        snapshot(backup, restored, restore=True)
+        assert snapshot(source, backup) == version
+        assert snapshot(backup, restored, restore=True) == version
         with sqlite3.connect(restored) as check:
             assert check.execute("SELECT markdown FROM knowledge_notes").fetchone() == ("新提交",)
         check.close()
+        monkeypatch.setenv("DEVLEARN_DATA_DIR", str(target))
+        with TestClient(app, base_url=BASE) as c:
+            pair(c)
+            view = c.get("/api/knowledge/nodes/agent-development/tools").json()
+            assert view["personal"]["legacy"] and view["personal"]["markdown"] == "新提交"
+            assert view["personal"]["resources"][0]["url"].endswith("/private")
+            assert not view["hasOverride"] and "新提交" not in view["markdown"]
+            for include in (False, True):
+                package = c.post("/api/zones/agent-development/bundle/export", json={"includeNodeNotes": include})
+                assert package.status_code == 200, package.text[:80]
+                with ZipFile(BytesIO(package.content)) as bundle:
+                    content = b"".join(bundle.read(name) for name in bundle.namelist())
+                    assert "新提交".encode() not in content and b"example.org/private" not in content
     finally:
         db.close()
 
@@ -65,6 +88,8 @@ def test_personal_backup_restore(tmp_path, monkeypatch):
         assert c.post("/api/knowledge/tags", json={"packId": "agent-development", "packVersion": "1.0.0",
                      "nodeId": "stream", "name": "重点", "action": "add"}).status_code == 200
         assert c.post(path + "/mastery", json={"mastered": True}).status_code == 200
+        assert c.put(path, json={"target": "material", "markdown": "备份时点教材",
+                                 "revision": c.get(path).json()["revision"]}).status_code == 200
         assert c.post(path + "/append", json={"markdown": "备份前的笔记"}).status_code == 200
         run = start(c, step="tools")
         state, _ = outcome(c, run)
@@ -104,8 +129,9 @@ def test_personal_backup_restore(tmp_path, monkeypatch):
         with TestClient(app, base_url=BASE) as c:
             pair(c)
             note = c.get(path).json()
-            assert "备份前的笔记" in note["markdown"] and note["mastered"]
-            assert ("稍后新增" in note["markdown"]) == (directory == profile)
+            assert note["markdown"] == "备份时点教材"
+            assert "备份前的笔记" in note["personal"]["markdown"] and note["mastered"]
+            assert ("稍后新增" in note["personal"]["markdown"]) == (directory == profile)
             assert c.get("/api/knowledge/graph").json()["courseMasteredNodeIds"] == ["stream"]
             assert "重点" in c.get("/api/knowledge/tags").text
             assert c.get(draft_path).json()["revision"] == 2
@@ -259,7 +285,7 @@ def test_p13a_v10_to_v11_migration_shared_course_turns_and_reset_isolation(tmp_p
         assert [t["runId"] for t in reloaded["turns"]] == [r3["runId"]]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (13,)
+        assert db.execute("PRAGMA user_version").fetchone() == (14,)
         assert db.execute("SELECT epoch FROM tutor_sessions WHERE scope=?", ("course:mini-agent:1.0.0:practice-a",)).fetchone() == (1,)
         assert db.execute("SELECT markdown FROM knowledge_notes WHERE pack_id='agent-development' AND node_id='tools'").fetchone() == ("## 已有笔记",)
 
@@ -321,7 +347,7 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
         assert c.put(
             "/api/knowledge/nodes/agent-development/tools",
             json={
-                "revision": c.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "target": "personal", "revision": c.get("/api/knowledge/nodes/agent-development/tools").json()["personal"]["revision"],
                 "markdown": "## 我的笔记\n\n保留不可删除", "resources": [],
             },
         ).status_code == 200
@@ -429,7 +455,7 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
         assert graph_hist["turns"] == []
 
         note = c.get("/api/knowledge/nodes/agent-development/tools").json()
-        assert "保留不可删除" in note["markdown"]
+        assert "保留不可删除" in note["personal"]["markdown"]
         zones = c.get("/api/zones").json()
         assert any(z["id"] == zone_id for z in zones)
         settings = c.get("/api/settings/tutor").json()
@@ -440,9 +466,9 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
 def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
     from backend.app.storage import CURRENT_DB_VERSION, History
 
-    assert CURRENT_DB_VERSION == 13
+    assert CURRENT_DB_VERSION == 14
 
-    # 1. Legacy v0, v10, v11, v12 databases migrate cleanly to v13 with WAL mode, indexes & node_mastery.
+    # 1. Legacy v0, v10, v11, v12 databases migrate cleanly to v14 with WAL mode, indexes & node_mastery.
     for seed_version in (0, 10, 11, 12):
         subdir = tmp_path / f"v{seed_version}"
         subdir.mkdir()
@@ -465,7 +491,7 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         try:
             assert store.db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
             assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-            assert store.db.execute("PRAGMA user_version").fetchone() == (13,)
+            assert store.db.execute("PRAGMA user_version").fetchone() == (14,)
             assert store.db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
             ).fetchone() == ("node_mastery",)
@@ -493,11 +519,11 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         finally:
             store.db.close()
 
-    # 2. Future version v14 and negative version are rejected cleanly.
-    future_dir = tmp_path / "v14"
+    # 2. Future version v15 and negative version are rejected cleanly.
+    future_dir = tmp_path / "v15"
     future_dir.mkdir()
     with sqlite3.connect(future_dir / "learning.db") as db:
-        db.execute("PRAGMA user_version = 14")
+        db.execute("PRAGMA user_version = 15")
     with pytest.raises(RuntimeError, match="不支持的数据库版本"):
         History(future_dir)
 

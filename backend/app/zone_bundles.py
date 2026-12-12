@@ -64,7 +64,7 @@ ALLOWED_ZIP_CONTENT_TYPES = {
 
 PRIVACY_NOTICE = (
     "导出包仅包含专区图谱、所选微课与已发布课程，"
-    "自动剥离本机路径、API Key、学习进度、个人标签与对话记录。"
+    "不包含我的笔记、导师摘记、学习进度、个人标签与对话记录。分享前请检查教材和课程中的敏感信息。"
 )
 
 
@@ -184,7 +184,8 @@ class ZoneBundleConfirmRequest(BaseModel):
 
     token: uuid.UUID
     mode: Literal["auto", "upgrade", "copy"] = "auto"
-    replaceNotes: bool = False
+    importMaterials: bool | None = None
+    replaceMaterials: bool = False
 
 
 class ZoneBundleInstalled(BaseModel):
@@ -322,10 +323,10 @@ def _course_meta(course: Course) -> tuple[BundleCourseMeta, int]:
     return meta, py_count
 
 
-def _load_override_notes(db, zone_id: str) -> dict[str, tuple[str, list[CourseResource]]]:
+def _load_materials(db, zone_id: str) -> dict[str, tuple[str, list[CourseResource]]]:
     overrides: dict[str, tuple[str, list[CourseResource]]] = {}
     for node_id, raw_md, raw_res in db.execute(
-        "SELECT node_id, markdown, resources FROM knowledge_notes WHERE pack_id=?",
+        "SELECT node_id, markdown, resources FROM knowledge_materials WHERE pack_id=?",
         (zone_id,),
     ).fetchall():
         parsed_resources = json.loads(raw_res) if raw_res else []
@@ -463,7 +464,7 @@ def _load_portable_course_files(
 
 def build_zone_bundle_summary(manager, zone_id: ContentId) -> ZoneBundleExportSummary:
     pack, _, _, _, summary, _, _ = _resolve_zone_or_404(manager, zone_id)
-    overrides = _load_override_notes(manager.history.db, zone_id)
+    overrides = _load_materials(manager.history.db, zone_id)
     noted_count = sum(
         1
         for node in pack.nodes
@@ -560,7 +561,7 @@ def export_zone_bundle(
     entries: dict[str, bytes] = {"zone/graph.json": graph_json_bytes}
 
     if body.includeNodeNotes:
-        overrides = _load_override_notes(manager.history.db, zone_id)
+        overrides = _load_materials(manager.history.db, zone_id)
         for node in zone_doc.nodes:
             resolved = _resolve_node_doc_for_export(zone_id, node.id, overrides)
             if resolved is None:
@@ -649,6 +650,7 @@ class _PendingBundlePreview:
     parsed: _ParsedBundle
     zone_revision: int | None
     note_revisions: dict[str, str]
+    private_revisions: dict[str, str]
 
 
 def _preview_cache(manager) -> dict[uuid.UUID, _PendingBundlePreview]:
@@ -1114,10 +1116,16 @@ def _detect_zone_conflict(
 def _local_note_state(db, zone_id: str):
     entry = custom_zone_entry(db, zone_id)
     if entry is None or zone_id in BUILTIN_GRAPHS:
-        return None, {}, {}
+        return None, {}, {}, {}
     doc, revision = entry
-    notes = _load_override_notes(db, zone_id)
-    return revision, {k: note_revision(*v) for k, v in notes.items()}, {n.id: n.title for n in doc.nodes}
+    notes = _load_materials(db, zone_id)
+    private = {
+        key: hashlib.sha256(json.dumps(values).encode()).hexdigest()
+        for key, *values in db.execute(
+            "SELECT node_id, markdown, resources, legacy FROM knowledge_notes WHERE pack_id=?", (zone_id,)
+        )
+    }
+    return revision, {k: note_revision(*v) for k, v in notes.items()}, private, {n.id: n.title for n in doc.nodes}
 
 
 def _store_bundle_preview(
@@ -1133,11 +1141,12 @@ def _store_bundle_preview(
     while len(cache) >= MAX_PREVIEW_ENTRIES:
         cache.pop(next(iter(cache)))
     token = uuid.uuid4()
-    revision, notes, titles = _local_note_state(manager.history.db, parsed.manifest.zoneId)
+    revision, notes, private, titles = _local_note_state(manager.history.db, parsed.manifest.zoneId)
     incoming = {node.id for node in parsed.zone_doc.nodes}
     cache[token] = _PendingBundlePreview(
         zone_revision=revision,
         note_revisions=notes,
+        private_revisions=private,
         owner=owner,
         deadline=now + PREVIEW_TTL_SECONDS,
         source_kind=source_kind,
@@ -1162,7 +1171,7 @@ def _store_bundle_preview(
         existingVersion=existing_version,
         conflictingNotes=[titles.get(k, k) for k, digest in notes.items()
                           if k in parsed.node_notes and digest != note_revision(*parsed.node_notes[k])],
-        removedNotes=[titles.get(k, k) for k in notes if k not in incoming],
+        removedNotes=[titles.get(k, k) for k in sorted(notes.keys() | private.keys()) if k not in incoming],
     )
 
 
@@ -1284,6 +1293,9 @@ def confirm_zone_bundle(
         raise HTTPException(410, "导入预览已过期，请重新上传或拉取预览")
 
     parsed = pending.parsed
+    if parsed.node_notes and body.importMaterials is None:
+        raise HTTPException(422, "请明确选择是否把包内正文和链接作为教材导入。")
+    materials = parsed.node_notes if body.importMaterials else {}
     orig_zone_id = parsed.manifest.zoneId
     db = manager.history.db
     installed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -1292,11 +1304,11 @@ def confirm_zone_bundle(
         with db:
             db.execute("BEGIN IMMEDIATE")
             if body.mode == "upgrade":
-                revision, notes, _ = _local_note_state(db, orig_zone_id)
-                if revision != pending.zone_revision or notes != pending.note_revisions:
-                    raise HTTPException(409, "专区或本地笔记在预览后已变化，请重新预览。")
-                if notes.keys() - {n.id for n in parsed.zone_doc.nodes}:
-                    raise HTTPException(409, "升级会移除有本地笔记的节点，请另存为新专区副本。")
+                revision, notes, private, _ = _local_note_state(db, orig_zone_id)
+                if revision != pending.zone_revision or notes != pending.note_revisions or private != pending.private_revisions:
+                    raise HTTPException(409, "专区、教材或本地笔记在预览后已变化，请重新预览。")
+                if (notes.keys() | private.keys()) - {n.id for n in parsed.zone_doc.nodes}:
+                    raise HTTPException(409, "升级会移除有教材或本地笔记的节点，请另存为新专区副本。")
             conflict, _, old_zone_version = _detect_zone_conflict(db, orig_zone_id)
             if conflict == "builtin":
                 if body.mode == "upgrade":
@@ -1446,12 +1458,12 @@ def confirm_zone_bundle(
                     (target_zone_id, final_zone_doc.model_dump_json()),
                 )
 
-            for node_id, (markdown, resources) in parsed.node_notes.items():
-                if upgraded and node_id in pending.note_revisions and not body.replaceNotes:
+            for node_id, (markdown, resources) in materials.items():
+                if upgraded and node_id in pending.note_revisions and not body.replaceMaterials:
                     continue
                 encoded_res = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
                 db.execute(
-                    """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)
+                    """INSERT INTO knowledge_materials VALUES(?,?,?,?,?)
                     ON CONFLICT(pack_id, node_id) DO UPDATE SET
                         markdown=excluded.markdown,
                         resources=excluded.resources,
@@ -1501,7 +1513,7 @@ def confirm_zone_bundle(
         title=final_zone_doc.title,
         version=final_zone_doc.version,
         nodeCount=len(final_zone_doc.nodes),
-        notedNodeCount=len(parsed.node_notes),
+        notedNodeCount=len(materials),
         courseIds=installed_course_ids,
         upgraded=upgraded,
     )
