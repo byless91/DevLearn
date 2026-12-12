@@ -740,6 +740,7 @@ async function verifyVisual(service) {
   await button(page, "问 Agent").press("Enter");
   assert.equal(await chat.getByLabel("编课问题").inputValue(), "私有问答离场前的未发送内容");
   await button(chat, "返回正文").press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "本章正文");
   const body = page.getByLabel("本章正文");
   await body.fill("```md\n### 提示\n```\n\n### 自查与参考答案\n\n参考文本\n\n### 后续小节\n\n保留在折叠外。");
   await button(page, "试学本章").press("Enter");
