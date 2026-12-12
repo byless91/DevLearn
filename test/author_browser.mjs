@@ -469,6 +469,14 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p21-d")) {
+      await zoom.goto(service.base);
+      await button(zoom, "知识关系图谱").press("Enter");
+      await selectGraphSession(zoom);
+      const point = await graphPoint(zoom, "edge-native-125");
+      assert.ok(point.ratio === 1.25 && point.visible && point.focused && !point.overflow, JSON.stringify(point));
+      return;
+    }
     if (process.argv.includes("--p19-d")) {
       await zoom.goto(page.url());
       await button(zoom, "编辑教材").press("Enter");
@@ -2182,7 +2190,14 @@ async function verifyWorkbench(service) {
     await unconfTutor.getByRole("alert").waitFor();
     assert.equal(await unconfTutor.getByLabel("导师问题").inputValue(), "P17-A 未配置凭据首轮提问");
     await button(unconfTutor, "发送提问").click();
-    await button(unconfTutor, "取消执行").press("Enter");
+    // The offline worker finishes in ~105 ms. Poll each frame, before locator retry backoff.
+    await unconfPage.waitForFunction(() => {
+      const cancel = document.querySelector(".tutor-composer > button");
+      if (cancel?.textContent !== "取消执行") return false;
+      cancel.focus();
+      return document.activeElement === cancel;
+    });
+    await unconfPage.keyboard.press("Enter");
     await unconfTutor.getByText(/模拟 · 已取消/).waitFor();
     await unconfTutor.getByLabel("导师问题").fill("取消后再次提问");
     await unconfTutor.getByLabel("导师问题").press("Control+Enter");
@@ -2877,6 +2892,167 @@ async function verifyEditing(service) {
   console.log("P19-A author history, neighbor, limits, retry, two windows and forward discard passed", service.base);
 }
 
+async function graphPoint(page, name) {
+  const canvas = page.locator(".graph");
+  await canvas.scrollIntoViewIfNeeded();
+  const point = await canvas.evaluate(async el => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const cy = el._cyreg.cy;
+    const n = cy.getElementById("session");
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + n.renderedPosition().x, y = rect.top + n.renderedPosition().y;
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, hit: hit?.tagName, visible: el.contains(hit), zoom: cy.zoom(), pan: cy.pan(),
+      position: n.position(), focused: n.hasClass("focus"), count: cy.nodes().length,
+      detailLeft: document.querySelector(".graph-detail-overlay").getBoundingClientRect().left,
+      width: innerWidth, ratio: devicePixelRatio, overflow: document.documentElement.scrollWidth > innerWidth };
+  });
+  if (name) {
+    const path = join(screenshots, name + ".png");
+    if (point.ratio === 1.25) {
+      const capture = await page.context().newCDPSession(page);
+      await writeFile(path, Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+    } else await page.screenshot({path});
+    await writeFile(join(screenshots, name + ".json"), JSON.stringify(point, null, 2));
+  }
+  return point;
+}
+
+async function selectGraphSession(page) {
+  await page.getByLabel("搜索知识").fill("会话");
+  const result = page.locator(".graph-results").getByRole("button", { name: /会话$/ }).first();
+  await result.press("Enter");
+  await page.locator(".graph-detail h2").getByText("会话", {exact:true}).waitFor();
+}
+
+async function verifyGraphVisibility(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(7000);
+  await page.setViewportSize({width:1280, height:860});
+  await page.route("**/api/knowledge/tags", route => route.abort(), {times:1});
+  await button(page, "知识关系图谱").click();
+  await button(page, "重新加载标签").click();
+  await button(page, "添加标签").waitFor();
+  await button(page, "收起详情").click();
+  await button(page, "适应视图").click();
+  const start = await graphPoint(page, "edge-fit");
+  assert.ok(start.visible && start.count === 22);
+  await page.mouse.click(start.x, start.y);
+  await page.locator(".graph-detail h2").getByText("会话", {exact:true}).waitFor();
+  const detail = await graphPoint(page, "edge-detail");
+  await button(page, "打开图谱导师").click();
+  const tutor = await graphPoint(page, "edge-tutor");
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({width,height:860});
+    const point = await graphPoint(page, "controls-" + width);
+    assert.ok(point.visible && point.focused && !point.overflow, JSON.stringify(point));
+    for (const selector of [".graph-detail h2", ".graph-detail-head small", ".graph-detail-close", ".graph-search-input"]) {
+      assert.ok(await page.locator(selector).evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + 4, r.top + r.height / 2));
+      }), selector + " obscured at " + width);
+    }
+  }
+  await page.setViewportSize({width:1280,height:860});
+  const widened = await graphPoint(page);
+  await button(page.locator(".tutor"), "收起导师").click();
+  const back = await graphPoint(page, "edge-back");
+  for (const p of [detail, tutor, back]) {
+    assert.ok(p.visible && p.focused && !p.overflow, JSON.stringify(p));
+    assert.deepEqual(p.position, start.position);
+    assert.equal(p.zoom, start.zoom);
+  }
+  assert.deepEqual(widened.pan, back.pan);
+  const graph = page.locator(".graph");
+  const search = page.getByLabel("搜索知识");
+  const clear = button(page, "清除筛选与选择");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  for (const width of [390, 360]) {
+    await page.setViewportSize({width, height:800});
+    await clear.click();
+    await button(page, "适应视图").click();
+    const fit = await graphPoint(page, "fit-" + width);
+    assert.ok(fit.visible && !fit.overflow, JSON.stringify(fit));
+    const blocked = await graph.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el._cyreg.cy.nodes().filter(n => {
+        const {x,y} = n.renderedPosition();
+        return !el.contains(document.elementFromPoint(r.left + x, r.top + y));
+      }).map(n => n.id());
+    });
+    assert.deepEqual(blocked, [], "All 22 centers must clear the toolbar and dock at " + width);
+    // Two independent taps on the same node must not become a Cytoscape double-tap.
+    await sleep(350);
+    await page.mouse.click(fit.x, fit.y);
+    await page.locator(".graph-detail h2").getByText("会话", {exact:true}).waitFor();
+    const selected = await graphPoint(page, "detail-" + width);
+    assert.ok(selected.visible && selected.focused && !selected.overflow);
+    assert.deepEqual(selected.pan, fit.pan);
+  }
+  const label = id => graph.evaluate((el, id) => el._cyreg.cy.getElementById(id).style("label"), id);
+  await clear.click();
+  await button(page, "缩小图谱").press("Enter");
+  assert.equal(await label("session"), "");
+  await search.fill("会话");
+  await page.waitForFunction(() => document.querySelector(".graph")._cyreg.cy.getElementById("session").style("label") === "会话");
+  await selectGraphSession(page);
+  await search.fill("");
+  assert.equal(await label("session"), "会话");
+  assert.equal(await label("messages"), "");
+  const small = await graphPoint(page, "overview");
+  assert.ok(small.visible && small.zoom < 0.75);
+  await button(page, "打开知识点学习").press("Enter");
+  await page.locator(".node-study-actions .node-mastery-btn").click();
+  await page.locator('.node-study-actions .node-mastery-btn[aria-pressed="true"]').waitFor();
+  await button(page, "返回知识图谱").click();
+  await page.locator('.graph-detail [data-mastered="true"]').waitFor();
+  await page.setViewportSize({width:1280,height:860});
+  for (let i = 0; i < 4; i++) await button(page, "放大图谱").press("Enter");
+  assert.equal(await label("messages"), "消息");
+  await button(page, "适应视图").click();
+  const zoomed = await graphPoint(page, "restored-labels");
+  const neighbor = await graph.evaluate(el => el._cyreg.cy.getElementById("messages").renderedPosition());
+  const rect = await graph.boundingBox();
+  await page.mouse.click(rect.x + neighbor.x, rect.y + neighbor.y);
+  await page.locator(".graph-detail h2").getByText("消息", {exact:true}).waitFor();
+  await selectGraphSession(page);
+  await search.fill("");
+  const grab = await graphPoint(page);
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x - 34, grab.y + 50, {steps:12});
+  await page.mouse.up();
+  const moved = await graphPoint(page, "drag");
+  assert.notDeepEqual(moved.position, zoomed.position);
+  await button(page, "添加标签").click();
+  await page.getByLabel("标签名称").fill("复习会话");
+  await button(page, "保存标签").click();
+  await button(page, "移除标签 复习会话").waitFor();
+  await button(page, "我的标签").click();
+  await page.locator(".graph-tag-panel").getByText(/复习会话/).first().waitFor();
+  await page.keyboard.press("Escape");
+  await button(page, "打开知识点学习").click();
+  await button(page, "返回知识图谱").click();
+  await button(page, "移除标签 复习会话").waitFor();
+  await page.locator('.graph-detail [data-mastered="true"]').waitFor();
+  assert.match(await page.locator(".graph-legend-status.is-mastered").innerText(), /1\s*\/\s*22/);
+  assert.deepEqual((await graphPoint(page, "return")).position, moved.position);
+  await verifyNativeZoom(page, service);
+  await page.route("**/api/knowledge/graph", async route => {
+    const response = await route.fetch();
+    await route.fulfill({json:{...await response.json(), nodes:[], edges:[], lessons:{}}});
+  }, {times:1});
+  await page.reload();
+  await page.getByText("当前图谱暂无知识点。").waitFor();
+  assert.equal(await page.locator(".graph-detail h2").count(), 0);
+  await page.reload();
+  await selectGraphSession(page);
+  await button(page, "移除标签 复习会话").waitFor();
+  assert.deepEqual((await graphPoint(page, "reload")).position, moved.position);
+  await page.context().close();
+  console.log("P21-D graph visibility passed", service.base);
+}
+
 async function verifySelectionLimit(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(7500);
@@ -2933,6 +3109,7 @@ let service;
 try {
   service = await launch();
   if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
+  else if (process.argv.includes("--p21-d")) await verifyGraphVisibility(service);
   else if (process.argv.includes("--p19-d")) {
     await verifyCourseMastery(service);
     await service.stop();

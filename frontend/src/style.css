@@ -1684,8 +1684,14 @@ summary { color: var(--muted); cursor: pointer; }
   color: var(--detail);
 }
 @media (min-width: 921px) {
+  .graph-stage {
+    --drawer-width: min(var(--graph-drawer-w, min(340px, 40cqw)), 100cqw - 160px);
+  }
+  .graph-stage[data-detail-open="true"] :is(.graph-canvas-top, .graph-canvas-dock) {
+    max-width: calc(100% - var(--drawer-width) - 29px);
+  }
   .graph-detail-drawer {
-    width: min(340px, 40cqw);
+    width: var(--drawer-width);
     height: 100%;
     margin: 0;
     padding: 14px 16px;
@@ -1694,9 +1700,6 @@ summary { color: var(--muted); cursor: pointer; }
     border-radius: 0;
     background: var(--surface);
     box-shadow: -8px 0 24px color-mix(in srgb, var(--text) 8%, transparent);
-  }
-  .graph-stage[data-drawer-resized="true"] .graph-detail-drawer {
-    width: min(var(--graph-drawer-w, 340px), calc(100cqw - 160px));
   }
 }
 @media (max-width: 920px) {

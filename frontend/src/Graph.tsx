@@ -364,7 +364,7 @@ export function Graph({
   const [selected, select] = useState(
     () => (target?.id && data.nodes.some((item) => item.id === target.id) ? target.id : undefined)
       ?? data.nodes.find((item) => item.id === "agent")?.id
-      ?? data.nodes[0].id,
+      ?? data.nodes[0]?.id ?? "",
   );
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
@@ -394,7 +394,6 @@ export function Graph({
   const onOpenNodeRef = useRef(onOpenNode);
   onOpenNodeRef.current = onOpenNode;
   const mountedFullscreen = useRef(false);
-  const mountedTutorOpen = useRef(false);
   const lastAppliedTargetRef = useRef<{ packId: string; target: Props["target"] } | null>(null);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
@@ -451,6 +450,32 @@ export function Graph({
     }
   }
 
+  // Work in rendered pixels: moving the camera must never update saved node positions.
+  function revealSelection() {
+    const cy = graph.current;
+    const canvas = container.current;
+    const stage = stageRef.current;
+    if (!cy || !canvas?.clientWidth || !stage || tagsOpenRef.current) return;
+    const focus = cy.$("node.focus");
+    if (!focus.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const drawer = drawerRef.current?.parentElement?.getBoundingClientRect();
+    const right = drawer?.width && drawer.top < rect.bottom && drawer.bottom > rect.top
+      ? drawer.left - rect.left : rect.width;
+    let box = focus.renderedBoundingBox();
+    if (box.w > right) box = focus.renderedBoundingBox({ includeLabels: false });
+    const dx = Math.max(-box.x1, Math.min(0, right - box.x2));
+    let top = 0, bottom = rect.height;
+    for (const bar of Array.from(stage.querySelectorAll(".graph-canvas-top, .graph-canvas-dock"))) {
+      const b = bar.getBoundingClientRect();
+      if (box.x2 + dx <= b.left - rect.left || box.x1 + dx >= b.right - rect.left) continue;
+      if (bar.classList.contains("graph-canvas-top")) top = Math.max(top, b.bottom - rect.top);
+      else bottom = Math.min(bottom, b.top - rect.top);
+    }
+    const dy = Math.max(top - box.y1, Math.min(0, bottom - box.y2));
+    if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) cy.panBy({ x: dx, y: dy });
+  }
+
   useEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -475,7 +500,7 @@ export function Graph({
       container: element,
       layout: { name: "preset", fit: false },
       autounselectify: true,
-      minZoom: 0.45,
+      minZoom: 0.32,
       maxZoom: 2.5,
       elements: [
         ...data.nodes.map((item) => ({
@@ -487,7 +512,7 @@ export function Graph({
       style: [
         { selector: "node", style: {
           "background-color": "data(color)", label: "data(label)", color: ink,
-          "font-family": theme.fontFamily, "font-size": 15, "min-zoomed-font-size": 0,
+          "font-family": theme.fontFamily, "font-size": 15,
           width: 24, height: 24, "text-margin-y": 7,
           "text-valign": "bottom", "text-outline-width": 3, "text-outline-color": paper,
           "border-width": 1.5, "border-color": paper, "overlay-opacity": 0,
@@ -576,11 +601,21 @@ export function Graph({
           "text-opacity": 0.72,
           color: detailColor,
         } },
+        { selector: "node.overview", style: { label: "" } },
+        { selector: 'node.overview.focus, node.overview.match, node.overview[nodeType = "domain"]', style: {
+          label: "data(label)", "font-size": 23, color: ink, "text-opacity": 1,
+        } },
+        { selector: "node.compact", style: { "font-size": 33 } },
         { selector: "edge.dim, edge.hover-dim", style: { opacity: 0.14 } },
         { selector: ".filtered", style: { display: "none" } },
       ],
     });
     graph.current = cy;
+    // Use logical zoom so the same labels survive browser zoom and high-DPI screens.
+    cy.on("zoom", () => {
+      cy.nodes().toggleClass("overview", cy.zoom() < 0.75);
+      cy.nodes().toggleClass("compact", cy.zoom() < 0.48);
+    });
     let userViewport = false;
     let autoFitting = false;
     let lastWidth = 0;
@@ -595,6 +630,7 @@ export function Graph({
     fitViewport.current = () => {
       userViewport = false;
       autoFit(cy.elements(":visible"));
+      revealSelection();
     };
     cy.on("pan zoom", () => {
       if (!autoFitting) userViewport = true;
@@ -683,19 +719,16 @@ export function Graph({
       cy.resize();
       if (firstFit) {
         autoFit();
-        if (target) {
-          autoFitting = true;
-          try { cy.center(cy.getElementById(target.id)); }
-          finally { autoFitting = false; }
-        }
         firstFit = false;
-        lastWidth = element.clientWidth;
-      } else if (!userViewport && !tagsOpenRef.current && Math.abs(element.clientWidth - lastWidth) > 40) {
+      } else if (!userViewport && !tagsOpenRef.current && !cy.$("node.focus").length
+        && Math.abs(element.clientWidth - lastWidth) > 40) {
         autoFit(cy.elements(":visible"));
-        lastWidth = element.clientWidth;
       }
+      lastWidth = element.clientWidth;
+      revealSelection();
     });
     observer.observe(element);
+    if (drawerRef.current) observer.observe(drawerRef.current);
     return () => {
       observer.disconnect();
       cy.destroy();
@@ -725,12 +758,10 @@ export function Graph({
     setRelation("");
     setLocateNotice("");
     setDetailOpen(true);
-    const center = requestAnimationFrame(() => {
-      const cy = graph.current;
-      if (cy) { cy.resize(); cy.center(cy.getElementById(target.id)); }
-      if (target.fromTag) detailsHeading.current?.focus();
-    });
-    return () => cancelAnimationFrame(center);
+    if (target.fromTag) {
+      const frame = requestAnimationFrame(() => detailsHeading.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
   }, [data, target]);
 
   useEffect(() => {
@@ -746,20 +777,6 @@ export function Graph({
     });
     return () => cancelAnimationFrame(frame);
   }, [fullscreen]);
-
-  useEffect(() => {
-    if (!mountedTutorOpen.current) {
-      mountedTutorOpen.current = true;
-      return;
-    }
-    const frame = requestAnimationFrame(() => {
-      const cy = graph.current;
-      if (!cy) return;
-      cy.resize();
-      fitViewport.current?.();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [tutorOpen]);
 
   useEffect(() => {
     setZoneMenuOpen(false);
@@ -813,7 +830,10 @@ export function Graph({
       }
     }
     cy.batch(() => {
-      cy.elements().removeClass("focus near chosen dim filtered tagged mastered noted");
+      cy.elements().removeClass("focus match near chosen dim filtered tagged mastered noted");
+      if (query.trim()) {
+        for (const match of matches) cy.getElementById(match.id).addClass("match");
+      }
       if (taggedIds.size > 0) {
         cy.nodes().filter((item) => taggedIds.has(item.id())).addClass("tagged");
       }
@@ -835,6 +855,8 @@ export function Graph({
       cy.edges().filter((edge) => !visible.has(edge.source().id()) || !visible.has(edge.target().id())).addClass("filtered");
     });
   });
+
+  useEffect(revealSelection, [node?.id, detailVisible, tutorOpen]);
 
   useEffect(() => {
     if (!onContextChange) return;
@@ -864,6 +886,7 @@ export function Graph({
     if (!cy) return;
     const next = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
     cy.zoom({ level: next, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+    revealSelection();
   }
 
   function focus(id: string) {
@@ -871,8 +894,8 @@ export function Graph({
     setRelation("");
     setLocateNotice("");
     setDetailOpen(true);
-    const cy = graph.current;
-    if (cy) cy.center(cy.getElementById(id));
+    if (selected === id) revealSelection();
+    container.current?.scrollIntoView({ block: "nearest" });
   }
 
   function clear() {
@@ -909,11 +932,7 @@ export function Graph({
     setTagsOpen(false);
     focus(item.id);
     if (blocked) setLocateNotice("已清除挡住该知识点的筛选。");
-    requestAnimationFrame(() => {
-      const cy = graph.current;
-      if (cy) { cy.resize(); cy.center(cy.getElementById(item.id)); }
-      detailsHeading.current?.focus();
-    });
+    requestAnimationFrame(() => detailsHeading.current?.focus());
   }
 
   function evidence(refs?: string[]) {
@@ -1023,7 +1042,6 @@ export function Graph({
       data-empty={matches.length === 0}
       data-fullscreen={fullscreen}
       data-drawer-resizing={resizingDrawer || undefined}
-      data-drawer-resized={drawerWidth !== null || undefined}
       style={drawerWidth !== null ? { ["--graph-drawer-w" as string]: `${drawerWidth}px` } : undefined}
     >
       <div className="graph-canvas-wrap">
@@ -1134,7 +1152,7 @@ export function Graph({
             </button>
           )}
         </div>
-        {matches.length === 0 && <p className="graph-empty-notice" role="status">无匹配知识点，请调整筛选。</p>}
+        {matches.length === 0 && <p className="graph-empty-notice" role="status">{data.nodes.length ? "无匹配知识点，请调整筛选。" : "当前图谱暂无知识点。"}</p>}
         <div hidden={matches.length === 0} className="graph" ref={container} role="img"
           aria-label="知识关系画布，节点也可在下方列表选择" />
         <div className="graph-canvas-dock" role="toolbar" aria-label="画布视图控制" hidden={matches.length === 0}>
