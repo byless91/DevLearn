@@ -31,6 +31,11 @@ def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path
             headers={"X-CSRF-Token": "invalid"},
         ).status_code == 403
 
+        assert client.post(
+            "/api/exercises/run",
+            json={"project": "mini-agent", "packVersion": "0.0.1", "step": "messages", "code": starter},
+        ).status_code == 409
+
         # Unbound Mini Agent starter fails step 1 checks with structured expected/actual diff.
         failed = client.post(
             "/api/exercises/run",

@@ -2169,6 +2169,71 @@ async function verifyWorkbench(service) {
   await pageTestPanel.getByRole("button", { name: "进入第 2 章", exact: true }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-page-test.png") });
+  async function checkFreshness(editor, drawer, wrong, fixed, name) {
+    const run = button(page, "运行测试");
+    const stale = drawer.getByText("代码已修改，需重新测试", { exact: true });
+    async function ask(expectSummary) {
+      await tutorPane.getByLabel("导师问题").fill("检查当前代码 " + name);
+      const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/runs"));
+      await button(tutorPane, "发送提问").click();
+      const payload = (await request).postDataJSON();
+      if (expectSummary) assert.match(payload.testSummary ?? "", expectSummary);
+      else assert.equal("testSummary" in payload, false);
+      const turn = tutorPane.locator('.tutor-turn[data-latest="true"]').filter({ hasText: "检查当前代码 " + name });
+      await turn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+    }
+    await replaceMonacoCode(editor, wrong);
+    await stale.waitFor({timeout: 3500});
+    assert.equal(await button(drawer, "标记本章完成").count(), 0);
+    assert.equal(await button(drawer, "进入第 2 章").count(), 0);
+    assert.equal(await tutorPane.locator(".is-test-pass, .is-test-fail").count(), 0);
+    await page.screenshot({path:join(screenshots,"p19c-stale-"+name+".png")});
+    await ask(null);
+    await run.click();
+    await drawer.getByText(/未通过 · 0 \/ 2/).waitFor();
+    await ask(/本步测试未通过/);
+    await replaceMonacoCode(editor, fixed);
+    await stale.waitFor();
+    await page.route("**/api/exercises/run", route => route.abort(), {times:1});
+    await run.click();
+    await drawer.getByText("测试未能完成", {exact:true}).first().waitFor();
+    await run.click();
+    await drawer.getByText("全部通过 · 2 / 2", {exact:true}).waitFor();
+    await ask(/本步测试全部通过/);
+  }
+  await checkFreshness(miniEditor, pageTestPanel, "def build_messages(*args):\n    return []\n", miniSolved, "mini");
+  const staleLabel = pageTestPanel.getByText("代码已修改，需重新测试", { exact: true });
+  async function holdResult(action, label = staleLabel) {
+    const { promise, resolve } = Promise.withResolvers();
+    await page.route("**/api/exercises/run", async route => {
+      const response = await route.fetch();
+      await promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await button(page, "运行测试").click();
+    await pageTestPanel.getByText("正在运行测试…", {exact:true}).waitFor();
+    try { await action(); } finally { resolve(); }
+    await label.waitFor();
+    await pageTestPanel.getByText(/上次结果 · /).waitFor();
+    assert.equal(await tutorPane.locator(".is-test-pass").count(), 0);
+  }
+  await holdResult(() => replaceMonacoCode(miniEditor, miniSolved + "\n# change while running"));
+  await holdResult(async () => {
+    await button(page, "05　裁剪上下文窗口").click();
+    await button(page, "编辑").click();
+    await button(page, "01　消息与单次调用").click();
+    await button(page, "编辑").click();
+  }, pageTestPanel.getByText("已切换章节，需重新测试", {exact:true}));
+  await button(page, "运行测试").click();
+  await pageTestPanel.getByText("全部通过 · 2 / 2", {exact:true}).waitFor();
+  await button(page, "05　裁剪上下文窗口").click();
+  await button(page, "编辑").click();
+  await replaceMonacoCode(miniEditor, miniSolved + "\n# shared file");
+  await button(page, "01　消息与单次调用").click();
+  await button(page, "编辑").click();
+  await staleLabel.waitFor();
+  await holdResult(() => button(page, "重置代码").click());
+  await replaceMonacoCode(miniEditor, miniSolved);
   await button(pageTestPanel, "收起测试").click();
   await button(pageTestPanel, "展开测试").waitFor();
   await button(page, "重置代码").click();
@@ -2246,6 +2311,7 @@ async function verifyWorkbench(service) {
   assert.ok(await customEditor.isVisible(), "Custom Python editor must stay visible above inline test drawer");
   await customDrawer.getByText("通过 · test_basic", { exact: true }).waitFor();
   await customDrawer.getByText("通过 · test_negative", { exact: true }).waitFor();
+  await checkFreshness(customEditor, customDrawer, "def sum_two(a, b):\n    return 0\n", "def sum_two(a, b):\n    return a + b\n", "custom");
   const completeCustomBtn = customDrawer.getByRole("button", { name: "标记本章完成", exact: true });
   await completeCustomBtn.waitFor();
   await customPySection.scrollIntoViewIfNeeded();

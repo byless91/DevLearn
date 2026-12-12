@@ -2057,6 +2057,8 @@ export interface components {
             project: string;
             /** Step */
             step: string;
+            /** Packversion */
+            packVersion?: string | null;
             /** Code */
             code: string;
             /**

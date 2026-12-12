@@ -25,12 +25,12 @@ import {
   type ChangeError,
   type Course,
   type DiskFile,
+  type PageCheck,
   type LessonTab,
   type Progress,
   type ProjectDigest,
   type Step,
 } from "./LessonPane";
-import type { CheckResult } from "./ExercisePanel";
 import type { components } from "./schema";
 
 const builtin = "mini-agent";
@@ -192,7 +192,7 @@ export function Workspace() {
   const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
   const [scratchResetTick, setScratchResetTick] = useState(0);
   const [codeChangeTick, setCodeChangeTick] = useState(0);
-  const [latestPageChecks, setLatestPageChecks] = useState<Record<string, CheckResult>>({});
+  const [pageChecks, setPageChecks] = useState<Record<string, PageCheck>>({});
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
@@ -1357,7 +1357,16 @@ export function Workspace() {
     }
     return { context: "", path: undefined as string | undefined };
   }, [course, chapter, chapterNumber, binding, bufferKey, diskFile?.text, scratchResetTick, codeChangeTick]);
-  const currentLessonCheck = latestPageChecks[lessonKey];
+  // lessonKey includes project, pack version, workspace and question. Reset replaces the buffer.
+  const pageCheck = pageChecks[lessonKey];
+  const checked = pageCheck?.snapshot;
+  const activeBuffer = chapter?.exercise?.kind === "python_code" && course && !course.builtIn
+    ? buffers.current.get(`custom-py/${course.id}/${course.version}/${chapter.id}`)
+    : draft;
+  const staleCheck = checked && (checked.buffer !== activeBuffer || checked.version !== activeBuffer?.version)
+    ? "代码已修改，需重新测试"
+    : checked?.left ? "已切换章节，需重新测试" : "";
+  const currentLessonCheck = staleCheck ? undefined : pageCheck?.result;
   const currentTestSummary = currentLessonCheck ? formatTestSummary(currentLessonCheck) : undefined;
   const currentTestPassed = currentLessonCheck?.passed;
 
@@ -1897,17 +1906,9 @@ export function Workspace() {
             onCancelPending={() => { setChange(undefined); selectTab("编辑"); }}
             onSelection={(selection, version) => setSelected({ key: lessonKey, selection, version, source: "editor" })}
             onCodeChange={() => setCodeChangeTick((value) => value + 1)}
-            onPageCheckChange={(key, result) => {
-              setLatestPageChecks((previous) => {
-                if (!result) {
-                  if (!(key in previous)) return previous;
-                  const next = { ...previous };
-                  delete next[key];
-                  return next;
-                }
-                return { ...previous, [key]: result };
-              });
-            }}
+            currentPageCheck={pageCheck}
+            staleCheck={staleCheck}
+            onPageCheckChange={(check) => setPageChecks(prev => ({ ...prev, [lessonKey]: check }))}
           />
         )}
         </div>

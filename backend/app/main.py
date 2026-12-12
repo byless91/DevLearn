@@ -305,6 +305,7 @@ class PageExerciseRun(BaseModel):
 
     project: ContentId
     step: StepId
+    packVersion: str | None = Field(default=None, max_length=32)
     code: str = Field(min_length=1, max_length=32_768)
     trustedCustomTest: bool = False
 
@@ -317,6 +318,8 @@ async def run_page_exercise(body: PageExerciseRun, request: Request):
     course = manager.packs.course(body.project)
     if body.step not in course.steps:
         raise HTTPException(422, "课程步骤不存在")
+    if body.packVersion is not None and body.packVersion != course.manifest.version:
+        raise HTTPException(409, "课程版本已更新，请重新加载课程")
     spec = course.steps[body.step]
     raw = body.code.encode("utf-8")
     try:

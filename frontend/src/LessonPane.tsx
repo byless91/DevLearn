@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { api } from "./api";
 import { CheckResultCard, ExercisePanel, type CheckCase, type CheckResult } from "./ExercisePanel";
 import { extractProgressiveHints, LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
@@ -176,6 +176,13 @@ export function extractAutoCodeContext(code: string, focusPattern?: string, maxC
   return normalized.slice(0, maxChars);
 }
 
+export type PageCheck = {
+  running: boolean;
+  error?: string;
+  result?: CheckResult;
+  snapshot?: { buffer: BufferDraft; version: number; left: boolean };
+};
+
 export function formatTestSummary(result: CheckResult): string {
   const total = result.cases.length;
   const passedCount = result.cases.filter((item) => item.passed).length;
@@ -259,7 +266,9 @@ export interface LessonPaneProps {
   onCancelPending: () => void;
   onSelection: (selection: string, version: number) => void;
   onCodeChange?: () => void;
-  onPageCheckChange?: (lessonKey: string, result: CheckResult | undefined) => void;
+  currentPageCheck?: PageCheck;
+  staleCheck: string;
+  onPageCheckChange: (check: PageCheck) => void;
 }
 
 export function LessonPane({
@@ -314,6 +323,8 @@ export function LessonPane({
   onCancelPending,
   onSelection,
   onCodeChange,
+  currentPageCheck,
+  staleCheck,
   onPageCheckChange,
 }: LessonPaneProps) {
   const [isWide, setIsWide] = useState(() =>
@@ -323,7 +334,8 @@ export function LessonPane({
   const [codeFullscreen, setCodeFullscreen] = useState(false);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
   const [resizingCode, setResizingCode] = useState(false);
-  const [pageChecks, setPageChecks] = useState<Record<string, { running: boolean; result?: CheckResult; error: string }>>({});
+  const visit = useRef(0);
+  useLayoutEffect(() => () => { visit.current++; }, [lessonKey]);
   const [testDrawerOpenByLesson, setTestDrawerOpenByLesson] = useState<Record<string, boolean>>({});
   const [customConfirmOpen, setCustomConfirmOpen] = useState(false);
   const [customResetTick, setCustomResetTick] = useState(0);
@@ -441,7 +453,6 @@ export function LessonPane({
     ? ensureScratchBuffer(buffers, customPythonKey, customStarter)
     : undefined;
   const customHasDraft = Boolean(customDraft && customDraft.text !== customStarter);
-  const currentPageCheck = pageChecks[lessonKey];
   const hasPageCheckActivity = Boolean(currentPageCheck?.running || currentPageCheck?.result || currentPageCheck?.error);
   const testDrawerOpen = testDrawerOpenByLesson[lessonKey] ?? hasPageCheckActivity;
   const codeSurface = course.builtIn || course.file.endsWith(".py") || tab === "Diff";
@@ -524,58 +535,34 @@ export function LessonPane({
       onTrustCustomCourse();
       setCustomConfirmOpen(false);
     }
-    const code = canRunBuiltinPageTest
-      ? ensureScratchBuffer(buffers, bufferKey, course.starter).text
-      : ensureScratchBuffer(buffers, customPythonKey, customStarter).text;
+    const buffer = canRunBuiltinPageTest
+      ? ensureScratchBuffer(buffers, bufferKey, course.starter)
+      : ensureScratchBuffer(buffers, customPythonKey, customStarter);
+    const { text: code, version } = buffer;
+    const started = visit.current;
     setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
     if (!code.trim()) {
-      setPageChecks((prev) => ({
-        ...prev,
-        [targetLessonKey]: { running: false, result: undefined, error: "当前代码为空，请先填写代码再运行测试。" },
-      }));
+      onPageCheckChange({ running: false, error: "当前代码为空，请先填写代码再运行测试。" });
       scrollDrawerIntoView();
       return;
     }
-    setPageChecks((prev) => ({
-      ...prev,
-      [targetLessonKey]: { running: true, result: undefined, error: "" },
-    }));
+    onPageCheckChange({ running: true });
     try {
       const result: CheckResult = await api("/exercises/run", {
         project: course.id,
+        packVersion: course.version,
         step: chapter.id,
         code,
-        trustedCustomTest: isCustomPython ? (trusted || trustedCustomCourse) : false,
+        trustedCustomTest: isCustomPython && (trusted || trustedCustomCourse),
       });
-      setPageChecks((prev) => ({
-        ...prev,
-        [targetLessonKey]: { running: false, result, error: "" },
-      }));
-      onPageCheckChange?.(targetLessonKey, result);
-      scrollDrawerIntoView();
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+      const revision = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      if (result.revision !== revision) throw new Error("测试版本与提交的代码不一致，请重新测试。");
+      onPageCheckChange({ running: false, result, snapshot: { buffer, version, left: visit.current !== started } });
     } catch (cause) {
-      setPageChecks((prev) => ({
-        ...prev,
-        [targetLessonKey]: {
-          running: false,
-          result: undefined,
-          error: cause instanceof Error ? cause.message : "测试运行失败，请重试。",
-        },
-      }));
-      onPageCheckChange?.(targetLessonKey, undefined);
-      scrollDrawerIntoView();
+      onPageCheckChange({ running: false, error: cause instanceof Error ? cause.message : "测试运行失败，请重试。" });
     }
-  }
-
-  function resetBuiltinCode() {
-    onResetScratch();
-    onPageCheckChange?.(lessonKey, undefined);
-    setPageChecks((prev) => {
-      if (!(lessonKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[lessonKey];
-      return next;
-    });
+    if (visit.current === started) scrollDrawerIntoView();
   }
 
   function resetCustomCode() {
@@ -583,13 +570,6 @@ export function LessonPane({
     buffers.delete(customPythonKey);
     setCustomResetTick((value) => value + 1);
     onCodeChange?.();
-    onPageCheckChange?.(lessonKey, undefined);
-    setPageChecks((prev) => {
-      if (!(lessonKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[lessonKey];
-      return next;
-    });
   }
   const rev8 = diskFile?.revision.slice(0, 8) ?? "";
   const rev12 = diskFile?.revision.slice(0, 12) ?? "";
@@ -671,7 +651,7 @@ export function LessonPane({
     const error = currentPageCheck?.error ?? "";
     const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
     const totalCount = result?.cases.length ?? 0;
-    const drawerState = showTrust
+    const drawerState = showTrust || staleCheck
       ? "pending"
       : running
         ? "active"
@@ -680,7 +660,7 @@ export function LessonPane({
           : result?.passed
             ? "pass"
             : "fail";
-    const summaryText = showTrust
+    const summaryText = staleCheck || (showTrust
       ? "待确认运行自编测试"
       : running
         ? "正在运行测试…"
@@ -688,7 +668,7 @@ export function LessonPane({
           ? "测试未能完成"
           : result?.passed
             ? `全部通过 · ${passedCount} / ${totalCount}`
-            : `未通过 · ${passedCount} / ${totalCount}`;
+            : `未通过 · ${passedCount} / ${totalCount}`);
     const expanded = testDrawerOpen || showTrust;
     return (
       <section
@@ -704,7 +684,7 @@ export function LessonPane({
             <strong>{summaryText}</strong>
             {result && !running && !showTrust && (
               <small className="code-test-drawer-meta">
-                {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
+                {staleCheck && "上次结果 · "}{result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
                 {" · "}
                 {result.revision.slice(0, 8)}
               </small>
@@ -758,9 +738,9 @@ export function LessonPane({
                 completionBusy={completionBusy}
                 busyTutor={tutorBusy}
                 nextChapterNumber={nextLesson ? chapterNumber + 2 : undefined}
-                onComplete={onComplete}
-                onNextChapter={nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
-                onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, mode)}
+                onComplete={staleCheck ? undefined : onComplete}
+                onNextChapter={!staleCheck && nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
+                onAskTutor={staleCheck ? undefined : (failedCase) => handleAskTutorForCase(failedCase, mode)}
               />
             )}
           </div>
@@ -925,8 +905,7 @@ export function LessonPane({
                       {hasDraft && (
                         <button
                           type="button"
-                          disabled={currentPageCheck?.running}
-                          onClick={resetBuiltinCode}
+                          onClick={onResetScratch}
                         >
                           重置代码
                         </button>
@@ -1031,7 +1010,6 @@ export function LessonPane({
               </button>
               <button
                 type="button"
-                disabled={currentPageCheck?.running}
                 onClick={resetCustomCode}
               >
                 重置代码
