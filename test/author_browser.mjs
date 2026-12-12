@@ -2164,6 +2164,17 @@ async function verifyWorkbench(service) {
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p12b-inline-test-fail.png") });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await button(mobilebar, "导师").press("Enter");
+  await tutorPrompt.fill("先保留问题");
+  await button(mobilebar, "学习").press("Enter");
+  await pageTestPanel.locator(".check-case-diff .is-actual").first().waitFor();
+  assert.ok(await miniEditor.isVisible());
+  await button(mobilebar, "导师").press("Enter");
+  assert.equal(await tutorPrompt.inputValue(), "先保留问题");
+  await tutorPrompt.fill("");
+  await button(mobilebar, "学习").press("Enter");
+  await page.setViewportSize({ width: 1440, height: 960 });
   const miniSolved = miniStarter.replace(
     "# TODO 01：把助手回复追加到消息列表。",
     'messages.append({"role": "assistant", "content": reply})',
@@ -2497,6 +2508,40 @@ async function verifyWorkbench(service) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.ok(await importPanel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   await page.screenshot({ path: join(screenshots, "p16b-import-mobile.png") });
+  const touch = await browser.newContext({ hasTouch: true, storageState: await page.context().storageState() });
+  try {
+    const small = await touch.newPage();
+    await small.goto(page.url());
+    const picker = small.getByLabel("切换学习专区");
+    await picker.waitFor();
+    const headerRects = [];
+    for (const width of [360, 390]) {
+      await small.setViewportSize({ width, height: 844 });
+      for (const id of [originalCustomZoneId, "agent-development"]) {
+        await picker.tap();
+        await small.keyboard.press("Escape");
+        await picker.selectOption(id);
+        const bounds = await picker.evaluate((select) => {
+          const rect = (el) => el.getBoundingClientRect().toJSON();
+          return { title: select.selectedOptions[0].textContent, width: innerWidth,
+            brand: rect(document.querySelector(".app-header-brand")), select: rect(select),
+            back: rect(document.querySelector(".app-header-back")) };
+        });
+        assert.match(bounds.title, id === originalCustomZoneId ? /Vibe Coding（我的副本）/ : /Agent 开发/);
+        assert.ok(bounds.brand.right < bounds.select.left && bounds.select.right < bounds.back.left &&
+          bounds.back.right <= width && bounds.select.width > 70, JSON.stringify(bounds));
+        headerRects.push(bounds);
+        await small.locator(".app-header").screenshot({path:join(screenshots, "header-" + width + "-" + id + ".png")});
+      }
+      await picker.press("ArrowDown");
+      assert.notEqual(await picker.inputValue(), "agent-development");
+      await picker.press("Home");
+      assert.equal(await picker.inputValue(), "agent-development");
+      await small.keyboard.press("Tab");
+      assert.ok(await small.locator(".app-header-back").evaluate(el => el === document.activeElement));
+    }
+    await writeFile(join(screenshots,"header.json"), JSON.stringify(headerRects, null, 2));
+  } finally { await touch.close(); }
   await page.setViewportSize({ width: 1440, height: 960 });
 
   await button(importPreview, "确认导入专区").click();

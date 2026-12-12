@@ -3579,9 +3579,6 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
     padding: 4px 12px;
     gap: 8px;
   }
-  .app-zone-select {
-    max-width: 140px;
-  }
   .pane-splitter {
     display: none;
   }
@@ -3665,10 +3662,11 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
   min-width: 0;
 }
 .app-zone-select {
+  min-width: 0;
+  text-overflow: ellipsis;
   padding: 3px 9px;
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
@@ -3692,6 +3690,7 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   color: var(--accent-strong);
 }
 @media (max-width: 560px) {
+  .app-header-left { gap: 6px; }
   .app-header-crumb,
   .app-header-divider:has(+ .app-header-crumb),
   .app-zone-new {
