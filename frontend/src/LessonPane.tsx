@@ -176,6 +176,11 @@ export function extractAutoCodeContext(code: string, focusPattern?: string, maxC
   return normalized.slice(0, maxChars);
 }
 
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export type PageCheck = {
   running: boolean;
   error?: string;
@@ -248,8 +253,7 @@ export interface LessonPaneProps {
   projectDigest: ProjectDigest | null;
   includeFullProjectDigest?: boolean;
   onIncludeFullProjectDigestChange?: (include: boolean) => void;
-  trustedCustomCourse: boolean;
-  onTrustCustomCourse: () => void;
+  trustedTests: Map<string, string>;
   onProjectDigestChange: (digest: ProjectDigest | null) => void;
   onResetScratch: () => void;
   onSelectTab: (tab: LessonTab) => void;
@@ -305,8 +309,7 @@ export function LessonPane({
   projectDigest,
   includeFullProjectDigest,
   onIncludeFullProjectDigestChange,
-  trustedCustomCourse,
-  onTrustCustomCourse,
+  trustedTests,
   onProjectDigestChange,
   onResetScratch,
   onSelectTab,
@@ -525,21 +528,23 @@ export function LessonPane({
       });
     };
     const targetLessonKey = lessonKey;
-    if (isCustomPython && !trusted && !trustedCustomCourse) {
+    const started = visit.current;
+    const testDigest = isCustomPython ? await sha256(chapter.exercise!.testCode ?? "") : undefined;
+    if (started !== visit.current) return;
+    if (testDigest && !trusted && trustedTests.get(customPythonKey) !== testDigest) {
       setCustomConfirmOpen(true);
       setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
       scrollDrawerIntoView();
       return;
     }
-    if (isCustomPython && trusted) {
-      onTrustCustomCourse();
+    if (testDigest && trusted) {
+      trustedTests.set(customPythonKey, testDigest);
       setCustomConfirmOpen(false);
     }
     const buffer = canRunBuiltinPageTest
       ? ensureScratchBuffer(buffers, bufferKey, course.starter)
       : ensureScratchBuffer(buffers, customPythonKey, customStarter);
     const { text: code, version } = buffer;
-    const started = visit.current;
     setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
     if (!code.trim()) {
       onPageCheckChange({ running: false, error: "当前代码为空，请先填写代码再运行测试。" });
@@ -553,10 +558,9 @@ export function LessonPane({
         packVersion: course.version,
         step: chapter.id,
         code,
-        trustedCustomTest: isCustomPython && (trusted || trustedCustomCourse),
+        trustedCustomTest: Boolean(testDigest), testDigest,
       });
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
-      const revision = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      const revision = await sha256(code);
       if (result.revision !== revision) throw new Error("测试版本与提交的代码不一致，请重新测试。");
       onPageCheckChange({ running: false, result, snapshot: { buffer, version, left: visit.current !== started } });
     } catch (cause) {
@@ -644,7 +648,7 @@ export function LessonPane({
   ) : null;
 
   const renderInlineTestDrawer = (mode: "builtin" | "custom") => {
-    const showTrust = mode === "custom" && customConfirmOpen && !trustedCustomCourse;
+    const showTrust = mode === "custom" && customConfirmOpen;
     if (!hasPageCheckActivity && !showTrust) return null;
     const result = currentPageCheck?.result;
     const running = Boolean(currentPageCheck?.running);
@@ -720,7 +724,13 @@ export function LessonPane({
           <div className="code-test-drawer-body">
             {showTrust ? (
               <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
-                <p>将使用本机 Python 在 5 秒限时临时目录运行本课自编测试代码，请确认来源可信。</p>
+                <p>{course.title} v{course.version} · 第 {chapterNumber + 1} 章　{chapter.title}</p>
+                <p>答案和测试脚本将以当前 Windows 用户权限运行。临时目录和 5 秒限时不能隔离文件或网络访问。只运行可信内容。</p>
+                <details>
+                  <summary>查看完整测试脚本</summary>
+                  <pre>{chapter.exercise?.testCode}</pre>
+                </details>
+                <p>本页记住本题脚本的确认，刷新后需重新确认。</p>
                 <div className="actions">
                   <button type="button" className="primary" onClick={() => void runPageTest(true)}>
                     确认并运行

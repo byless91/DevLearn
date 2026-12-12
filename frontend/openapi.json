@@ -5931,6 +5931,18 @@
             "type": "boolean",
             "title": "Trustedcustomtest",
             "default": false
+          },
+          "testDigest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testdigest"
           }
         },
         "additionalProperties": false,

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+import hashlib
 import os
 import socket
 import sqlite3
@@ -308,6 +309,7 @@ class PageExerciseRun(BaseModel):
     packVersion: str | None = Field(default=None, max_length=32)
     code: str = Field(min_length=1, max_length=32_768)
     trustedCustomTest: bool = False
+    testDigest: str | None = Field(default=None, max_length=64)
 
 
 @app.post("/api/exercises/run", response_model=CheckResult)
@@ -329,8 +331,11 @@ async def run_page_exercise(body: PageExerciseRun, request: Request):
         if spec.exercise is not None and spec.exercise.kind == "python_code":
             if not body.trustedCustomTest:
                 raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")
+            script = spec.exercise.testCode.encode("utf-8")
+            if not body.packVersion or body.testDigest != hashlib.sha256(script).hexdigest():
+                raise HTTPException(409, "测试脚本已变化或缺少确认信息，请保留答案并重新载入课程。")
             async with manager.page_check_semaphore:
-                return await execute_custom_check(raw, spec.exercise.testCode.encode("utf-8"))
+                return await execute_custom_check(raw, script)
     except CheckFailure as exc:
         raise check_failure_http(exc) from exc
     raise HTTPException(422, "当前章节未配置可运行的 Python 代码测试")

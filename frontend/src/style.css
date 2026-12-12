@@ -5144,6 +5144,9 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   font-size: var(--fs-sm);
   color: var(--text);
 }
+.python-trust-banner details { margin-bottom: 8px; }
+.code-test-drawer .python-trust-banner summary { cursor: pointer; color: #fef3c7; }
+.python-trust-banner pre { max-height: 32vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .python-trust-banner .actions {
   margin: 0;
 }

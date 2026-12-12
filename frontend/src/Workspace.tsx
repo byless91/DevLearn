@@ -189,7 +189,7 @@ export function Workspace() {
     version: number;
     source: "editor" | "reading";
   }>({ key: "", selection: "", version: 1, source: "editor" });
-  const [trustedCustomCourses, setTrustedCustomCourses] = useState<string[]>([]);
+  const trustedTests = useRef(new Map<string, string>());
   const [scratchResetTick, setScratchResetTick] = useState(0);
   const [codeChangeTick, setCodeChangeTick] = useState(0);
   const [pageChecks, setPageChecks] = useState<Record<string, PageCheck>>({});
@@ -1865,10 +1865,7 @@ export function Workspace() {
             projectDigest={projectDigest}
             includeFullProjectDigest={Boolean(fullProjectDigestByScope[`course:${project}`])}
             onIncludeFullProjectDigestChange={(include) => setIncludeFullProjectDigestFor(`course:${project}`, include)}
-            trustedCustomCourse={trustedCustomCourses.includes(course.id)}
-            onTrustCustomCourse={() =>
-              setTrustedCustomCourses((previous) => (previous.includes(course.id) ? previous : [...previous, course.id]))
-            }
+            trustedTests={trustedTests.current}
             onProjectDigestChange={(digest) => {
               setProjectDigest(digest);
               if (!digest) setIncludeFullProjectDigestFor(`course:${project}`, false);

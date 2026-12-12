@@ -1,4 +1,7 @@
 """P11-D tests: unbound page exercise runner and custom Python code exercises."""
+import hashlib
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 
 from backend.app import exercise_runner
@@ -242,9 +245,15 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         assert rejected.status_code == 422
         assert "来源可信" in rejected.json()["detail"]
 
+        consent = {"packVersion": view["version"], "testDigest": hashlib.sha256(named_test_code.encode()).hexdigest()}
+        request = {"project": draft_id, "step": chapter["id"], "code": solution_code, "trustedCustomTest": True}
+        with patch("backend.app.main.execute_custom_check") as executor:
+            for stale in [{}, {**consent, "testDigest": "0" * 64}, {**consent, "packVersion": "0.1.0"}]:
+                assert client.post("/api/exercises/run", json={**request, **stale}).status_code == 409
+            executor.assert_not_called()
         starter_run = client.post(
             "/api/exercises/run",
-            json={"project": draft_id, "step": chapter["id"], "code": starter_code, "trustedCustomTest": True},
+            json={**request, **consent, "code": starter_code},
         )
         assert starter_run.status_code == 200, starter_run.text
         assert starter_run.json()["passed"] is False
@@ -253,7 +262,7 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
 
         solved_run = client.post(
             "/api/exercises/run",
-            json={"project": draft_id, "step": chapter["id"], "code": solution_code, "trustedCustomTest": True},
+            json={**request, **consent},
         )
         assert solved_run.status_code == 200, solved_run.text
         assert solved_run.json()["passed"] is True
@@ -267,6 +276,17 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         )
         assert hang_run.status_code == 422
         assert "超时" in hang_run.json()["detail"]
+        assert client.post("/api/exercises/run", json={**request, **consent}).json()["passed"]
+        script = named_test_code + "\n# 第二题"
+        doc["chapters"].append({**chapter, "id": "second", "exercise": {**chapter["exercise"], "testCode": script}})
+        assert client.post(path, json={"revision": 3, "document": doc}).status_code == 200
+        token = client.post(path + "/publication", json={"revision": 4}).json()["token"]
+        assert client.post(path + "/publish", json={"revision": 4, "token": token}).status_code == 200
+        assert client.post("/api/exercises/run", json={**request, **consent}).status_code == 409
+        second = {**request, **consent, "step": "second", "packVersion": "1.0.1"}
+        assert client.post("/api/exercises/run", json=second).status_code == 409
+        second["testDigest"] = hashlib.sha256(script.encode()).hexdigest()
+        assert client.post("/api/exercises/run", json=second).json()["passed"]
 
 
 def test_short_answer_backward_compatibility(tmp_path, monkeypatch):

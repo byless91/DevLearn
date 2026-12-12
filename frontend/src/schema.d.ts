@@ -2073,6 +2073,8 @@ export interface components {
              * @default false
              */
             trustedCustomTest: boolean;
+            /** Testdigest */
+            testDigest?: string | null;
         };
         /** PairCode */
         PairCode: {
