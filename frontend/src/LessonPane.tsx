@@ -354,6 +354,7 @@ export function LessonPane({
     error?: string;
   } | null>(null);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
+  const focusEditor = useRef<(() => void) | null>(null);
   const testDrawerRef = useRef<HTMLElement | null>(null);
   const quickConceptSeqRef = useRef(0);
   const quickConceptTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -584,21 +585,37 @@ export function LessonPane({
     ? (binding.writable ? "磁盘版本 " : "只读 · 磁盘版本 ") + rev12 + (dirty ? " · 有未保存草稿" : " · 已保存")
     : course.builtIn ? "代码修改自动暂存在当前浏览器，刷新后会保留，可随时重置。" : "导入原稿 · 只读";
 
+  const drawerVisible = (isCustomPython || (canRunBuiltinPageTest && (sameScreen || tab === "编辑"))) &&
+    (hasPageCheckActivity || customConfirmOpen);
+  const guideAction = tab === "指导" && !codeFullscreen && !isCustomPython && !drawerVisible && !appliedHere && !dirty;
+  const openFile = (
+    <div className="actions lesson-entry">
+      <button className={guideAction && progress !== "completed" ? "primary" : undefined}
+        onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
+    </div>
+  );
+  const runButton = (
+    <button type="button" className={!guideAction && !drawerVisible ? "primary" : undefined}
+      disabled={currentPageCheck?.running || customConfirmOpen} onClick={() => void runPageTest(false)}>
+      {currentPageCheck?.running ? "运行中…" : "运行测试"}
+    </button>
+  );
   const completionActions = (
     <>
       <div className="actions lesson-complete-actions">
-        <button disabled={progress === "completed" || completionBusy} onClick={onComplete}>
+        <button className={tab === "测试" && progress !== "completed" ? "primary" : undefined}
+          disabled={progress === "completed" || completionBusy} onClick={onComplete}>
           {completionBusy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
         </button>
-        {progress === "completed" && (nextLesson ? (
-          <button className="primary" onClick={() => onGoChapter(nextLesson.id)}>
+        {progress === "completed" && !drawerVisible && (nextLesson ? (
+          <button className={guideAction || tab === "测试" ? "primary" : undefined} onClick={() => onGoChapter(nextLesson.id)}>
             进入第 {chapterNumber + 2} 章
           </button>
         ) : (
           <button onClick={() => onShowGraph(undefined, course.knowledgePack)}>查看知识关系图谱</button>
         ))}
       </div>
-      {completionError && <p role="alert">{completionError}</p>}
+      {completionError && !drawerVisible && <p role="alert">{completionError}</p>}
     </>
   );
 
@@ -620,7 +637,8 @@ export function LessonPane({
   const viewTabs = (compact: boolean) => (
     <div className={compact ? "code-surface-tabs" : "lesson-tabs"} role="group" aria-label="章节视图">
       {lessonTabs.map((t) => (
-        <button key={t} type="button" aria-pressed={t === tab} onClick={() => onSelectTab(t)}>
+        <button key={t} type="button" aria-pressed={t === tab} onClick={() => onSelectTab(t)}
+          className={t === "测试" && tab === "编辑" && diskFile && !dirty && !appliedHere && !pending ? "primary" : undefined}>
           {t === "编辑" && !course.builtIn ? "原稿" : tabLabels[t]}
         </button>
       ))}
@@ -695,8 +713,15 @@ export function LessonPane({
             )}
           </div>
           <div className="code-test-drawer-actions">
+            {!showTrust && !staleCheck && result && !result.passed && (
+              <button type="button" className="primary" onClick={() => {
+                setTestDrawerOpenByLesson(prev => ({ ...prev, [lessonKey]: false }));
+                requestAnimationFrame(() => focusEditor.current?.());
+              }}>返回编辑</button>
+            )}
             {!showTrust && (
               <button
+                className={staleCheck || error ? "primary" : undefined}
                 type="button"
                 disabled={running}
                 title="快捷键 Ctrl+Enter"
@@ -707,6 +732,7 @@ export function LessonPane({
             )}
             <button
               type="button"
+              className={!expanded && result?.passed && !staleCheck ? "primary" : undefined}
               aria-expanded={expanded}
               onClick={() => {
                 if (showTrust) {
@@ -722,6 +748,8 @@ export function LessonPane({
         </div>
         {expanded && (
           <div className="code-test-drawer-body">
+            {progress === "completed" && (!result?.passed || staleCheck) && <small>本章曾标记完成，当前测试单独记录。</small>}
+            {completionError && <p role="alert">{completionError}</p>}
             {showTrust ? (
               <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
                 <p>{course.title} v{course.version} · 第 {chapterNumber + 1} 章　{chapter.title}</p>
@@ -799,6 +827,7 @@ export function LessonPane({
           diff={editorDiff}
           revealChanges={Boolean(pending)}
           focusPattern={focusPattern}
+          focusRef={focusEditor}
           buffers={pending ? previews : buffers}
           onTextChange={(text) => {
             if (persistBuiltinScratch) writeScratch(bufferKey, text, course.starter);
@@ -904,14 +933,7 @@ export function LessonPane({
                   {bindingActions}
                   {canRunBuiltinPageTest && !pending && (
                     <>
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={currentPageCheck?.running}
-                        onClick={() => void runPageTest(false)}
-                      >
-                        {currentPageCheck?.running ? "运行中…" : "运行测试"}
-                      </button>
+                      {runButton}
                       {hasDraft && (
                         <button
                           type="button"
@@ -1010,14 +1032,7 @@ export function LessonPane({
               </span>
             </div>
             <div className="code-surface-right">
-              <button
-                type="button"
-                className="primary"
-                disabled={currentPageCheck?.running}
-                onClick={() => void runPageTest(false)}
-              >
-                {currentPageCheck?.running ? "运行中…" : "运行测试"}
-              </button>
+              {runButton}
               <button
                 type="button"
                 onClick={resetCustomCode}
@@ -1039,6 +1054,7 @@ export function LessonPane({
             <Editor
               key={`${customPythonKey}/${customResetTick}`}
               scope={customPythonKey}
+              focusRef={focusEditor}
               file="solution.py"
               starter={customStarter}
               diff={false}
@@ -1297,11 +1313,7 @@ export function LessonPane({
                   onDismiss={readingAsk.dismiss}
                 />
                 <div className="lesson-task-bar">
-                  {tab === "指导" && (
-                    <div className="actions lesson-entry">
-                      <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                    </div>
-                  )}
+                  {tab === "指导" && openFile}
                   {tab !== "指导" && (
                     <button
                       type="button"
@@ -1322,7 +1334,7 @@ export function LessonPane({
                 >
                   {chapter.markdown}
                 </LessonReading>
-                {completionActions}
+                {tab !== "测试" && completionActions}
                 {footerMeta}
               </article>
             )}
@@ -1345,6 +1357,8 @@ export function LessonPane({
                   {viewTabs(false)}
                 </>
               }
+              onEdit={() => onSelectTab("编辑")}
+              completion={completionActions}
               onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
             />
           )}
@@ -1363,6 +1377,8 @@ export function LessonPane({
               dirty={dirty}
               busyTutor={tutorBusy}
               hidden={tab !== "测试"}
+              onEdit={() => onSelectTab("编辑")}
+              completion={completionActions}
               onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
             />
           )}
@@ -1374,11 +1390,7 @@ export function LessonPane({
                   onAsk={onQuoteToTutor}
                   onDismiss={readingAsk.dismiss}
                 />
-                {!plainReading && (
-                  <div className="actions lesson-entry">
-                    <button className="primary" onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
-                  </div>
-                )}
+                {!plainReading && openFile}
                 <LessonReading
                   key={lessonKey}
                   chapterKey={lessonKey}

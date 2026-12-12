@@ -4974,11 +4974,13 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   background: #313e56;
   border-color: #526382;
 }
+.code-test-drawer-bar button.primary,
 .code-test-drawer .page-check-complete-hint button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
 }
+.code-test-drawer-bar button.primary:hover:not(:disabled),
 .code-test-drawer .page-check-complete-hint button.primary:hover:not(:disabled) {
   background: var(--accent-strong);
   border-color: var(--accent-strong);

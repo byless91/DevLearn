@@ -35,6 +35,7 @@ interface Props {
   revealChanges?: boolean;
   readOnly?: boolean;
   focusPattern?: string;
+  focusRef?: React.RefObject<(() => void) | null>;
   buffers: Map<string, BufferState>;
   onTextChange?: (text: string) => void;
   onRunShortcut?: () => void;
@@ -50,6 +51,7 @@ export function Editor({
   revealChanges,
   readOnly = false,
   focusPattern,
+  focusRef,
   buffers,
   onTextChange,
   onRunShortcut,
@@ -150,6 +152,10 @@ export function Editor({
       ? compare.getModifiedEditor()
       : monaco.editor.create(host.current, { ...options, model });
     if (!compare) {
+      if (focusRef) focusRef.current = () => {
+        host.current?.scrollIntoView({ block: "nearest" });
+        editor.focus();
+      };
       const standalone = editor as monaco.editor.IStandaloneCodeEditor;
       standalone.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         runShortcutRef.current?.();
@@ -186,6 +192,7 @@ export function Editor({
         instanceRef.current.decorations.clear();
         instanceRef.current = null;
       }
+      if (focusRef) focusRef.current = null;
       changed.dispose();
       selected.dispose();
       if (compare) {

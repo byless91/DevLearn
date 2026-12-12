@@ -839,6 +839,7 @@ async function verifyWorkbench(service) {
     const active = chapterTrack?.querySelector("[data-chapter-active=true]");
     return active && Math.abs(parseFloat(getComputedStyle(chapterTrack, "::before").height) - active.offsetHeight) <= 1;
   });
+  assert.equal(await page.locator(".lesson button.primary:visible").innerText(), "打开 loop.py");
   await page.screenshot({ path: join(screenshots, "desktop-first-lesson.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(screenshots, "mobile-first-lesson.png") });
@@ -978,6 +979,25 @@ async function verifyWorkbench(service) {
     .getByText("本机文件 · 仅本机离线", { exact: true }).waitFor();
   await tutorBound.getByLabel("教学模式").selectOption("guided");
   await tutorBound.getByLabel("调用方式").selectOption("simulated");
+  await button(page, "编辑").press("Enter");
+  const diskEditor = page.locator(".editor .monaco-editor").first();
+  await diskEditor.locator(".view-lines").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("# 临时草稿");
+  await button(page, "测试").click();
+  const diskPanel = page.getByRole("region", {name:"练习测试"});
+  await diskPanel.getByText(/请返回编辑/).waitFor();
+  assert.ok(await button(diskPanel,"预览本步测试").isDisabled());
+  await button(diskPanel,"返回编辑").press("Enter");
+  await button(page, "预览保存").click();
+  await button(page, "确认保存").click();
+  await page.locator(".code-surface-status").filter({hasText:/已保存/}).waitFor();
+  await button(page, "测试").click();
+  await button(diskPanel, "预览本步测试").click();
+  await button(diskPanel, "确认运行测试").click();
+  await diskPanel.getByText("检查未通过", {exact:true}).waitFor();
+  await page.screenshot({path:join(screenshots,"disk-failure.png")});
+  await button(diskPanel, "返回编辑").press("Enter");
   await button(page, "绑定本机目录").click();
   await bindingDialog.waitFor();
   await button(bindingDialog, "解除绑定").click();
@@ -1204,8 +1224,46 @@ async function verifyWorkbench(service) {
   assert.equal(await tutor.locator(".tutor-earlier-toggle").count(), 0);
   await tutor.locator(".tutor-step-badge").first().getByText("第 1 章", { exact: true }).waitFor();
   assert.equal(await tutor.locator(".tutor-followup-chip").count(), 2);
-  await button(page, "标记完成").click();
-  await button(page, "已完成").waitFor();
+  const replaceMonacoCode = async (editorHost, code) => {
+    await editorHost.locator(".view-lines").click();
+    await page.keyboard.press("Control+a");
+    await editorHost.evaluate((node, text) => {
+      const target =
+        (document.activeElement && node.contains(document.activeElement) ? document.activeElement : null)
+        ?? node.querySelector("textarea.inputarea, .native-edit-context");
+      if (!target) throw new Error("Monaco input target not found");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, code.replaceAll("\r\n", "\n"));
+  };
+  const nextAction = page.locator(".lesson button.primary:visible");
+  await button(page, "编辑").click();
+  await editor.waitFor();
+  const exercise = page.getByRole("region", { name: "本步测试" });
+  const originalCode = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
+  await replaceMonacoCode(editor, originalCode);
+  assert.equal(await nextAction.innerText(), "运行测试");
+  await nextAction.click();
+  await exercise.getByText("未通过 · 0 / 2", { exact: true }).waitFor();
+  assert.equal(await nextAction.innerText(), "返回编辑");
+  await nextAction.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.closest(".monaco-editor"));
+  await replaceMonacoCode(editor, originalCode.replace("# TODO 01：把助手回复追加到消息列表。",
+    'messages.append({"role": "assistant", "content": reply})'));
+  await exercise.getByText("代码已修改，需重新测试", {exact:true}).waitFor();
+  assert.equal(await nextAction.innerText(), "重新运行");
+  await nextAction.click();
+  await button(exercise, "标记本章完成").waitFor();
+  assert.equal(await button(page, "进入第 2 章").count(), 0);
+  await page.route("**/api/progress", route => route.abort(), {times:1});
+  await nextAction.click();
+  await exercise.getByRole("alert").waitFor();
+  assert.equal(await button(page, "进入第 2 章").count(), 0);
+  await nextAction.click();
+  await button(exercise, "进入第 2 章").waitFor();
+  await page.screenshot({path:join(screenshots, "next-chapter.png")});
+  assert.equal(await nextAction.innerText(), "进入第 2 章");
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "1 / 5");
   await button(page, "进入第 2 章").click();
   await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
@@ -2115,19 +2173,6 @@ async function verifyWorkbench(service) {
   }
 
   // P11-D (1): Mini Agent unbound page editor -> complete TODO 01 -> click 运行测试 -> 2 cases pass.
-  const replaceMonacoCode = async (editorHost, code) => {
-    await editorHost.locator(".view-lines").click();
-    await page.keyboard.press("Control+a");
-    await editorHost.evaluate((node, text) => {
-      const target =
-        (document.activeElement && node.contains(document.activeElement) ? document.activeElement : null)
-        ?? node.querySelector("textarea.inputarea, .native-edit-context");
-      if (!target) throw new Error("Monaco input target not found");
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-    }, code.replaceAll("\r\n", "\n"));
-  };
   // P12-A + P12-B: chapter switch auto-focuses TODO 05, inline test drawer with expected/actual diff + ask tutor, Ctrl+Enter, scratch persistence, and 重置代码.
   assert.equal(await button(page, "测试").count(), 0);
   await button(page, "05　裁剪上下文窗口").click();
