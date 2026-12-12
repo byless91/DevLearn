@@ -71,6 +71,7 @@ export interface TutorControls {
 
 const MAX_MEMORY_TURNS = 40;
 const MAX_QUESTION_CHARS = 1500;
+const MAX_SELECTION_CHARS = 2048;
 const MAX_REFERENCES = 3;
 const REF_GROUP_ORDER = ["chapter", "node", "project_file"] as const;
 const REF_GROUP_LABELS: Record<TutorReferenceOption["kind"], string> = {
@@ -181,6 +182,8 @@ export function Tutor(props: TutorProps) {
       : "simulated";
   const prompt = drafts[canonicalScope] ?? "";
   const error = failure?.scope === canonicalScope ? failure.message : "";
+  const selectionTooLong = !props.showingGraph && props.selection.length > MAX_SELECTION_CHARS
+    && [...props.selection].length > MAX_SELECTION_CHARS;
   const canSend = props.showingGraph
     ? Boolean(graphPackId)
     : isNode
@@ -191,6 +194,9 @@ export function Tutor(props: TutorProps) {
     : isNode
       ? true
       : Boolean(props.packVersion);
+  function dismissAutoCode() {
+    setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }));
+  }
   const autoCodeActive = Boolean(
     !isNode && !props.showingGraph && !props.selection.trim()
     && props.autoCodeContext?.trim() && !dismissedAutoCode[lessonContextKey],
@@ -622,7 +628,8 @@ export function Tutor(props: TutorProps) {
 
   async function send(relation?: RelationRef, overrideQuestion?: string, selectionOverride?: string) {
     const outgoing = (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
-    const outgoingSelection = selectionOverride !== undefined ? selectionOverride.slice(0, 2048) : props.selection;
+    if (!relation && selectionOverride === undefined && selectionTooLong) return;
+    const outgoingSelection = selectionOverride ?? props.selection;
     const fromInput = !relation && overrideQuestion === undefined;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
@@ -859,6 +866,9 @@ export function Tutor(props: TutorProps) {
           void send();
         }}
       >
+        {selectionTooLong && (
+          <p role="alert">选区超过 {MAX_SELECTION_CHARS} 字。请缩小选区，或展开「本轮附带」移除选区后发送。</p>
+        )}
         <TutorContextBar
           showingGraph={props.showingGraph}
           graphContext={props.graphContext}
@@ -870,9 +880,7 @@ export function Tutor(props: TutorProps) {
           selectionSource={props.selectionSource}
           autoCodePath={props.autoCodePath}
           autoCodeActive={autoCodeActive}
-          onDismissAutoCode={() =>
-            setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
-          }
+          onDismissAutoCode={dismissAutoCode}
           hasLessonContent={!isNode && !props.showingGraph && Boolean(props.hasLessonContent)}
           includeLessonContext={attachLesson}
           onToggleLessonContext={setIncludeLessonContext}
@@ -888,7 +896,10 @@ export function Tutor(props: TutorProps) {
           boundLocal={boundLocal}
           actualMode={actualMode}
           providerLabel={configuredProviderLabel}
-          onClearSelection={props.showingGraph ? undefined : props.onClearSelection}
+          onClearSelection={props.showingGraph || !props.onClearSelection ? undefined : () => {
+            if (!isNode) dismissAutoCode();
+            props.onClearSelection?.();
+          }}
         >
           {!boundLocal && (
             <div className="tutor-style-toggle" role="group" aria-label="教学风格">
@@ -1092,7 +1103,7 @@ export function Tutor(props: TutorProps) {
                 </>
               )}
             </div>
-            <button className="tutor-send" disabled={busy || !canSend || !prompt.trim()}>
+            <button className="tutor-send" disabled={busy || !canSend || selectionTooLong || !prompt.trim()}>
               发送提问
             </button>
           </div>

@@ -2877,10 +2877,63 @@ async function verifyEditing(service) {
   console.log("P19-A author history, neighbor, limits, retry, two windows and forward discard passed", service.base);
 }
 
+async function verifySelectionLimit(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(7500);
+  await page.setViewportSize({ width: 360, height: 844 });
+  const panel = page.getByRole("group", { name: "学习工作台面板" });
+  const prompt = page.getByLabel("导师问题");
+  const runs = [];
+  page.on("request", req => {
+    if (req.method() === "POST" && req.url().endsWith("/api/runs")) runs.push(req.postDataJSON());
+  });
+  await button(page, "打开 loop.py").click();
+  await button(page, "运行测试").click();
+  await page.getByText("未通过 · 0 / 2", { exact: true }).waitFor();
+  const editor = page.locator(".editor .monaco-editor .view-lines").first();
+  await editor.click();
+  await page.keyboard.press("Control+a");
+  await button(panel, "导师").click();
+  await prompt.fill("为什么失败？ @工具调用");
+  await page.locator(".tutor-ref-option").filter({ hasText: "工具调用" }).first().click();
+  const draft = await prompt.inputValue();
+  await prompt.press("Control+Enter");
+  const warning = page.getByText(/选区超过 2048 字/);
+  await warning.waitFor();
+  assert.ok(await button(page, "发送提问").isDisabled());
+  assert.match(await page.locator(".tutor-attachments summary").innerText(), /本章正文、选区、测试结果、1 项引用/);
+  await page.screenshot({ path: join(screenshots, "selection-limit.png") });
+  assert.equal(runs.length, 0);
+  const summary = page.locator(".tutor-attachments summary");
+  await summary.click();
+  await button(page, "清除代码选区").click();
+  await warning.waitFor({ state: "hidden" });
+  assert.match(await summary.innerText(), /本章正文、测试结果、1 项引用/);
+  assert.equal(await prompt.inputValue(), draft);
+  await button(panel, "学习").click();
+  await editor.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+End");
+  await button(panel, "导师").click();
+  await warning.waitFor({state: "hidden"});
+  assert.equal(await prompt.inputValue(), draft);
+  const response = page.waitForResponse(r => r.url().endsWith("/api/runs") && r.request().method() === "POST");
+  await prompt.press("Control+Enter");
+  assert.ok((await response).ok());
+  assert.equal(runs.length, 1);
+  const original = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
+  assert.equal(runs[0].selection, original.split(/\r?\n/)[0]);
+  assert.ok(runs[0].includeLessonContext && runs[0].references.length === 1 && runs[0].testSummary && !runs[0].codeContext);
+  await page.locator(".tutor-response").first().waitFor();
+  await page.context().close();
+  console.log("P21-C oversized selection blocked before POST, reselected line sent with test, lesson and reference", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p19-d")) {
+  if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
+  else if (process.argv.includes("--p19-d")) {
     await verifyCourseMastery(service);
     await service.stop();
     service = await launch();

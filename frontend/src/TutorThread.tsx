@@ -739,7 +739,7 @@ export function TutorContextBar({
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
   const lines = trimmed ? selection.split(/\r?\n/).length : 0;
-  const chars = trimmed ? [...trimmed].length : 0;
+  const chars = trimmed ? [...selection].length : 0;
   const stepLabel = chapterNumber !== undefined && chapterNumber >= 0
     ? `第 ${chapterNumber + 1} 章`
     : title ?? "当前步骤";
