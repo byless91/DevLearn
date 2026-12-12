@@ -59,6 +59,26 @@ pnpm.cmd build
 
 ---
 
+## 本机个人备份与恢复
+
+在仓库根目录运行。备份使用当前 `DEVLEARN_DATA_DIR`，未指定时读取本人主目录下的 `.devlearn`。服务运行时也可备份。请在数据目录外选择本人可控、已有的本地 NTFS 目录和未使用的文件名。
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m backend.serve --backup "D:\DevLearnBackups\学习快照.db"
+.\backend\.venv\Scripts\python.exe -m backend.serve --restore "D:\DevLearnBackups\学习快照.db" --into "D:\DevLearn恢复"
+```
+
+只恢复本人可信快照到同机同版本的新空目录。原服务退出后，在新的 PowerShell 窗口从仓库根目录试开副本。
+
+```powershell
+$env:DEVLEARN_DATA_DIR = "D:\DevLearn恢复"
+.\backend\.venv\Scripts\python.exe -m backend.serve
+```
+
+核对课程、草稿、专区、笔记、标签、进度、已学及对话。原练习目录保留绑定记录，恢复后只读，访问时重新核对目录身份。不会接续执行任务或恢复撤销权限。退出试用窗口并按原方式启动可回原库。
+
+**快照未加密，请勿当作分享包。** SQLite 备份可能含私人正文、历史代码和路径，不含独立凭据文件、运行日志、Pi 会话目录、浏览器暂存和磁盘练习原文件。对话仅恢复库内保留记录，无法还原完整模型上下文。
+
 ## 开发与离线验证
 
 开发模式先在后端终端设置 `$env:DEVLEARN_DEV_PROXY='1'` 并启动 `.\backend\.venv\Scripts\python.exe -m backend.serve`，另开终端运行 `pnpm.cmd dev` 访问 [http://127.0.0.1:5173](http://127.0.0.1:5173)。

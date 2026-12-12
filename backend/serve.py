@@ -34,6 +34,9 @@ def should_open_browser(
 
 def main(argv: Sequence[str] | None = None):
     args = sys.argv[1:] if argv is None else list(argv)
+    if any(arg.startswith(("--backup", "--restore", "--into")) for arg in args):
+        from backend.app.maintenance import maintenance
+        return maintenance(args)
     preflight(ROOT)
     stdout_isatty = bool(getattr(sys.stdout, "isatty", lambda: False)())
     os.environ["DEVLEARN_AUTO_OPEN_BROWSER"] = (

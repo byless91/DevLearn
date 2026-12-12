@@ -8,6 +8,87 @@ from test_runs import client, outcome, start
 from test_security import BASE
 
 
+def test_personal_backup_restore(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from backend.app import maintenance
+    from test_workspaces import pair, preview, confirm
+
+    profile, target, backup = tmp_path / "临时库", tmp_path / "恢复 副本", tmp_path / "可信备份.db"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    def cli(*args, success=True):
+        result = subprocess.run([sys.executable, "-m", "backend.serve", *args], capture_output=True, timeout=12)
+        assert (result.returncode == 0) == success, result.stderr
+        if success:
+            print(result.stdout.decode("utf-8", errors="replace").strip())
+
+    path = "/api/knowledge/nodes/agent-development/stream"
+    practice = tmp_path / "练习"
+    practice.mkdir()
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        binding = confirm(c, preview(c, practice)).json()
+        assert binding["writable"]
+        draft = c.post("/api/author/drafts", json={}).json()
+        draft["document"]["title"] = "备份时点草稿"
+        draft_path = "/api/author/drafts/" + draft["id"]
+        assert c.post(draft_path, json={"document": draft["document"], "revision": 1}).status_code == 200
+        candidate = c.post("/api/packs/preview", json={"bundled": "agent-trace"}).json()
+        assert c.post("/api/packs/confirm", json={"token": candidate["token"]}).status_code == 200
+        assert c.post("/api/progress", json={"project": "agent-trace", "step": "first-response",
+                     "packVersion": "1.0.0", "workspace": "practice-a"}).status_code == 200
+        assert c.post("/api/knowledge/tags", json={"packId": "agent-development", "packVersion": "1.0.0",
+                     "nodeId": "stream", "name": "重点", "action": "add"}).status_code == 200
+        assert c.post(path + "/mastery", json={"mastered": True}).status_code == 200
+        assert c.post(path + "/append", json={"markdown": "备份前的笔记"}).status_code == 200
+        run = start(c, step="tools")
+        state, _ = outcome(c, run)
+        assert state["status"] == "completed"
+        (profile / "provider-credentials.json").write_text("fake-excluded-marker")
+        cli("--backup", backup)
+        original = backup.read_bytes()
+        assert b"fake-excluded-marker" not in original
+        cli("--backup", backup, success=False)
+        assert c.post(path + "/append", json={"markdown": "稍后新增"}).status_code == 200
+
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"bad")
+    restore = ("--into", target)
+    cli("--restore", bad, *restore, success=False)
+    for sql in ("PRAGMA user_version=999", "DROP TABLE progress"):
+        bad.write_bytes(original)
+        with sqlite3.connect(bad) as db:
+            db.execute(sql)
+        db.close()
+        cli("--restore", bad, *restore, success=False)
+    with monkeypatch.context() as scoped:
+        def no_space(*args):
+            raise OSError("模拟写入失败")
+        scoped.setattr(maintenance.os, "link", no_space)
+        with pytest.raises(OSError):
+            maintenance.snapshot(backup, target / "learning.db", restore=True)
+    assert not list(target.iterdir())
+    cli("--restore", backup, *restore)
+    cli("--restore", backup, *restore, success=False)
+    assert [item.name for item in target.iterdir()] == ["learning.db"]
+    assert backup.read_bytes() == original
+    for directory in (target, profile):
+        monkeypatch.setenv("DEVLEARN_DATA_DIR", str(directory))
+        with TestClient(app, base_url=BASE) as c:
+            pair(c)
+            note = c.get(path).json()
+            assert "备份前的笔记" in note["markdown"] and note["mastered"]
+            assert ("稍后新增" in note["markdown"]) == (directory == profile)
+            assert c.get("/api/knowledge/graph").json()["courseMasteredNodeIds"] == ["stream"]
+            assert "重点" in c.get("/api/knowledge/tags").text
+            assert c.get(draft_path).json()["revision"] == 2
+            assert c.get("/api/runs/" + run).json()["text"] == state["text"]
+            assert c.get("/api/workspaces").json()[0]["writable"] == (directory == profile)
+            assert c.get("/api/workspaces/" + binding["id"] + "/file").status_code == 200
+    print("1/22, tags, private text, draft revision, conversation, read-only binding and original verified")
+
+
 def test_scopes_and_restart(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
 
