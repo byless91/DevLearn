@@ -968,6 +968,11 @@ async function verifyWorkbench(service) {
   await button(bindingDialog, "确认绑定").click();
   await bindingDialog.waitFor({ state: "hidden" });
   const tutorBound = page.locator(".tutor");
+  const summary = tutorBound.locator(".tutor-attachments summary");
+  const inspectAttachments = async () => {
+    if (!await summary.evaluate(el => el.parentElement.open)) await summary.press("Enter");
+  };
+  await inspectAttachments();
   await tutorBound.locator(".tutor-context-chip.is-local-only")
     .getByText("本机文件 · 仅本机离线", { exact: true }).waitFor();
   await tutorBound.getByLabel("调用方式").selectOption("real");
@@ -1005,8 +1010,7 @@ async function verifyWorkbench(service) {
   await button(page, "指导").click();
   const tutorPaneInit = page.locator(".tutor");
   await tutorPaneInit.locator(".tutor-brand-badge svg").waitFor();
-  await tutorPaneInit.locator(".tutor-offline-banner").getByText(/离线演示模式 · 回复为本地模板示例/).waitFor();
-  await tutorPaneInit.locator(".tutor-offline-config-btn").waitFor();
+  assert.equal(await tutorPaneInit.locator(".tutor-offline-banner").count(), 0);
   const statusPill = tutorPaneInit.locator(".tutor-status-pill");
   await statusPill.waitFor();
   assert.equal(await statusPill.getAttribute("data-live"), "false");
@@ -1021,10 +1025,11 @@ async function verifyWorkbench(service) {
   await button(tutorPaneInit, "新对话").waitFor();
   const quickPrompts = tutorPaneInit.getByRole("region", { name: "快捷提问" });
   await quickPrompts.waitFor();
-  await quickPrompts.locator(".tutor-welcome-context").getByText(/第 1 章 · 消息与单次调用 · 已感知 loop\.py/).waitFor();
-  assert.equal(await quickPrompts.locator(".tutor-graph-prompt.is-intent").count(), 3);
-  assert.equal(await quickPrompts.locator(".tutor-prompt-icon").count(), 3);
-  assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 3);
+  assert.match(await summary.innerText(), /本章正文、本步代码/);
+  await inspectAttachments();
+  assert.equal(await quickPrompts.locator(".tutor-graph-prompt.is-intent").count(), 2);
+  assert.equal(await quickPrompts.locator(".tutor-prompt-icon").count(), 2);
+  assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 2);
   await page.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
   await page.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
   assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 0);
@@ -1148,7 +1153,7 @@ async function verifyWorkbench(service) {
   assert.ok(Boolean(await tutorPrompt.getAttribute("placeholder")));
   await page.getByLabel("调用方式").selectOption("real");
   assert.equal(await tutorPrompt.evaluate((node) => /** @type {HTMLTextAreaElement} */ (node).readOnly), false);
-  await page.locator('.tutor-status-pill[data-live="true"]').getByText("DeepSeek Flash", { exact: true }).waitFor();
+  await page.locator('.tutor-status-pill[data-live="true"]').getByText("真实 · DeepSeek Flash", { exact: true }).waitFor();
   await page.getByLabel("调用方式").selectOption("simulated");
   await page.locator('.tutor-status-pill[data-live="false"]').getByText("离线演示", { exact: true }).waitFor();
   const tutor = page.locator(".tutor");
@@ -1195,6 +1200,9 @@ async function verifyWorkbench(service) {
   assert.equal(await tutor.locator('input[type="checkbox"]').count(), 0);
   await button(tutor, "取消附带本章内容").click();
   await button(tutor, "+ 附带本章内容").waitFor();
+  assert.match(await summary.innerText(), /仅当前步骤信息/);
+  await summary.press("Escape");
+  assert.ok(await summary.evaluate(el => !el.parentElement.open && el === document.activeElement));
   const ch1NoLessonReq = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -1202,6 +1210,10 @@ async function verifyWorkbench(service) {
   await button(page, "发送提问").press("Enter");
   const ch1NoLessonPayload = (await ch1NoLessonReq).postDataJSON();
   assert.equal(ch1NoLessonPayload.exercise, false);
+  assert.equal(ch1NoLessonPayload.mode, "simulated");
+  assert.equal(ch1NoLessonPayload.selection, "");
+  assert.equal(ch1NoLessonPayload.codeContext, undefined);
+  await inspectAttachments();
   assert.equal(ch1NoLessonPayload.includeLessonContext, false);
   await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
   // P17-A: offline yellow banner hides once >= 1 turn exists; Skill version lives inside collapsed 调用详情.
@@ -1281,6 +1293,8 @@ async function verifyWorkbench(service) {
   await tutorPrompt.press("Control+Enter");
   const ch2Payload = (await ch2RunRequest).postDataJSON();
   assert.equal(ch2Payload.step, "loop");
+  assert.match(await summary.innerText(), /本章正文、本步代码/);
+  assert.equal(ch2Payload.testSummary, undefined);
   assert.equal(ch2Payload.teachingStyle, "direct");
   assert.equal(ch2Payload.codeContextPath, "loop.py");
   assert.ok(ch2Payload.codeContext && ch2Payload.codeContext.length > 0 && ch2Payload.codeContext.length <= 2048);
@@ -1408,7 +1422,7 @@ async function verifyWorkbench(service) {
   assert.equal(await tutor.locator(".tutor-composer").count(), 1);
   const graphModeSelect = tutor.getByLabel("调用方式");
   await graphModeSelect.selectOption("real");
-  await tutor.locator('.tutor-status-pill[data-live="true"]').getByText("DeepSeek Flash", { exact: true }).waitFor();
+  await tutor.locator('.tutor-status-pill[data-live="true"]').getByText("真实 · DeepSeek Flash", { exact: true }).waitFor();
   await graphModeSelect.selectOption("simulated");
   const graphPromptInput = tutor.getByLabel("导师问题");
   await graphPromptInput.fill("Agent 和工具调用的核心职责边界是什么？");
@@ -1828,6 +1842,7 @@ async function verifyWorkbench(service) {
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
   await button(page, "开始学习").click();
   await page.getByRole("heading", { name: "定位核心入口", exact: true }).waitFor();
+  await inspectAttachments();
   // P14-A: plain authored reading course hides redundant 指导 / 编辑 tabs & 打开 reading.txt, while showing 已感知本章正文 ×.
   assert.equal(await page.locator(".lesson-tabs").count(), 0);
   assert.equal(await button(page, "原稿").count(), 0);
@@ -1884,6 +1899,7 @@ async function verifyWorkbench(service) {
   await tutorPane.locator(".tutor-context-chip.is-reference").getByText("@README.md", { exact: true }).waitFor();
   await button(tutorPane, "移除引用 README.md").click();
   assert.equal(await tutorPane.locator(".tutor-context-chip.is-reference").count(), 1);
+  assert.match(await summary.innerText(), /项目索引、1 项引用/);
   const p14bIndexReq = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -1910,7 +1926,8 @@ async function verifyWorkbench(service) {
   await digestPrompt.press("Control+Enter");
   assert.equal((await p14bFullReq).postDataJSON().includeFullProjectDigest, true);
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
-  await fullDigestCheck.uncheck();
+  await button(tutorPane, "改为仅附带项目索引").click();
+  assert.equal(await fullDigestCheck.isChecked(), false);
   await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
   // Reply action bar: 复制回答 & 存为笔记.
   const latestCardActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
@@ -2155,12 +2172,20 @@ async function verifyWorkbench(service) {
     await unconfPage.goto(service.base);
     await unconfPage.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
     const unconfTutor = unconfPage.locator(".tutor");
-    await unconfTutor.locator(".tutor-offline-banner").waitFor();
+    await unconfTutor.locator(".tutor-status-pill").getByText("离线演示").waitFor();
     assert.equal(await unconfTutor.getByLabel("调用方式").count(), 0);
     assert.equal(await unconfTutor.locator(".tutor-tool-note").count(), 0);
     await unconfTutor.getByRole("button", { name: /^\+ 引用/ }).waitFor();
     await unconfTutor.getByLabel("导师问题").fill("P17-A 未配置凭据首轮提问");
+    await unconfPage.route("**/api/runs", route => route.abort(), {times:1});
     await button(unconfTutor, "发送提问").click();
+    await unconfTutor.getByRole("alert").waitFor();
+    assert.equal(await unconfTutor.getByLabel("导师问题").inputValue(), "P17-A 未配置凭据首轮提问");
+    await button(unconfTutor, "发送提问").click();
+    await button(unconfTutor, "取消执行").press("Enter");
+    await unconfTutor.getByText(/模拟 · 已取消/).waitFor();
+    await unconfTutor.getByLabel("导师问题").fill("取消后再次提问");
+    await unconfTutor.getByLabel("导师问题").press("Control+Enter");
     await unconfTutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
     assert.equal(await unconfTutor.locator(".tutor-offline-banner").count(), 0);
     const offlineCount = ((await unconfTutor.textContent()) ?? "").match(/离线演示/g)?.length ?? 0;
@@ -2192,6 +2217,7 @@ async function verifyWorkbench(service) {
   await button(page, "运行测试").click();
   const pageTestPanel = page.getByRole("region", { name: "本步测试" });
   await pageTestPanel.getByText("未通过 · 0 / 2", { exact: true }).waitFor();
+  await inspectAttachments();
   await tutorPane.locator(".tutor-context-chip.is-test-fail").getByText("测试 · 未通过", { exact: true }).waitFor();
   assert.ok(await miniEditor.isVisible(), "Monaco editor must remain visible above inline test drawer");
   await pageTestPanel.locator(".check-case-diff .is-expected").first().waitFor();
@@ -2267,6 +2293,7 @@ async function verifyWorkbench(service) {
     assert.equal(await button(drawer, "进入第 2 章").count(), 0);
     assert.equal(await tutorPane.locator(".is-test-pass, .is-test-fail").count(), 0);
     await page.screenshot({path:join(screenshots,"p19c-stale-"+name+".png")});
+    assert.doesNotMatch(await summary.innerText(), /测试结果/);
     await ask(null);
     await run.click();
     await drawer.getByText(/未通过 · 0 \/ 2/).waitFor();
@@ -2278,7 +2305,12 @@ async function verifyWorkbench(service) {
     await drawer.getByText("测试未能完成", {exact:true}).first().waitFor();
     await run.click();
     await drawer.getByText("全部通过 · 2 / 2", {exact:true}).waitFor();
+    assert.match(await summary.innerText(), /测试结果/);
     await ask(/本步测试全部通过/);
+    await inspectAttachments();
+    await button(tutorPane, "移除测试结果").click();
+    assert.doesNotMatch(await summary.innerText(), /测试结果/);
+    await ask(null);
   }
   await checkFreshness(miniEditor, pageTestPanel, "def build_messages(*args):\n    return []\n", miniSolved, "mini");
   const staleLabel = pageTestPanel.getByText("代码已修改，需重新测试", { exact: true });

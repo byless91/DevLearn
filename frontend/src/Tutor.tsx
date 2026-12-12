@@ -27,6 +27,7 @@ export interface TutorProps {
   offlineOnly: boolean;
   projectDigest?: ProjectDigest | null;
   includeFullProjectDigest?: boolean;
+  onUseProjectIndex: () => void;
   referenceOptions?: TutorReferenceOption[];
   saveNoteTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
@@ -148,6 +149,7 @@ export function Tutor(props: TutorProps) {
   >(null);
   const [refActiveIndex, setRefActiveIndex] = useState(0);
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
+  const [includeTest, setIncludeTest] = useState(true);
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
   const [busy, setBusy] = useState(false);
@@ -193,6 +195,9 @@ export function Tutor(props: TutorProps) {
     !isNode && !props.showingGraph && !props.selection.trim()
     && props.autoCodeContext?.trim() && !dismissedAutoCode[lessonContextKey],
   );
+  useEffect(() => setIncludeTest(true), [lessonContextKey, props.testSummary]);
+  const testSummary = !isNode && !props.showingGraph && includeTest ? props.testSummary?.trim().slice(0, 1200) : undefined;
+  const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
   const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
   const activeRefs = (selectedRefsByScope[canonicalScope] ?? []).filter((item) =>
     item.kind !== "project_file" || (!props.showingGraph && validProjectFilePaths.has(item.id)),
@@ -634,7 +639,6 @@ export function Tutor(props: TutorProps) {
       const attachAutoCode = Boolean(
         !relation && !isNode && !props.showingGraph && !outgoingSelection.trim() && autoCodeActive && props.autoCodeContext?.trim(),
       );
-      const attachTestSummary = Boolean(!relation && !isNode && !props.showingGraph && props.testSummary?.trim());
       const outgoingRefs = !relation && activeRefs.length > 0
         ? activeRefs.map((item) => ({
             kind: item.kind,
@@ -684,7 +688,7 @@ export function Tutor(props: TutorProps) {
               version: props.version,
               mode: actualMode,
               exercise: false,
-              includeLessonContext: Boolean(props.hasLessonContent && includeLessonContext),
+              includeLessonContext: attachLesson,
               ...(outgoingRefs ? { references: outgoingRefs } : {}),
               ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               question: outgoing,
@@ -698,7 +702,7 @@ export function Tutor(props: TutorProps) {
                 codeContext: props.autoCodeContext!.slice(0, 2048),
                 ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
               } : {}),
-              ...(attachTestSummary ? { testSummary: props.testSummary!.slice(0, 1200) } : {}),
+              ...(testSummary ? { testSummary } : {}),
             };
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
@@ -740,13 +744,13 @@ export function Tutor(props: TutorProps) {
     ? `${configuredProviderLabel} · ${configuredModel}`
     : configuredProviderLabel;
   const statusPillLabel = liveModelActive
-    ? shortModelName(configuredModel, configuredProviderLabel)
+    ? "真实 · " + shortModelName(configuredModel, configuredProviderLabel)
     : "离线演示";
   const statusPillTitle = liveModelActive
     ? `当前使用 ${providerSummary} · 点击打开导师设置`
     : realBlocked
       ? `未配置 ${configuredProviderLabel} 密钥 · 点击打开导师设置`
-      : "当前为离线演示模式 · 点击打开导师设置";
+      : "离线演示使用本地模板 · 点击打开导师设置";
 
   return (
     <aside className="tutor">
@@ -821,20 +825,6 @@ export function Tutor(props: TutorProps) {
           )}
         </div>
       </header>
-      {actualMode === "simulated" && !diskAssist && turns.length === 0 && (
-        <div className="tutor-offline-banner" role="note" aria-label="离线演示模式说明">
-          <span>离线演示模式 · 回复为本地模板示例，不连接真实模型</span>
-          {props.onOpenSettings && (
-            <button
-              type="button"
-              className="tutor-offline-config-btn"
-              onClick={props.onOpenSettings}
-            >
-              配置模型
-            </button>
-          )}
-        </div>
-      )}
       <TutorThread
         threadKey={canonicalScope}
         turns={turns}
@@ -846,13 +836,9 @@ export function Tutor(props: TutorProps) {
         projectDigest={props.projectDigest}
         courseQuestion={props.nodeContext ? undefined : props.courseQuestion}
         chapterObjective={props.nodeContext ? undefined : props.chapterObjective}
-        chapterNumber={props.nodeContext ? undefined : props.chapterNumber}
         title={props.nodeContext ? undefined : props.title}
         currentStep={props.nodeContext || props.showingGraph ? undefined : props.step}
         lessons={props.nodeContext || props.showingGraph ? undefined : props.lessons}
-        file={props.nodeContext || props.plainReading ? undefined : props.file}
-        autoCodePath={props.autoCodePath}
-        autoCodeActive={autoCodeActive}
         busy={busy}
         canSend={canSend}
         labels={labels}
@@ -888,9 +874,11 @@ export function Tutor(props: TutorProps) {
             setDismissedAutoCode((previous) => ({ ...previous, [lessonContextKey]: true }))
           }
           hasLessonContent={!isNode && !props.showingGraph && Boolean(props.hasLessonContent)}
-          includeLessonContext={includeLessonContext}
+          includeLessonContext={attachLesson}
           onToggleLessonContext={setIncludeLessonContext}
-          testSummary={isNode || props.showingGraph ? undefined : props.testSummary}
+          testSummary={testSummary}
+          onUseProjectIndex={props.onUseProjectIndex}
+          onDismissTest={() => setIncludeTest(false)}
           testPassed={isNode || props.showingGraph ? undefined : props.testPassed}
           nodeContext={props.nodeContext}
           projectDigest={props.showingGraph ? null : props.projectDigest}
@@ -901,7 +889,28 @@ export function Tutor(props: TutorProps) {
           actualMode={actualMode}
           providerLabel={configuredProviderLabel}
           onClearSelection={props.showingGraph ? undefined : props.onClearSelection}
-        />
+        >
+          {!boundLocal && (
+            <div className="tutor-style-toggle" role="group" aria-label="教学风格">
+              <button
+                type="button"
+                className="tutor-style-btn"
+                aria-pressed={teachingStyle === "guided"}
+                onClick={() => setTeachingStyle("guided")}
+              >
+                分级引导
+              </button>
+              <button
+                type="button"
+                className="tutor-style-btn"
+                aria-pressed={teachingStyle === "direct"}
+                onClick={() => setTeachingStyle("direct")}
+              >
+                直接讲解
+              </button>
+            </div>
+          )}
+        </TutorContextBar>
         <div className="tutor-composer-wrap" ref={composerBoxRef}>
           {refPicker && (
             <div className="tutor-ref-popover" role="listbox" aria-label="选择引用资料">
@@ -1080,24 +1089,6 @@ export function Tutor(props: TutorProps) {
                       </option>
                     </select>
                   )}
-                  <div className="tutor-style-toggle" role="group" aria-label="教学风格">
-                    <button
-                      type="button"
-                      className="tutor-style-btn"
-                      aria-pressed={teachingStyle === "guided"}
-                      onClick={() => setTeachingStyle("guided")}
-                    >
-                      分级引导
-                    </button>
-                    <button
-                      type="button"
-                      className="tutor-style-btn"
-                      aria-pressed={teachingStyle === "direct"}
-                      onClick={() => setTeachingStyle("direct")}
-                    >
-                      直接讲解
-                    </button>
-                  </div>
                 </>
               )}
             </div>

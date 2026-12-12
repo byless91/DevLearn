@@ -295,13 +295,9 @@ export interface TutorThreadProps {
   projectDigest?: ProjectDigest | null;
   courseQuestion?: string;
   chapterObjective?: string;
-  chapterNumber?: number;
   title?: string;
   currentStep?: string;
   lessons?: { id: string; title: string }[];
-  file?: string;
-  autoCodePath?: string;
-  autoCodeActive?: boolean;
   busy: boolean;
   canSend: boolean;
   labels: Record<TutorReply["status"], string>;
@@ -377,13 +373,9 @@ export function TutorThread({
   offlineOnly,
   projectDigest,
   courseQuestion,
-  chapterNumber,
   title,
   currentStep,
   lessons,
-  file,
-  autoCodePath,
-  autoCodeActive,
   busy,
   canSend,
   labels,
@@ -585,18 +577,6 @@ export function TutorThread({
   );
   const currentStepMeta = currentStep ? describeStep(currentStep, title) : null;
 
-  const welcomeContextLine = nodeContext
-    ? `知识点微课 · ${nodeContext.title}`
-    : [
-        chapterNumber !== undefined && chapterNumber >= 0 ? `第 ${chapterNumber + 1} 章` : null,
-        title || null,
-        autoCodeActive && autoCodePath
-          ? `已感知 ${autoCodePath}`
-          : file
-            ? file
-            : null,
-      ].filter(Boolean).join(" · ");
-
   return (
     <section className="history" ref={logRef} aria-live="polite">
       {turns.length > 0 ? (
@@ -648,7 +628,7 @@ export function TutorThread({
           <h3>{graphContext.nodeTitle}</h3>
           <p className="tutor-graph-hint">点击一条直接关系由导师结合证据说明，或在下方直接自由提问：</p>
           <div className="tutor-graph-actions">
-            {graphContext.relations.map((item) => (
+            {graphContext.relations.slice(0, 2).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -667,26 +647,8 @@ export function TutorThread({
         </section>
       ) : !showingGraph && quickPrompts.length > 0 ? (
         <section className="tutor-quick-prompts tutor-welcome-card" aria-label="快捷提问">
-          <div className="tutor-welcome-head">
-            <small className="tutor-graph-eyebrow">快速开始</small>
-            {welcomeContextLine && (
-              <p className="tutor-welcome-context">{welcomeContextLine}</p>
-            )}
-            {projectDigest && projectDigest.files.length > 0 && (
-              <small className="tutor-welcome-digest">已读取 {projectDigest.files.length} 个项目文件</small>
-            )}
-          </div>
-          <p className="tutor-graph-hint">
-            {nodeContext
-              ? "围绕当前知识点自由提问，或先点下面任一问题："
-              : autoCodeActive
-                ? "已自动感知本步代码，直接发问或选一个切入点："
-                : offlineOnly
-                  ? "可选中原稿片段后提问，或直接点下面任一问题："
-                  : "可选中代码后提问，或先从一个问题开始："}
-          </p>
           <div className="tutor-graph-actions">
-            {quickPrompts.map((item) => (
+            {quickPrompts.slice(0, 2).map((item) => (
               <button
                 key={item.text}
                 type="button"
@@ -715,6 +677,9 @@ export function TutorThread({
 }
 
 export interface TutorContextBarProps {
+  children?: React.ReactNode;
+  onDismissTest: () => void;
+  onUseProjectIndex: () => void;
   showingGraph?: boolean;
   graphContext?: GraphMentorContext;
   file?: string;
@@ -743,6 +708,9 @@ export interface TutorContextBarProps {
 }
 
 export function TutorContextBar({
+  children,
+  onDismissTest,
+  onUseProjectIndex,
   showingGraph,
   graphContext,
   file,
@@ -776,156 +744,177 @@ export function TutorContextBar({
     ? `第 ${chapterNumber + 1} 章`
     : title ?? "当前步骤";
   const fileLabel = file || "当前文件";
+  const attachments = [
+    showingGraph ? "图谱" : nodeContext ? "知识点教材" : hasLessonContent && includeLessonContext && "本章正文",
+    trimmed ? "选区" : autoCodeActive && "本步代码",
+    testSummary && "测试结果",
+    projectDigest && (includeFullProjectDigest ? "全量源码" : "项目索引"),
+    references?.length ? references.length + " 项引用" : null,
+  ].filter(Boolean).join("、");
+  const summary = (boundLocal ? "本机文件 · " : "") + (attachments || "仅当前步骤信息");
 
   return (
-    <div className="tutor-context-bar" aria-label="当前提问上下文">
-      {showingGraph ? (
-        <span className="tutor-context-chip">
-          {graphContext ? `图谱 · ${graphContext.nodeTitle}` : "图谱 · 全局问答"}
-        </span>
-      ) : nodeContext ? (
-        <>
+    <details className="tutor-attachments" onKeyDown={(e) => {
+      if (e.key !== "Escape" || !e.currentTarget.open) return;
+      e.preventDefault();
+      e.currentTarget.open = false;
+      e.currentTarget.querySelector("summary")?.focus();
+    }}>
+      <summary title={summary}>本轮附带 · {summary}</summary>
+      <div className="tutor-context-bar" aria-label="当前提问上下文">
+        {showingGraph ? (
           <span className="tutor-context-chip">
-            知识点 · {nodeContext.title}
+            {graphContext ? `图谱 · ${graphContext.nodeTitle}` : "图谱 · 全局问答"}
           </span>
-          {trimmed && (
-            <span className="tutor-context-chip is-selection">
-              <span>已引用正文 · {chars} 字</span>
-              {onClearSelection && (
-                <button
-                  type="button"
-                  className="tutor-context-clear"
-                  aria-label="清除引用选区"
-                  title="清除引用选区"
-                  onClick={onClearSelection}
-                >
-                  ×
-                </button>
-              )}
+        ) : nodeContext ? (
+          <>
+            <span className="tutor-context-chip">
+              知识点 · {nodeContext.title}
             </span>
-          )}
-        </>
-      ) : trimmed ? (
-        <span className="tutor-context-chip is-selection">
-          <span>
-            {selectionSource === "reading"
-              ? `已引用正文 · ${chars} 字`
-              : `${fileLabel} · 已选 ${lines} 行（${chars} 字）`}
-          </span>
-          {onClearSelection && (
-            <button
-              type="button"
-              className="tutor-context-clear"
-              aria-label={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
-              title={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
-              onClick={onClearSelection}
-            >
-              ×
-            </button>
-          )}
-        </span>
-      ) : autoCodeActive && autoCodePath ? (
-        <span className="tutor-context-chip is-auto-code">
-          <span>{autoCodePath} · 已自动附带本步代码</span>
-          {onDismissAutoCode && (
-            <button
-              type="button"
-              className="tutor-context-clear"
-              aria-label="取消自动附带本步代码"
-              title="取消自动附带本步代码"
-              onClick={onDismissAutoCode}
-            >
-              ×
-            </button>
-          )}
-        </span>
-      ) : (
-        <span className="tutor-context-chip">
-          {plainReading ? stepLabel : `${fileLabel} · ${stepLabel}`}
-        </span>
-      )}
-      {!showingGraph && !nodeContext && hasLessonContent && (
-        includeLessonContext ? (
-          <span className="tutor-context-chip is-lesson">
-            <span>附带本章内容</span>
-            {onToggleLessonContext && (
+            {trimmed && (
+              <span className="tutor-context-chip is-selection">
+                <span>已引用正文 · {chars} 字</span>
+                {onClearSelection && (
+                  <button
+                    type="button"
+                    className="tutor-context-clear"
+                    aria-label="清除引用选区"
+                    title="清除引用选区"
+                    onClick={onClearSelection}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            )}
+          </>
+        ) : trimmed ? (
+          <span className="tutor-context-chip is-selection">
+            <span>
+              {selectionSource === "reading"
+                ? `已引用正文 · ${chars} 字`
+                : `${fileLabel} · 已选 ${lines} 行（${chars} 字）`}
+            </span>
+            {onClearSelection && (
               <button
                 type="button"
                 className="tutor-context-clear"
-                aria-label="取消附带本章内容"
-                title="本步暂不附带本章内容"
-                onClick={() => onToggleLessonContext(false)}
+                aria-label={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
+                title={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
+                onClick={onClearSelection}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        ) : autoCodeActive && autoCodePath ? (
+          <span className="tutor-context-chip is-auto-code">
+            <span>{autoCodePath} · 已自动附带本步代码</span>
+            {onDismissAutoCode && (
+              <button
+                type="button"
+                className="tutor-context-clear"
+                aria-label="取消自动附带本步代码"
+                title="取消自动附带本步代码"
+                onClick={onDismissAutoCode}
               >
                 ×
               </button>
             )}
           </span>
         ) : (
-          <button
-            type="button"
-            className="tutor-context-chip is-lesson-off"
-            title="重新附带本章内容供导师参考"
-            onClick={() => onToggleLessonContext?.(true)}
+          <span className="tutor-context-chip">
+            {plainReading ? stepLabel : `${fileLabel} · ${stepLabel}`}
+          </span>
+        )}
+        {!showingGraph && !nodeContext && hasLessonContent && (
+          includeLessonContext ? (
+            <span className="tutor-context-chip is-lesson">
+              <span>附带本章内容</span>
+              {onToggleLessonContext && (
+                <button
+                  type="button"
+                  className="tutor-context-clear"
+                  aria-label="取消附带本章内容"
+                  title="本步暂不附带本章内容"
+                  onClick={() => onToggleLessonContext(false)}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="tutor-context-chip is-lesson-off"
+              title="重新附带本章内容供导师参考"
+              onClick={() => onToggleLessonContext?.(true)}
+            >
+              + 附带本章内容
+            </button>
+          )
+        )}
+        {boundLocal && (
+          <span
+            className={`tutor-context-chip ${actualMode === "real" ? "is-external-send" : "is-local-only"}`}
+            title={
+              actualMode === "real"
+                ? `已选择 ${providerLabel || "真实模型"}，仅发送当前选区或本步代码片段，不会自动写盘`
+                : "当前为本机离线模拟模式，代码不会发送到外部服务"
+            }
           >
-            + 附带本章内容
-          </button>
-        )
-      )}
-      {boundLocal && (
-        <span
-          className={`tutor-context-chip ${actualMode === "real" ? "is-external-send" : "is-local-only"}`}
-          title={
-            actualMode === "real"
-              ? `已选择 ${providerLabel || "真实模型"}，仅发送当前选区或本步代码片段，不会自动写盘`
-              : "当前为本机离线模拟模式，代码不会发送到外部服务"
-          }
-        >
-          {actualMode === "real"
-            ? `本机文件 · 仅发送选区/当前片段至 ${providerLabel || "真实模型"}`
-            : "本机文件 · 仅本机离线"}
-        </span>
-      )}
-      {!nodeContext && !showingGraph && testSummary && (
-        <span
-          className={`tutor-context-chip ${testPassed ? "is-test-pass" : "is-test-fail"}`}
-          title={testSummary}
-        >
-          {testPassed ? "测试 · 已通过" : "测试 · 未通过"}
-        </span>
-      )}
-      {projectDigest && !showingGraph && (
-        <span
-          className="tutor-context-chip is-project"
-          title={
-            includeFullProjectDigest
-              ? `${projectDigest.sourceRef} · 每轮附带全部核心源码摘要`
-              : `${projectDigest.sourceRef} · 默认仅注入目录树与文件索引，可用 @文件名 点读源码`
-          }
-        >
-          {includeFullProjectDigest
-            ? `全量源码 · ${projectDigest.files.length} 个文件`
-            : `已索引 ${projectDigest.files.length} 个项目文件`}
-        </span>
-      )}
-      {references && references.map((item) => {
-        const key = referenceOptionKey(item);
-        return (
-          <span key={key} className="tutor-context-chip is-reference" title={item.sublabel ? `${item.sublabel} · ${item.label}` : item.label}>
-            <span>@{item.label}</span>
-            {onRemoveReference && (
-              <button
-                type="button"
-                className="tutor-context-clear"
-                aria-label={`移除引用 ${item.label}`}
-                title={`移除引用 ${item.label}`}
-                onClick={() => onRemoveReference(key)}
-              >
-                ×
-              </button>
+            {actualMode === "real"
+              ? `本机文件 · 仅发送选区/当前片段至 ${providerLabel || "真实模型"}`
+              : "本机文件 · 仅本机离线"}
+          </span>
+        )}
+        {!nodeContext && !showingGraph && testSummary && (
+          <span
+            className={`tutor-context-chip ${testPassed ? "is-test-pass" : "is-test-fail"}`}
+            title={testSummary}
+          >
+            <span>{testPassed ? "测试 · 已通过" : "测试 · 未通过"}</span>
+            <button type="button" className="tutor-context-clear" aria-label="移除测试结果" onClick={onDismissTest}>×</button>
+          </span>
+        )}
+        {projectDigest && !showingGraph && (
+          <span
+            className="tutor-context-chip is-project"
+            title={
+              includeFullProjectDigest
+                ? `${projectDigest.sourceRef} · 每轮附带全部核心源码摘要`
+                : `${projectDigest.sourceRef} · 默认仅注入目录树与文件索引，可用 @文件名 点读源码`
+            }
+          >
+            <span>{includeFullProjectDigest
+              ? `全量源码 · ${projectDigest.files.length} 个文件`
+              : `已索引 ${projectDigest.files.length} 个项目文件`}</span>
+            {includeFullProjectDigest && (
+              <button type="button" className="tutor-context-clear" aria-label="改为仅附带项目索引" onClick={onUseProjectIndex}>×</button>
             )}
           </span>
-        );
-      })}
-    </div>
+        )}
+        {references && references.map((item) => {
+          const key = referenceOptionKey(item);
+          return (
+            <span key={key} className="tutor-context-chip is-reference" title={item.sublabel ? `${item.sublabel} · ${item.label}` : item.label}>
+              <span>@{item.label}</span>
+              {onRemoveReference && (
+                <button
+                  type="button"
+                  className="tutor-context-clear"
+                  aria-label={`移除引用 ${item.label}`}
+                  title={`移除引用 ${item.label}`}
+                  onClick={() => onRemoveReference(key)}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {children}
+      </div>
+    </details>
   );
 }

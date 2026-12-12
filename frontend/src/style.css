@@ -2372,31 +2372,6 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   font-size: var(--fs-xs);
   color: var(--muted);
 }
-.tutor-offline-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  background: var(--warning-surface);
-  border-bottom: 1px solid #fde68a;
-  color: var(--warning);
-  font-size: var(--fs-xs);
-  line-height: 1.45;
-  flex-shrink: 0;
-}
-.tutor-offline-banner span {
-  min-width: 0;
-}
-.tutor-offline-config-btn {
-  flex-shrink: 0;
-  padding: 2px 9px;
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--accent-strong);
-  background: var(--surface);
-  border-color: var(--control-hover-line);
-}
 .settings-cache-section {
   margin-top: 12px;
   padding-top: 10px;
@@ -3042,32 +3017,6 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   padding: 14px;
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
 }
-.tutor-welcome-card {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--selection) 46%, var(--surface)) 0%,
-    var(--surface) 58%
-  );
-  border-color: color-mix(in srgb, var(--control-hover-line) 58%, var(--line));
-}
-.tutor-welcome-head {
-  display: grid;
-  gap: 3px;
-  margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--control-hover-line) 35%, var(--line));
-}
-.tutor-welcome-context {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text);
-  line-height: 1.45;
-}
-.tutor-welcome-digest {
-  font-size: var(--fs-xs);
-  color: var(--accent-strong);
-}
 .tutor-graph-eyebrow {
   display: block;
   color: var(--accent);
@@ -3160,7 +3109,23 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+.tutor-attachments {
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.tutor-attachments summary {
+  cursor: pointer;
+  padding-block: 4px;
+  color: var(--accent-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tutor-attachments[open] summary { white-space: normal; }
 .tutor-context-bar {
+  max-height: 23vh;
+  overflow: auto;
+  padding: 3px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

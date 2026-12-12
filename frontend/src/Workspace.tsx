@@ -1926,6 +1926,7 @@ export function Workspace() {
           workspace={workspace} project={project} offlineOnly={project !== builtin}
           projectDigest={activeProjectDigest}
           includeFullProjectDigest={includeFullProjectDigest}
+          onUseProjectIndex={() => setIncludeFullProjectDigestFor(activeDigestScope, false)}
           referenceOptions={tutorReferenceOptions}
           saveNoteTargets={saveNoteTargets}
           onSaveToNote={handleSaveReplyToNote}
