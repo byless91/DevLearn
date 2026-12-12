@@ -476,7 +476,10 @@ def test_builtin_zone_incremental_edit_lock_and_persistence(tmp_path, monkeypatc
         assert node_study.json()["title"] == "我的提示词清单"
         assert client.put(
             "/api/knowledge/nodes/vibe-coding/my-idea",
-            json={"markdown": "## 我的笔记\n\n每次改动前先写验收标准。", "resources": []},
+            json={
+                "revision": client.get("/api/knowledge/nodes/vibe-coding/my-idea").json()["revision"],
+                "markdown": "## 我的笔记\n\n每次改动前先写验收标准。", "resources": [],
+            },
         ).status_code == 200
         assert client.post(
             "/api/knowledge/tags",
@@ -557,7 +560,10 @@ def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_pa
 
         assert client.put(
             f"/api/knowledge/nodes/{zone_id}/root",
-            json={"markdown": "## 自定义微课\n\n随专区一并删除。", "resources": []},
+            json={
+                "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
+                "markdown": "## 自定义微课\n\n随专区一并删除。", "resources": [],
+            },
         ).status_code == 200
         assert client.post(
             "/api/knowledge/tags",

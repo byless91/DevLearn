@@ -83,7 +83,7 @@ export function Workspace() {
     }),
     [initialZone],
   );
-  const { route, navigate } = useHashRoute(initialFallback);
+  const { route, navigate, guard, requestLeave, confirming, saving, failure, decide } = useHashRoute(initialFallback);
   const routeRef = useRef<HashRoute>(route);
   routeRef.current = route;
   const contentVisible = route.kind === "content";
@@ -316,6 +316,7 @@ export function Workspace() {
   useEffect(() => {
     if (route.kind !== "author" && authorRef.current) {
       setAuthor(undefined);
+      setDraftReload((value) => value + 1);
     }
     if (route.kind !== "graph") {
       graphSelfSyncedRef.current = null;
@@ -1542,7 +1543,7 @@ export function Workspace() {
         className="app-zone-select"
         aria-label="切换学习专区"
         value={activeZone}
-        onChange={(event) => selectZone(event.target.value)}
+        onChange={(event) => { const id = event.target.value; requestLeave(() => selectZone(id)); }}
       >
         {zones.map((item) => (
           <option key={item.id} value={item.id}>
@@ -1562,7 +1563,7 @@ export function Workspace() {
         contextLabel={headerContext}
         actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
         actionRef={contentVisible ? contentBack : undefined}
-        onAction={contentVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? returnToGraphFromNode : undefined}
+        onAction={contentVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? () => requestLeave(returnToGraphFromNode) : undefined}
       />
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         <div className="mobilebar-tabs">
@@ -1583,7 +1584,7 @@ export function Workspace() {
           <button
             className="rail-link"
             aria-pressed={!graphVisible && !contentVisible && !nodeStudyTarget}
-            onClick={() => {
+            onClick={() => requestLeave(() => {
               setPanel("学习");
               navigate({
                 kind: "course",
@@ -1592,20 +1593,20 @@ export function Workspace() {
                 step: project ? step : "",
                 tab,
               });
-            }}
+            })}
           >
             学习
           </button>
-          <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => showGraph()}>知识关系图谱</button>
+          <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => requestLeave(() => showGraph())}>知识关系图谱</button>
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
-            onClick={openContent}>课程与内容</button>
+            onClick={() => requestLeave(openContent)}>课程与内容</button>
         </div>
         {nodeStudyActive ? (
           <NodeStudyRail
             node={nodeStudy}
             loading={nodeStudyLoading}
-            onSelectNeighbor={(nextId) => nodeStudyTarget && openNodeStudy(nodeStudyTarget.packId, nextId)}
-            onOpenLesson={(id, owner, version) => openProject(owner, id, version)}
+            onSelectNeighbor={(nextId) => nodeStudyTarget && requestLeave(() => openNodeStudy(nodeStudyTarget.packId, nextId))}
+            onOpenLesson={(id, owner, version) => requestLeave(() => openProject(owner, id, version))}
           />
         ) : !(graphVisible && !contentVisible) && course && (() => {
           const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
@@ -1765,6 +1766,7 @@ export function Workspace() {
         </div>
         {nodeStudyActive && (
           <NodeStudyMain
+            guard={guard}
             node={nodeStudy}
             loading={nodeStudyLoading}
             error={nodeStudyError}
@@ -2033,7 +2035,20 @@ export function Workspace() {
         </div>
       )}
     </div>
+    {confirming && <dialog className="app-dialog" aria-label="处理未保存编辑"
+      ref={(dialog) => { if (dialog && !dialog.open) dialog.showModal(); }}
+      onCancel={(event) => { event.preventDefault(); void decide("stay"); }}>
+      <p>离开前怎样处理未保存的编辑？</p>
+      {failure && <p role="alert">{failure}</p>}
+      <div className="actions">
+        <button disabled={saving} onClick={() => void decide("stay")}>继续编辑</button>
+        <button disabled={saving} onClick={() => void decide("discard")}>放弃修改</button>
+        <button disabled={saving} className="primary" onClick={() => void decide("save")}>保存并离开</button>
+      </div>
+    </dialog>}
     {author && <Author
+      guard={guard}
+      requestLeave={requestLeave}
       key={author.id}
       initial={author}
       packs={packs}

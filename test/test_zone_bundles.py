@@ -228,6 +228,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         save_note = client.put(
             f"/api/knowledge/nodes/{zone_id}/root",
             json={
+                "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
                 "markdown": "## 分布式导论\n\n先理解节点故障与网络分区。",
                 "resources": [
                     {
@@ -513,6 +514,7 @@ def _create_rich_custom_zone_bundle(
         note_resp = client.put(
             f"/api/knowledge/nodes/{zone_id}/root",
             json={
+                "revision": client.get(f"/api/knowledge/nodes/{zone_id}/root").json()["revision"],
                 "markdown": note_markdown,
                 "resources": [
                     {

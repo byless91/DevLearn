@@ -2222,6 +2222,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoteRevision"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5525,9 +5542,19 @@
       },
       "NodeStudyUpdate": {
         "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
           "markdown": {
             "type": "string",
-            "maxLength": 32000,
             "title": "Markdown"
           },
           "resources": {
@@ -5595,6 +5622,10 @@
             "type": "array",
             "title": "Resources"
           },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "hasOverride": {
             "type": "boolean",
             "title": "Hasoverride"
@@ -5654,12 +5685,31 @@
           "summary",
           "markdown",
           "resources",
+          "revision",
           "hasOverride",
           "hasDefault",
           "neighbors",
           "lessons"
         ],
         "title": "NodeStudyView"
+      },
+      "NoteRevision": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NoteRevision"
       },
       "PackConfirmation": {
         "properties": {

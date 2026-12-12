@@ -1919,6 +1919,8 @@ export interface components {
         };
         /** NodeStudyUpdate */
         NodeStudyUpdate: {
+            /** Revision */
+            revision?: string | null;
             /** Markdown */
             markdown: string;
             /** Resources */
@@ -1945,6 +1947,8 @@ export interface components {
             markdown: string;
             /** Resources */
             resources: components["schemas"]["CourseResource"][];
+            /** Revision */
+            revision: string;
             /** Hasoverride */
             hasOverride: boolean;
             /** Hasdefault */
@@ -1961,6 +1965,11 @@ export interface components {
             /** Lessons */
             lessons: components["schemas"]["LessonLink"][];
             digest?: components["schemas"]["ProjectDigestView"] | null;
+        };
+        /** NoteRevision */
+        NoteRevision: {
+            /** Revision */
+            revision?: string | null;
         };
         /** PackConfirmation */
         PackConfirmation: {
@@ -4757,7 +4766,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NoteRevision"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

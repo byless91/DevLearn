@@ -1,3 +1,4 @@
+import { useUnsavedEdits, type EditGuard } from "./useHashRoute";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Knowledge } from "./Graph";
@@ -100,7 +101,9 @@ function handleCodeTabKey(
   requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
 }
 
-export function Author({ initial, packs, close, learn, settingsVersion = 0, onOpenSettings }: {
+export function Author({ guard, requestLeave, initial, packs, close, learn, settingsVersion = 0, onOpenSettings }: {
+  guard: EditGuard;
+  requestLeave: (action: () => void) => void;
   initial: Draft;
   packs: Pack[];
   close: () => void;
@@ -125,7 +128,6 @@ export function Author({ initial, packs, close, learn, settingsVersion = 0, onOp
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [latest, setLatest] = useState<Draft>();
-  const [leaving, setLeaving] = useState(false);
   const [dragging, setDragging] = useState<string>();
   const [dropAt, setDropAt] = useState<number>();
   const [showOutline, setShowOutline] = useState(false);
@@ -226,12 +228,7 @@ export function Author({ initial, packs, close, learn, settingsVersion = 0, onOp
       .catch((cause: Error) => { if (current) setKnowledgeError(cause.message); });
     return () => { current = false; };
   }, [document.knowledgePack, knowledgeRetry]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnsavedEdits(guard, dirty, busy, () => persist(true));
   useEffect(() => { if (picking) searchInput.current?.focus(); }, [picking !== undefined]);
   useEffect(() => {
     function handleSaveShortcut(event: KeyboardEvent) {
@@ -415,14 +412,11 @@ export function Author({ initial, packs, close, learn, settingsVersion = 0, onOp
       setSaved(result);
       setDocument(result.document);
       setLatest(undefined);
-      if (andClose) {
-        restoreFocusAfterSave.current = null;
-        close();
-      } else {
-        triggerSaveFeedback(result.revision);
-      }
+      if (!andClose) triggerSaveFeedback(result.revision);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "草稿保存失败，请重试");
+      const message = cause instanceof Error ? cause.message : "草稿保存失败，请重试";
+      setError(message);
+      return message;
     } finally {
       setSaving(false);
       setBusy(false);
@@ -660,7 +654,7 @@ export function Author({ initial, packs, close, learn, settingsVersion = 0, onOp
     <header className="author-header">
       <span className="brand author-brand" tabIndex={-1} ref={heading}><span className="brand-mark" aria-hidden="true" />DevLearn</span>
       <span className="author-header-divider" aria-hidden="true" />
-      <button className="author-back" disabled={busy} onClick={() => dirty ? setLeaving(true) : close()}>
+      <button className="author-back" disabled={busy} onClick={() => requestLeave(close)}>
         <span aria-hidden="true">←</span> 返回课程与内容
       </button>
       <div className="author-top-actions">
@@ -698,18 +692,10 @@ export function Author({ initial, packs, close, learn, settingsVersion = 0, onOp
           <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>
             {saved.publishedId ? "更新已发布课程" : "发布到本机"}
           </button>
-          {saved.publishedId && <button className="primary" disabled={busy} onClick={() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message))}>开始学习</button>}
+          {saved.publishedId && <button className="primary" disabled={busy} onClick={() => requestLeave(() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message)))}>开始学习</button>}
         </div>}
       </div>
     </header>
-    {leaving && <section className="author-alert" aria-label="处理未保存编辑">
-      <p>离开前怎样处理未保存的编辑？</p>
-      <div className="actions">
-        <button disabled={busy} onClick={() => void persist(true)}>保存后离开</button>
-        <button disabled={busy} onClick={close}>舍弃未保存编辑</button>
-        <button onClick={() => setLeaving(false)}>继续编辑</button>
-      </div>
-    </section>}
     {error && <section className="author-alert">
       <p role="alert">{error}</p>
       <button disabled={busy} onClick={() => void checkLatest()}>查看最新修订</button>

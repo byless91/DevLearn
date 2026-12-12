@@ -104,6 +104,7 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         saved = client.put(
             "/api/knowledge/nodes/agent-development/tools",
             json={
+                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
                 "markdown": "## 我的实战总结\n\n把工具当成带参数 schema 的外部函数。",
                 "resources": [
                     {
@@ -160,7 +161,7 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         assert "我的实战总结" in reloaded["markdown"]
         assert reloaded["digest"]["files"][0]["path"] == "README.md"
 
-        restored = client.delete("/api/knowledge/nodes/agent-development/tools")
+        restored = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools", json={"revision": reloaded["revision"]})
         assert restored.status_code == 200
         assert restored.json()["hasOverride"] is False
         assert "我的实战总结" not in restored.json()["markdown"]
@@ -203,7 +204,10 @@ def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, mo
         for nid in ("root", "cache"):
             assert client.put(
                 f"/api/knowledge/nodes/{zone_id}/{nid}",
-                json={"markdown": f"note for {nid}", "resources": []},
+                json={
+                    "revision": client.get(f"/api/knowledge/nodes/{zone_id}/{nid}").json()["revision"],
+                    "markdown": f"note for {nid}", "resources": [],
+                },
             ).status_code == 200
             assert client.post(
                 f"/api/knowledge/nodes/{zone_id}/{nid}/mastery",
@@ -259,7 +263,10 @@ def test_tutor_node_context_offline_real_and_progress_isolation(tmp_path, monkey
         assert len(long_markdown.encode("utf-8")) > 8192
         assert client.put(
             "/api/knowledge/nodes/agent-development/tools",
-            json={"markdown": long_markdown, "resources": []},
+            json={
+                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "markdown": long_markdown, "resources": [],
+            },
         ).status_code == 200
         assert client.post(
             "/api/knowledge/nodes/agent-development/tools/digest/sync",
@@ -368,7 +375,10 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
 
         saved = client.put(
             "/api/knowledge/nodes/agent-development/tools",
-            json={"markdown": "## 工具笔记\n\n记录一条个人笔记。", "resources": []},
+            json={
+                "revision": client.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "markdown": "## 工具笔记\n\n记录一条个人笔记。", "resources": [],
+            },
         )
         assert saved.status_code == 200, saved.text
 
@@ -381,7 +391,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert other_pack.status_code == 200
         assert other_pack.json()["notedNodeIds"] == []
 
-        reset = client.delete("/api/knowledge/nodes/agent-development/tools")
+        reset = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools", json={"revision": saved.json()["revision"]})
         assert reset.status_code == 200, reset.text
 
         after_reset = client.get("/api/knowledge/graph?pack=agent-development")
@@ -463,7 +473,10 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
         large_base = "a" * 31_500
         assert client.put(
             "/api/knowledge/nodes/agent-development/loop",
-            json={"markdown": large_base, "resources": []},
+            json={
+                "revision": client.get("/api/knowledge/nodes/agent-development/loop").json()["revision"],
+                "markdown": large_base, "resources": [],
+            },
         ).status_code == 200
         overflow = client.post(
             "/api/knowledge/nodes/agent-development/loop/append",
@@ -592,3 +605,36 @@ def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkey
         ).fetchone() == ("## 已有笔记",)
 
 
+
+def test_note_compare_and_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    path = "/api/knowledge/nodes/agent-development/tools"
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        initial = client.get(path).json()
+        draft = {"markdown": "个人编辑", "revision": initial["revision"]}
+        saved = client.put(path, json=draft)
+        assert saved.status_code == 200, saved.text
+        stale = client.put(path, json={**draft, "markdown": "第二个窗口"})
+        assert stale.status_code == 409, stale.text
+        assert "刷新" in client.put(path, json={"markdown": "旧页面"}).json()["detail"]
+        assert client.delete(path).status_code == 409
+        revision = saved.json()["revision"]
+        latest = client.post(path + "/append", json={"markdown": "导师摘记"}).json()
+        assert latest["revision"] != revision
+        assert client.put(path, json={**draft, "revision": revision}).status_code == 409
+        assert client.request("DELETE", path, json={"revision": revision}).status_code == 409
+        assert "导师摘记" in client.get(path).json()["markdown"]
+        for text, reason in [("中" * 11000, "32 KiB"), ("a" * 32001, "32000")]:
+            failure = client.put(path, json={"revision": latest["revision"], "markdown": text})
+            assert failure.status_code == 422 and reason in failure.json()["detail"]
+        mixed = "英😀" + "x" * 31998
+        result = client.put(path, json={"revision": latest["revision"], "markdown": mixed})
+        assert result.status_code == 200 and result.json()["markdown"] == mixed
+        changed = client.put(path, json={
+            "revision": result.json()["revision"], "markdown": mixed,
+            "resources": [{"title": "参考", "url": "https://example.org", "kind": "doc"}],
+        })
+        assert changed.status_code == 200 and changed.json()["revision"] != result.json()["revision"]
+        reset = client.request("DELETE", path, json={"revision": changed.json()["revision"]})
+        assert reset.json()["revision"] == initial["revision"]

@@ -1,6 +1,7 @@
 """Knowledge-node study pages: default docs, local personal overrides, and node-scoped project digests."""
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -49,6 +50,7 @@ class NodeStudyView(BaseModel):
     summary: str
     markdown: str
     resources: list[CourseResource]
+    revision: str
     hasOverride: bool
     hasDefault: bool
     mastered: bool = False
@@ -58,10 +60,14 @@ class NodeStudyView(BaseModel):
     digest: ProjectDigestView | None = None
 
 
-class NodeStudyUpdate(BaseModel):
+class NoteRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    markdown: str = Field(max_length=32_000)
+    revision: str | None = None
+
+
+class NodeStudyUpdate(NoteRevision):
+    markdown: str
     resources: list[CourseResource] = Field(default_factory=list, max_length=8)
 
     @field_validator("markdown")
@@ -69,8 +75,7 @@ class NodeStudyUpdate(BaseModel):
     def no_null_chars(cls, value: str) -> str:
         if "\0" in value:
             raise ValueError("知识点正文不能包含空字符")
-        if len(value.encode("utf-8")) > MAX_DOC_BYTES:
-            raise ValueError("知识点正文不能超过 32 KiB")
+        validate_note_size(value)
         return value
 
 
@@ -192,6 +197,28 @@ def _require_node(manager, pack_id: str, node_id: str):
     return graph, node
 
 
+def note_revision(markdown: str, resources: list[CourseResource], overridden: bool = True) -> str:
+    content = [markdown, [item.model_dump() for item in resources], overridden]
+    return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def validate_note_size(markdown: str) -> None:
+    limits = []
+    if len(markdown) > 32_000:
+        limits.append("32000 字符")
+    if len(markdown.encode("utf-8")) > MAX_DOC_BYTES:
+        limits.append("UTF-8 32 KiB")
+    if limits:
+        raise HTTPException(422, "正文超过" + "和".join(limits) + "上限，请精简后再保存。")
+
+
+def require_revision(current: NodeStudyView, revision: str | None) -> None:
+    if not revision:
+        raise HTTPException(409, "缺少编辑版本，请复制当前输入并刷新页面。")
+    if current.revision != revision:
+        raise HTTPException(409, "内容已更新。请先复制当前输入，再重新载入最新内容。")
+
+
 def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyView, dict | None]:
     graph, node = _require_node(manager, pack_id, node_id)
     db = manager.history.db
@@ -258,6 +285,7 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
         summary=node.summary,
         markdown=markdown,
         resources=resources,
+        revision=note_revision(markdown, resources, has_override),
         hasOverride=has_override,
         hasDefault=has_default,
         mastered=manager.history.is_node_mastered(pack_id, node_id),
@@ -275,59 +303,48 @@ async def get_node_study(pack_id: ContentId, node_id: NodeId, request: Request):
     return view
 
 
-@router.put("/{pack_id}/{node_id}", response_model=NodeStudyView)
-async def save_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudyUpdate, request: Request):
-    manager = request.app.state.manager
-    _require_node(manager, pack_id, node_id)
-    updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    encoded_resources = json.dumps([item.model_dump() for item in body.resources], ensure_ascii=False)
+def write_note(manager, pack_id: str, node_id: str, body: NodeStudyUpdate | NodeStudyAppend | NoteRevision):
+    db = manager.history.db
     try:
-        with manager.history.db:
-            manager.history.db.execute(
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current, _ = resolve_node_study(manager, pack_id, node_id)
+            if isinstance(body, NoteRevision):
+                require_revision(current, body.revision)
+            if isinstance(body, NodeStudyAppend):
+                stamp = datetime.now().astimezone().strftime("%m-%d %H:%M")
+                section = body.heading or f"导师要点（{stamp}）"
+                base = current.markdown.rstrip()
+                addition = f"### {section}\n\n{body.markdown.strip()}"
+                markdown = f"{base}\n\n---\n\n{addition}" if base else addition
+                validate_note_size(markdown)
+                resources = current.resources
+            elif isinstance(body, NodeStudyUpdate):
+                markdown, resources = body.markdown, body.resources
+            else:
+                db.execute("DELETE FROM knowledge_notes WHERE pack_id=? AND node_id=?", (pack_id, node_id))
+                return resolve_node_study(manager, pack_id, node_id)[0]
+            updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            encoded_resources = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
+            db.execute(
                 """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)
                 ON CONFLICT(pack_id, node_id) DO UPDATE SET
-                    markdown=excluded.markdown,
-                    resources=excluded.resources,
-                    updated_at=excluded.updated_at""",
-                (pack_id, node_id, body.markdown, encoded_resources, updated_at),
+                    markdown=excluded.markdown, resources=excluded.resources, updated_at=excluded.updated_at""",
+                (pack_id, node_id, markdown, encoded_resources, updated_at),
             )
+            return resolve_node_study(manager, pack_id, node_id)[0]
     except sqlite3.Error as exc:
-        raise HTTPException(503, "保存知识点内容失败，请重试") from exc
-    view, _ = resolve_node_study(manager, pack_id, node_id)
-    return view
+        raise HTTPException(503, "更新知识点内容失败，请重试") from exc
+
+
+@router.put("/{pack_id}/{node_id}", response_model=NodeStudyView)
+async def save_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudyUpdate, request: Request):
+    return write_note(request.app.state.manager, pack_id, node_id, body)
 
 
 @router.post("/{pack_id}/{node_id}/append", response_model=NodeStudyView)
 async def append_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudyAppend, request: Request):
-    manager = request.app.state.manager
-    current_view, _ = resolve_node_study(manager, pack_id, node_id)
-    stamp = datetime.now().astimezone().strftime("%m-%d %H:%M")
-    section_heading = body.heading or f"导师要点（{stamp}）"
-    base = current_view.markdown.rstrip()
-    snippet = body.markdown.strip()
-    addition = f"### {section_heading}\n\n{snippet}"
-    combined = f"{base}\n\n---\n\n{addition}" if base else addition
-    if len(combined.encode("utf-8")) > MAX_DOC_BYTES:
-        raise HTTPException(
-            422,
-            "追加后将超过 32 KiB 知识点正文上限，请先精简该知识点笔记后再保存",
-        )
-    updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    encoded_resources = json.dumps([item.model_dump() for item in current_view.resources], ensure_ascii=False)
-    try:
-        with manager.history.db:
-            manager.history.db.execute(
-                """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)
-                ON CONFLICT(pack_id, node_id) DO UPDATE SET
-                    markdown=excluded.markdown,
-                    resources=excluded.resources,
-                    updated_at=excluded.updated_at""",
-                (pack_id, node_id, combined, encoded_resources, updated_at),
-            )
-    except sqlite3.Error as exc:
-        raise HTTPException(503, "保存知识点笔记失败，请重试") from exc
-    view, _ = resolve_node_study(manager, pack_id, node_id)
-    return view
+    return write_note(request.app.state.manager, pack_id, node_id, body)
 
 
 @router.post("/{pack_id}/{node_id}/mastery", response_model=NodeStudyView)
@@ -348,19 +365,8 @@ async def set_node_mastery(
 
 
 @router.delete("/{pack_id}/{node_id}", response_model=NodeStudyView)
-async def reset_node_study(pack_id: ContentId, node_id: NodeId, request: Request):
-    manager = request.app.state.manager
-    _require_node(manager, pack_id, node_id)
-    try:
-        with manager.history.db:
-            manager.history.db.execute(
-                "DELETE FROM knowledge_notes WHERE pack_id=? AND node_id=?",
-                (pack_id, node_id),
-            )
-    except sqlite3.Error as exc:
-        raise HTTPException(503, "恢复默认知识点内容失败，请重试") from exc
-    view, _ = resolve_node_study(manager, pack_id, node_id)
-    return view
+async def reset_node_study(pack_id: ContentId, node_id: NodeId, request: Request, body: NoteRevision | None = None):
+    return write_note(request.app.state.manager, pack_id, node_id, body or NoteRevision())
 
 
 @router.get("/{pack_id}/{node_id}/digest", response_model=ProjectDigestView | None)

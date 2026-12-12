@@ -213,7 +213,10 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
         ).status_code == 200
         assert c.put(
             "/api/knowledge/nodes/agent-development/tools",
-            json={"markdown": "## 我的笔记\n\n保留不可删除", "resources": []},
+            json={
+                "revision": c.get("/api/knowledge/nodes/agent-development/tools").json()["revision"],
+                "markdown": "## 我的笔记\n\n保留不可删除", "resources": [],
+            },
         ).status_code == 200
         zone_resp = c.post("/api/zones", json={"title": "保留测试专区", "summary": "验证清空缓存不删专区"})
         assert zone_resp.status_code == 200, zone_resp.text

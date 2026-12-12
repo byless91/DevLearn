@@ -289,7 +289,7 @@ async function verifyAssistant(page, service) {
   await page.waitForFunction(() => document.activeElement?.textContent === "试学本章");
   await page.getByText("有未保存编辑", { exact: true }).waitFor();
   await button(page, "返回课程与内容").press("Enter");
-  await button(page, "舍弃未保存编辑").press("Enter");
+  await button(page, "放弃修改").press("Enter");
   const settingsRoute = "**/api/settings/tutor";
   await page.route(settingsRoute, (route) => route.fulfill({
     status: 200,
@@ -2501,10 +2501,82 @@ async function verifyAutoPair(service) {
   console.log("P17-B #pair= auto-pairing checks passed", service.base);
 }
 
+async function verifyEditing(service) {
+  const page = await pair(service);
+  page.setDefaultTimeout(6500);
+  const content = page.url();
+  await button(page, "新建阅读课").press("Enter");
+  const title = page.getByLabel("章节名称");
+  await title.fill("跨历史保存");
+  const draft = page.url();
+  const confirm = page.getByRole("dialog", { name: "处理未保存编辑" });
+  await page.goBack();
+  await confirm.waitFor();
+  await page.waitForURL(draft);
+  assert.equal(await button(confirm, "继续编辑").evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await title.inputValue(), "跨历史保存");
+  await page.goBack();
+  await button(confirm, "保存并离开").click();
+  await page.waitForURL(content);
+  await page.goForward();
+  await title.waitFor();
+  assert.equal(await title.inputValue(), "跨历史保存");
+  await page.goto(service.base + "#/zone/agent-development/node/agent-development/tools");
+  await button(page, "编辑内容").click();
+  const original = page.url();
+  const input = page.getByLabel("知识点正文");
+  await input.fill("中".repeat(11000));
+  await page.getByText(/正文超过UTF-8/).waitFor();
+  assert.ok(await button(page, "保存内容").isDisabled());
+  await input.fill("a".repeat(32001));
+  await page.getByText(/正文超过32000/).waitFor();
+  await input.fill("中🧭abc");
+  await page.locator(".node-rail-neighbor").first().press("Enter");
+  await button(confirm, "继续编辑").click();
+  assert.equal(page.url(), original);
+  assert.equal(await input.inputValue(), "中🧭abc");
+  await page.route("**/knowledge/nodes/agent-development/tools", route => route.abort(), { times: 1 });
+  await page.locator(".node-rail-neighbor").first().click();
+  await button(confirm, "保存并离开").click();
+  await confirm.getByRole("alert").waitFor();
+  await page.screenshot({path:join(screenshots,"retry.png")});
+  await button(confirm, "保存并离开").click();
+  await page.waitForURL(url => url.href !== original);
+  await page.goBack();
+  await page.waitForURL(original);
+  await button(page, "编辑内容").click();
+  assert.equal(await input.inputValue(), "中🧭abc");
+  const other = await page.context().newPage();
+  await other.goto(original);
+  await button(other, "编辑内容").click();
+  await other.getByLabel("知识点正文").fill("另一窗口");
+  await button(other, "保存内容").click();
+  await button(other, "编辑内容").waitFor();
+  await input.fill("冲突内容");
+  await button(page, "保存内容").click();
+  await page.getByText(/内容已更新。请先复制/).waitFor();
+  assert.equal(await input.inputValue(), "冲突内容");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({path:join(screenshots,"conflict.png")});
+  await button(page, "放弃修改并重新载入").click();
+  await button(page, "编辑内容").click();
+  assert.equal(await input.inputValue(), "另一窗口");
+  await input.fill("放弃这一稿");
+  await page.goForward();
+  await confirm.waitFor();
+  await page.waitForURL(original);
+  await button(confirm, "放弃修改").click();
+  await page.waitForURL(url => url.href !== original);
+  await page.context().close();
+  console.log("P19-A author history, neighbor, limits, retry, two windows and forward discard passed", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (workbenchBaseline || workbenchVisual) {
+  if (process.argv.includes("--p19-a")) await verifyEditing(service);
+  else if (workbenchBaseline || workbenchVisual) {
     await verifyWorkbench(service);
     if (workbenchVisual) {
       await service.stop();
@@ -2530,7 +2602,7 @@ try {
   await page.getByText("已删除章节，保存草稿后生效。", { exact: true }).waitFor();
   assert.equal(await tempOutline.locator("li").count(), 1);
   await button(page, "返回课程与内容").press("Enter");
-  await button(page, "舍弃未保存编辑").press("Enter");
+  await button(page, "放弃修改").press("Enter");
   const draftSection = page.getByRole("region", { name: "阅读课草稿" });
   const tempDraftRow = draftSection.locator(".course-row").filter({ hasText: "未命名阅读课" });
   await button(tempDraftRow, "删除草稿").press("Enter");

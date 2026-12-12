@@ -2147,6 +2147,8 @@ summary { color: var(--muted); cursor: pointer; }
   border-radius: var(--radius-panel);
   box-shadow: 0 18px 48px rgba(24, 24, 27, 0.16);
 }
+dialog.app-dialog { margin: auto; width: min(440px, calc(100% - 32px)); color: inherit; }
+dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .app-dialog-header {
   display: flex;
   align-items: center;
@@ -4563,6 +4565,7 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
 }
 .node-study-editor-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -4570,6 +4573,9 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   color: var(--muted);
 }
 .node-study-editor-bar small {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
 }

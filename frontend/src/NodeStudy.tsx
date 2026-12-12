@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { useUnsavedEdits, type EditGuard } from "./useHashRoute";
+import { api, ApiError } from "./api";
 import { LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import {
   ProjectResourcesPanel,
@@ -110,6 +111,7 @@ export function NodeStudyRail({
 }
 
 export interface NodeStudyMainProps {
+  guard: EditGuard;
   node: NodeStudyData | null;
   loading: boolean;
   error: string;
@@ -123,6 +125,7 @@ export interface NodeStudyMainProps {
 }
 
 export function NodeStudyMain({
+  guard,
   node,
   loading,
   error,
@@ -134,14 +137,23 @@ export function NodeStudyMain({
   onIncludeFullProjectDigestChange,
   onQuoteToTutor,
 }: NodeStudyMainProps) {
-  const [editing, setEditing] = useState(false);
+  const [base, setBase] = useState<NodeStudyData>();
+  const editing = Boolean(base);
+  const [conflict, setConflict] = useState(false);
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [draftResources, setDraftResources] = useState<CourseResource[]>([]);
   const [busy, setBusy] = useState(false);
   const [masteryBusy, setMasteryBusy] = useState(false);
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState<string>();
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const dirty = Boolean(base && (draftMarkdown !== base.markdown
+    || JSON.stringify(draftResources) !== JSON.stringify(base.resources)));
+  const chars = [...draftMarkdown].length;
+  const bytes = new TextEncoder().encode(draftMarkdown).length;
+  const limits = [chars > 32000 && "32000 字符", bytes > 32768 && "UTF-8 32 KiB"].filter(Boolean);
+  const sizeError = limits.length ? `正文超过${limits.join("和")}上限，请精简后再保存。` : "";
+  useUnsavedEdits(guard, dirty, busy, saveEdit);
   const readingRef = useRef<HTMLElement | null>(null);
   const readingAsk = useReadingSelectionAsk(
     readingRef,
@@ -150,8 +162,9 @@ export function NodeStudyMain({
   );
 
   useEffect(() => {
-    setEditing(false);
-    setConfirmingReset(false);
+    setBase(undefined);
+    setConflict(false);
+    setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
   }, [node?.packId, node?.nodeId]);
@@ -167,7 +180,7 @@ export function NodeStudyMain({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) {
         event.preventDefault();
-        setConfirmingReset(false);
+        setConfirmingReset(undefined);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -194,28 +207,48 @@ export function NodeStudyMain({
     if (!node) return;
     setDraftMarkdown(node.markdown);
     setDraftResources(node.resources);
-    setConfirmingReset(false);
+    setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
-    setEditing(true);
+    setConflict(false);
+    setBase(node);
   }
 
   async function saveEdit() {
-    if (busy || !node) return;
+    if (sizeError) return sizeError;
+    if (busy || !base) return "当前无法保存，请稍后重试。";
     setBusy(true);
     setSaveError("");
     setNotice("");
     try {
       const updated: NodeStudyData = await api(
         nodePath,
-        { markdown: draftMarkdown, resources: draftResources },
+        { revision: base.revision, markdown: draftMarkdown, resources: draftResources },
         "PUT",
       );
       onUpdated(updated);
-      setEditing(false);
+      setBase(undefined);
       setNotice("知识点内容已保存。");
     } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : "保存知识点内容失败，请重试");
+      const message = cause instanceof Error ? cause.message : "保存知识点内容失败，请重试";
+      setConflict(cause instanceof ApiError && cause.status === 409);
+      setSaveError(message);
+      return message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reloadLatest() {
+    setBusy(true);
+    try {
+      onUpdated(await api(nodePath));
+      setBase(undefined);
+      setConflict(false);
+      setSaveError("");
+      setConfirmingReset(undefined);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "重新载入失败，请重试");
     } finally {
       setBusy(false);
     }
@@ -227,12 +260,14 @@ export function NodeStudyMain({
     setSaveError("");
     setNotice("");
     try {
-      const restored: NodeStudyData = await api(nodePath, {}, "DELETE");
+      const restored: NodeStudyData = await api(nodePath, { revision: confirmingReset }, "DELETE");
       onUpdated(restored);
-      setEditing(false);
-      setConfirmingReset(false);
+      setBase(undefined);
+      setConfirmingReset(undefined);
       setNotice(restored.hasDefault ? "已恢复内置默认教材。" : "已恢复默认知识点摘要。");
     } catch (cause) {
+      setConflict(cause instanceof ApiError && cause.status === 409);
+      setConfirmingReset(undefined);
       setSaveError(cause instanceof Error ? cause.message : "恢复默认内容失败，请重试");
     } finally {
       setBusy(false);
@@ -299,11 +334,11 @@ export function NodeStudyMain({
           <div className="node-study-actions">
             {editing ? (
               <>
-                <button type="button" className="primary" disabled={busy} onClick={() => void saveEdit()}>
+                <button type="button" className="primary" disabled={busy || Boolean(sizeError)} onClick={() => void saveEdit()}>
                   {busy ? "正在保存…" : "保存内容"}
                 </button>
-                <button type="button" disabled={busy} onClick={() => { setEditing(false); setSaveError(""); }}>
-                  取消
+                <button type="button" disabled={busy} onClick={() => { setBase(undefined); setSaveError(""); }}>
+                  {dirty ? "放弃修改" : "取消"}
                 </button>
               </>
             ) : (
@@ -317,10 +352,10 @@ export function NodeStudyMain({
                     type="button"
                     className="danger-ghost node-study-reset-btn"
                     disabled={busy || masteryBusy}
-                    aria-expanded={confirmingReset}
+                    aria-expanded={Boolean(confirmingReset)}
                     onClick={() => {
                       setSaveError("");
-                      setConfirmingReset((value) => !value);
+                      setConfirmingReset((value) => value ? undefined : node.revision);
                     }}
                   >
                     恢复默认
@@ -349,7 +384,7 @@ export function NodeStudyMain({
             <button
               type="button"
               disabled={busy}
-              onClick={() => setConfirmingReset(false)}
+              onClick={() => setConfirmingReset(undefined)}
             >
               取消
             </button>
@@ -371,18 +406,19 @@ export function NodeStudyMain({
         </div>
       )}
       {saveError && <p role="alert">{saveError}</p>}
+      {conflict && <button disabled={busy} onClick={() => void reloadLatest()}>{dirty ? "放弃修改并重新载入" : "重新载入最新内容"}</button>}
 
       {editing ? (
         <div className="node-study-editor">
           <div className="node-study-editor-bar">
             <span>Markdown 正文</span>
-            <small>{draftMarkdown.length} / 32000 字</small>
+            <small><span>{chars} / 32000 字符</span><span>UTF-8 {bytes} / 32768 字节</span></small>
           </div>
+          {sizeError && <p role="alert">{sizeError}</p>}
           <textarea
             aria-label="知识点正文"
             className="node-study-textarea"
             rows={16}
-            maxLength={32000}
             disabled={busy}
             value={draftMarkdown}
             placeholder="使用 Markdown 记录这个知识点的通俗理解、代码示例与避坑清单"
