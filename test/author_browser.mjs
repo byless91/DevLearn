@@ -2278,8 +2278,6 @@ async function verifyWorkbench(service) {
   await button(exportDialog, "MIT").click();
   assert.equal(await exportDialog.getByLabel("共享协议", { exact: true }).inputValue(), "MIT");
   const notesCheckbox = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
-  assert.equal(await notesCheckbox.isChecked(), true);
-  await notesCheckbox.uncheck();
   assert.equal(await notesCheckbox.isChecked(), false);
   assert.ok(await viewportFits());
   assert.ok(await exportDialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
@@ -2340,7 +2338,9 @@ async function verifyWorkbench(service) {
   await exportDialog.locator(".bundle-export-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
   await exportDialog.getByLabel("作者署名").fill("P16-B 端到端作者");
   const p16bNotesCheck = exportDialog.getByLabel(/包含知识点微课正文与参考资料/);
-  assert.equal(await p16bNotesCheck.isChecked(), true);
+  assert.equal(await p16bNotesCheck.isChecked(), false);
+  await p16bNotesCheck.check();
+  await exportDialog.getByText(/将包含个人修改、导师摘记/).waitFor();
   const [p16bDownload] = await Promise.all([
     page.waitForEvent("download"),
     button(exportDialog, "下载专区包（.zip）").click(),
@@ -2349,6 +2349,11 @@ async function verifyWorkbench(service) {
   await p16bDownload.saveAs(p16bZipPath);
   await page.keyboard.press("Escape");
   await exportDialog.waitFor({ state: "hidden" });
+  await button(page, "打开知识点学习").click();
+  await button(vibeNodeStudy, "编辑内容").click();
+  await vibeNodeStudy.getByLabel("知识点正文").fill("本机后来添加的内容");
+  await button(vibeNodeStudy, "保存内容").click();
+  await vibeNodeStudy.getByText("知识点内容已保存。", { exact: true }).waitFor();
 
   await button(page, "课程与内容").click();
   await button(catalog, "导入专区包").click();
@@ -2368,8 +2373,14 @@ async function verifyWorkbench(service) {
   await importPreview.locator(".bundle-import-course-list").getByText("链接驱动项目实战课", { exact: true }).waitFor();
   await importPreview.getByLabel("覆盖升级（保留已有章节进度与个人标签）").waitFor();
   const copyModeRadio = importPreview.getByLabel("另存为新专区副本");
-  await copyModeRadio.check();
   assert.equal(await copyModeRadio.isChecked(), true);
+  await importPreview.getByLabel(/覆盖升级/).check();
+  await importPreview.getByText(/1 个节点的笔记有差异.*Vibe Coding/).waitFor();
+  const replaceNotes = importPreview.getByLabel(/替换上述本地笔记/);
+  assert.equal(await replaceNotes.isChecked(), false);
+  await page.screenshot({ path: join(screenshots, "p19b-conflict.png") });
+  await replaceNotes.check();
+  await copyModeRadio.check();
   assert.ok(await viewportFits());
   assert.ok(await importPanel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   await page.screenshot({ path: join(screenshots, "p16b-import-preview-desktop.png") });

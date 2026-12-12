@@ -39,7 +39,7 @@ from .knowledge import (
     load_builtin_knowledge,
     resolve_knowledge_pack,
 )
-from .knowledge_notes import RESOURCES_COMMENT_RE, SLUG_RE, load_default_node_doc
+from .knowledge_notes import RESOURCES_COMMENT_RE, SLUG_RE, load_default_node_doc, note_revision
 from .packs import MAX_PACKS, PackInfo, resource_name
 from .zones import MAX_CUSTOM_ZONES, SLUG_PART_RE, _allocate_zone_id, _existing_ids
 
@@ -175,6 +175,8 @@ class ZoneBundlePreview(BaseModel):
     conflict: Literal["none", "builtin", "existing_custom"]
     existingTitle: str | None = None
     existingVersion: str | None = None
+    conflictingNotes: list[str]
+    removedNotes: list[str]
 
 
 class ZoneBundleConfirmRequest(BaseModel):
@@ -182,6 +184,7 @@ class ZoneBundleConfirmRequest(BaseModel):
 
     token: uuid.UUID
     mode: Literal["auto", "upgrade", "copy"] = "auto"
+    replaceNotes: bool = False
 
 
 class ZoneBundleInstalled(BaseModel):
@@ -225,7 +228,7 @@ class ZoneBundleExportRequest(BaseModel):
     homepage: str | None = Field(default=None, max_length=512)
     repository: str | None = Field(default=None, max_length=512)
     tags: list[str] = Field(default_factory=list, max_length=12)
-    includeNodeNotes: bool = True
+    includeNodeNotes: bool = False
     courseIds: list[ContentId] | None = None
 
     @field_validator("author", "license", mode="before")
@@ -644,6 +647,8 @@ class _PendingBundlePreview:
     source_kind: Literal["zip", "github"]
     source_ref: str
     parsed: _ParsedBundle
+    zone_revision: int | None
+    note_revisions: dict[str, str]
 
 
 def _preview_cache(manager) -> dict[uuid.UUID, _PendingBundlePreview]:
@@ -1106,6 +1111,15 @@ def _detect_zone_conflict(
     return "none", None, None
 
 
+def _local_note_state(db, zone_id: str):
+    entry = custom_zone_entry(db, zone_id)
+    if entry is None or zone_id in BUILTIN_GRAPHS:
+        return None, {}, {}
+    doc, revision = entry
+    notes = _load_override_notes(db, zone_id)
+    return revision, {k: note_revision(*v) for k, v in notes.items()}, {n.id: n.title for n in doc.nodes}
+
+
 def _store_bundle_preview(
     manager,
     owner: str,
@@ -1119,7 +1133,11 @@ def _store_bundle_preview(
     while len(cache) >= MAX_PREVIEW_ENTRIES:
         cache.pop(next(iter(cache)))
     token = uuid.uuid4()
+    revision, notes, titles = _local_note_state(manager.history.db, parsed.manifest.zoneId)
+    incoming = {node.id for node in parsed.zone_doc.nodes}
     cache[token] = _PendingBundlePreview(
+        zone_revision=revision,
+        note_revisions=notes,
         owner=owner,
         deadline=now + PREVIEW_TTL_SECONDS,
         source_kind=source_kind,
@@ -1142,6 +1160,9 @@ def _store_bundle_preview(
         conflict=conflict,
         existingTitle=existing_title,
         existingVersion=existing_version,
+        conflictingNotes=[titles.get(k, k) for k, digest in notes.items()
+                          if k in parsed.node_notes and digest != note_revision(*parsed.node_notes[k])],
+        removedNotes=[titles.get(k, k) for k in notes if k not in incoming],
     )
 
 
@@ -1269,6 +1290,13 @@ def confirm_zone_bundle(
 
     try:
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            if body.mode == "upgrade":
+                revision, notes, _ = _local_note_state(db, orig_zone_id)
+                if revision != pending.zone_revision or notes != pending.note_revisions:
+                    raise HTTPException(409, "专区或本地笔记在预览后已变化，请重新预览。")
+                if notes.keys() - {n.id for n in parsed.zone_doc.nodes}:
+                    raise HTTPException(409, "升级会移除有本地笔记的节点，请另存为新专区副本。")
             conflict, _, old_zone_version = _detect_zone_conflict(db, orig_zone_id)
             if conflict == "builtin":
                 if body.mode == "upgrade":
@@ -1419,6 +1447,8 @@ def confirm_zone_bundle(
                 )
 
             for node_id, (markdown, resources) in parsed.node_notes.items():
+                if upgraded and node_id in pending.note_revisions and not body.replaceNotes:
+                    continue
                 encoded_res = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
                 db.execute(
                     """INSERT INTO knowledge_notes VALUES(?,?,?,?,?)

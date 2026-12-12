@@ -7600,6 +7600,11 @@
             ],
             "title": "Mode",
             "default": "auto"
+          },
+          "replaceNotes": {
+            "type": "boolean",
+            "title": "Replacenotes",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7672,7 +7677,7 @@
           "includeNodeNotes": {
             "type": "boolean",
             "title": "Includenodenotes",
-            "default": true
+            "default": false
           },
           "courseIds": {
             "anyOf": [
@@ -7999,6 +8004,20 @@
               }
             ],
             "title": "Existingversion"
+          },
+          "conflictingNotes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflictingnotes"
+          },
+          "removedNotes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removednotes"
           }
         },
         "type": "object",
@@ -8011,7 +8030,9 @@
           "notedNodeCount",
           "courses",
           "pythonExerciseCount",
-          "conflict"
+          "conflict",
+          "conflictingNotes",
+          "removedNotes"
         ],
         "title": "ZoneBundlePreview"
       },

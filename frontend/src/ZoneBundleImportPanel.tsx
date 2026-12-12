@@ -25,7 +25,8 @@ export function ZoneBundleImportPanel({
   const [githubUrl, setGithubUrl] = useState("");
   const [selectedFileName, setSelectedFileName] = useState("");
   const [preview, setPreview] = useState<BundlePreview | null>(null);
-  const [conflictMode, setConflictMode] = useState<"upgrade" | "copy">("upgrade");
+  const [conflictMode, setConflictMode] = useState<"upgrade" | "copy">("copy");
+  const [replaceNotes, setReplaceNotes] = useState(false);
   const [installed, setInstalled] = useState<BundleInstalled | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
@@ -108,7 +109,8 @@ export function ZoneBundleImportPanel({
     try {
       const loaded: BundlePreview = await apiUploadBinary("/zones/bundles/preview/zip", file);
       setPreview(loaded);
-      setConflictMode(loaded.conflict === "builtin" ? "copy" : "upgrade");
+      setConflictMode("copy");
+      setReplaceNotes(false);
     } catch (cause) {
       setError(errorMessage(cause, "专区包解析失败，请确认文件格式有效。"));
     } finally {
@@ -141,7 +143,8 @@ export function ZoneBundleImportPanel({
         { timeoutMs: 35_000 },
       );
       setPreview(loaded);
-      setConflictMode(loaded.conflict === "builtin" ? "copy" : "upgrade");
+      setConflictMode("copy");
+      setReplaceNotes(false);
     } catch (cause) {
       setError(errorMessage(cause, "无法从该 GitHub 链接读取专区包，请核对仓库地址与路径。"));
     } finally {
@@ -162,7 +165,7 @@ export function ZoneBundleImportPanel({
           : preview.conflict === "builtin"
             ? "copy"
             : "auto";
-      const payload: BundleConfirmRequest = { token: preview.token, mode };
+      const payload: BundleConfirmRequest = { token: preview.token, mode, replaceNotes: mode === "upgrade" && replaceNotes };
       const result: BundleInstalled = await api("/zones/bundles/confirm", payload);
       activeTokenRef.current = null;
       setPreview(null);
@@ -395,7 +398,7 @@ export function ZoneBundleImportPanel({
                   name="bundle-conflict-mode"
                   value="upgrade"
                   checked={conflictMode === "upgrade"}
-                  disabled={busy}
+                  disabled={busy || preview.removedNotes.length > 0}
                   onChange={() => setConflictMode("upgrade")}
                 />
                 <span>覆盖升级（保留已有章节进度与个人标签）</span>
@@ -407,10 +410,21 @@ export function ZoneBundleImportPanel({
                   value="copy"
                   checked={conflictMode === "copy"}
                   disabled={busy}
-                  onChange={() => setConflictMode("copy")}
+                  onChange={() => { setConflictMode("copy"); setReplaceNotes(false); }}
                 />
                 <span>另存为新专区副本</span>
               </label>
+              {preview.removedNotes.length > 0 && <p role="alert">
+                升级会移除 {preview.removedNotes.length} 个有笔记的节点（{preview.removedNotes.join("、")}），请另存副本。
+              </p>}
+              {conflictMode === "upgrade" && preview.conflictingNotes.length > 0 && <>
+                <p>以下 {preview.conflictingNotes.length} 个节点的笔记有差异，默认保留本地内容。{preview.conflictingNotes.join("、")}</p>
+                <label className="bundle-import-radio">
+                  <input type="checkbox" checked={replaceNotes} disabled={busy}
+                    onChange={(event) => setReplaceNotes(event.target.checked)} />
+                  <span>用包内正文和参考资料替换上述本地笔记</span>
+                </label>
+              </>}
             </fieldset>
           )}
 

@@ -22,7 +22,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
   const [license, setLicense] = useState("CC-BY-4.0");
   const [version, setVersion] = useState("1.0.0");
   const [homepage, setHomepage] = useState("");
-  const [includeNodeNotes, setIncludeNodeNotes] = useState(true);
+  const [includeNodeNotes, setIncludeNodeNotes] = useState(false);
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
 
   const [exporting, setExporting] = useState(false);
@@ -52,7 +52,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
         if (!current) return;
         setSummary(loaded);
         setVersion(loaded.version);
-        setIncludeNodeNotes(true);
+        setIncludeNodeNotes(false);
         setSelectedCourseIds(loaded.courses.map((item) => item.id));
       })
       .catch((cause) => {
@@ -204,7 +204,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
             <fieldset className="bundle-export-courses">
               <legend>打包的已发布课程（未发布草稿不导出）</legend>
               {summary.courses.length === 0 ? (
-                <p className="bundle-export-empty">当前仅导出知识图谱与微课。</p>
+                <p className="bundle-export-empty">当前没有可导出的已发布课程。</p>
               ) : (
                 <ul className="bundle-export-course-list">
                   {summary.courses.map((item) => {
@@ -249,6 +249,11 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
                 包含知识点微课正文与参考资料（{summary.notedNodeCount} 个节点）
               </span>
             </label>
+            <p className="bundle-export-empty">
+              {includeNodeNotes
+                ? "将包含个人修改、导师摘记与自定义链接。分享前请检查正文和参考资料。"
+                : "不含微课正文与参考资料。已发布课程按上方选择导出。"}
+            </p>
 
             <div className="settings-two-col">
               <label>
@@ -325,7 +330,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
             </label>
 
             <div className="bundle-export-privacy" role="note">
-              <strong>隐私自动脱敏</strong>
+              <strong>导出范围</strong>
               <p>{summary.privacyNotice}</p>
             </div>
 

@@ -2671,6 +2671,11 @@ export interface components {
              * @enum {string}
              */
             mode: "auto" | "upgrade" | "copy";
+            /**
+             * Replacenotes
+             * @default false
+             */
+            replaceNotes: boolean;
         };
         /** ZoneBundleExportRequest */
         ZoneBundleExportRequest: {
@@ -2694,7 +2699,7 @@ export interface components {
             tags?: string[];
             /**
              * Includenodenotes
-             * @default true
+             * @default false
              */
             includeNodeNotes: boolean;
             /** Courseids */
@@ -2812,6 +2817,10 @@ export interface components {
             existingTitle?: string | null;
             /** Existingversion */
             existingVersion?: string | null;
+            /** Conflictingnotes */
+            conflictingNotes: string[];
+            /** Removednotes */
+            removedNotes: string[];
         };
         /** ZoneCreate */
         ZoneCreate: {
