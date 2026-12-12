@@ -7,6 +7,9 @@ import logging
 import time
 from pathlib import Path
 
+from .course import BUILTIN_PROJECT, Manifest, course_scope
+from .workspaces import DEMO_IDS
+
 LOG_REASONS = {
     "cancelled", "worker_exited", "model_timeout", "provider_error", "provider_auth",
     "rate_limit", "provider_network", "missing_credential", "model_unavailable",
@@ -315,6 +318,17 @@ class History:
             "SELECT signature,view FROM runs WHERE request_key=?", (str(key),)
         ).fetchone()
         return (row[0], json.loads(row[1])) if row else None
+
+    def completed_lessons(self, manifests: list[Manifest]) -> set[tuple[str, str]]:
+        """Only current versions and live workspaces contribute to the graph."""
+        bound = {row[0] for row in self.db.execute("SELECT id FROM bindings")}
+        scopes = {
+            course_scope(course, workspace): course.id
+            for course in manifests
+            for workspace in (DEMO_IDS | bound if course.id == BUILTIN_PROJECT else DEMO_IDS)
+        }
+        rows = self.db.execute("SELECT workspace, step FROM progress WHERE status='completed'")
+        return {(scopes[scope], step) for scope, step in rows if scope in scopes}
 
     def progress(self, workspace):
         return dict(

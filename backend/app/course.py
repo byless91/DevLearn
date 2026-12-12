@@ -209,6 +209,10 @@ def read_asset(root: Path, reference: str, directory: str, suffix: str) -> str:
     return content
 
 
+def course_scope(manifest: Manifest, workspace: str) -> str:
+    return workspace if manifest.id == BUILTIN_PROJECT else f"{manifest.id}/{manifest.version}/{workspace}"
+
+
 class Course:
     def __init__(self, directory: Path = PACK_DIR, *, snapshot: dict[str, str] | None = None, readonly: bool = False):
         if snapshot is None:
@@ -277,7 +281,7 @@ class Course:
         )
 
     def storage_scope(self, workspace: str):
-        return workspace if self.built_in else f"{self.manifest.id}/{self.manifest.version}/{workspace}"
+        return course_scope(self.manifest, workspace)
 
     def snapshot(
         self, workspace: Workspace, step_id: StepId, selection: str, version: int

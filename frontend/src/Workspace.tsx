@@ -755,6 +755,7 @@ export function Workspace() {
       } else if (operation === "unbind" && binding) {
         await api("/workspaces/" + binding.id + "/unbind", {});
         setBindings((items) => items.filter((item) => item.id !== binding.id));
+        setGraphRetry(value => value + 1);
         buffers.current.delete(bufferKey);
         chooseWorkspace("practice-a");
         showBindingForm(false);
@@ -1266,6 +1267,7 @@ export function Workspace() {
       await api("/progress", { workspace, step, packVersion: course.version,
         ...(project === builtin ? {} : { project }) });
       updateProgress(project, workspace, step, course.version, "completed");
+      setGraphRetry(value => value + 1);
       setCompletion((last) => last?.key === lessonKey ? undefined : last);
     } catch (error) {
       setCompletion((last) => last?.key === lessonKey
@@ -1317,17 +1319,6 @@ export function Workspace() {
       setRight((value) => clampWidth(value - stepPx, RIGHT_MIN, rightMax));
     }
   }
-
-  const completedLessons = useMemo(() => {
-    const completed = new Set<string>();
-    for (const view of Object.values(views)) {
-      if (!view) continue;
-      for (const [lessonId, state] of Object.entries(view.progress)) {
-        if (state === "completed") completed.add(`${view.id}::${lessonId}`);
-      }
-    }
-    return completed;
-  }, [views]);
 
   const lessonSummaries = useMemo(
     () => course?.lessons.map((item) => ({ id: item.id, title: item.title })),
@@ -1747,7 +1738,6 @@ export function Workspace() {
           </div>}
           {!knowledge && !graphError && <p role="status">正在加载知识图谱…</p>}
           {graphOpened && knowledge && <Graph key={knowledge.packId} data={knowledge}
-            completedLessons={completedLessons}
             tutorOpen={graphTutorOpen}
             onToggleTutor={() => {
               setGraphTutorOpen((open) => {
@@ -1779,11 +1769,6 @@ export function Workspace() {
             node={nodeStudy}
             loading={nodeStudyLoading}
             error={nodeStudyError}
-            courseMastered={Boolean(
-              nodeStudy
-              && nodeStudy.lessons.length > 0
-              && nodeStudy.lessons.every((lesson) => completedLessons.has(`${lesson.project}::${lesson.id}`)),
-            )}
             onRetry={() => setNodeStudyRetry((value) => value + 1)}
             onUpdated={(next) => {
               setNodeStudy(next);

@@ -53,6 +53,11 @@ def test_workspace_lifecycle(tmp_path, monkeypatch):
         pair(client)
         assert client.get("/api/workspaces").json() == [binding]
         assert client.get(endpoint + "/file").status_code == 200
+        assert client.post("/api/progress", json={
+            "workspace": binding["id"], "step": "tools", "packVersion": "1.0.0",
+        }).status_code == 200
+        graph = "/api/knowledge/graph"
+        assert "await" in client.get(graph).json()["courseMasteredNodeIds"]
         moved = tmp_path / "moved"
         root.rename(moved)
         root.mkdir()
@@ -60,6 +65,7 @@ def test_workspace_lifecycle(tmp_path, monkeypatch):
         assert client.get(endpoint + "/file").status_code == 409
         assert client.post(endpoint + "/unbind", json={}).status_code == 200
         assert client.get(endpoint + "/file").status_code == 404
+        assert "await" not in client.get(graph).json()["courseMasteredNodeIds"]
         rebound = confirm(client, preview(client, root, "read")).json()
         assert rebound["id"] != binding["id"] and not rebound["writable"]
     assert (moved / "loop.py").is_file() and path.read_text() == "unrelated"

@@ -15,6 +15,44 @@ from test_security import BASE
 from test_workspaces import pair
 
 
+def test_course_mastery_persisted_across_workspaces_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    graph = "/api/knowledge/graph"
+    node = "/api/knowledge/nodes/agent-development/"
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert confirm(c, c.post("/api/packs/preview", json={"bundled": "agent-trace"})).status_code == 200
+
+        def complete(project, step, workspace):
+            assert c.post("/api/progress", json={
+                "project": project, "packVersion": "1.0.0", "workspace": workspace, "step": step,
+            }).status_code == 200
+
+        assert c.post(node + "stream/mastery", json={"mastered": True}).status_code == 200
+        complete("agent-trace", "first-response", "practice-a")
+        assert c.get(graph).json()["courseMasteredNodeIds"] == ["stream"]
+        removed = c.post(node + "stream/mastery", json={"mastered": False}).json()
+        assert removed["courseMastered"] and not removed["mastered"]
+        complete("mini-agent", "tools", "practice-b")
+        complete("mini-agent", "guardrails", "practice-a")
+        assert not c.get(node + "tools").json()["courseMastered"]
+        complete("agent-trace", "tools", "practice-b")
+        assert c.get(node + "tools").json()["courseMastered"]
+        assert not c.get(node + "python").json()["courseMastered"]
+
+    # Old-version rows must not satisfy a current link if no progress was migrated.
+    with sqlite3.connect(tmp_path / "learning.db") as db:
+        db.execute("UPDATE progress SET workspace='agent-trace/0.9.0/practice-b' "
+                   "WHERE workspace='agent-trace/1.0.0/practice-b' AND step='tools'")
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert c.get(node + "stream").json()["courseMastered"]
+        after = c.get(graph).json()
+        assert "stream" in after["courseMasteredNodeIds"]
+        assert "tools" not in after["courseMasteredNodeIds"]
+        assert not after["masteredNodeIds"]
+
+
 def test_graph_and_course_links(client):
     response = client.get("/api/knowledge/graph")
     assert response.status_code == 200, response.text

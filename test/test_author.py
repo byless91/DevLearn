@@ -111,6 +111,7 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         # P11-A: in-place edit, assistant review prep, and re-publication bumps patch version while preserving chapter progress.
         document["title"] = "本机阅读课（修订版）"
         chapter["markdown"] = "请求 B 对应结果 B（已补充说明）。"
+        chapter["knowledgeIds"] = ["tools", "python"]
         updated_draft = client.post(path, json={"document": document, "revision": 3})
         assert updated_draft.status_code == 200, updated_draft.text
         assert updated_draft.json()["revision"] == 4
@@ -133,6 +134,9 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert updated_view["title"] == "本机阅读课（修订版）"
         assert "已补充说明" in updated_view["lessons"][0]["markdown"]
         assert updated_view["progress"][chapter["id"]] == "completed"
+        graph = client.get("/api/knowledge/graph").json()
+        assert "python" in graph["courseMasteredNodeIds"]
+        assert graph["lessons"]["python"][0]["packVersion"] == "1.0.1"
     with TestClient(app, base_url=BASE) as client:
         pair(client)
         assert client.get("/api/runs/" + old["runId"]).json() == old

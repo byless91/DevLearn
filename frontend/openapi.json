@@ -5112,6 +5112,14 @@
             "type": "array",
             "title": "Masterednodeids"
           },
+          "courseMasteredNodeIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "title": "Coursemasterednodeids"
+          },
           "lockedNodeIds": {
             "items": {
               "type": "string"
@@ -5637,6 +5645,11 @@
           "mastered": {
             "type": "boolean",
             "title": "Mastered",
+            "default": false
+          },
+          "courseMastered": {
+            "type": "boolean",
+            "title": "Coursemastered",
             "default": false
           },
           "updatedAt": {

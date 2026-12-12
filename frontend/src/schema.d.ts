@@ -1775,6 +1775,8 @@ export interface components {
             notedNodeIds?: string[];
             /** Masterednodeids */
             masteredNodeIds?: string[];
+            /** Coursemasterednodeids */
+            courseMasteredNodeIds?: string[];
             /** Lockednodeids */
             lockedNodeIds?: string[];
             /** Lockededgeids */
@@ -1958,6 +1960,11 @@ export interface components {
              * @default false
              */
             mastered: boolean;
+            /**
+             * Coursemastered
+             * @default false
+             */
+            courseMastered: boolean;
             /** Updatedat */
             updatedAt?: string | null;
             /** Neighbors */

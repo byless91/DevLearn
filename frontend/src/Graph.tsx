@@ -329,7 +329,6 @@ function NodeTags({ groups, names, busy, change }: {
 
 type Props = {
   data: Knowledge;
-  completedLessons?: Set<string>;
   tutorOpen?: boolean;
   onToggleTutor?: () => void;
   open: (step: string, project: string, packVersion: string) => void;
@@ -346,7 +345,7 @@ type Props = {
 };
 
 export function Graph({
-  data, completedLessons, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
+  data, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
   onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [],
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -399,17 +398,7 @@ export function Graph({
   const lastAppliedTargetRef = useRef<{ packId: string; target: Props["target"] } | null>(null);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
-  const courseMasteredIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!completedLessons || completedLessons.size === 0) return ids;
-    for (const item of data.nodes) {
-      const linked = data.lessons[item.id] ?? [];
-      if (linked.length > 0 && linked.every((lesson) => completedLessons.has(`${lesson.project}::${lesson.id}`))) {
-        ids.add(item.id);
-      }
-    }
-    return ids;
-  }, [data.nodes, data.lessons, completedLessons]);
+  const courseMasteredIds = useMemo(() => new Set(data.courseMasteredNodeIds ?? []), [data.courseMasteredNodeIds]);
   const manualMasteredIds = useMemo(() => new Set(data.masteredNodeIds ?? []), [data.masteredNodeIds]);
   const masteredIds = useMemo(() => {
     const ids = new Set<string>(courseMasteredIds);

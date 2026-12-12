@@ -151,6 +151,17 @@ class Packs:
             raise HTTPException(404, "项目包未安装")
         return Course(snapshot=json.loads(row[0]))
 
+    def course_manifests(self):
+        yield self.manager.course.manifest
+        for course in self.builtin_readonly_courses.values():
+            yield course.manifest
+        # Graph links only need metadata, not starters and chapter bodies.
+        for (raw,) in self.db.execute(
+            """SELECT json_extract(snapshot, '$."manifest.json"') FROM installed_packs
+               WHERE kind='project' ORDER BY id"""
+        ):
+            yield Manifest.model_validate_json(raw)
+
     def courses(self):
         yield self.manager.course
         yield from self.builtin_readonly_courses.values()

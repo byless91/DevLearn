@@ -16,6 +16,7 @@ from .course import (
     CONTENT_DIR,
     ContentId,
     Course,
+    Manifest,
     StepId,
     validate_https_url,
 )
@@ -217,6 +218,7 @@ class GraphView(BaseModel):
     zoneKind: ZoneKind = "builtin"
     notedNodeIds: list[str] = Field(default_factory=list)
     masteredNodeIds: list[NodeId] = Field(default_factory=list)
+    courseMasteredNodeIds: list[NodeId] = Field(default_factory=list)
     lockedNodeIds: list[str] = Field(default_factory=list)
     lockedEdgeIds: list[str] = Field(default_factory=list)
 
@@ -263,8 +265,9 @@ class TagGroup(BaseModel):
 def graph_view(
     pack_id: str,
     pack: KnowledgePack | CustomZoneDocument,
-    courses: list[Course],
+    courses: list[Manifest],
     *,
+    completed: set[tuple[str, str]] | None = None,
     editable: bool = False,
     revision: int | None = None,
     zone_kind: ZoneKind = "builtin",
@@ -276,17 +279,17 @@ def graph_view(
 ) -> GraphView:
     links: dict[str, list[LessonLink]] = {node.id: [] for node in pack.nodes}
     for course in courses:
-        project = course.manifest.id
+        project = course.id
         bound_nodes = {node.id for node in pack.nodes if node.projectId == project}
         for lesson in course.lessons:
             link = LessonLink(
                 id=lesson.id,
                 title=lesson.title,
                 project=project,
-                projectTitle=course.manifest.title,
-                packVersion=course.manifest.version,
+                projectTitle=course.title,
+                packVersion=course.version,
             )
-            local = course.manifest.knowledgePack == pack_id and course.manifest.knowledgeVersion == pack.version
+            local = course.knowledgePack == pack_id and course.knowledgeVersion == pack.version
             node_ids = set(lesson.knowledgeIds) if local else set()
             if node_ids - links.keys():
                 raise ValueError(f"课程知识引用不存在：{sorted(node_ids - links.keys())[0]}")
@@ -317,6 +320,10 @@ def graph_view(
         zoneKind=zone_kind,
         notedNodeIds=noted,
         masteredNodeIds=mastered,
+        courseMasteredNodeIds=sorted(
+            node_id for node_id, lessons in links.items()
+            if lessons and completed and all((link.project, link.id) in completed for link in lessons)
+        ),
         lockedNodeIds=locked_nodes,
         lockedEdgeIds=locked_edges,
     )
@@ -340,7 +347,7 @@ def load_knowledge(course: Course) -> GraphView:
     return graph_view(
         BUILTIN_GRAPH,
         pack,
-        [course],
+        [course.manifest],
         editable=True,
         revision=1,
         zone_kind="builtin",
@@ -443,10 +450,12 @@ def graph_for(manager, pack_id=BUILTIN_GRAPH) -> GraphView:
         pack, zone_kind, editable, revision, summary, locked_node_ids, locked_edge_ids = resolve_knowledge_pack(
             manager, pack_id
         )
+        manifests = list(manager.packs.course_manifests())
         return graph_view(
             pack_id,
             pack,
-            list(manager.packs.courses()),
+            manifests,
+            completed=manager.history.completed_lessons(manifests),
             editable=editable,
             revision=revision,
             zone_kind=zone_kind,

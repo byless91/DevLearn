@@ -115,7 +115,6 @@ export interface NodeStudyMainProps {
   node: NodeStudyData | null;
   loading: boolean;
   error: string;
-  courseMastered?: boolean;
   onRetry: () => void;
   onUpdated: (next: NodeStudyData) => void;
   onDigestChange: (digest: ProjectDigest | null) => void;
@@ -129,7 +128,6 @@ export function NodeStudyMain({
   node,
   loading,
   error,
-  courseMastered = false,
   onRetry,
   onUpdated,
   onDigestChange,
@@ -304,7 +302,7 @@ export function NodeStudyMain({
     >
       {masteryBusy ? "正在更新…" : "✓ 已学"}
     </button>
-  ) : courseMastered ? (
+  ) : node.courseMastered ? (
     <span
       className="node-mastery-badge is-course"
       title="该知识点关联的所有课程章节均已学完"

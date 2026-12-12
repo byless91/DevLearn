@@ -469,6 +469,22 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p19-d")) {
+      await zoom.goto(page.url());
+      await button(zoom, "编辑内容").press("Enter");
+      await zoom.getByLabel("知识点正文").fill("临时编辑");
+      await button(zoom, "返回知识图谱").press("Enter");
+      await zoom.getByRole("dialog", {name:"处理未保存编辑"}).waitFor();
+      assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, getComputedStyle(document.body).zoom,
+        document.documentElement.scrollWidth <= innerWidth, document.activeElement.textContent]), [1.25, "1", true, "继续编辑"]);
+      const capture = await context.newCDPSession(zoom);
+      const {data: png} = await capture.send("Page.captureScreenshot", {format:"png"});
+      await writeFile(join(screenshots,"edit-edge-native-125.png"), Buffer.from(png,"base64"));
+      await zoom.keyboard.press("Escape");
+      assert.equal(await zoom.getByLabel("知识点正文").inputValue(), "临时编辑");
+      console.log("P19-D Edge 125% keyboard and edit guard passed", service.base);
+      return;
+    }
     await zoom.goto(service.base);
     await button(zoom, "课程与内容").press("Enter");
     await button(zoom, "新建阅读课").press("Enter");
@@ -2578,6 +2594,52 @@ async function verifyAutoPair(service) {
   console.log("P17-B #pair= auto-pairing checks passed", service.base);
 }
 
+async function verifyCourseMastery(service, restart = false) {
+  const page = await pair(service, !restart);
+  page.setDefaultTimeout(8000);
+  const node = "#/zone/agent-development/node/agent-development/stream";
+  const legend = page.locator(".graph-legend-status.is-mastered");
+  if (!restart) {
+    await button(page, "预览轨迹课").press("Enter");
+    await button(page, "确认导入").press("Enter");
+    await page.getByRole("heading", { name: "找到首次响应" }).waitFor();
+    await button(page, "标记完成").press("Enter");
+    await button(page, "已完成").waitFor();
+    await button(page, "知识关系图谱").press("Enter");
+    await legend.filter({ hasText: /1\s*\/\s*22/ }).waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.reload();
+  } else {
+    await button(page, "课程与内容").waitFor();
+    await page.goto(service.base + node);
+    await page.locator(".node-mastery-badge.is-course").first().waitFor();
+    await button(page, "返回知识图谱").press("Enter");
+  }
+  await legend.filter({ hasText: /1\s*\/\s*22/ }).waitFor();
+  await page.getByLabel("搜索知识").fill("流式输出");
+  const item = button(page.locator(".graph-results"), "流式输出");
+  await item.press("Enter");
+  assert.equal(await item.getAttribute("data-mastered"), "true");
+  await page.locator(".graph-detail").getByText("✓ 已学（课程达成）", { exact: true }).waitFor();
+  assert.ok(await page.locator(".graph").evaluate(el => el._cyreg.cy.getElementById("stream").hasClass("mastered")));
+  await page.screenshot({ path: join(screenshots, restart ? "restart.png" : "refresh.png") });
+  await button(page, "打开知识点学习").press("Enter");
+  await page.waitForURL(service.base + "/" + node);
+  await page.locator(".node-mastery-badge.is-course").first().waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await page.locator(".node-mastery-badge.is-course").first().waitFor();
+  if (restart) {
+    await page.setViewportSize({width:390, height:844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({path:join(screenshots,"node-mobile.png")});
+    await verifyNativeZoom(page, service);
+  }
+  await page.waitForLoadState("networkidle");
+  await page.context().close();
+  console.log("P19-D 1/22 graph, canvas, detail, direct micro-lesson", restart ? "restart" : "refresh", service.base);
+}
+
 async function verifyEditing(service) {
   const page = await pair(service);
   page.setDefaultTimeout(6500);
@@ -2652,7 +2714,13 @@ async function verifyEditing(service) {
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p19-a")) await verifyEditing(service);
+  if (process.argv.includes("--p19-d")) {
+    await verifyCourseMastery(service);
+    await service.stop();
+    service = await launch();
+    await verifyCourseMastery(service, true);
+  }
+  else if (process.argv.includes("--p19-a")) await verifyEditing(service);
   else if (workbenchBaseline || workbenchVisual) {
     await verifyWorkbench(service);
     if (workbenchVisual) {
