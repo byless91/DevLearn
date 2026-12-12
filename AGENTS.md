@@ -37,6 +37,6 @@
 | P19 学习反馈与个人内容保护 | [P19 A–D 已验收签核](docs/P19_TASKS.md) |
 | P20 个人数据与隐私保护 | [P20 A–D 已验收签核](docs/P20_TASKS.md) |
 | P21 学习体验精简 | [P21 A–D 已验收签核](docs/P21_TASKS.md) |
-| P22 Agent 教学能力提升 | [P22 方案与验收条件，待批准实施](docs/P22_TASKS.md) |
+| P22 Agent 教学能力提升 | [P22 A–D 已批准实施，待交付复验](docs/P22_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
