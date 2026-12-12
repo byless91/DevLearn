@@ -45,6 +45,13 @@ def snapshot(source: Path, destination: Path, *, restore=False):
         raise ValueError("源文件不存在或目标文件已存在")
     uri = source.resolve().as_uri() + "?mode=ro"
     if restore:
+        # immutable ignores sidecars. Only accept standalone rollback-mode snapshots.
+        with source.open("rb") as stream:
+            header = stream.read(20)
+        if header[18:20] != b"\x01\x01" or any(
+            Path(str(source) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")
+        ):
+            raise ValueError("请勿直接恢复运行库或损坏文件。请先 --backup，再用 --restore 恢复独立快照。")
         uri += "&immutable=1"
     with TemporaryDirectory(dir=destination.parent, prefix=".devlearn-copy-") as temp:
         stage = Path(temp) / "snapshot.db"

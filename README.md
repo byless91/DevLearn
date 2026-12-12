@@ -68,7 +68,7 @@ pnpm.cmd build
 .\backend\.venv\Scripts\python.exe -m backend.serve --restore "D:\DevLearnBackups\学习快照.db" --into "D:\DevLearn恢复"
 ```
 
-只恢复本人可信快照到同机同版本的新空目录。原服务退出后，在新的 PowerShell 窗口从仓库根目录试开副本。
+只恢复上述命令生成的本人可信独立快照到同机同版本的新空目录。不要直接恢复原 `learning.db`，运行中的新提交可能仍在 WAL 中。原服务退出后，在新的 PowerShell 窗口从仓库根目录试开副本。
 
 ```powershell
 $env:DEVLEARN_DATA_DIR = "D:\DevLearn恢复"

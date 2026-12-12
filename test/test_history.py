@@ -8,6 +8,30 @@ from test_runs import client, outcome, start
 from test_security import BASE
 
 
+def test_restore_rejects_live_wal(tmp_path):
+    from backend.app.maintenance import snapshot
+    from backend.app.storage import History
+
+    source = tmp_path / "learning.db"
+    backup, restored = tmp_path / "snapshot.db", tmp_path / "restored.db"
+    db = History(tmp_path).db
+    try:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        with db:
+            db.execute("INSERT INTO knowledge_notes(pack_id,node_id,markdown,resources,updated_at) "
+                       "VALUES('agent-development','tools','新提交','[]','now')")
+        with pytest.raises(ValueError, match="--backup"):
+            snapshot(source, restored, restore=True)
+        assert not restored.exists()
+        snapshot(source, backup)
+        snapshot(backup, restored, restore=True)
+        with sqlite3.connect(restored) as check:
+            assert check.execute("SELECT markdown FROM knowledge_notes").fetchone() == ("新提交",)
+        check.close()
+    finally:
+        db.close()
+
+
 def test_personal_backup_restore(tmp_path, monkeypatch):
     import subprocess
     import sys
@@ -46,6 +70,8 @@ def test_personal_backup_restore(tmp_path, monkeypatch):
         state, _ = outcome(c, run)
         assert state["status"] == "completed"
         (profile / "provider-credentials.json").write_text("fake-excluded-marker")
+        cli("--restore", profile / "learning.db", "--into", target, success=False)
+        assert not list(target.iterdir())
         cli("--backup", backup)
         original = backup.read_bytes()
         assert b"fake-excluded-marker" not in original
