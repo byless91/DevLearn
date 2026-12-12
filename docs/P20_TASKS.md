@@ -2,7 +2,7 @@
 
 **目标**　学习者能看清将要运行的测试、决定密钥保存多久、恢复自己的学习数据，并能只分享教材，留下个人笔记。
 
-**状态**　2026-12-12 用户已签核 P19 并授权规划。起始提交 `d721bb9`（main）。本方案待批准，尚未实施。以下依据为源码、已有测试及官方文档核对，本轮未运行代码实验或读取个人数据。
+**状态**　2026-12-12 用户已签核 P19，并批准按 `79ffd33` 实施 P20 全部四组。起始提交 `d721bb9`（main）。A–D 已交付并独立复验，待用户签核。原批准方案保留如下，验收记录见文末。
 
 ## 范围与顺序
 
@@ -61,3 +61,26 @@
 界面参照两张原始参考图的工作台与图谱布局，遵循 D-06。已阅读 `C:/Users/34036/.codex/skills/frontend-design/SKILL.md`。保持暖纸白底、深青绿主操作、现有字号和左对齐。仅在执行、保存和分享处说明影响，脚本详情按需展开，不增加常驻面板。检查中文长文、键盘与焦点、390 px 窄屏及 125% 缩放。
 
 沿用现有 API 契约生成、类型检查、生产构建、Node 与后端离线回归。使用正式构建和临时库在 Edge 复核。执行者逐组报告实际文件、关键类型与调用链、命令、正常与拒绝路径、失败恢复、截图和远端提交。规划者独立复验并在本页追加结果。实施批准、验收建议和用户签核分别记录。
+
+**实施批准**　2026-12-12 用户回复“批准”。已向原执行会话 `01a2022f-1d16-7861-a7b7-748e170438c4` 下达 A → B → C → D 全部任务。C 的恢复验证是 D 迁移的前置条件。测试限离线、本机桩及独立临时数据。
+
+## 2026-12-12 交付与独立验收
+
+执行者按组推送至 `origin/main`。实现新增 `backend/app/maintenance.py` 和 `knowledge_materials` 表，数据库由 v13 升到 v14，未增加运行依赖。沿用专区包 v1、原有编辑器和测试脚本。
+
+| 组别与提交 | 已核对的实现及操作结果 |
+|---|---|
+| A · `99516fb` | `LessonPane` 展开完整脚本，`Workspace` 仅在页面内按课程版本、章节和脚本摘要记住确认。`PageExerciseRun` 校验版本和 `testDigest` 后才运行。独立两章样本中，预览和取消没有执行，同题重测无需再确认，换章及刷新后重新询问。 |
+| B · `310754f` | `TutorSettingsDialog` 默认仅本次使用。后端为连接测试及 `dispatch_worker` 解析同一地址的凭据，Worker 通过私有 `Start.runtimeKey` 按次取值。假密钥切换端口、路径后未被沿用。临时密钥重启失效，用户级 DPAPI 保存项重启有效。旧文件缺少地址或模拟保护失败时保持原样，重试迁移成功，清除一项不影响另一项。 |
+| C · `b2b2cde`、`f553e90` | 在独立 v13 库完成在线备份和空目录恢复，原库保留备份后的修改，副本保留备份时点的笔记、草稿修订、对话、标签、1/22 进度及只读绑定。损坏、未来版本与非空目标被拒绝。复验曾发现直接恢复活动数据库会漏掉 WAL 中的最新笔记。补丁已拒绝该操作并提示先备份，复跑通过。 |
+| D · `2594745` | `NodeStudy` 用一个编辑器区分教材与个人笔记，分别检查修订。旧库混合正文及链接只进入个人区。双窗口分开编辑均成功，同笔记冲突返回 409 并保留输入。独立解压默认包、含教材包及复制后的包，私人标记均未导出。导入可只取结构与课程，升级替换教材仍保留笔记。节点直问和 `@` 引用的本机桩均收到教材，未收到个人正文、私有链接或导师摘记。新旧库恢复、重启及再导出通过。 |
+
+### 验证证据
+
+- `backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q -rs -p no:cacheprovider` 最终 121 项通过、2 项跳过。首轮旧标签迁移样例保留了新版结构，修正测试样例后复跑。另在 8765 空闲时运行 `backend/.venv/Scripts/python.exe -m pytest test/test_launcher.py -q -p no:cacheprovider`，4 项通过，合计 125 项通过、2 项跳过。
+- `node --test test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` 通过 34 项。`pnpm.cmd build` 正式构建、`tsc --noEmit` 与内存比对 OpenAPI、RunEvent 和 TypeScript 声明通过。
+- `node test/author_browser.mjs frontend/dist` 分别带 `--p19-a`、`--p19-d`、`--workbench-visual`、`--assistant`、`--visual` 及 `node test/course_browser.mjs frontend/dist` 共六组通过。规划者另用 Edge 159、独立临时目录和随机端口复核双窗口、390 px 视口、125% 缩放、键盘取消和失败恢复。截图及日志仅在本机 `test-results/p20/`、`test-results/p20-review/`，可查看 `D/migrated.png`、`D/conflict.png`、`D/upgrade.png`、`D/mobile.png`。
+
+**使用边界**　仅在临时库和本机桩上验证，未迁移用户日常学习库或凭据，未调用外部模型。390 px 使用窄视口模拟，长专区名仍可能在顶栏被部分遮挡。构建仍有大文件提示，测试有 TestClient 弃用提示。备份是含私人内容的未加密快照，勿作为专区包分享。旧明文密钥需在导师设置中确认迁移或清除。脚本确认只核对运行对象，仍以当前系统账户权限执行。
+
+**验收建议**　A–D 通过独立复验，建议签核。等待用户决定，未启动下一阶段。
