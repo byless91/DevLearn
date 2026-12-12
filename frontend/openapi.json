@@ -910,6 +910,44 @@
         }
       }
     },
+    "/api/settings/tutor/legacy": {
+      "post": {
+        "summary": "Convert Legacy",
+        "operationId": "convert_legacy_api_settings_tutor_legacy_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/tutor/test": {
       "post": {
         "summary": "Test Connection",
@@ -5205,6 +5243,33 @@
         ],
         "title": "HistoryView"
       },
+      "LegacyChoice": {
+        "properties": {
+          "endpoints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "openai",
+                "deepseek",
+                "ollama",
+                "do-code",
+                "custom"
+              ]
+            },
+            "type": "object",
+            "title": "Endpoints"
+          },
+          "clearAll": {
+            "type": "boolean",
+            "title": "Clearall",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "LegacyChoice"
+      },
       "Lesson": {
         "properties": {
           "id": {
@@ -6065,6 +6130,11 @@
           "clearApiKey": {
             "type": "boolean",
             "title": "Clearapikey",
+            "default": false
+          },
+          "rememberKey": {
+            "type": "boolean",
+            "title": "Rememberkey",
             "default": false
           }
         },
@@ -7482,6 +7552,24 @@
           "preferences": {
             "$ref": "#/components/schemas/Preferences"
           },
+          "legacyProviders": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "deepseek",
+                "ollama",
+                "do-code",
+                "custom"
+              ]
+            },
+            "type": "array",
+            "title": "Legacyproviders"
+          },
+          "credentialWarning": {
+            "type": "string",
+            "title": "Credentialwarning"
+          },
           "credentialConfigured": {
             "type": "boolean",
             "title": "Credentialconfigured"
@@ -7500,6 +7588,7 @@
           "credentialSource": {
             "type": "string",
             "enum": [
+              "temporary",
               "saved",
               "env",
               "pi_config",
@@ -7547,6 +7636,8 @@
         "type": "object",
         "required": [
           "preferences",
+          "legacyProviders",
+          "credentialWarning",
           "credentialConfigured",
           "presets",
           "models",

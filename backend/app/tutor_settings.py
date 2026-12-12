@@ -1,5 +1,7 @@
 """Local tutor preferences, provider presets, SSRF validation, and isolated server-only credentials."""
 import asyncio
+import base64
+import ctypes
 import ipaddress
 import json
 import os
@@ -18,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 router = APIRouter(prefix="/api/settings/tutor")
 
 ProviderId = Literal["openai", "deepseek", "ollama", "do-code", "custom"]
-CredentialSource = Literal["saved", "env", "pi_config", "optional_local", "none"]
+CredentialSource = Literal["temporary", "saved", "env", "pi_config", "optional_local", "none"]
 
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 MODELS = ("deepseek-v4.1-flash", "glm-5.3-flashx")
@@ -35,12 +37,10 @@ SKILL = {
     "purpose": "先确认学习者的思路，再给出一条可动手验证的线索。",
 }
 
-PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
-    "openai": ("OPENAI_API_KEY", "DEVLEARN_API_KEY"),
-    "deepseek": ("DEEPSEEK_API_KEY", "DEVLEARN_API_KEY"),
-    "do-code": ("DOCODE_API_KEY", "DEVLEARN_API_KEY"),
-    "custom": ("DEVLEARN_API_KEY",),
-    "ollama": (),
+PROVIDER_ENV_VARS = {
+    "openai": "OPENAI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "do-code": "DOCODE_API_KEY",
 }
 
 PRESETS: tuple[dict[str, Any], ...] = (
@@ -174,6 +174,8 @@ def validate_provider_base_url(url: str) -> tuple[str, bool]:
             raise ProviderSSRFError("https:// 端点不允许指向私网、链路本地、回环或保留 IP 地址")
 
     host_part = f"[{host}]" if ":" in host else host
+    if port == (443 if scheme == "https" else 80):
+        port = None
     netloc = f"{host_part}:{port}" if port is not None else host_part
     path = parsed.path.rstrip("/")
     normalized = f"{scheme}://{netloc}{path}"
@@ -206,38 +208,69 @@ def credentials_path(data_dir: Path) -> Path:
     return Path(data_dir) / CREDENTIALS_FILENAME
 
 
-def read_saved_credentials(data_dir: Path) -> dict[str, str]:
-    path = credentials_path(data_dir)
+def _dpapi(data: bytes, *, decrypt=False) -> bytes:
+    if os.name != "nt":
+        raise OSError("Windows DPAPI unavailable")
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("data", ctypes.c_void_p)]
+
+    buf = ctypes.create_string_buffer(data)
+    source = Blob(len(data), ctypes.addressof(buf))
+    result = Blob()
+    crypt = ctypes.windll.crypt32
+    operation = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
+    # CRYPTPROTECT_UI_FORBIDDEN, current user only.
+    if not operation(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
+        raise ctypes.WinError()
     try:
-        with path.open("rb") as stream:
+        return ctypes.string_at(result.data, result.length)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
+
+
+def read_credentials(directory: Path) -> tuple[dict[str, str], dict[str, str], str]:
+    """Endpoint-bound saved keys, quarantined legacy keys, non-secret status."""
+    try:
+        with credentials_path(directory).open("rb") as stream:
             raw = stream.read(MAX_CREDENTIALS_BYTES + 1)
         if len(raw) > MAX_CREDENTIALS_BYTES:
-            return {}
+            raise ValueError()
         payload = json.loads(raw.decode("utf-8-sig"))
-        keys = payload.get("keys") if isinstance(payload, dict) else None
-        if not isinstance(keys, dict):
-            return {}
-        result: dict[str, str] = {}
-        for provider, value in keys.items():
-            if provider in PRESET_BY_ID:
-                cleaned = plain_key(value)
-                if cleaned:
-                    result[provider] = cleaned
-        return result
-    except (OSError, UnicodeError, ValueError, TypeError):
-        return {}
+        if not isinstance(payload, dict):
+            raise ValueError()
+        if set(payload) == {"keys"}:
+            legacy = payload["keys"]
+            if not isinstance(legacy, dict) or any(
+                p not in PRESET_BY_ID or not plain_key(v) for p, v in legacy.items()
+            ):
+                raise ValueError()
+            return {}, legacy, ""
+        if payload.get("version") != 2:
+            raise ValueError()
+        keys = json.loads(_dpapi(base64.b64decode(payload["encrypted"], validate=True), decrypt=True))
+        if not isinstance(keys, dict) or any(not plain_key(v) for v in keys.values()):
+            raise ValueError()
+        return keys, {}, ""
+    except FileNotFoundError:
+        return {}, {}, ""
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}, {}, "无法读取密钥文件，已保留原件。请检查 Windows 账户或文件，仍可临时使用密钥。"
 
 
 def write_saved_credentials(data_dir: Path, keys: dict[str, str]) -> None:
     directory = Path(data_dir)
-    directory.mkdir(parents=True, exist_ok=True)
     target = credentials_path(directory)
-    sanitized = {
-        provider: cleaned
-        for provider, value in keys.items()
-        if provider in PRESET_BY_ID and (cleaned := plain_key(value)) is not None
-    }
-    payload = json.dumps({"keys": sanitized}, ensure_ascii=False, indent=2) + "\n"
+    try:
+        encrypted = _dpapi(json.dumps(keys, ensure_ascii=False).encode())
+        if json.loads(_dpapi(encrypted, decrypt=True)) != keys:
+            raise ValueError()
+        payload = json.dumps({"version": 2, "encrypted": base64.b64encode(encrypted).decode()})
+        if len(payload) > MAX_CREDENTIALS_BYTES:
+            raise ValueError()
+        directory.mkdir(parents=True, exist_ok=True)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "无法用当前 Windows 账户保护密钥，未更改文件。可选择仅本次服务运行。") from exc
     tmp_path: Path | None = None
     try:
         fd, tmp_name = tempfile.mkstemp(prefix=".provider-creds-", suffix=".tmp", dir=str(directory))
@@ -270,39 +303,28 @@ def write_saved_credentials(data_dir: Path, keys: dict[str, str]) -> None:
         raise HTTPException(503, "无法写入服务端密钥文件，请检查应用数据目录权限") from exc
 
 
-def resolve_credential(
-    provider: ProviderId,
-    base_url: str,
-    data_dir: Path,
-    *,
-    override_key: str | None = None,
-) -> tuple[str | None, CredentialSource, bool]:
-    try:
-        normalized_url, is_local_loopback = validate_provider_base_url(base_url)
-    except ProviderSSRFError:
-        normalized_url, is_local_loopback = base_url.rstrip("/"), False
+def credential_id(provider: str, url: str) -> str:
+    return provider + "|" + validate_provider_base_url(url)[0]
 
-    if override_key is not None:
-        return override_key, "saved", is_local_loopback
 
-    saved = read_saved_credentials(data_dir).get(provider)
-    if saved:
-        return saved, "saved", is_local_loopback
-
-    for env_name in PROVIDER_ENV_VARS.get(provider, ()):
-        env_val = plain_key(os.environ.get(env_name))
-        if env_val:
-            return env_val, "env", is_local_loopback
-
-    if provider == "do-code" and normalized_url == DOCODE_ENDPOINT:
-        legacy = _pi_legacy_docode_key()
-        if legacy:
-            return legacy, "pi_config", is_local_loopback
-
-    if is_local_loopback:
-        return None, "optional_local", True
-
-    return None, "none", False
+def resolve_credential(manager, provider: ProviderId, base_url: str, override_key=None,
+                       saved=None) -> tuple[str | None, CredentialSource]:
+    url, local = validate_provider_base_url(base_url)
+    identity = credential_id(provider, url)
+    temporary = override_key or manager.temporary_keys.get(identity)
+    if temporary:
+        return temporary, "temporary"
+    if saved is None:
+        saved = read_credentials(_data_dir_for(manager))[0]
+    if identity in saved:
+        return saved[identity], "saved"
+    if provider in PROVIDER_ENV_VARS and url == PRESET_BY_ID[provider]["baseUrl"]:
+        env = plain_key(os.environ.get(PROVIDER_ENV_VARS[provider]))
+        if env:
+            return env, "env"
+        if provider == "do-code" and (legacy := _pi_legacy_docode_key()):
+            return legacy, "pi_config"
+    return None, "optional_local" if local else "none"
 
 
 class Preferences(BaseModel):
@@ -343,6 +365,7 @@ class Preferences(BaseModel):
 class PreferencesUpdate(Preferences):
     apiKey: str | None = Field(default=None, max_length=512)
     clearApiKey: bool = False
+    rememberKey: bool = False
 
     @model_validator(mode="after")
     def validate_api_key(self) -> "PreferencesUpdate":
@@ -378,6 +401,8 @@ class SkillInfo(BaseModel):
 
 class TutorSettings(BaseModel):
     preferences: Preferences
+    legacyProviders: list[ProviderId]
+    credentialWarning: str
     credentialConfigured: bool
     credentialMask: str | None = None
     credentialSource: CredentialSource = "none"
@@ -436,7 +461,8 @@ def _data_dir_for(manager) -> Path:
 def view(manager) -> TutorSettings:
     prefs = preferences(manager.history.db)
     data_dir = _data_dir_for(manager)
-    key, source, _ = resolve_credential(prefs.provider, prefs.baseUrl, data_dir)
+    saved, legacy, warning = read_credentials(data_dir)
+    key, source = resolve_credential(manager, prefs.provider, prefs.baseUrl, saved=saved)
     configured = bool(key) or source == "optional_local"
     preset = PRESET_BY_ID[prefs.provider]
     suggested = list(preset["suggestedModels"])
@@ -444,6 +470,8 @@ def view(manager) -> TutorSettings:
         suggested.insert(0, prefs.modelId)
     return TutorSettings(
         preferences=prefs,
+        legacyProviders=list(legacy),
+        credentialWarning=warning,
         credentialConfigured=configured,
         credentialMask=mask_key(key) if key else None,
         credentialSource=source,
@@ -456,18 +484,8 @@ def view(manager) -> TutorSettings:
 
 
 class _SafeProviderRedirectHandler(HTTPRedirectHandler):
-    def __init__(self, initial_is_local: bool):
-        super().__init__()
-        self._initial_is_local = initial_is_local
-
-    def _validate_target(self, target_url: str) -> None:
-        _, target_is_local = validate_provider_base_url(target_url)
-        if not self._initial_is_local and target_is_local:
-            raise ProviderSSRFError("拒绝从远端模型接口重定向到本机回环地址")
-
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self._validate_target(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        raise ProviderSSRFError("模型连接测试不允许重定向，请直接填写最终地址。")
 
 
 def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | None) -> TutorConnectionTestResult:
@@ -479,7 +497,7 @@ def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | No
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = UrlRequest(probe_url, headers=headers, method="GET")
-    opener = build_opener(_SafeProviderRedirectHandler(is_local_loopback))
+    opener = build_opener(_SafeProviderRedirectHandler())
     started = time.monotonic()
     try:
         with opener.open(req, timeout=TEST_TIMEOUT_SECONDS) as response:
@@ -523,7 +541,7 @@ def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | No
                 for entry in data:
                     if isinstance(entry, dict) and isinstance(entry.get("id"), str):
                         mid = entry["id"].strip()
-                        if mid and mid not in sample_models:
+                        if mid and mid not in sample_models and not (api_key and api_key in mid):
                             sample_models.append(mid)
                             if len(sample_models) >= 8:
                                 break
@@ -554,13 +572,22 @@ async def save_settings(body: PreferencesUpdate, request: Request):
     db = manager.history.db
     data_dir = _data_dir_for(manager)
 
-    if body.clearApiKey or (body.apiKey is not None and body.apiKey != ""):
-        stored = read_saved_credentials(data_dir)
+    identity = credential_id(body.provider, body.baseUrl)
+    if body.clearApiKey or body.apiKey:
+        saved, legacy, warning = read_credentials(data_dir)
         if body.clearApiKey:
-            stored.pop(body.provider, None)
-        elif body.apiKey:
-            stored[body.provider] = body.apiKey
-        write_saved_credentials(data_dir, stored)
+            if identity in saved:
+                del saved[identity]
+                write_saved_credentials(data_dir, saved)
+            manager.temporary_keys.pop(identity, None)
+        elif body.rememberKey:
+            if legacy or warning:
+                raise HTTPException(409, warning or "旧文件仍为明文，请先迁移或清除旧密钥。")
+            saved[identity] = body.apiKey
+            write_saved_credentials(data_dir, saved)
+            manager.temporary_keys.pop(identity, None)
+        else:
+            manager.temporary_keys[identity] = body.apiKey
 
     persisted = Preferences(
         provider=body.provider,
@@ -578,6 +605,37 @@ async def save_settings(body: PreferencesUpdate, request: Request):
             )
     except sqlite3.Error as exc:
         raise HTTPException(503, "无法保存导师设置，请重试") from exc
+    return view(manager)
+
+
+class LegacyChoice(BaseModel):
+    endpoints: dict[ProviderId, str] = Field(default_factory=dict)
+    clearAll: bool = False
+
+
+@router.post("/legacy", response_model=TutorSettings)
+async def convert_legacy(body: LegacyChoice, request: Request):
+    manager = request.app.state.manager
+    directory = _data_dir_for(manager)
+    _, legacy, warning = read_credentials(directory)
+    if not legacy or warning:
+        raise HTTPException(409, warning or "旧密钥文件已变化，请重新打开设置。")
+    if body.clearAll:
+        try:
+            credentials_path(directory).unlink()
+        except OSError as exc:
+            raise HTTPException(503, "清除失败，旧文件仍为明文。") from exc
+    else:
+        if set(body.endpoints) != set(legacy):
+            raise HTTPException(422, "请逐项确认每个旧密钥的完整地址，旧文件仍为明文。")
+        try:
+            keys = {credential_id(p, body.endpoints[p]): value for p, value in legacy.items()}
+        except ValueError as exc:
+            raise HTTPException(422, "请检查各项地址，旧文件仍为明文。") from exc
+        try:
+            write_saved_credentials(directory, keys)
+        except HTTPException as exc:
+            raise HTTPException(503, "迁移失败，原文件仍为明文。请检查账户与文件权限后重试。") from exc
     return view(manager)
 
 
@@ -607,7 +665,7 @@ async def test_connection(body: TutorConnectionTestRequest, request: Request):
             raise HTTPException(422, "API Key 格式无效，不能包含空白字符、控制字符或 ! / $ 前缀")
         override_key = cleaned
 
-    key, _, _ = resolve_credential(provider, normalized_url, data_dir, override_key=override_key)
+    key, _ = resolve_credential(manager, provider, normalized_url, override_key)
     if not key and not is_local_loopback:
         return TutorConnectionTestResult(
             ok=False,

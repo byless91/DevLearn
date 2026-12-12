@@ -1330,7 +1330,7 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
 
   try {
     process.env.PI_OFFLINE = "1";
-    delete process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "ambient-must-not-be-read";
     delete process.env.DEVLEARN_API_KEY;
     process.env.DEVLEARN_CREDENTIALS_FILE = credsFile;
 
@@ -1348,9 +1348,9 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
       /missing_credential/,
     );
 
-    // 2. Saved credentials file takes priority over env var and streams cleanly through teach().
+    // 2. Only the private start field is used. The ambient file and env are ignored.
     process.env.OPENAI_API_KEY = "sk-env-lower-priority";
-    await writeFile(credsFile, JSON.stringify({ keys: { custom: "sk-saved-priority-9a2f" } }), "utf8");
+    await writeFile(credsFile, JSON.stringify({ keys: { custom: "different-ambient-file-key" } }), "utf8");
     process.chdir(root);
 
     const teachFrames = [];
@@ -1359,6 +1359,7 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
         v: 1,
         type: "start",
         runId: "p15a-teach-1",
+        runtimeKey: "sk-saved-priority-9a2f",
         requestId: "req-p15a-1",
         mode: "real",
         exercise: false,

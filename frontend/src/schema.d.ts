@@ -379,6 +379,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/tutor/legacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Convert Legacy */
+        post: operations["convert_legacy_api_settings_tutor_legacy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/tutor/test": {
         parameters: {
             query?: never;
@@ -1806,6 +1823,18 @@ export interface components {
              */
             sessionEpoch: number;
         };
+        /** LegacyChoice */
+        LegacyChoice: {
+            /** Endpoints */
+            endpoints?: {
+                [key: string]: string;
+            };
+            /**
+             * Clearall
+             * @default false
+             */
+            clearAll: boolean;
+        };
         /** Lesson */
         Lesson: {
             /** Id */
@@ -2145,6 +2174,11 @@ export interface components {
              * @default false
              */
             clearApiKey: boolean;
+            /**
+             * Rememberkey
+             * @default false
+             */
+            rememberKey: boolean;
         };
         /** Preview */
         Preview: {
@@ -2612,6 +2646,10 @@ export interface components {
         /** TutorSettings */
         TutorSettings: {
             preferences: components["schemas"]["Preferences"];
+            /** Legacyproviders */
+            legacyProviders: ("openai" | "deepseek" | "ollama" | "do-code" | "custom")[];
+            /** Credentialwarning */
+            credentialWarning: string;
             /** Credentialconfigured */
             credentialConfigured: boolean;
             /** Credentialmask */
@@ -2621,7 +2659,7 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            credentialSource: "saved" | "env" | "pi_config" | "optional_local" | "none";
+            credentialSource: "temporary" | "saved" | "env" | "pi_config" | "optional_local" | "none";
             /**
              * Provider
              * @default do-code
@@ -3815,6 +3853,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_legacy_api_settings_tutor_legacy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegacyChoice"];
             };
         };
         responses: {

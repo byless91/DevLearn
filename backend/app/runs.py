@@ -27,7 +27,7 @@ from .project_sources import (
     is_skipped_project_path,
     load_project_digest,
 )
-from .tutor_settings import SKILL, credentials_path, preferences, provider_config_for
+from .tutor_settings import SKILL, resolve_credential, preferences, provider_config_for
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -563,6 +563,7 @@ class Run:
 class Manager:
     def __init__(self, directory):
         self.directory = Path(directory)
+        self.temporary_keys: dict[str, str] = {}
         self.course = Course()
         self.knowledge = None
         self.runs = {}
@@ -573,7 +574,6 @@ class Manager:
             self.receive,
             self.exited,
             self.directory / "worker",
-            credentials_file=credentials_path(self.directory),
         )
         self.history = History(directory)
         self.packs = Packs(self)
@@ -762,6 +762,11 @@ class Manager:
 
     async def dispatch_worker(self, run, **fields):
         try:
+            # Resolve at dispatch, outside the persisted Run, context and execution metadata.
+            if config := fields.get("providerConfig"):
+                key, _ = resolve_credential(self, config["provider"], config["baseUrl"])
+                if key:
+                    fields["runtimeKey"] = key
             await self.worker.send("start", runId=run.id, **fields)
             if self.active == run.id:
                 if self.deadline:

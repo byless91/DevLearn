@@ -1510,6 +1510,11 @@ async function verifyWorkbench(service) {
     await settingsDialog.getByLabel("Base URL").fill(wbStub.baseUrl);
     await settingsDialog.getByLabel("模型名称").fill("stub-local-1");
     await settingsDialog.getByLabel("API Key").fill(wbStubKey);
+    assert.equal(await settingsDialog.getByLabel("新密钥保存方式").inputValue(), "temporary");
+    await settingsDialog.getByLabel("Base URL").fill(wbStub.baseUrl + "/changed");
+    assert.equal(await settingsDialog.getByLabel("API Key").inputValue(), "");
+    await settingsDialog.getByLabel("Base URL").fill(wbStub.baseUrl);
+    await settingsDialog.getByLabel("API Key").fill(wbStubKey);
     await button(settingsDialog, "测试连接").click();
     await settingsDialog.locator(".settings-test-result.is-ok").getByText(/连接成功/).waitFor();
     await settingsDialog.locator(".settings-test-result .settings-model-chip", { hasText: "stub-local-2" }).click();
@@ -1519,6 +1524,8 @@ async function verifyWorkbench(service) {
     await settingsDialog.locator(".settings-credential-pill.is-ok").getByText(/sk-••••7711/).waitFor();
     const settingsJson = await (await page.request.get(service.base + "/api/settings/tutor")).text();
     assert.equal(settingsJson.includes(wbStubKey), false);
+    await settingsDialog.getByText(/本次服务密钥/).waitFor();
+    await page.screenshot({path:join(screenshots, "p20-credentials.png")});
     // Restore default DoCode preset cleanly before continuing remaining workbench assertions.
     await settingsDialog.getByLabel("模型服务商").selectOption("do-code");
     await settingsDialog.getByRole("button", { name: "保存导师设置" }).press("Enter");

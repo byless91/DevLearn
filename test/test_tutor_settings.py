@@ -177,7 +177,7 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
                 "modelId": "gpt-4.1-mini",
                 "contextWindow": 128000,
                 "skillEnabled": True,
-                "apiKey": secret_openai,
+                "apiKey": secret_openai, "rememberKey": True,
             },
         )
         assert saved.status_code == 200, saved.text
@@ -192,7 +192,7 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
 
         creds_file = data_dir / CREDENTIALS_FILENAME
         assert creds_file.exists()
-        assert json.loads(creds_file.read_text(encoding="utf-8")) == {"keys": {"openai": secret_openai}}
+        assert secret_openai not in creds_file.read_text(encoding="utf-8")
         db_raw = client.portal.call(
             lambda: app.state.manager.history.db.execute("SELECT value FROM tutor_preferences WHERE id=1").fetchone()[0]
         )
@@ -225,7 +225,57 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
         assert cleared_json["credentialConfigured"] is False
         assert cleared_json["credentialSource"] == "none"
         assert cleared_json["credentialMask"] is None
-        assert json.loads(creds_file.read_text(encoding="utf-8")) == {"keys": {}}
+        assert json.loads(creds_file.read_text(encoding="utf-8"))["version"] == 2
+
+
+def test_key_lifetime_migration_and_damaged_file(tmp_path, monkeypatch):
+    from backend.app import tutor_settings as settings
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-env-only")
+    path = tmp_path / CREDENTIALS_FILENAME
+    local = {"provider": "custom", "baseUrl": "http://LOCALHOST:43311/v1/", "modelId": "local"}
+    token = "fixture-memory-only-1111"
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert c.post(CONFIG, json={**local, "apiKey": token}).json()["credentialSource"] == "temporary"
+        assert not path.exists()
+        assert c.post(CONFIG, json={**local, "provider": "openai"}).json()["credentialSource"] == "optional_local"
+        assert c.post(CONFIG, json={**local, "baseUrl": "http://localhost:43311/v2"}).json()["credentialSource"] == "optional_local"
+        assert c.post(CONFIG, json=local).json()["credentialSource"] == "temporary"
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert c.get(CONFIG).json()["credentialSource"] == "optional_local"
+        keys = {"custom": "fixture-legacy-1111", "openai": "fixture-legacy-2222"}
+        original = json.dumps({"keys": keys})
+        path.write_text(original)
+        assert set(c.get(CONFIG).json()["legacyProviders"]) == set(keys)
+        assert c.get(CONFIG).json()["credentialSource"] == "optional_local"
+        assert c.post(CONFIG, json={**local, "apiKey": token, "rememberKey": True}).status_code == 409
+        migrate = CONFIG + "/legacy"
+        assert c.post(migrate, json={"endpoints": {"custom": local["baseUrl"]}}).status_code == 422
+        mapping = {"endpoints": {"custom": local["baseUrl"], "openai": "https://api.openai.com/v1"}}
+        with monkeypatch.context() as scoped:
+            def unavailable(*args, **kwargs):
+                raise OSError()
+            scoped.setattr(settings, "_dpapi", unavailable)
+            assert c.post(migrate, json=mapping).status_code == 503
+            assert path.read_text() == original
+            assert c.post(CONFIG, json={**local, "apiKey": token}).status_code == 200
+            assert c.post(CONFIG, json={**local, "clearApiKey": True}).status_code == 200
+        assert c.post(migrate, json=mapping).json()["credentialSource"] == "saved"
+        assert all(v not in path.read_text() for v in keys.values())
+    with TestClient(app, base_url=BASE) as c:
+        pair(c)
+        assert c.get(CONFIG).json()["credentialMask"].endswith("1111")
+        assert c.post(CONFIG, json={**local, "clearApiKey": True}).json()["credentialSource"] == "optional_local"
+        assert c.post(CONFIG, json={"provider": "openai"}).json()["credentialMask"].endswith("2222")
+        path.write_text("damaged")
+        assert c.get(CONFIG).json()["credentialWarning"]
+        assert c.post(CONFIG, json={**local, "apiKey": token, "rememberKey": True}).status_code == 409
+        assert path.read_text() == "damaged"
+        path.write_text(original)
+        assert c.post(CONFIG + "/legacy", json={"clearAll": True}).status_code == 200
+        assert not path.exists()
 
 
 def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, monkeypatch):
@@ -318,6 +368,7 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             self.end_headers()
 
     server, port = _start_stub_server(StubHandler)
+    other, second = _start_stub_server(StubHandler)
     try:
         stub_base = f"http://127.0.0.1:{port}/v1"
         with TestClient(app, base_url=BASE) as client:
@@ -426,7 +477,22 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             # Verify runs.jsonl NEVER contains the API key.
             raw_log = (data_dir / "runs.jsonl").read_text(encoding="utf-8")
             assert expected_secret not in raw_log
+            assert all(expected_secret.encode() not in p.read_bytes() for p in data_dir.rglob("*") if p.is_file())
+            # Neither probe nor Pi (tutor and author) may carry the first endpoint's key to a second port.
+            destination = {"provider": "custom", "baseUrl": f"http://127.0.0.1:{second}/v1", "modelId": "stub-alpha"}
+            assert client.post(CONFIG, json=destination).json()["credentialSource"] == "optional_local"
+            seen_auths.clear()
+            assert not client.post(TEST_ENDPOINT, json={}).json()["ok"]
+            for url, body in [
+                ("/api/runs", {"key": str(uuid.uuid4()), "mode": "real", "question": "换地址"}),
+                (f"/api/author/drafts/{draft_id}/tasks", {"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2}),
+            ]:
+                run = client.post(url, json=body).json()
+                assert outcome(client, run["runId"])[0]["status"] == "failed"
+            assert len(seen_auths) >= 3 and all(expected_secret not in (auth or "") for auth in seen_auths)
     finally:
+        other.shutdown()
+        other.server_close()
         server.shutdown()
         server.server_close()
 

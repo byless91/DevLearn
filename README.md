@@ -92,7 +92,7 @@ node test/course_browser.mjs frontend/dist
 
 - **仅限单机本机使用**：服务仅绑定 `127.0.0.1:8765`，依赖一次性配对码、`HttpOnly; SameSite=Strict` Cookie、`X-CSRF-Token` 与 `Host`/`Origin` 白名单防护，**切勿暴露到局域网或公网**。
 - **代码自测执行边界**：内置练习测试与自编 Python 自测在临时目录通过 Windows Job Object（5 秒超时、4 KiB 输出上限）执行，**并非操作系统级安全沙箱**，仍以当前 Windows 用户权限运行；请仅运行你信任的代码与测试脚本。
-- **凭据隔离与防 SSRF**：用户保存的 API Key 独立存放在 `<DATA_DIR>/provider-credentials.json`（与 `learning.db` 隔离，绝不回传浏览器或写入日志）；自定义端点仅放行远端 `https://`（拦截私网与云元数据地址）或本机回环 `http://127.0.0.1` / `http://localhost`；项目读码会自动跳过 `.env` / `.env.*`（模板文件除外）、私钥、证书及常见凭据文件。
+- **凭据隔离与防 SSRF**：新密钥默认只在本次服务内存中使用。选择“在此 Windows 账户保存”后，由用户级 DPAPI 加密写入独立的 `<DATA_DIR>/provider-credentials.json`。同账户运行的程序仍须信任。密钥按服务商和完整 Base URL 区分，临时密钥优先，服务重启后原有保存项仍生效。“清除此地址密钥”移除该地址的临时和保存项。旧版明文文件须逐项确认原地址后迁移或全部清除，迁移失败会保留原明文。服务商专用环境变量只用于对应预设地址，旧 Pi 配置只兼容原 DoCode 地址。通用 `DEVLEARN_API_KEY` 不再自动使用。自定义端点仅放行远端 `https://`（拦截私网与云元数据地址）或本机回环 `http://127.0.0.1` / `http://localhost`；项目读码会自动跳过 `.env` / `.env.*`（模板文件除外）、私钥、证书及常见凭据文件。
 - **开源许可与维护说明**：本项目采用 [MIT License](LICENSE) 开源，为个人开发维护的本地学习工具，按个人节奏持续迭代，欢迎试用与交流。
 
 ## 文档与阶段记录

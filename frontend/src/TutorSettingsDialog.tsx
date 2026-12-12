@@ -17,6 +17,8 @@ export interface TutorSettingsDialogProps {
 function credentialBadgeText(settings: TutorSettings): { text: string; tone: "ok" | "local" | "warn"; title?: string } {
   const mask = settings.credentialMask ? `（${settings.credentialMask}）` : "";
   switch (settings.credentialSource) {
+    case "temporary":
+      return { text: `本次服务密钥${mask}`, tone: "ok" };
     case "saved":
       return { text: `已保存密钥${mask}`, tone: "ok" };
     case "env":
@@ -38,6 +40,14 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
   const [settings, setSettings] = useState<TutorSettings>();
   const [draft, setDraft] = useState<Preferences>();
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [rememberKey, setRememberKey] = useState(false);
+  const [addresses, setAddresses] = useState<Record<string,string>>({});
+  const [clearLegacy, setClearLegacy] = useState(false);
+  function resetKey() {
+    setApiKeyInput("");
+    setRememberKey(false);
+    setTestResult(null);
+  }
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -55,7 +65,24 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
       const current: TutorSettings = await api("/settings/tutor");
       setSettings(current);
       setDraft(current.preferences);
-      setApiKeyInput("");
+      resetKey();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLegacy(clearAll: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const current: TutorSettings = await api("/settings/tutor/legacy", { clearAll, endpoints: addresses });
+      setSettings(current);
+      setClearLegacy(false);
+      setAddresses({});
+      setNotice(clearAll ? "已清除全部旧密钥。" : "旧密钥已加密保存。");
+      onSaved?.(current);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -75,14 +102,14 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
         ...(options?.clearApiKey
           ? { clearApiKey: true }
           : trimmedKey
-            ? { apiKey: trimmedKey }
+            ? { apiKey: trimmedKey, rememberKey }
             : {}),
       };
       const current: TutorSettings = await api("/settings/tutor", payload);
       setSettings(current);
       setDraft(current.preferences);
-      setApiKeyInput("");
-      setNotice(options?.clearApiKey ? "已清除该服务商已保存的 API Key。" : "导师设置已保存。");
+      resetKey();
+      setNotice(options?.clearApiKey ? "已清除此地址的临时和已保存密钥。" : "导师设置已保存。");
       onSaved?.(current);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -148,8 +175,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
         ? settings.preferences.contextWindow
         : (preset?.defaultContextWindow ?? 32768),
     });
-    setApiKeyInput("");
-    setTestResult(null);
+    resetKey();
     setError("");
     setNotice("");
   }
@@ -157,8 +183,10 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
   useEffect(() => {
     if (!open) {
       setConfirmingClear(false);
+      setClearLegacy(false);
+      setAddresses({});
       setTestResult(null);
-      setApiKeyInput("");
+      resetKey();
       return;
     }
     headingRef.current?.focus({ preventScroll: true });
@@ -180,7 +208,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
   if (!open) return null;
 
   const activePreset = settings?.presets.find((item) => item.id === draft?.provider);
-  const sameProviderAsSaved = Boolean(settings && draft && settings.preferences.provider === draft.provider);
+  const sameProviderAsSaved = Boolean(settings && draft && settings.preferences.provider === draft.provider && settings.preferences.baseUrl === draft.baseUrl);
   const badge = settings ? credentialBadgeText(settings) : null;
   const locked = busy || clearing || testing;
 
@@ -222,14 +250,14 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
                 {sameProviderAsSaved && badge ? (
                   <>
                     <span className={`settings-credential-pill is-${badge.tone}`} title={badge.title}>{badge.text}</span>
-                    {settings.credentialSource === "saved" && (
+                    {(settings.credentialSource === "saved" || settings.credentialSource === "temporary") && (
                       <button
                         type="button"
                         className="settings-clear-key-btn"
                         disabled={locked}
                         onClick={() => void saveSettings({ clearApiKey: true })}
                       >
-                        清除已保存密钥
+                        清除此地址密钥
                       </button>
                     )}
                   </>
@@ -254,7 +282,7 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
                 disabled={locked}
                 spellCheck={false}
                 placeholder="https://api.openai.com/v1 或 http://127.0.0.1:11434/v1"
-                onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+                onChange={(event) => { resetKey(); setNotice(""); setDraft({ ...draft, baseUrl: event.target.value }); }}
               />
             </label>
 
@@ -327,9 +355,33 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
                 />
               </label>
             </div>
+            {apiKeyInput && <label>
+              新密钥保存方式
+              <select disabled={locked} value={rememberKey ? "saved" : "temporary"}
+                onChange={event => setRememberKey(event.target.value === "saved")}>
+                <option value="temporary">仅本次服务运行</option>
+                <option value="saved">在此 Windows 账户保存</option>
+              </select>
+            </label>}
             <small className="settings-key-hint">
-              密钥独立保存于本机应用目录 <code>provider-credentials.json</code>，不写入学习数据库，也不向浏览器回传明文。
+              密钥只用于上方服务商和完整地址。临时密钥随服务退出失效，原有保存项仍保留。长期保存由 Windows 加密，同账户运行的程序仍需信任。
             </small>
+            {settings.credentialWarning && <p role="alert">{settings.credentialWarning}</p>}
+            {Boolean(settings.legacyProviders?.length) && <fieldset>
+              <legend>旧文件仍为明文，尚未启用</legend>
+              <p>请为每项填写并核对原服务的完整地址。若不确定，可清除后重新输入。</p>
+              {settings.legacyProviders.map(id => <label key={id}>{id} 的原地址
+                <input value={addresses[id] ?? ""} disabled={locked} maxLength={512}
+                  onChange={event => setAddresses({...addresses, [id]:event.target.value})} />
+              </label>)}
+              <div className="actions">
+                <button type="button" disabled={locked} onClick={() => void handleLegacy(false)}>确认地址并加密迁移</button>
+                <button type="button" disabled={locked} onClick={() => clearLegacy ? void handleLegacy(true) : setClearLegacy(true)}>
+                  {clearLegacy ? "确认删除全部旧密钥" : "清除全部旧密钥"}
+                </button>
+                {clearLegacy && <button type="button" onClick={() => setClearLegacy(false)}>取消删除</button>}
+              </div>
+            </fieldset>}
 
             <div className="actions settings-primary-actions">
               <button type="submit" className="primary" disabled={locked}>

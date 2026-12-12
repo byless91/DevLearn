@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+// Never forward a request (including authorization) to a provider-selected redirect.
+const workerFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => workerFetch(input, { ...init, redirect: "error" });
+
 export interface ProjectContext {
   sourceType: "github" | "local";
   sourceRef: string;
@@ -137,6 +141,7 @@ export interface Start {
   testSummary?: string;
   modelId?: string;
   providerConfig?: ProviderConfig;
+  runtimeKey?: string;
   skillVersion?: string;
   author?: AuthorPrompt;
   referencedContext?: ReferencedContextItem[];

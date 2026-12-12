@@ -6,25 +6,18 @@ import shutil
 import subprocess
 import uuid
 
-from .tutor_settings import CREDENTIALS_FILENAME, docode_key, plain_key
 
 ROOT = Path(__file__).resolve().parents[2]
 LIMIT = 262144
 
 
 class Worker:
-    def __init__(self, on_event, on_exit, directory, credentials_file=None):
+    def __init__(self, on_event, on_exit, directory):
         self.on_event = on_event
         self.on_exit = on_exit
         self.directory = Path(directory)
-        self.credentials_file = (
-            Path(credentials_file)
-            if credentials_file is not None
-            else self.directory.parent / CREDENTIALS_FILENAME
-        )
         self.lock = asyncio.Lock()
         self.process = None
-        self.credential_configured = False
         self.tasks = []
 
     async def open(self):
@@ -49,15 +42,6 @@ class Worker:
                 "COMSPEC",
             }
         }
-        for key_name in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DOCODE_API_KEY", "DEVLEARN_API_KEY"):
-            val = plain_key(os.environ.get(key_name))
-            if val:
-                env[key_name] = val
-        credential = docode_key()
-        self.credential_configured = bool(credential)
-        if credential and "DOCODE_API_KEY" not in env:
-            env["DOCODE_API_KEY"] = credential
-        env["DEVLEARN_CREDENTIALS_FILE"] = str(self.credentials_file.resolve())
         env["PI_OFFLINE"] = "1"
         env["PI_CODING_AGENT_DIR"] = str(self.directory.resolve())
         self.process = await asyncio.create_subprocess_exec(
