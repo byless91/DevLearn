@@ -2,7 +2,7 @@
 
 **目标**　让学习者在读取前知道来源与影响，读到一半能取消，看过文件清单后再决定是否替换当前项目。保留暖纸白、深青绿和工作台结构，减少重复信息，突出下一步操作。
 
-**状态**　2026-12-13 用户签核 [P22](P22_TASKS.md) 后批准启动本阶段。起始提交 `0cb69f8`（main）。[独立交互草图](../design-preview/p23.html) 复验后，用户已批准正式实施 A–D，移动端延期。正式实施基线 `1ff7024`，范围更新见文末。原拟议的教学质量验证与个性化辅导顺延为 P24，暂缓。
+**状态**　2026-12-13 用户签核 [P22](P22_TASKS.md) 后批准启动本阶段。起始提交 `0cb69f8`（main）。[独立交互草图](../design-preview/p23.html) 复验后，用户已批准正式实施 A–D，移动端延期。正式实施基线 `1ff7024`，批准记录 `d971e19`。桌面 A–D 已交付并独立复验，建议签核，待用户决定。原拟议的教学质量验证与个性化辅导顺延为 P24，暂缓。
 
 ## 调研和取舍
 
@@ -55,3 +55,25 @@
 - A 保留课程和知识点的完整项目读取保护。B、C 按草图精修桌面控件、工作台及导师，保留真实业务。D 保留桌面图谱与课程管理。
 - 以 1280、1440 px 和桌面原生 125% 缩放检查，覆盖中文长路径、键盘、焦点、减少动效和异常恢复。保留已有回归，360、390 px 及手机专项验证不列为本次交付条件。
 - 本次为实施批准。正式交付后再独立复验、提请用户签核。P24 仍暂缓。
+
+## 2026-12-13 桌面正式交付与独立复验
+
+四组提交均已推送到 `origin/main`。沿用现有技术栈，新增一个共享控件文件 `ActionMenu.tsx`，未新增运行依赖或持久化历史。
+
+| 组别与提交 | 交付及复验结果 |
+|---|---|
+| A　`004d67f` | 课程和知识点共用 `ProjectResourcesPanel`。确认后请求 `preview`，后端用 `PendingRead` 暂存，前端收到 `DigestPreview` 清单和一次性凭据。取消、放弃或离开时请求 `cancel`。点击「使用此项目」才由 `apply` 核验会话、范围、版本及凭据并更新 SQLite。旧同步入口无法直接写入。清除另需确认。 |
+| B　`7ce22e5` | 读码面板保留确认、取消和失败重试，次要动作收进可键盘操作的菜单。验证中文长路径、12 个文件、收起后取消、Esc 返回焦点和减少动效。 |
+| C　`d249bfe` | 工作台并列展示「打开 loop.py」和「项目读码」，整理导师输入与附带项。保留真实章节、知识链接和可编辑代码，未引入草图中的模拟切换。双标签页复验曾发现旧页面可能附带新项目。修复后 `Tutor` 显式传递 `projectDigestVersion`，没有项目时传 `null`。服务端拒绝过期提问，页面更新索引并保留草稿，用户再次发送才使用新索引。 |
+| D　`28774dc` | 课程页突出继续学习，专区操作收进菜单。图谱收简工具栏，保留键盘节点列表。复验发现导出弹窗关闭后焦点丢失，修复后从课程与图谱按 Esc 分别返回对应的「更多操作」和「专区操作」。节点选择、局部探索、标签及返回课程通过。 |
+
+### 验证证据
+
+- 执行者运行 `pnpm.cmd build` 通过。规划者核对 OpenAPI、RunEvent 和 `pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check`，结果一致。双方运行 `backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test/test_project_sources.py test/test_knowledge_notes.py test/test_runs.py -q -rs`，24 项通过，跳过 1 项真实模型检查。
+- 执行者用 `node test/author_browser.mjs frontend/dist` 分别运行 `--p23`、`--workbench-visual`、`--p21-c --desktop`、`--p21-d`、`--p22`，通过。日志保存在本机 `test-results/p23/` 下的 `release-api.log`、`release-p23.log`、`final-workbench.log` 和 `final-regression.log`。
+- 规划者用 `backend/.venv/Scripts/python.exe -` 和 `node --input-type=module -` 在临时库验证取消后迟到的响应失效、失败重试、预览放弃、换源移除旧引用、过期版本清除遭拒、重启后缓存保留。实际等待 122 秒后，过期预览应用返回 409，旧项目保留，再次读取成功。课程与知识点离开未应用的预览时均观察到取消成功。
+- 规划者独立复跑 `node test/author_browser.mjs frontend/dist --p23` 通过。Edge 159 在 1280、1440 px 桌面与原生 125% 缩放下检查中文排版、横向溢出和键盘操作。截图保存在本机 `test-results/p23-accept/`，重点见 `C-switch.png`、`C-conflict.png`、`D-focus-after.png`、`D-graph.png`、`final/read-native-125.png` 和 `final/catalog-native-125.png`。
+
+**边界与遗留**　最多同时暂存 4 个读取或预览，预览有效期 120 秒。取消时在途网络请求可能继续至结束，结果随即失效。已应用后要恢复旧来源需重读。本轮使用临时目录和 GitHub 本机替身，未实测公网项目和真实模型，未重启日常 8765 服务。构建仍有大分块提示，测试有 Starlette 客户端弃用警告。移动端按批准决定延期。
+
+**签核建议**　桌面 A–D 达到本次通过条件。待用户签核，P24 未启动。
