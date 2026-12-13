@@ -81,13 +81,18 @@ test("Pi uses the selected model and registered skill text without ambient resou
       session.dispose();
     }
   }
-  const enabled = await prompt(ids[0], "1.0.0");
+  const enabled = await prompt(ids[0], "1.1.0");
   const disabled = await prompt(ids[0]);
   await prompt(ids[1]);
   assert.notEqual(enabled, disabled);
   assert.deepEqual(requests.map((entry) => entry.id), [ids[0], ids[0], ids[1]]);
   assert.match(requests[0].system, /每次只给一条可动手验证的线索/);
-  assert.doesNotMatch(requests[1].system, /每次只给一条可动手验证的线索/);
+  assert.match(requests[0].system, /排错/);
+  assert.match(requests[0].system, /读代码/);
+  assert.match(requests[0].system, /概念关系/);
+  assert.match(requests[0].system, /迁移题追问/);
+  assert.doesNotMatch(requests[1].system, /每次只给一条可动手验证的线索|迁移题追问/);
+  await assert.rejects(prompt(ids[0], "1.0.0"), /skill_unavailable/);
   const failure = "本步测试未通过（通过 0/2）；失败用例「使用实际传入的内容」；期望：另一个回复；实际：另一个问题";
   await prompt(ids[0], undefined, { testSummary: failure, context: {...common.context, step:"messages"},
     question:"请帮我排查用例「使用实际传入的内容」" });
@@ -109,9 +114,18 @@ test("Pi uses the selected model and registered skill text without ambient resou
   await prompt(ids[0], undefined, {coachAction:"transfer", teachingStyle:"direct"});
   assert.match(requests.at(-1).system, /只提出.*预测题/);
   assert.doesNotMatch(requests.at(-1).system, /unknown_tool:convert/);
+  await prompt(ids[0], "1.1.0", {
+    coachAction: "transfer_answer",
+    teachingStyle: "guided",
+    question: "我觉得 convert 和 to_int 都会进工具然后报错",
+  });
+  assert.match(requests.at(-1).system, /分别调用未登记的 convert 和已登记的 to_int/);
+  assert.match(requests.at(-1).system, /内部核对要点（禁止直接全文照搬给答错的学习者）/);
+  assert.match(requests.at(-1).system, /绝不直接报出正确答案/);
+  assert.match(requests.at(-1).system, /迁移题追问/);
   await prompt(ids[0], undefined, {coachAction:"explain", teachingStyle:"direct"});
   assert.match(requests.at(-1).system, /unknown_tool:convert/);
-  assert.equal(requests.length, 11);
+  assert.equal(requests.length, 12);
   for (const { system, messages, tools } of requests) {
     assert.deepEqual(tools, []);
     const prompt = JSON.stringify({ system, messages });

@@ -308,7 +308,7 @@ async function verifyAssistant(page, service) {
       providerLabel: "DoCode",
       presets: [],
       models: [{ id: "deepseek-v4.1-flash", gateway: "untested" }, { id: "glm-5.3-flashx", gateway: "untested" }],
-      skill: { id: "guided-hints", name: "分级提示", version: "1.0.0", purpose: "测试用" },
+      skill: { id: "guided-hints", name: "分级提示", version: "1.1.0", purpose: "测试用" },
     },
   }), { times: 1 });
   await button(page, "新建阅读课").press("Enter");
@@ -3572,11 +3572,41 @@ async function verifyCoaching(service) {
   assert.equal(prediction.body.coachAction, "transfer");
   assert.match(prediction.answer, /杭州/);
   assert.doesNotMatch(prediction.answer, /user、user/);
+  assert.equal(
+    await prompt.getAttribute("placeholder"),
+    "直接输入你的预测和理由，回车发送；或点上方「查看解释」",
+  );
+  // Failure during transfer_answer preserves both learner draft and prediction state for retry.
+  await prompt.fill("我觉得是 user、assistant、user，因为角色要交替");
+  await page.route("**/api/runs", route => route.abort(), { times: 1 });
+  await prompt.press("Enter");
+  await tutor.getByRole("alert").waitFor();
+  assert.equal(await prompt.inputValue(), "我觉得是 user、assistant、user，因为角色要交替");
+  await button(tutor, "查看解释").waitFor();
+  // Press Enter directly in composer to submit transfer_answer; prediction state stays active for multi-turn follow-up.
+  const transferAnswer1 = await send(prompt, "transfer-answer-1");
+  assert.equal(transferAnswer1.body.coachAction, "transfer_answer");
+  assert.equal(transferAnswer1.body.question, "我觉得是 user、assistant、user，因为角色要交替");
+  assert.match(transferAnswer1.answer, /反问自己/);
+  assert.doesNotMatch(transferAnswer1.answer, /user、user、assistant/);
+  assert.equal(await prompt.inputValue(), "");
+  await button(tutor, "查看解释").waitFor();
+  assert.equal(
+    await prompt.getAttribute("placeholder"),
+    "直接输入你的预测和理由，回车发送；或点上方「查看解释」",
+  );
+  await prompt.fill("前两条都是用户说的，那应该可以连续两个 user");
+  const transferAnswer2 = await send(button(tutor, "发送提问"), "transfer-answer-2");
+  assert.equal(transferAnswer2.body.coachAction, "transfer_answer");
+  assert.equal(transferAnswer2.body.question, "前两条都是用户说的，那应该可以连续两个 user");
+  await button(tutor, "查看解释").waitFor();
   await decline(button(tutor, "查看解释"));
   const explanation = await send(button(tutor, "查看解释"), "explanation");
   assert.equal(explanation.body.coachAction, "explain");
   assert.match(explanation.answer, /user、user、assistant/);
-  assert.equal(requests, beforePass + 2);
+  assert.equal(await button(tutor, "查看解释").count(), 0);
+  assert.equal(await prompt.getAttribute("placeholder"), "问问本章内容，或用 @ 引用资料");
+  assert.equal(requests, beforePass + 5);
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "0 / 5");
   await check(starter, "未通过 · 0 / 2");
   assert.equal(await transfer.count(), 0);

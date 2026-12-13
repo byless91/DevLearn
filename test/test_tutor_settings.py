@@ -41,6 +41,8 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
         assert [preset["id"] for preset in loaded["presets"]] == [
             "openai", "deepseek", "ollama", "do-code", "custom",
         ]
+        assert loaded["skill"]["id"] == "guided-hints"
+        assert loaded["skill"]["version"] == "1.1.0"
         assert loaded["preferences"] == {
             "provider": "do-code",
             "baseUrl": DOCODE_ENDPOINT,
@@ -69,7 +71,7 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
         state, events = outcome(client, report.json()["runId"])
         assert fake not in json.dumps([state, events])
         assert "可观察结果" in state["text"]
-        assert state["execution"]["skillVersion"] == "1.0.0" and state["execution"]["model"] is None
+        assert state["execution"]["skillVersion"] == "1.1.0" and state["execution"]["model"] is None
         client.post(CONFIG, json={"modelId": GLM, "skillEnabled": False})
         report = client.post("/api/runs", json={"key": str(uuid.uuid4())})
         state, _ = outcome(client, report.json()["runId"])
@@ -122,6 +124,8 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
         ) == 14
 
         loaded = client.get(CONFIG).json()
+        assert loaded["skill"]["id"] == "guided-hints"
+        assert loaded["skill"]["version"] == "1.1.0"
         assert loaded["preferences"] == {
             "provider": "do-code",
             "baseUrl": DOCODE_ENDPOINT,
@@ -554,7 +558,7 @@ def test_inflight_model_freeze_and_metrics_recovery(tmp_path, monkeypatch):
         client.post(CONFIG, json={"modelId": FLASH, "skillEnabled": True})
         first = start()
         client.post(CONFIG, json={"modelId": GLM, "skillEnabled": False})
-        assert starts[0]["modelId"] == FLASH and starts[0]["skillVersion"] == "1.0.0"
+        assert starts[0]["modelId"] == FLASH and starts[0]["skillVersion"] == "1.1.0"
         assert starts[0]["providerConfig"]["provider"] == "do-code"
         event("session", piSession="offline-fixture", model=FLASH)
         event("usage", usage={"input": 5, "output": 2, "cacheRead": 1, "cacheWrite": 0}, cost=None, usageSource="pi")

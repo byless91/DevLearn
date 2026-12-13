@@ -136,7 +136,7 @@ export interface Start {
   sessionScope?: string;
   sessionEpoch?: number;
   teachingStyle?: "guided" | "direct";
-  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "explain";
+  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain";
   codeContext?: string;
   codeContextPath?: string;
   testSummary?: string;
@@ -234,7 +234,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
       await emit("completed");
       return;
     }
-    const skillHint = cmd.skillVersion === "1.0.0" ? ["先验证一个可观察结果，再继续下一步。"] : [];
+    const skillHint = cmd.skillVersion === "1.1.0" ? ["先验证一个可观察结果，再继续下一步。"] : [];
     if (cmd.context.disk) {
       if (cmd.exercise) throw new Error("tool_policy");
       const { tutorMode } = cmd.context.disk;

@@ -7515,6 +7515,7 @@
                   "example",
                   "suggest",
                   "transfer",
+                  "transfer_answer",
                   "explain"
                 ]
               },

@@ -33,8 +33,8 @@ TEST_MAX_RESPONSE_BYTES = 65_536
 SKILL = {
     "id": "guided-hints",
     "name": "分级提示",
-    "version": "1.0.0",
-    "purpose": "先确认学习者的思路，再给出一条可动手验证的线索。",
+    "version": "1.1.0",
+    "purpose": "按排错、读代码、概念关系与迁移题追问分场景给出可验证的最小线索。",
 }
 
 PROVIDER_ENV_VARS = {

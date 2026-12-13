@@ -26,6 +26,7 @@ import type {
 
 export const MAX_DYNAMIC_CONTEXT_CHARS = 8000;
 export const MAX_LEARNER_CONTEXT_CHARS = 400;
+export const GUIDED_HINTS_SKILL_VERSION = "1.1.0";
 
 export const LEARNING_COMPACTION_INSTRUCTIONS = [
   "请按学习辅导场景整理上述对话历史，使用以下 6 个固定段落输出简明中文摘要（若某项暂无内容请写「暂无」），不要编造未出现的事实：",
@@ -357,11 +358,20 @@ const transfer: Record<string, [question: string, explanation: string]> = {
     "留下最初任务和最终答复。任务占一个位置，余下一个位置给最近记录。工具结果已不在窗口里，不能把最终答复当作工具原文。"],
 };
 
+const transferSelfCheck: Record<string, string> = {
+  messages: "收到你的预测。先对照一个关键点反问自己：每条消息的 role 取决于「谁发出的」，还是「必须和上一条交替」？结合题目里前两条发言的发起者再排一次；若想核对完整依据，可点上方「查看解释」。",
+  loop: "收到你的预测。先对照一个关键点反问自己：第一轮处理完工具请求并回填后，剩余可用轮次还剩多少？下一条最终文本究竟有没有机会被读取？结合这个条件再推一次；若想核对完整依据，可点上方「查看解释」。",
+  tools: "收到你的预测。先对照一个关键点反问自己：调用工具前会先查注册表，未登记的名字和已登记但参数非法的名字，分别卡在「查表阶段」还是「函数执行阶段」？顺着这两步再区分一次；若想核对完整依据，可点上方「查看解释」。",
+  guardrails: "收到你的预测。先对照一个关键点反问自己：第一轮参数转换出错时，若直接向外抛出异常，第二轮还有机会运行吗？要让循环继续并保留失败记录，异常应该转成什么并放到哪里？再顺着两轮流程核对一次；若想核对完整依据，可点上方「查看解释」。",
+  context: "收到你的预测。先对照一个关键点反问自己：窗口裁剪会先固定保住哪一条消息，剩下名额又按什么顺序取最近记录？中间那条工具结果还会留在窗口里吗？对照这四条记录再筛一次；若想核对完整依据，可点上方「查看解释」。",
+};
+
 function coaching(cmd: Start): string | undefined {
   const action = cmd.coachAction;
   const lesson = clues[cmd.context.step];
   if (!action || !lesson) return;
   if (action === "transfer" || action === "explain") return transfer[cmd.context.step]?.[action === "transfer" ? 0 : 1];
+  if (action === "transfer_answer") return transferSelfCheck[cmd.context.step];
   if (!cmd.testSummary) return "缺少当前测试结果，请先提供用例的输入、预期和实际返回值或异常。";
   const name = cmd.testSummary.match(/^本步测试未通过[^；]*；失败用例「([^」]+)」/)?.[1];
   const branch = name && branches[name];
@@ -383,7 +393,8 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
   }
   const clue = coaching(cmd);
   if (clue && cmd.coachAction) {
-    if (cmd.coachAction === "transfer") return ["先预测一下。\n\n", clue, "\n\n想好后再查看解释。"];
+    if (cmd.coachAction === "transfer") return ["先预测一下。\n\n", clue, "\n\n想好后可直接输入你的预测和理由，或点击「查看解释」。"];
+    if (cmd.coachAction === "transfer_answer") return ["结合你的回答先自检一下。\n\n", clue, "\n"];
     if (cmd.coachAction === "explain") return ["核对思路。\n\n", clue, "\n"];
     const evidence = cmd.coachAction === "diagnose" && cmd.testSummary ? cmd.testSummary + "\n\n" : "";
     return [evidence || "这一步，", clue, cmd.coachAction === "suggest" ? "\n\n回到编辑区验证，也可以继续自由提问。" : "\n"];
@@ -393,7 +404,7 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
     : (context.title ?? context.step);
   const guided = cmd.teachingStyle
     ? cmd.teachingStyle === "guided"
-    : cmd.skillVersion === "1.0.0";
+    : cmd.skillVersion === GUIDED_HINTS_SKILL_VERSION;
   const hint = cmd.guidance || BUILTIN_STEP_COACHING[context.step] || "";
   const activeCode = context.selection?.trim() || cmd.codeContext?.trim() || "";
   const fileLabel = cmd.codeContextPath || context.file || "当前代码";
@@ -440,7 +451,7 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
   }
 
   const part3 = guided
-    ? (cmd.skillVersion === "1.0.0"
+    ? (cmd.skillVersion === GUIDED_HINTS_SKILL_VERSION
       ? "\n\n你可以先说说你打算如何改动这一步，先验证一个可观察结果，再继续下一步。"
       : "\n\n你可以先尝试写下最小实现并运行测试，再把具体报错或疑问发给我。")
     : `\n\n**直接核对清单**：\n- 对照 \`${fileLabel}\` 核对本步输入参数、状态更新与返回值格式是否匹配；\n- 修改后直接点击「运行测试」核对每个用例输出（在「导师设置」配置并切换真实模型后可获得完整逐行讲解）。`;
@@ -612,6 +623,12 @@ export function buildDynamicSystemPrompt(
   const clue = coaching(cmd);
   if (clue && cmd.coachAction === "transfer") {
     effectivePolicy += "\n\n只提出下面这一道预测题，不给答案、提示或评分。请学习者先独立预测。\n" + clue;
+  } else if (cmd.coachAction === "transfer_answer" && transfer[cmd.context.step]) {
+    const [transferQuestion, transferKeyPoints] = transfer[cmd.context.step];
+    effectivePolicy +=
+      `\n\n学习者正在回答本步迁移预测题（题目：${transferQuestion}）。`
+      + `内部核对要点（禁止直接全文照搬给答错的学习者）：${transferKeyPoints}`
+      + "请先判断学习者回答中正确的部分与最关键的误解前提：若回答有误或不完整，只指出一个最可能误解的前提并提出一个最小反问引导其自己修正，绝不直接报出正确答案；若回答正确，简要确认依据并补充一条边界条件；不自动判分。";
   } else if (clue && cmd.coachAction === "explain") {
     effectivePolicy += "\n\n解释上一道情境题的依据，不判分。核对要点：" + clue;
   } else if (clue) {
@@ -726,7 +743,7 @@ export async function createTeachingSession(
 ) {
   let skillBody: string | undefined;
   if (cmd.skillVersion) {
-    if (cmd.skillVersion !== "1.0.0") throw new Error("skill_unavailable");
+    if (cmd.skillVersion !== GUIDED_HINTS_SKILL_VERSION) throw new Error("skill_unavailable");
     const asset = new URL("../../content/skills/guided-hints/SKILL.md", import.meta.url);
     const path = fileURLToPath(asset);
     const registered = loadSkills({ cwd: root, agentDir: root, includeDefaults: false, skillPaths: [path] });

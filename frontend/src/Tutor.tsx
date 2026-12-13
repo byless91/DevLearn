@@ -233,6 +233,7 @@ export function Tutor(props: TutorProps) {
   const testSummary = !isNode && !props.showingGraph && includeTest && validCheck
     ? formatTestSummary(validCheck, focused) : undefined;
   const practice = !props.disk && props.project === "mini-agent" && !isNode && !props.showingGraph;
+  const awaitingTransferAnswer = Boolean(practice && validCheck?.passed && prediction && prediction === validCheck);
   const activeStep = practice && focused && testSummary && teachingStyle === "guided" ? target : undefined;
   const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
   const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
@@ -407,11 +408,18 @@ export function Tutor(props: TutorProps) {
     }
   }
 
-  async function attach(run: TutorReply, live = false, question?: string, completed?: () => void) {
+  async function attach(
+    run: TutorReply,
+    live = false,
+    question?: string,
+    completed?: () => void,
+    onIncomplete?: () => void,
+  ) {
     const notifyArrival = (finalRun: TutorReply) => {
       if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
       notifiedRuns.current.add(finalRun.runId);
       if (finalRun.status === "completed" && finalRun.text.trim()) completed?.();
+      else onIncomplete?.();
       props.onReplyArrived?.(finalRun.runId);
     };
     remember(run, question);
@@ -455,7 +463,7 @@ export function Tutor(props: TutorProps) {
             event.seq > seq + 1) throw new Error("事件需要重新同步");
       } catch {
         source.close();
-        void api(base).then((r) => attach(r, live, question, completed)).catch((err) => {
+        void api(base).then((r) => attach(r, live, question, completed, onIncomplete)).catch((err) => {
           fail(errorMessage(err));
           setBusy(false);
         });
@@ -663,8 +671,12 @@ export function Tutor(props: TutorProps) {
   async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: Diagnosis, transfer?: "transfer" | "explain") {
     const summary = diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
     const step = diagnostic && practice && summary ? steps[diagnostic.level] : undefined;
-    const coachAction: CoachAction | undefined = transfer ?? step?.[0];
+    const fromInput = !relation && !transfer && !diagnostic && overrideQuestion === undefined;
+    const transferAnswer = fromInput && awaitingTransferAnswer;
+    const coachAction: CoachAction | undefined = transfer ?? (transferAnswer ? "transfer_answer" : step?.[0]);
     if (transfer && (!practice || !validCheck?.passed || (transfer === "explain" && prediction !== validCheck))) return;
+    const submittedDraft = prompt;
+    const submittedScope = canonicalScope;
     const outgoing = transfer === "transfer" ? "换个情境试试，先只出题。"
       : transfer === "explain" ? "查看这道情境题的解释。"
       : step && diagnostic?.level ? step[1] : diagnostic
@@ -673,10 +685,9 @@ export function Tutor(props: TutorProps) {
       : (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
     if (!relation && selectionTooLong) return;
     const outgoingSelection = props.selection;
-    const fromInput = !relation && !transfer && !diagnostic && overrideQuestion === undefined;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
-    if (coachAction && actualMode === "real") {
+    if (coachAction && !fromInput && actualMode === "real") {
       const attached = textareaRef.current?.closest("form")?.querySelector("summary")?.title;
       if (!attached || !window.confirm(`将向 ${configuredProviderLabel} 发送「${outgoing}」\n本轮附带 · ${attached}\n是否发送？`)) return;
     }
@@ -803,6 +814,11 @@ export function Tutor(props: TutorProps) {
           props.onPracticeHelp(diagnostic.result);
           if (teachingStyle === "guided") setTarget(prev => prev === diagnostic ? { ...prev, level: prev.level + 1 } : prev);
         } : undefined,
+        fromInput
+          ? () => setDrafts((previous) =>
+              previous[submittedScope]?.trim() ? previous : { ...previous, [submittedScope]: submittedDraft },
+            )
+          : undefined,
       );
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.message.startsWith("项目缓存已变更")) {
@@ -992,7 +1008,7 @@ export function Tutor(props: TutorProps) {
         canSend={canSend}
         labels={labels}
         failures={failures}
-        coaching={practice && prediction && prediction === validCheck
+        coaching={awaitingTransferAnswer
           ? <button type="button" className="tutor-followup-chip"
               onClick={() => void send(undefined, undefined, undefined, "explain")}>查看解释</button>
           : activeStep && (steps[activeStep.level]
@@ -1148,13 +1164,18 @@ export function Tutor(props: TutorProps) {
                   : "针对当前知识图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）")
                 : props.nodeContext
                   ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
-                  : "问问本章内容，或用 @ 引用资料"
+                  : awaitingTransferAnswer
+                    ? "直接输入你的预测和理由，回车发送；或点上方「查看解释」"
+                    : "问问本章内容，或用 @ 引用资料"
             }
             onKeyDown={(e) => {
               if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) {
                 return;
               }
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              if (
+                ((e.ctrlKey || e.metaKey) && e.key === "Enter")
+                || (awaitingTransferAnswer && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229)
+              ) {
                 e.preventDefault();
                 void send();
               }

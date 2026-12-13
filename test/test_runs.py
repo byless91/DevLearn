@@ -621,3 +621,77 @@ def test_p24a_learner_context_assembly_validation_and_legacy_tool_compat(client,
     loaded_legacy = client.get("/api/runs/legacy-run-db-1")
     assert loaded_legacy.status_code == 200, loaded_legacy.text
     assert loaded_legacy.json()["tool"]["name"] == "current_lesson"
+
+
+def test_p24b_transfer_answer_validation_and_offline_followup(client):
+    # Valid transfer_answer on Mini Agent chapter (with passed testSummary or omitted testSummary).
+    rid = start(
+        client,
+        step="messages",
+        question="我觉得是 user、assistant、user，因为角色必须交替",
+        coachAction="transfer_answer",
+        teachingStyle="guided",
+        testSummary="本步测试全部通过（2/2）",
+    )
+    state, events = outcome(client, rid)
+    assert state["status"] == "completed", state
+    assert "反问自己" in state["text"] and "查看解释" in state["text"]
+    assert "user、user、assistant" not in state["text"]
+    assert state["execution"]["skillVersion"] == "1.1.0"
+    assert not any(e["type"] in ("tool", "approval") for e in events)
+    progress = client.get("/api/projects/mini-agent?workspace=practice-a").json()["progress"]
+    assert all(status != "completed" for status in progress.values()), progress
+    assert client.get("/api/knowledge/graph").json().get("masteredNodes", []) == []
+
+    # Valid without testSummary when learner dismissed the test summary chip.
+    rid2 = start(
+        client,
+        step="tools",
+        question="两个都会进入工具函数然后报错",
+        coachAction="transfer_answer",
+    )
+    state2, _ = outcome(client, rid2)
+    assert state2["status"] == "completed", state2
+    assert "查表阶段" in state2["text"] and "unknown_tool:convert" not in state2["text"]
+
+    # Reject invalid / stale / failed / non-practice submissions with 422.
+    invalid_cases = [
+        {"step": "messages", "question": "   ", "coachAction": "transfer_answer"},
+        {"step": "messages", "coachAction": "transfer_answer"},
+        {
+            "step": "messages",
+            "question": "user, user, assistant",
+            "coachAction": "transfer_answer",
+            "testSummary": "本步测试未通过（通过 0/2）；失败用例「保持角色与顺序」",
+        },
+        {
+            "step": "messages",
+            "question": "user, user, assistant",
+            "coachAction": "transfer_answer",
+            "practiceState": {"attempts": 2, "streak": 1},
+        },
+        {"step": "nonexistent", "question": "我的预测", "coachAction": "transfer_answer"},
+        {"step": "messages", "question": "我的预测", "coachAction": "transfer_answer", "exercise": True},
+        {
+            "step": "messages",
+            "question": "我的预测",
+            "coachAction": "transfer_answer",
+            "graph": {"packId": "agent-development"},
+        },
+        {
+            "step": "messages",
+            "question": "我的预测",
+            "coachAction": "transfer_answer",
+            "node": {"packId": "agent-development", "nodeId": "messages"},
+        },
+        {
+            "step": "messages",
+            "question": "我的预测",
+            "coachAction": "transfer_answer",
+            "relation": {"id": "mini.teaches.tools", "graphVersion": "1.0.0"},
+        },
+    ]
+    for bad in invalid_cases:
+        res = client.post("/api/runs", json={"key": str(uuid.uuid4()), **bad})
+        assert res.status_code == 422, (bad, res.status_code, res.text)
+

@@ -417,7 +417,7 @@ test("simulateCourseGuidance distinguishes guided vs direct, cites failure summa
   const guidedText = simulateCourseGuidance({
     ...baseCmd,
     teachingStyle: "guided",
-    skillVersion: "1.0.0",
+    skillVersion: "1.1.0",
   }).join("");
   assert.ok(guidedText.includes("第 2 章 · Agent Loop"));
   assert.ok(guidedText.includes("最终回复退出"));
@@ -1950,5 +1950,54 @@ test("P24-A2 session_before_compact uses 6 learning headings, preserves post-com
     if (prevOffline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = prevOffline;
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("P24-B guided-hints 1.1.0 asset size/rules, session isolation, and transfer_answer prompt & offline self-check across 5 chapters", async () => {
+  const { readFile: readFs } = await import("node:fs/promises");
+  const skillPath = new URL("../content/skills/guided-hints/SKILL.md", import.meta.url);
+  const raw = await readFs(skillPath, "utf8");
+  const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
+  assert.ok(body.length > 0 && body !== raw.trim());
+  assert.ok(Buffer.byteLength(body, "utf8") <= 4096, `SKILL.md body exceeded 4096 bytes: ${Buffer.byteLength(body, "utf8")}`);
+  for (const heading of ["通用原则", "排错", "读代码", "概念关系", "迁移题追问"]) {
+    assert.ok(body.includes(heading), `Expected SKILL.md to contain ${heading}`);
+  }
+
+  // Scope hash isolates skill 1.1.0 sessions from old 1.0.0 sessions.
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p24b-scope-"));
+  const s10 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", JSON.stringify(["deepseek-v4.1-flash", "1.0.0"]));
+  const s11 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", JSON.stringify(["deepseek-v4.1-flash", "1.1.0"]));
+  assert.notEqual(s10.getSessionDir(), s11.getSessionDir());
+
+  // transfer_answer dynamic prompt & offline deterministic self-check across all 5 chapters.
+  const chapters = [
+    ["messages", "杭州", "user、user、assistant", "role"],
+    ["loop", "上限为 1", "应报告 limit", "剩余可用轮次"],
+    ["tools", "convert", "unknown_tool:convert", "查表阶段"],
+    ["guardrails", "两轮", "以 final 结束", "第二轮"],
+    ["context", "两条", "留下最初任务和最终答复", "窗口裁剪"],
+  ];
+  for (const [step, qMarker, secretKey, selfCheckMarker] of chapters) {
+    const cmd = {
+      context: { step },
+      question: "我猜是另一种顺序",
+      coachAction: "transfer_answer",
+      teachingStyle: "guided",
+      skillVersion: "1.1.0",
+    };
+    const prompt = buildDynamicSystemPrompt(cmd, body);
+    assert.ok(prompt.includes(qMarker), `${step}: system prompt should include transfer question`);
+    assert.ok(prompt.includes(secretKey), `${step}: system prompt should include internal key points`);
+    assert.ok(prompt.includes("内部核对要点（禁止直接全文照搬给答错的学习者）"));
+    assert.ok(prompt.includes("绝不直接报出正确答案"));
+    assert.ok(prompt.includes("最小反问"));
+    assert.ok(prompt.includes("不自动判分"));
+
+    const offline = simulateCourseGuidance(cmd).join("");
+    assert.ok(offline.includes("？"), `${step}: offline self-check should ask a counter-question`);
+    assert.ok(offline.includes(selfCheckMarker), `${step}: offline self-check should target chapter dimension`);
+    assert.ok(offline.includes("查看解释"), `${step}: offline self-check should mention 查看解释`);
+    assert.ok(!offline.includes(secretKey), `${step}: offline self-check must NOT leak full answer key`);
   }
 });

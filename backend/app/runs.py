@@ -123,7 +123,9 @@ class Start(BaseModel):
     node: NodeRef | None = None
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
-    coachAction: Literal["diagnose", "locate", "example", "suggest", "transfer", "explain"] | None = None
+    coachAction: Literal[
+        "diagnose", "locate", "example", "suggest", "transfer", "transfer_answer", "explain"
+    ] | None = None
     includeLessonContext: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
     includeFullProjectDigest: bool = False
@@ -1012,8 +1014,18 @@ class Manager:
             checking = body.testToken is not None
             if body.coachAction and (
                 not course.built_in or bound or checking or body.disk or body.node or body.graph
-                or body.relation or body.exercise or not body.question
-                or (body.coachAction not in ("transfer", "explain") and not (body.testSummary or "").strip())
+                or body.relation or body.exercise or not (body.question or "").strip()
+                or (
+                    body.coachAction not in ("transfer", "transfer_answer", "explain")
+                    and not (body.testSummary or "").strip()
+                )
+                or (
+                    body.coachAction in ("transfer", "transfer_answer", "explain")
+                    and (
+                        (body.testSummary and ("未通过" in body.testSummary or "失败" in body.testSummary))
+                        or (body.practiceState is not None and body.practiceState.streak > 0)
+                    )
+                )
             ):
                 raise HTTPException(422, "教学动作仅适用于内置页面练习，排查时须附带测试结果")
             if body.node is not None and (
