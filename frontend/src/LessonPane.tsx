@@ -211,6 +211,7 @@ export function formatTestSummary(result: CheckResult, item = result.cases.find(
 }
 
 export interface LessonPaneProps {
+  activeChapter: string;
   course: Course;
   chapter: Course["lessons"][number];
   chapterNumber: number;
@@ -268,6 +269,7 @@ export interface LessonPaneProps {
 }
 
 export function LessonPane({
+  activeChapter,
   course,
   chapter,
   chapterNumber,
@@ -1131,7 +1133,7 @@ export function LessonPane({
         )}
       </header>
       <ProjectResourcesPanel
-        key={course.id}
+        key={lessonKey + "/" + activeChapter}
         projectId={course.id}
         resources={mergedResources}
         digest={projectDigest}

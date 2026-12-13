@@ -4014,6 +4014,8 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   border-radius: var(--radius-panel);
 }
 .project-digest-bar {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -4023,6 +4025,15 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
 }
+.project-digest-bar :is(select,input,code,.digest-step,.project-digest-form) {min-width:0; max-width:100%}
+.digest-impact {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--selection);
+  color: var(--accent-strong);
+}
+.digest-step, .project-digest-form {scroll-margin-block:12px}
 .project-digest-row {
   display: flex;
   flex-wrap: wrap;

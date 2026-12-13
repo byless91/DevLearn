@@ -8,6 +8,8 @@ from pathlib import Path, PurePosixPath
 import re
 import sqlite3
 import stat
+import secrets
+from threading import Event
 from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/api/projects")
 
 ALLOWED_GITHUB_HOSTS = {"api.github.com", "raw.githubusercontent.com"}
 REQUEST_TIMEOUT = 15
+PREVIEW_TTL = 120
 MAX_FILE_BYTES = 32 * 1024
 MAX_FILES = 12
 MAX_TOTAL_BYTES = 64 * 1024
@@ -102,18 +105,56 @@ class ProjectDigestView(BaseModel):
     scope: str
     sourceType: Literal["github", "local"]
     sourceRef: str
+    target: str | None = None
     fetchedAt: str
     totalBytes: int
     tree: str
     files: list[DigestFileInfo]
 
 
-class ProjectDigestSync(BaseModel):
+class ReadKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    readId: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
+class ApplyRead(ReadKey):
+    token: str
+
+
+class ClearDigest(BaseModel):
+    expected: str
+
+
+class ProjectDigestSync(ReadKey):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     kind: Literal["github", "local"]
     target: str = Field(min_length=1, max_length=512)
+    expected: str | None
     excludePaths: list[str] = Field(default_factory=list, max_length=64)
+
+
+class DigestPreview(BaseModel):
+    token: str
+    tree: str
+    totalBytes: int
+    files: list[DigestFileInfo]
+
+
+@dataclass
+class PendingRead:
+    scope: str
+    version: str
+    owner: str
+    stop: Event
+    request: ProjectDigestSync
+    timer: asyncio.TimerHandle | None = None
+    token: str = ""
+    result: tuple[str, str, list[dict]] | None = None
+
+    def check(self):
+        if self.stop.is_set():
+            raise HTTPException(409, "已取消读取")
 
 
 class ProjectDigestRemoved(BaseModel):
@@ -363,7 +404,8 @@ def select_project_files(
     return build_tree(tree_paths), selected
 
 
-def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str, str, list[dict]]:
+def sync_github_project(target_url: str, exclude_paths: list[str], check: Callable[[], None]) -> tuple[str, str, list[dict]]:
+    check()
     parsed = parse_github_target(target_url)
     ref = parsed.ref
     if parsed.kind == "blob":
@@ -372,6 +414,7 @@ def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str,
             f"https://raw.githubusercontent.com/{quote(parsed.owner)}/{quote(parsed.repo)}/"
             f"{quote(ref, safe='/')}/{quote(parsed.subpath, safe='/')}"
         )
+        check()
         raw = github_fetch(raw_url, accept="text/plain", max_bytes=MAX_FILE_BYTES + 1)
         rel = _normalize_rel_path(parsed.subpath)
         tree, files = select_project_files([(rel, len(raw))], lambda _p: raw, exclude_paths=exclude_paths)
@@ -379,10 +422,12 @@ def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str,
 
     if ref is None:
         meta_url = f"https://api.github.com/repos/{quote(parsed.owner)}/{quote(parsed.repo)}"
+        check()
         meta = json.loads(github_fetch(meta_url, accept="application/vnd.github+json", max_bytes=MAX_API_JSON_BYTES).decode("utf-8"))
         ref = str(meta.get("default_branch") or "main")
 
     tree_url = f"https://api.github.com/repos/{quote(parsed.owner)}/{quote(parsed.repo)}/git/trees/{quote(ref, safe='/')}?recursive=1"
+    check()
     tree_data = json.loads(github_fetch(tree_url, accept="application/vnd.github+json", max_bytes=MAX_API_JSON_BYTES).decode("utf-8"))
     raw_items = tree_data.get("tree")
     if not isinstance(raw_items, list):
@@ -392,6 +437,7 @@ def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str,
     entries: list[tuple[str, int | None]] = []
     full_map: dict[str, str] = {}
     for item in raw_items:
+        check()
         if not isinstance(item, dict) or item.get("type") != "blob":
             continue
         full_path = _normalize_rel_path(str(item.get("path") or ""))
@@ -413,6 +459,7 @@ def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str,
         raise HTTPException(404, "GitHub 目标路径下未找到文件，请检查分支或子目录路径")
 
     def read_remote(rel: str) -> bytes | None:
+        check()
         full_path = full_map.get(rel, rel)
         raw_url = (
             f"https://raw.githubusercontent.com/{quote(parsed.owner)}/{quote(parsed.repo)}/"
@@ -429,8 +476,9 @@ def sync_github_project(target_url: str, exclude_paths: list[str]) -> tuple[str,
     return parsed.display_ref, tree, files
 
 
-def sync_local_project(root_str: str, exclude_paths: list[str]) -> tuple[str, str, list[dict]]:
+def sync_local_project(root_str: str, exclude_paths: list[str], check: Callable[[], None]) -> tuple[str, str, list[dict]]:
     with file_errors():
+        check()
         root = local_directory(root_str)
         root_id = identity(metadata(root, directory=True))
         with pinned_root(root, root_id):
@@ -438,12 +486,14 @@ def sync_local_project(root_str: str, exclude_paths: list[str]) -> tuple[str, st
             queue: list[Path] = [root]
             scanned = 0
             while queue and scanned < MAX_LOCAL_SCAN_ENTRIES:
+                check()
                 current = queue.pop(0)
                 try:
                     children = sorted(current.iterdir(), key=lambda p: p.name.lower())
                 except OSError:
                     continue
                 for child in children:
+                    check()
                     if scanned >= MAX_LOCAL_SCAN_ENTRIES:
                         break
                     scanned += 1
@@ -469,6 +519,7 @@ def sync_local_project(root_str: str, exclude_paths: list[str]) -> tuple[str, st
                         entries.append((rel, file_meta.st_size))
 
             def read_local(rel: str) -> bytes | None:
+                check()
                 target = root / Path(rel)
                 try:
                     initial = metadata(target, directory=False)
@@ -506,6 +557,7 @@ def load_project_digest(db, scope: str) -> tuple[ProjectDigestView, dict] | None
         scope=scope,
         sourceType=source_type,
         sourceRef=source_ref,
+        target=manifest.get("target"),
         fetchedAt=fetched_at,
         totalBytes=manifest["totalBytes"],
         tree=manifest["tree"],
@@ -521,10 +573,13 @@ def save_project_digest(
     source_ref: str,
     tree: str,
     files: list[dict],
+    target: str | None,
+    expected: str | None,
 ) -> ProjectDigestView:
-    fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    fetched_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     total_bytes = sum(item["bytes"] for item in files)
     manifest = {
+        "target": target,
         "totalBytes": total_bytes,
         "tree": tree,
         "files": [{"path": item["path"], "bytes": item["bytes"], "reason": item["reason"]} for item in files],
@@ -537,6 +592,8 @@ def save_project_digest(
     }
     try:
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            check_revision(db, scope, expected)
             db.execute(
                 """INSERT INTO project_digests VALUES(?,?,?,?,?,?)
                 ON CONFLICT(scope) DO UPDATE SET
@@ -560,6 +617,7 @@ def save_project_digest(
         scope=scope,
         sourceType=source_type,
         sourceRef=source_ref,
+        target=manifest.get("target"),
         fetchedAt=fetched_at,
         totalBytes=total_bytes,
         tree=tree,
@@ -575,24 +633,108 @@ async def get_project_digest(project: ContentId, request: Request):
     return loaded[0] if loaded else None
 
 
-@router.post("/{project}/digest/sync", response_model=ProjectDigestView)
-async def sync_project_digest(project: ContentId, body: ProjectDigestSync, request: Request):
-    manager = request.app.state.manager
-    manager.packs.course(project)
-    if body.kind == "github":
-        source_ref, tree, files = await asyncio.to_thread(sync_github_project, body.target, body.excludePaths)
-    else:
-        source_ref, tree, files = await asyncio.to_thread(sync_local_project, body.target, body.excludePaths)
-    return save_project_digest(manager.history.db, project, body.kind, source_ref, tree, files)
+def check_revision(db, scope, expected):
+    row = db.execute("SELECT fetched_at FROM project_digests WHERE scope=?", (scope,)).fetchone()
+    if (row[0] if row else None) != expected:
+        raise HTTPException(409, "项目缓存已变更，请刷新后重试")
 
 
-@router.delete("/{project}/digest", response_model=ProjectDigestRemoved)
-async def delete_project_digest(project: ContentId, request: Request):
+def discard(reads, key, entry):
+    if reads.get(key) is entry:
+        entry.stop.set()
+        del reads[key]
+        if entry.timer:
+            entry.timer.cancel()
+        entry.result = None
+
+
+async def preview(request: Request, scope: str, version: str, body: ProjectDigestSync):
     manager = request.app.state.manager
-    manager.packs.course(project)
+    reads = manager.digest_reads
+    check_revision(manager.history.db, scope, body.expected)
+    if body.readId in reads or len(reads) >= 4:
+        raise HTTPException(409, "已有读取任务或未处理的预览，请先完成或放弃")
+    entry = PendingRead(scope, version, request.cookies["devlearn"], Event(), body)
+    reads[body.readId] = entry
+    sync = sync_github_project if body.kind == "github" else sync_local_project
     try:
-        with manager.history.db:
-            manager.history.db.execute("DELETE FROM project_digests WHERE scope=?", (project,))
+        task = asyncio.to_thread(sync, body.target, body.excludePaths, entry.check)
+        result = await asyncio.wait_for(task, timeout=32)
+        if await request.is_disconnected():
+            raise HTTPException(409, "读取已中断")
+        entry.check()
+        _, tree, files = result
+        token = secrets.token_urlsafe(24)
+        view = DigestPreview(token=token, tree=tree, totalBytes=sum(f["bytes"] for f in files),
+                             files=[DigestFileInfo.model_validate(f) for f in files])
+        entry.result, entry.token = result, token
+        entry.timer = asyncio.get_running_loop().call_later(PREVIEW_TTL, discard, reads, body.readId, entry)
+        return view
+    except TimeoutError as exc:
+        raise HTTPException(504, "读取超时，请检查来源后重试") from exc
+    finally:
+        if not entry.result:
+            discard(reads, body.readId, entry)
+
+
+def pending(request: Request, scope: str, key: str):
+    entry = request.app.state.manager.digest_reads.get(key)
+    if not entry or entry.scope != scope or entry.owner != request.cookies["devlearn"]:
+        raise HTTPException(409, "项目预览已失效，请重新读取")
+    return entry
+
+
+def cancel(request: Request, scope: str, body: ReadKey):
+    entry = pending(request, scope, body.readId)
+    discard(request.app.state.manager.digest_reads, body.readId, entry)
+    return ProjectDigestRemoved()
+
+
+def apply_read(request: Request, scope: str, version: str, body: ApplyRead):
+    manager = request.app.state.manager
+    entry = pending(request, scope, body.readId)
+    if not entry.result or not secrets.compare_digest(entry.token.encode(), body.token.encode()):
+        raise HTTPException(409, "请先预览当前项目")
+    source, tree, files = entry.result
+    discard(manager.digest_reads, body.readId, entry)
+    if entry.version != version:
+        raise HTTPException(409, "课程或知识图谱已更新，请刷新后重试")
+    spec = entry.request
+    # Never reconstruct a branch or silently drop exclusions on resync.
+    target = None if spec.excludePaths else spec.target
+    return save_project_digest(manager.history.db, scope, spec.kind, source, tree, files, target, spec.expected)
+
+
+def clear_digest(request: Request, scope: str, body: ClearDigest):
+    db = request.app.state.manager.history.db
+    try:
+        with db:
+            deleted = db.execute("DELETE FROM project_digests WHERE scope=? AND fetched_at=?", (scope, body.expected))
+            if not deleted.rowcount:
+                raise HTTPException(409, "项目缓存已变更，请刷新后重试")
     except sqlite3.Error as exc:
         raise HTTPException(503, "清除项目摘要失败，请重试") from exc
     return ProjectDigestRemoved()
+
+
+@router.post("/{project}/digest/preview", response_model=DigestPreview)
+async def preview_project(project: ContentId, body: ProjectDigestSync, request: Request):
+    course = request.app.state.manager.packs.course(project)
+    return await preview(request, project, course.manifest.version, body)
+
+
+@router.post("/{project}/digest/cancel", response_model=ProjectDigestRemoved)
+async def cancel_project(project: ContentId, body: ReadKey, request: Request):
+    return cancel(request, project, body)
+
+
+@router.post("/{project}/digest/apply", response_model=ProjectDigestView)
+async def apply_project(project: ContentId, body: ApplyRead, request: Request):
+    course = request.app.state.manager.packs.course(project)
+    return apply_read(request, project, course.manifest.version, body)
+
+
+@router.delete("/{project}/digest", response_model=ProjectDigestRemoved)
+async def delete_project_digest(project: ContentId, request: Request, body: ClearDigest):
+    request.app.state.manager.packs.course(project)
+    return clear_digest(request, project, body)

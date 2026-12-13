@@ -1869,21 +1869,17 @@ async function verifyWorkbench(service) {
 
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const digestBar = page.getByRole("region", { name: "Agent 项目读码" });
-  await button(digestBar, "读取本机目录 / 自定义链接").click();
   await button(digestBar, "本机只读目录").click();
   await digestBar.getByLabel("本机只读目录路径").fill(sampleProject);
-  await button(digestBar, "开始读取项目").click();
-  await digestBar.locator(".project-digest-badge").getByText("已读取 2 个文件", { exact: true }).waitFor();
-  // P17-A: local path shows compact 2-segment ref in feedback banner and sync bar while preserving raw path in title tooltip.
-  const digestFeedbackTitle = (await digestBar.locator(".project-digest-feedback.is-success strong").textContent()) ?? "";
-  assert.match(digestFeedbackTitle, /\/p10b-sample-repo/);
-  assert.equal(digestFeedbackTitle.includes(sampleProject), false);
+  await button(digestBar, "确认读取").click();
+  await button(digestBar, "使用此项目").click();
+  await digestBar.locator(".project-digest-badge").filter({hasText:/2 个文件.*仅索引/}).waitFor();
+  // P17-A: keep the compact local label and full path tooltip in the single status row.
   const digestRefEl = digestBar.locator(".project-digest-ref");
   const digestRefText = (await digestRefEl.textContent()) ?? "";
   assert.match(digestRefText, /\/p10b-sample-repo/);
   assert.equal(digestRefText.includes(sampleProject), false);
   assert.equal(await digestRefEl.getAttribute("title"), sampleProject);
-  await page.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
   await digestBar.locator(".project-digest-details > summary").click();
   await digestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
   const tutorPane = page.locator(".tutor");
@@ -2000,12 +1996,11 @@ async function verifyWorkbench(service) {
 
   await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const nodeDigestBar = nodeStudyPane.getByRole("region", { name: "Agent 项目读码" });
-  await button(nodeDigestBar, "读取本机目录 / 自定义链接").click();
   await button(nodeDigestBar, "本机只读目录").click();
   await nodeDigestBar.getByLabel("本机只读目录路径").fill(sampleProject);
-  await button(nodeDigestBar, "开始读取项目").click();
-  await nodeDigestBar.locator(".project-digest-badge").getByText("已读取 2 个文件", { exact: true }).waitFor();
-  await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "已读 2 文件" }).waitFor();
+  await button(nodeDigestBar, "确认读取").click();
+  await button(nodeDigestBar, "使用此项目").click();
+  await nodeDigestBar.locator(".project-digest-badge").filter({hasText:/2 个文件.*仅索引/}).waitFor();
   await nodeDigestBar.locator(".project-digest-details > summary").click();
   await nodeDigestBar.locator(".project-digest-files").getByText("src/main.py", { exact: true }).waitFor();
 
@@ -3083,6 +3078,131 @@ async function pasteCode(page, editorHost, code) {
   }, code.replaceAll("\r\n", "\n"));
 }
 
+async function verifyProjectReading(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(8000);
+  await page.setViewportSize({width:1440,height:960});
+  const shot = async name => {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({path:join(screenshots,name+".png")});
+  };
+  const panel = page.getByRole("region", {name:"Agent 项目读码"});
+  const click = name => button(panel,name).press("Enter");
+  const project = button(page,"项目读码");
+  const path = panel.getByLabel("本机只读目录路径");
+  const draft = page.getByLabel("导师问题");
+  const attached = page.locator(".tutor-attachments summary");
+  const full = panel.getByLabel("每轮附带全部核心源码摘要");
+  const dirs = [join(data,"甲项目"),join(data,"第二个本机项目 带空格和较长中文路径","乙项目")];
+  for (const dir of dirs) {
+    await mkdir(dir,{recursive:true});
+    await writeFile(join(dir,"entry.py"),"print('offline')\n");
+  }
+  const digest = () => page.evaluate(async () => (await fetch("/api/projects/mini-agent/digest")).json());
+  const writes = [];
+  page.on("request", r => { if(r.method() !== "GET" && r.url().includes("/digest")) writes.push(new URL(r.url()).pathname); });
+  await project.waitFor();
+  const other = await page.context().newPage();
+  await other.goto(service.base);
+  await button(other,"打开 loop.py").waitFor();
+  await shot("first");
+  await project.press("Enter");
+  await panel.getByText(/将联网读取/).waitFor();
+  await shot("confirm");
+  await page.keyboard.press("Escape");
+  await project.press("Enter");
+  await click("本机只读目录");
+  await path.fill(dirs[0]);
+  assert.equal(writes.length,0);
+  await click("确认读取");
+  await button(panel,"使用此项目").waitFor();
+  assert.equal(await digest(),null);
+  await click("使用此项目");
+  await full.check();
+  await draft.fill("先保留草稿 @entry");
+  await page.locator(".tutor-ref-option").filter({hasText:"entry.py"}).click();
+  const question = await draft.inputValue();
+  const original = await digest();
+  const staleDraft = other.getByLabel("导师问题");
+  await staleDraft.fill("未看到项目时的提问");
+  const refused = other.waitForResponse(r => r.url().endsWith("/api/runs"));
+  await staleDraft.press("Control+Enter");
+  const response = await refused;
+  assert.equal(response.request().postDataJSON().projectDigestVersion, null);
+  assert.equal(response.status(),409);
+  await other.getByText(/项目缓存已变更/).waitFor();
+  assert.equal(await staleDraft.inputValue(),"未看到项目时的提问");
+  await other.screenshot({path:join(screenshots,"stale-tab.png")});
+  await other.close();
+  assert.match(await attached.innerText(),/全量源码、1 项引用/);
+  await click("重新同步");
+  assert.ok((await panel.innerText()).includes(dirs[0]));
+  await click("取消");
+  assert.equal(writes.length,2);
+  await click("切换来源");
+  await click("本机只读目录");
+  await path.fill(dirs[1]);
+  const held = Promise.withResolvers(), resume = Promise.withResolvers();
+  await page.route("**/digest/preview",async route=>{
+    const response = await route.fetch();
+    held.resolve();
+    await resume.promise;
+    await route.fulfill({response});
+  },{times:1});
+  await click("确认读取");
+  await held.promise;
+  await shot("reading");
+  await click("收起");
+  const cancelled = page.waitForResponse(r=>r.url().endsWith("/digest/cancel"));
+  await button(page,"取消读取").click();
+  resume.resolve();
+  assert.ok((await cancelled).ok());
+  assert.deepEqual(await digest(),original);
+  await click("切换来源");
+  await click("本机只读目录");
+  await path.fill(join(data,"不存在"));
+  await click("确认读取");
+  await panel.getByRole("alert").waitFor();
+  await shot("error");
+  assert.deepEqual(await digest(),original);
+  await path.fill(dirs[1]);
+  await click("确认读取");
+  await button(panel,"放弃").waitFor();
+  await shot("preview");
+  await click("放弃");
+  assert.deepEqual(await digest(),original);
+  assert.match(await attached.innerText(),/全量源码、1 项引用/);
+  await click("切换来源");
+  await click("本机只读目录");
+  await path.fill(dirs[1]);
+  await click("确认读取");
+  await click("使用此项目");
+  await attached.getByText(/项目索引/).waitFor();
+  assert.doesNotMatch(await attached.innerText(),/全量源码|项引用/);
+  assert.equal(await draft.inputValue(),question);
+  const updated = await digest();
+  assert.equal(updated.target,dirs[1]);
+  await shot("used");
+  const sent = page.waitForRequest(r=>r.url().endsWith("/api/runs"));
+  await draft.press("Control+Enter");
+  const payload = (await sent).postDataJSON();
+  assert.ok(!payload.includeFullProjectDigest && !payload.references && payload.projectDigestVersion===updated.fetchedAt);
+  await page.getByText("模拟 · 已完成",{exact:true}).waitFor();
+  await page.reload();
+  await attached.getByText(/项目索引/).waitFor();
+  await project.press("Enter");
+  await click("清除缓存");
+  await click("返回");
+  assert.deepEqual(await digest(),updated);
+  await click("清除缓存");
+  await shot("clear");
+  await click("确认清除");
+  await panel.getByText("已清除本机缓存。").waitFor();
+  assert.equal(await digest(),null);
+  console.log("P23 project preview, late cancel, failure, discard, replacement, reference reset and clear passed",writes);
+  await page.context().close();
+}
+
 async function verifyCoaching(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(8000);
@@ -3372,7 +3492,8 @@ async function verifySelectionLimit(service) {
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p22")) await verifyCoaching(service);
+  if (process.argv.includes("--p23")) await verifyProjectReading(service);
+  else if (process.argv.includes("--p22")) await verifyCoaching(service);
   else if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
   else if (process.argv.includes("--p21-d")) await verifyGraphVisibility(service);
   else if (process.argv.includes("--p19-d")) {

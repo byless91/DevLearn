@@ -111,7 +111,7 @@ export function Workspace() {
     () => (route.kind === "course" ? route.project : (initialZone === defaultZone ? builtin : "")),
   );
   const [projectDigest, setProjectDigest] = useState<ProjectDigest | null>(null);
-  const [fullProjectDigestByScope, setFullProjectDigestByScope] = useState<Record<string, boolean>>({});
+  const [fullProjectDigestByScope, setFullProjectDigestByScope] = useState<Record<string, string>>({});
   const [linkVersion, setLinkVersion] = useState<string>();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [packsLoaded, setPacksLoaded] = useState(false);
@@ -1393,10 +1393,10 @@ export function Workspace() {
     ? `node:${nodeStudy.packId}:${nodeStudy.nodeId}`
     : `course:${project}`;
   const activeProjectDigest = nodeStudyActive ? (nodeStudy?.digest ?? null) : projectDigest;
-  const includeFullProjectDigest = Boolean(activeProjectDigest && fullProjectDigestByScope[activeDigestScope]);
+  const includeFullProjectDigest = Boolean(activeProjectDigest && fullProjectDigestByScope[activeDigestScope] === activeProjectDigest.fetchedAt);
 
   function setIncludeFullProjectDigestFor(scopeKey: string, next: boolean) {
-    setFullProjectDigestByScope((previous) => ({ ...previous, [scopeKey]: next }));
+    setFullProjectDigestByScope((previous) => ({ ...previous, [scopeKey]: next ? activeProjectDigest?.fetchedAt ?? '' : '' }));
   }
 
   const tutorReferenceOptions = useMemo<TutorReferenceOption[]>(() => {
@@ -1465,6 +1465,7 @@ export function Workspace() {
       for (const fileItem of activeProjectDigest.files) {
         items.push({
           kind: "project_file",
+          digestVersion: activeProjectDigest.fetchedAt,
           id: fileItem.path,
           label: fileItem.path,
           sublabel: fileItem.reason,
@@ -1824,12 +1825,12 @@ export function Workspace() {
               });
             }}
             onDigestChange={(digest) => {
-              setNodeStudy((previous) => previous ? { ...previous, digest } : previous);
-              if (!digest && nodeStudy) {
+              setNodeStudy((previous) => previous && previous.packId === nodeStudy?.packId && previous.nodeId === nodeStudy.nodeId ? { ...previous, digest } : previous);
+              if (nodeStudy) {
                 setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, false);
               }
             }}
-            includeFullProjectDigest={Boolean(nodeStudy && fullProjectDigestByScope[`node:${nodeStudy.packId}:${nodeStudy.nodeId}`])}
+            includeFullProjectDigest={includeFullProjectDigest}
             onIncludeFullProjectDigestChange={(include) => {
               if (nodeStudy) {
                 setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, include);
@@ -1857,6 +1858,7 @@ export function Workspace() {
         )}
         {course && chapter && (
           <LessonPane
+            activeChapter={activeChapter}
             course={course}
             chapter={chapter}
             chapterNumber={chapterNumber ?? 0}
@@ -1888,12 +1890,13 @@ export function Workspace() {
             changeBusy={changeBusy}
             changeError={changeError}
             projectDigest={projectDigest}
-            includeFullProjectDigest={Boolean(fullProjectDigestByScope[`course:${project}`])}
+            includeFullProjectDigest={includeFullProjectDigest}
             onIncludeFullProjectDigestChange={(include) => setIncludeFullProjectDigestFor(`course:${project}`, include)}
             trustedTests={trustedTests.current}
             onProjectDigestChange={(digest) => {
+              if (lessonRef.current.split("/")[0] !== project) return;
               setProjectDigest(digest);
-              if (!digest) setIncludeFullProjectDigestFor(`course:${project}`, false);
+              setIncludeFullProjectDigestFor(`course:${project}`, false);
             }}
             onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}

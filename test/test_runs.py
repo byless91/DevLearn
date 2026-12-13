@@ -8,6 +8,14 @@ from backend.app.main import app
 from test_security import BASE
 
 
+def use_digest(client, path, json):
+    old = client.get(path).json()
+    key = {"readId": str(uuid.uuid4())}
+    preview = client.post(path + "/preview", json={**json, **key, "expected": old and old["fetchedAt"]})
+    assert preview.status_code == 200, preview.text
+    return client.post(path + "/apply", json={**key, "token": preview.json()["token"]})
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
@@ -177,8 +185,8 @@ def test_p14a_lesson_context_toggle_and_dynamic_budget(client, tmp_path, monkeyp
     (big_repo / "src").mkdir(parents=True)
     (big_repo / "README.md").write_text("# Huge Repo\n" + ("Overview line.\n" * 350), encoding="utf-8")
     (big_repo / "src" / "main.py").write_text("def main():\n" + ("    x = 1\n" * 700), encoding="utf-8")
-    sync_res = client.post(
-        f"/api/projects/{course_id}/digest/sync",
+    sync_res = use_digest(
+        client, f"/api/projects/{course_id}/digest",
         json={"kind": "local", "target": str(big_repo)},
     )
     assert sync_res.status_code == 200, sync_res.text
@@ -230,8 +238,8 @@ def test_p14b_references_whitelist_security_and_project_digest_slimming(client, 
     (repo / "src" / "main.py").write_text("def entry():\n    return 'P14B_SOURCE_BODY'\n", encoding="utf-8")
     (repo / ".env").write_text("SECRET=must-never-leak\n", encoding="utf-8")
     (repo / "credentials.json").write_text('{"token":"nope"}\n', encoding="utf-8")
-    sync_res = client.post(
-        "/api/projects/mini-agent/digest/sync",
+    sync_res = use_digest(
+        client, "/api/projects/mini-agent/digest",
         json={"kind": "local", "target": str(repo)},
     )
     assert sync_res.status_code == 200, sync_res.text

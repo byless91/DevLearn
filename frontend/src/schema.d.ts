@@ -774,7 +774,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/{project}/digest/sync": {
+    "/api/projects/{project}/digest/preview": {
         parameters: {
             query?: never;
             header?: never;
@@ -783,8 +783,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sync Project Digest */
-        post: operations["sync_project_digest_api_projects__project__digest_sync_post"];
+        /** Preview Project */
+        post: operations["preview_project_api_projects__project__digest_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project}/digest/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Project */
+        post: operations["cancel_project_api_projects__project__digest_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project}/digest/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Project */
+        post: operations["apply_project_api_projects__project__digest_apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -862,7 +896,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/sync": {
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/preview": {
         parameters: {
             query?: never;
             header?: never;
@@ -871,8 +905,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sync Node Digest */
-        post: operations["sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post"];
+        /** Preview Node */
+        post: operations["preview_node_api_knowledge_nodes__pack_id___node_id__digest_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Node */
+        post: operations["cancel_node_api_knowledge_nodes__pack_id___node_id__digest_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Node */
+        post: operations["apply_node_api_knowledge_nodes__pack_id___node_id__digest_apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1096,6 +1164,13 @@ export interface components {
             chapterId: string;
             /** Runid */
             runId: string;
+        };
+        /** ApplyRead */
+        ApplyRead: {
+            /** Readid */
+            readId: string;
+            /** Token */
+            token: string;
         };
         /** ApprovalRequest */
         ApprovalRequest: {
@@ -1344,6 +1419,11 @@ export interface components {
             /** Cases */
             cases: components["schemas"]["CheckCase"][];
         };
+        /** ClearDigest */
+        ClearDigest: {
+            /** Expected */
+            expected: string;
+        };
         /** Completion */
         Completion: {
             /** Workspace */
@@ -1459,6 +1539,17 @@ export interface components {
             bytes: number;
             /** Reason */
             reason: string;
+        };
+        /** DigestPreview */
+        DigestPreview: {
+            /** Token */
+            token: string;
+            /** Tree */
+            tree: string;
+            /** Totalbytes */
+            totalBytes: number;
+            /** Files */
+            files: components["schemas"]["DigestFileInfo"][];
         };
         /** DiskContext */
         DiskContext: {
@@ -2232,6 +2323,8 @@ export interface components {
         };
         /** ProjectDigestSync */
         ProjectDigestSync: {
+            /** Readid */
+            readId: string;
             /**
              * Kind
              * @enum {string}
@@ -2239,6 +2332,8 @@ export interface components {
             kind: "github" | "local";
             /** Target */
             target: string;
+            /** Expected */
+            expected: string | null;
             /** Excludepaths */
             excludePaths?: string[];
         };
@@ -2253,6 +2348,8 @@ export interface components {
             sourceType: "github" | "local";
             /** Sourceref */
             sourceRef: string;
+            /** Target */
+            target?: string | null;
             /** Fetchedat */
             fetchedAt: string;
             /** Totalbytes */
@@ -2308,6 +2405,11 @@ export interface components {
             /** Token */
             token?: string | null;
             pack?: components["schemas"]["PackInfo"] | null;
+        };
+        /** ReadKey */
+        ReadKey: {
+            /** Readid */
+            readId: string;
         };
         /** RelationCitation */
         RelationCitation: {
@@ -2534,6 +2636,8 @@ export interface components {
              * @default false
              */
             includeFullProjectDigest: boolean;
+            /** Projectdigestversion */
+            projectDigestVersion?: string | null;
             /** Codecontext */
             codeContext?: string | null;
             /** Codecontextpath */
@@ -4742,7 +4846,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearDigest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -4764,7 +4872,7 @@ export interface operations {
             };
         };
     };
-    sync_project_digest_api_projects__project__digest_sync_post: {
+    preview_project_api_projects__project__digest_preview_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -4776,6 +4884,76 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectDigestSync"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_project_api_projects__project__digest_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_project_api_projects__project__digest_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyRead"];
             };
         };
         responses: {
@@ -5017,7 +5195,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearDigest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5039,7 +5221,7 @@ export interface operations {
             };
         };
     };
-    sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post: {
+    preview_node_api_knowledge_nodes__pack_id___node_id__digest_preview_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5052,6 +5234,78 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectDigestSync"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_node_api_knowledge_nodes__pack_id___node_id__digest_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDigestRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_node_api_knowledge_nodes__pack_id___node_id__digest_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyRead"];
             };
         };
         responses: {

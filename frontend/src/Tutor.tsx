@@ -227,7 +227,7 @@ export function Tutor(props: TutorProps) {
   const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
   const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
   const activeRefs = (selectedRefsByScope[canonicalScope] ?? []).filter((item) =>
-    item.kind !== "project_file" || (!props.showingGraph && validProjectFilePaths.has(item.id)),
+    item.kind !== "project_file" || (!props.showingGraph && item.digestVersion === props.projectDigest?.fetchedAt && validProjectFilePaths.has(item.id)),
   );
   const activeRefKeys = new Set(activeRefs.map(referenceOptionKey));
   const referenceOptions = props.referenceOptions ?? [];
@@ -585,7 +585,7 @@ export function Tutor(props: TutorProps) {
     }
     const itemKey = referenceOptionKey(item);
     setSelectedRefsByScope((previous) => {
-      const list = previous[canonicalScope] ?? [];
+      const list = activeRefs;
       if (list.some((existing) => referenceOptionKey(existing) === itemKey) || list.length >= MAX_REFERENCES) {
         return previous;
       }
@@ -724,6 +724,7 @@ export function Tutor(props: TutorProps) {
               teachingStyle,
               ...(outgoingSelection.trim() ? { selection: outgoingSelection } : {}),
               ...(outgoingRefs ? { references: outgoingRefs } : {}),
+              projectDigestVersion: props.projectDigest?.fetchedAt ?? null,
               ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
             }
@@ -739,6 +740,7 @@ export function Tutor(props: TutorProps) {
               exercise: false,
               includeLessonContext: attachLesson,
               ...(outgoingRefs ? { references: outgoingRefs } : {}),
+              projectDigestVersion: props.projectDigest?.fetchedAt ?? null,
               ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               question: outgoing,
               ...(props.disk

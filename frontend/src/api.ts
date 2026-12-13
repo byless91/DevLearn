@@ -4,6 +4,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface ApiOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export class ApiError extends Error {
@@ -35,6 +36,7 @@ export async function api(
 ) {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   let timedOut = false;
   const timer = timeoutMs > 0
     ? setTimeout(() => {
@@ -48,12 +50,12 @@ export async function api(
     response = await fetch(
       "/api" + path,
       data === undefined
-        ? { signal: controller.signal }
+        ? { signal }
         : {
             method,
             headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
             body: JSON.stringify(data),
-            signal: controller.signal,
+            signal,
           },
     );
     rawText = await response.text();

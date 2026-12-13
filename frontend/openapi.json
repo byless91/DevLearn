@@ -2054,6 +2054,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearDigest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2078,10 +2088,10 @@
         }
       }
     },
-    "/api/projects/{project}/digest/sync": {
+    "/api/projects/{project}/digest/preview": {
       "post": {
-        "summary": "Sync Project Digest",
-        "operationId": "sync_project_digest_api_projects__project__digest_sync_post",
+        "summary": "Preview Project",
+        "operationId": "preview_project_api_projects__project__digest_preview_post",
         "parameters": [
           {
             "name": "project",
@@ -2100,6 +2110,106 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectDigestSync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project}/digest/cancel": {
+      "post": {
+        "summary": "Cancel Project",
+        "operationId": "cancel_project_api_projects__project__digest_cancel_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadKey"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project}/digest/apply": {
+      "post": {
+        "summary": "Apply Project",
+        "operationId": "apply_project_api_projects__project__digest_apply_post",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRead"
               }
             }
           }
@@ -2503,6 +2613,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearDigest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2527,10 +2647,10 @@
         }
       }
     },
-    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/sync": {
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/preview": {
       "post": {
-        "summary": "Sync Node Digest",
-        "operationId": "sync_node_digest_api_knowledge_nodes__pack_id___node_id__digest_sync_post",
+        "summary": "Preview Node",
+        "operationId": "preview_node_api_knowledge_nodes__pack_id___node_id__digest_preview_post",
         "parameters": [
           {
             "name": "pack_id",
@@ -2559,6 +2679,126 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectDigestSync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/cancel": {
+      "post": {
+        "summary": "Cancel Node",
+        "operationId": "cancel_node_api_knowledge_nodes__pack_id___node_id__digest_cancel_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadKey"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDigestRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/digest/apply": {
+      "post": {
+        "summary": "Apply Node",
+        "operationId": "apply_node_api_knowledge_nodes__pack_id___node_id__digest_apply_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRead"
               }
             }
           }
@@ -3211,6 +3451,26 @@
           "runId"
         ],
         "title": "Adoption"
+      },
+      "ApplyRead": {
+        "properties": {
+          "readId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Readid"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "readId",
+          "token"
+        ],
+        "title": "ApplyRead"
       },
       "ApprovalRequest": {
         "properties": {
@@ -3947,6 +4207,19 @@
         ],
         "title": "CheckResult"
       },
+      "ClearDigest": {
+        "properties": {
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected"
+        ],
+        "title": "ClearDigest"
+      },
       "Completion": {
         "properties": {
           "workspace": {
@@ -4325,6 +4598,37 @@
           "reason"
         ],
         "title": "DigestFileInfo"
+      },
+      "DigestPreview": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "tree": {
+            "type": "string",
+            "title": "Tree"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "title": "Totalbytes"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DigestFileInfo"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "tree",
+          "totalBytes",
+          "files"
+        ],
+        "title": "DigestPreview"
       },
       "DiskContext": {
         "properties": {
@@ -6281,6 +6585,11 @@
       },
       "ProjectDigestSync": {
         "properties": {
+          "readId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Readid"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -6295,6 +6604,17 @@
             "minLength": 1,
             "title": "Target"
           },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          },
           "excludePaths": {
             "items": {
               "type": "string"
@@ -6307,8 +6627,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "readId",
           "kind",
-          "target"
+          "target",
+          "expected"
         ],
         "title": "ProjectDigestSync"
       },
@@ -6329,6 +6651,17 @@
           "sourceRef": {
             "type": "string",
             "title": "Sourceref"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           },
           "fetchedAt": {
             "type": "string",
@@ -6518,6 +6851,21 @@
           "issues"
         ],
         "title": "PublicationPreview"
+      },
+      "ReadKey": {
+        "properties": {
+          "readId": {
+            "type": "string",
+            "pattern": "^[a-f0-9-]{36}$",
+            "title": "Readid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "readId"
+        ],
+        "title": "ReadKey"
       },
       "RelationCitation": {
         "properties": {
@@ -7146,6 +7494,17 @@
             "type": "boolean",
             "title": "Includefullprojectdigest",
             "default": false
+          },
+          "projectDigestVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projectdigestversion"
           },
           "codeContext": {
             "anyOf": [

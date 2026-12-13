@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import knowledge_notes, project_sources
 from backend.app.main import app
-from test_runs import outcome
+from test_runs import outcome, use_digest
 from test_security import BASE
 from test_workspaces import pair
 
@@ -124,8 +124,8 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         assert len(view["resources"]) == 1
 
         # Sync local read-only project digest to this node
-        synced = client.post(
-            "/api/knowledge/nodes/agent-development/tools/digest/sync",
+        synced = use_digest(
+            client, "/api/knowledge/nodes/agent-development/tools/digest",
             json={"kind": "local", "target": str(sample)},
         )
         assert synced.status_code == 200, synced.text
@@ -146,8 +146,8 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
             "github_fetch",
             lambda url, **_k: responses[url],
         )
-        gh_sync = client.post(
-            "/api/knowledge/nodes/agent-development/loop/digest/sync",
+        gh_sync = use_digest(
+            client, "/api/knowledge/nodes/agent-development/loop/digest",
             json={"kind": "github", "target": "https://github.com/demo/tools"},
         )
         assert gh_sync.status_code == 200, gh_sync.text
@@ -166,7 +166,7 @@ def test_node_study_crud_validation_digest_and_restart(tmp_path, monkeypatch):
         assert restored.json()["hasOverride"] is False
         assert "我的实战总结" not in restored.json()["markdown"]
 
-        cleared = client.delete("/api/knowledge/nodes/agent-development/tools/digest")
+        cleared = client.request("DELETE", "/api/knowledge/nodes/agent-development/tools/digest", json={"expected": client.get("/api/knowledge/nodes/agent-development/tools/digest").json()["fetchedAt"]})
         assert cleared.status_code == 200 and cleared.json() == {"removed": True}
         assert client.get("/api/knowledge/nodes/agent-development/tools/digest").json() is None
 
@@ -213,8 +213,8 @@ def test_custom_zone_node_and_zone_removal_cleans_notes_and_digests(tmp_path, mo
                 f"/api/knowledge/nodes/{zone_id}/{nid}/mastery",
                 json={"mastered": True},
             ).status_code == 200
-            assert client.post(
-                f"/api/knowledge/nodes/{zone_id}/{nid}/digest/sync",
+            assert use_digest(
+                client, f"/api/knowledge/nodes/{zone_id}/{nid}/digest",
                 json={"kind": "local", "target": str(sample)},
             ).status_code == 200
 
@@ -268,8 +268,8 @@ def test_tutor_node_context_offline_real_and_progress_isolation(tmp_path, monkey
                 "markdown": long_markdown, "resources": [],
             },
         ).status_code == 200
-        assert client.post(
-            "/api/knowledge/nodes/agent-development/tools/digest/sync",
+        assert use_digest(
+            client, "/api/knowledge/nodes/agent-development/tools/digest",
             json={"kind": "local", "target": str(sample)},
         ).status_code == 200
 

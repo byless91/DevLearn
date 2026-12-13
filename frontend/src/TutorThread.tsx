@@ -17,6 +17,7 @@ export type TutorTurn = {
 };
 
 export type TutorReferenceOption = {
+  digestVersion?: string;
   kind: "chapter" | "node" | "project_file";
   id: string;
   packId?: string;

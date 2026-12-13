@@ -1,5 +1,4 @@
 """Knowledge-node study pages: default docs, local personal overrides, and node-scoped project digests."""
-import asyncio
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -19,9 +18,8 @@ from .project_sources import (
     ProjectDigestSync,
     ProjectDigestView,
     load_project_digest,
-    save_project_digest,
-    sync_github_project,
-    sync_local_project,
+    ApplyRead, ClearDigest, DigestPreview, ReadKey,
+    apply_read, cancel, clear_digest, preview,
 )
 
 router = APIRouter(prefix="/api/knowledge/nodes")
@@ -405,32 +403,24 @@ async def get_node_digest(pack_id: ContentId, node_id: NodeId, request: Request)
     return loaded[0] if loaded else None
 
 
-@router.post("/{pack_id}/{node_id}/digest/sync", response_model=ProjectDigestView)
-async def sync_node_digest(pack_id: ContentId, node_id: NodeId, body: ProjectDigestSync, request: Request):
-    manager = request.app.state.manager
-    _require_node(manager, pack_id, node_id)
-    if body.kind == "github":
-        source_ref, tree, files = await asyncio.to_thread(sync_github_project, body.target, body.excludePaths)
-    else:
-        source_ref, tree, files = await asyncio.to_thread(sync_local_project, body.target, body.excludePaths)
-    return save_project_digest(
-        manager.history.db,
-        node_digest_scope(pack_id, node_id),
-        body.kind,
-        source_ref,
-        tree,
-        files,
-    )
+@router.post("/{pack_id}/{node_id}/digest/preview", response_model=DigestPreview)
+async def preview_node(pack_id: ContentId, node_id: NodeId, body: ProjectDigestSync, request: Request):
+    graph, _ = _require_node(request.app.state.manager, pack_id, node_id)
+    return await preview(request, node_digest_scope(pack_id, node_id), graph.version, body)
+
+
+@router.post("/{pack_id}/{node_id}/digest/cancel", response_model=ProjectDigestRemoved)
+async def cancel_node(pack_id: ContentId, node_id: NodeId, body: ReadKey, request: Request):
+    return cancel(request, node_digest_scope(pack_id, node_id), body)
+
+
+@router.post("/{pack_id}/{node_id}/digest/apply", response_model=ProjectDigestView)
+async def apply_node(pack_id: ContentId, node_id: NodeId, body: ApplyRead, request: Request):
+    graph, _ = _require_node(request.app.state.manager, pack_id, node_id)
+    return apply_read(request, node_digest_scope(pack_id, node_id), graph.version, body)
 
 
 @router.delete("/{pack_id}/{node_id}/digest", response_model=ProjectDigestRemoved)
-async def delete_node_digest(pack_id: ContentId, node_id: NodeId, request: Request):
-    manager = request.app.state.manager
-    _require_node(manager, pack_id, node_id)
-    scope = node_digest_scope(pack_id, node_id)
-    try:
-        with manager.history.db:
-            manager.history.db.execute("DELETE FROM project_digests WHERE scope=?", (scope,))
-    except sqlite3.Error as exc:
-        raise HTTPException(503, "清除知识点项目摘要失败，请重试") from exc
-    return ProjectDigestRemoved()
+async def delete_node_digest(pack_id: ContentId, node_id: NodeId, request: Request, body: ClearDigest):
+    _require_node(request.app.state.manager, pack_id, node_id)
+    return clear_digest(request, node_digest_scope(pack_id, node_id), body)

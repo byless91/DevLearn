@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import project_sources
 from backend.app.main import app
-from test_runs import outcome
+from test_runs import outcome, use_digest
 from test_security import BASE
 from test_workspaces import pair
 
@@ -199,20 +199,20 @@ def test_github_sync_mock_repo_tree_blob_and_restart(tmp_path, monkeypatch):
 
     with TestClient(app, base_url=BASE) as client:
         assert client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+            "/api/projects/vibe-coding-starter/digest/preview",
             json={"kind": "github", "target": "https://github.com/demo/agent"},
             headers={"Origin": BASE},
         ).status_code == 403
         pair(client)
         assert client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+            "/api/projects/vibe-coding-starter/digest/preview",
             json={"kind": "github", "target": "https://github.com/demo/agent"},
             headers={"X-CSRF-Token": "invalid"},
         ).status_code == 403
 
         # 1. Full repo sync
-        repo_sync = client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+        repo_sync = use_digest(
+            client, "/api/projects/vibe-coding-starter/digest",
             json={"kind": "github", "target": "https://github.com/demo/agent"},
         )
         assert repo_sync.status_code == 200, repo_sync.text
@@ -224,18 +224,19 @@ def test_github_sync_mock_repo_tree_blob_and_restart(tmp_path, monkeypatch):
         ]
 
         # 2. Subdirectory (/tree/<ref>/<subpath>) sync
-        tree_sync = client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+        tree_sync = use_digest(
+            client, "/api/projects/vibe-coding-starter/digest",
             json={"kind": "github", "target": "https://github.com/demo/agent/tree/main/src"},
         )
         assert tree_sync.status_code == 200, tree_sync.text
         tree_digest = tree_sync.json()
         assert tree_digest["sourceRef"] == "demo/agent/src"
+        assert tree_digest["target"] == "https://github.com/demo/agent/tree/main/src"
         assert [f["path"] for f in tree_digest["files"]] == ["index.ts", "util.ts"]
 
         # 3. Single file (/blob/<ref>/<filepath>) sync
-        blob_sync = client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+        blob_sync = use_digest(
+            client, "/api/projects/vibe-coding-starter/digest",
             json={"kind": "github", "target": "https://github.com/demo/agent/blob/main/src/index.ts"},
         )
         assert blob_sync.status_code == 200, blob_sync.text
@@ -248,7 +249,7 @@ def test_github_sync_mock_repo_tree_blob_and_restart(tmp_path, monkeypatch):
         loaded = client.get("/api/projects/vibe-coding-starter/digest")
         assert loaded.status_code == 200
         assert loaded.json()["files"] == blob_digest["files"]
-        removed = client.delete("/api/projects/vibe-coding-starter/digest")
+        removed = client.request("DELETE", "/api/projects/vibe-coding-starter/digest", json={"expected": client.get("/api/projects/vibe-coding-starter/digest").json()["fetchedAt"]})
         assert removed.status_code == 200 and removed.json() == {"removed": True}
         assert client.get("/api/projects/vibe-coding-starter/digest").json() is None
 
@@ -268,8 +269,8 @@ def test_local_readonly_sync_persists_and_guides_offline_tutor(tmp_path, monkeyp
 
     with TestClient(app, base_url=BASE) as client:
         pair(client)
-        synced = client.post(
-            "/api/projects/vibe-coding-starter/digest/sync",
+        synced = use_digest(
+            client, "/api/projects/vibe-coding-starter/digest",
             json={"kind": "local", "target": str(sample), "excludePaths": ["secret.env"]},
         )
         assert synced.status_code == 200, synced.text
@@ -375,8 +376,8 @@ def test_author_resources_link_driven_publish_and_optional_real_mode_boundary(tm
         assert course["lessons"][0]["resources"][0]["kind"] == "doc"
 
         # Sync local digest to the newly published custom course.
-        assert client.post(
-            f"/api/projects/{slug}/digest/sync",
+        assert use_digest(
+            client, f"/api/projects/{slug}/digest",
             json={"kind": "local", "target": str(sample)},
         ).status_code == 200
 
@@ -440,3 +441,84 @@ def test_author_resources_link_driven_publish_and_optional_real_mode_boundary(tm
 
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("SELECT COUNT(*) FROM project_digests WHERE scope=?", (slug,)).fetchone() == (0,)
+
+
+def test_read_is_staged_scoped_single_use_and_conflict_safe(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "data"))
+    sample = tmp_path / "项目 A"
+    sample.mkdir()
+    (sample / "README.md").write_text("PRIVATE_MARKER", encoding="utf8")
+    path = "/api/projects/mini-agent/digest"
+    node = "/api/knowledge/nodes/agent-development/tools/digest"
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        def stage(where, expected=None):
+            read = {"readId": str(uuid.uuid4())}
+            response = client.post(where + "/preview", json={
+                **read, "kind": "local", "target": str(sample), "expected": expected,
+            })
+            assert response.status_code == 200, response.text
+            assert "PRIVATE_MARKER" not in response.text and "README.md" in response.text
+            return {**read, "token": response.json()["token"]}
+
+        assert client.post(path + "/sync", json={"kind": "local", "target": str(sample)}).status_code in (404, 405)
+        a, b = stage(path), stage(path)
+        assert client.get(path).json() is None
+        assert client.post(node + "/apply", json=a).status_code == 409
+        assert client.post(path + "/apply", json={**a, "token": "invalid"}).status_code == 409
+        original = client.post(path + "/apply", json=a).json()
+        assert original["target"] == str(sample)
+        assert client.post(path + "/apply", json=a).status_code == 409
+        assert client.post(path + "/apply", json=b).status_code == 409
+        discard = stage(path, original["fetchedAt"])
+        assert client.post(path + "/cancel", json={"readId": discard["readId"]}).status_code == 200
+        assert client.post(path + "/apply", json=discard).status_code == 409
+        assert client.request("DELETE", path, json={"expected": "stale"}).status_code == 409
+        assert client.get(path).json() == original
+        updated = client.post(path + "/apply", json=stage(path, original["fetchedAt"])).json()
+        assert updated["fetchedAt"] != original["fetchedAt"]
+        monkeypatch.setattr(project_sources, "PREVIEW_TTL", 0)
+        expired = stage(path, updated["fetchedAt"])
+        assert client.post(path + "/apply", json=expired).status_code == 409
+        assert client.get(path).json() == updated
+        assert client.post("/api/runs", json={
+            "key": str(uuid.uuid4()), "workspace": "practice-a", "step": "messages",
+            "question": "核对", "includeFullProjectDigest": True, "projectDigestVersion": original["fetchedAt"],
+        }).status_code == 409
+
+
+def test_cancel_during_github_fetch_drops_late_results(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "data"))
+    called, release = Event(), Event()
+    urls = []
+
+    def fetch(url, **kwargs):
+        urls.append(url)
+        called.set()
+        assert release.wait(5)
+        return b'{"default_branch":"main"}'
+
+    monkeypatch.setattr(project_sources, "github_fetch", fetch)
+    path = "/api/knowledge/nodes/agent-development/tools/digest"
+    with TestClient(app, base_url=BASE) as client, ThreadPoolExecutor() as pool:
+        pair(client)
+        old = tmp_path / "source"
+        old.mkdir()
+        (old / "README.md").write_text("old")
+        current = use_digest(client, path, {"kind":"local", "target":str(old)}).json()
+        read = {"readId":str(uuid.uuid4())}
+        result = pool.submit(client.post, path + "/preview", json={
+            **read, "kind":"github", "target":"https://github.com/demo/tools", "expected":current["fetchedAt"],
+        })
+        try:
+            assert called.wait(5)
+            assert client.post(path + "/cancel", json=read).status_code == 200
+        finally:
+            release.set()
+        assert result.result().status_code == 409
+        assert len(urls) == 1 and not app.state.manager.digest_reads
+        assert client.get(path).json() == current

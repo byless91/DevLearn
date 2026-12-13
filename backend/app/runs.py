@@ -107,6 +107,7 @@ class Start(BaseModel):
     includeLessonContext: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
     includeFullProjectDigest: bool = False
+    projectDigestVersion: str | None = None
     codeContext: str | None = Field(default=None, max_length=2048)
     codeContextPath: str | None = Field(default=None, max_length=120)
     testSummary: str | None = Field(default=None, max_length=1200)
@@ -577,6 +578,7 @@ class Manager:
             self.directory / "worker",
         )
         self.history = History(directory)
+        self.digest_reads = {}
         self.packs = Packs(self)
         self.workspaces = Workspaces(self.history.db, self.course)
         self.checks = ExerciseChecks(self.workspaces)
@@ -962,10 +964,12 @@ class Manager:
                 field: True
                 for field in (
                     "relation", "disk", "testToken", "project", "node", "graph",
-                    "teachingStyle", "codeContext", "codeContextPath", "testSummary", "coachAction",
+                    "teachingStyle", "codeContext", "codeContextPath", "testSummary", "coachAction", "projectDigestVersion",
                 )
                 if getattr(body, field) is None
             }
+            if "projectDigestVersion" in body.model_fields_set:
+                signature_fields.pop("projectDigestVersion", None)
             if body.includeLessonContext:
                 signature_fields["includeLessonContext"] = True
             if not body.references:
@@ -998,7 +1002,7 @@ class Manager:
                         legacy.model_dump_json(exclude={
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
                             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-                            "codeContext", "codeContextPath", "testSummary", "coachAction",
+                            "codeContext", "codeContextPath", "testSummary", "coachAction", "projectDigestVersion",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -1121,6 +1125,11 @@ class Manager:
                     loaded_digest = (node_view.digest, node_payload)
             if body.node is None and body.graph is None and not checking and relation is None:
                 loaded_digest = load_project_digest(self.history.db, course.manifest.id)
+            # Omitted by older clients; explicit null means the user saw no project.
+            if "projectDigestVersion" in body.model_fields_set and body.projectDigestVersion != (
+                loaded_digest[0].fetchedAt if loaded_digest else None
+            ):
+                raise HTTPException(409, "项目缓存已变更，请刷新后重新核对附带内容")
             referenced_context = self._resolve_references(body, course, loaded_digest)
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
