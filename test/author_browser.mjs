@@ -469,6 +469,18 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p22")) {
+      await zoom.goto(service.base);
+      await button(zoom, "打开 loop.py").press("Enter");
+      await button(zoom, "运行测试").press("Enter");
+      const recap = zoom.locator(".practice-recap");
+      await recap.scrollIntoViewIfNeeded();
+      assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "recap-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      console.log("P22 Edge native 125% and keyboard passed");
+      return;
+    }
     if (process.argv.includes("--p21-d")) {
       await zoom.goto(service.base);
       await button(zoom, "知识关系图谱").press("Enter");
@@ -2234,6 +2246,7 @@ async function verifyWorkbench(service) {
   assert.ok(await miniEditor.isVisible(), "Monaco editor must remain visible above inline test drawer");
   await pageTestPanel.locator(".check-case-diff .is-expected").first().waitFor();
   await pageTestPanel.locator(".check-case-diff .is-actual").first().waitFor();
+  assert.match(await summary.innerText(), /本步代码/);
   const askTroubleshootRequest = page.waitForRequest((request) =>
     request.method() === "POST" && request.url().endsWith("/api/runs"),
   );
@@ -2243,7 +2256,8 @@ async function verifyWorkbench(service) {
   assert.match(troubleshootPayload.testSummary, /保持角色与顺序.*期望：/);
   assert.match(troubleshootPayload.testSummary ?? "", /本步测试未通过/);
   assert.equal(troubleshootPayload.selection, "");
-  assert.equal(troubleshootPayload.codeContext, undefined);
+  assert.match(troubleshootPayload.codeContext, /^def build_messages/);
+  assert.equal(troubleshootPayload.codeContextPath, "loop.py");
   await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText(/保持角色与顺序/).waitFor();
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.ok(await viewportFits());
@@ -2327,7 +2341,9 @@ async function verifyWorkbench(service) {
   }
   await checkFreshness(miniEditor, pageTestPanel, "def build_messages(*args):\n    return []\n", miniSolved, "mini");
   const staleLabel = pageTestPanel.getByText("代码已修改，需重新测试", { exact: true });
-  async function holdResult(action, label = staleLabel) {
+  async function holdResult(action, label = staleLabel, reset = false) {
+    const recap = pageTestPanel.locator(".practice-recap");
+    const before = await recap.innerText();
     const { promise, resolve } = Promise.withResolvers();
     await page.route("**/api/exercises/run", async route => {
       const response = await route.fetch();
@@ -2339,6 +2355,8 @@ async function verifyWorkbench(service) {
     try { await action(); } finally { resolve(); }
     await label.waitFor();
     await pageTestPanel.getByText(/上次结果 · /).waitFor();
+    if (reset) assert.equal(await recap.count(), 0);
+    else assert.equal(await recap.innerText(), before);
     assert.equal(await tutorPane.locator(".is-test-pass").count(), 0);
   }
   await holdResult(() => replaceMonacoCode(miniEditor, miniSolved + "\n# change while running"));
@@ -2356,7 +2374,7 @@ async function verifyWorkbench(service) {
   await button(page, "01　消息与单次调用").click();
   await button(page, "编辑").click();
   await staleLabel.waitFor();
-  await holdResult(() => button(page, "重置代码").click());
+  await holdResult(() => button(page, "重置代码").click(), staleLabel, true);
   await replaceMonacoCode(miniEditor, miniSolved);
   await button(pageTestPanel, "收起测试").click();
   await button(pageTestPanel, "展开测试").waitFor();
@@ -3107,8 +3125,42 @@ async function verifyCoaching(service) {
     assert.doesNotMatch(replies.slice(0, 2).join(" "), /return await tool|messages\.append/);
     await tutor.getByText("可以返回编辑区重测，或继续提问。").waitFor();
   }
+  const recap = test.locator(".practice-recap");
+  for (const count of [1,2,3]) {
+    if (count > 1) await button(test, "重新运行").press("Enter");
+    await recap.getByText(new RegExp("本次已测试 " + count + " 次")).waitFor();
+  }
+  assert.match(await recap.innerText(), /同一项连续未通过/);
+  assert.equal(requests, 0);
+  await page.screenshot({path:join(screenshots,"streak.png")});
   const second = await send(ask.nth(1), "second");
+  // Hold the local worker in its existing approval state, never grant the tool.
+  await page.route("**/api/runs", route => {
+    const { coachAction, ...body } = route.request().postDataJSON();
+    assert.equal(coachAction, "locate");
+    return route.continue({postData:JSON.stringify({...body, exercise:true})});
+  }, {times:1});
+  await button(tutor, "再给一点提示").click();
+  await tutor.getByText("允许读取本步练习反馈？", {exact:true}).waitFor();
+  await button(tutor, "取消执行").press("Enter");
+  await tutor.getByText("模拟 · 已取消").waitFor();
+  await button(tutor, "再给一点提示").waitFor();
+  assert.match(await recap.innerText(), /已获导师帮助 1 次/);
+  // Terminal snapshots from a stub: neither timeout nor empty success consumes a step.
+  const previous = await page.evaluate(async () =>
+    (await fetch("/api/runs/" + sessionStorage.getItem("devlearn.last"))).json());
+  for (const status of ["failed", "completed"]) {
+    const runId = crypto.randomUUID();
+    await page.route("**/api/runs", route => route.fulfill({json:{
+      ...previous, runId, status, text:"", reason: status === "failed" ? "model_timeout" : null,
+    }}), {times:1});
+    await button(tutor, "再给一点提示").press("Enter");
+    await page.waitForFunction(id => sessionStorage.getItem("devlearn.last") === id, runId);
+    await button(tutor, "再给一点提示").waitFor();
+    assert.match(await recap.innerText(), /已获导师帮助 1 次/);
+  }
   await ladder(second, "messages");
+  assert.match(await recap.innerText(), /3 次，已获导师帮助 4 次/);
   assert.match(second.body.question, /使用实际传入的内容/);
   assert.match(second.body.testSummary, /使用实际传入的内容.*期望：.*另一个回复.*实际：/);
   assert.ok(second.body.codeContext && !second.body.selection);
@@ -3138,8 +3190,13 @@ async function verifyCoaching(service) {
     await button(test, "重新运行").click();
     await test.getByText(expected, {exact:true}).waitFor();
   }
+  await check("def build_messages(:", "未通过 · 0 / 1");
+  assert.match(await recap.innerText(), /已测试 3 次/);
+  assert.doesNotMatch(await recap.innerText(), /连续/);
+  await page.screenshot({path:join(screenshots,"load-after-streak.png")});
   await check(starter.replace("# TODO 01：把助手回复追加到消息列表。",
     'messages.append({"role":"assistant","content":"收到" if question == "你好" else "x" * 1500})'), "未通过 · 1 / 2");
+  assert.doesNotMatch(await recap.innerText(), /连续/);
   const partial = await send(ask.first(), "partial");
   assert.match(partial.body.testSummary, /1\/2.*使用实际传入.*实际：.*x+…/);
   assert.ok([...partial.body.testSummary].length <= 1200);
@@ -3154,7 +3211,24 @@ async function verifyCoaching(service) {
     'messages.append({"role":"assistant","content":reply})');
   await check(solved, "全部通过 · 2 / 2");
   await transfer.waitFor();
+  assert.match(await recap.innerText(), /5 次，已获导师帮助 7 次/);
+  await page.route("**/api/exercises/run", route => route.abort(), {times:1});
+  await button(test, "重新运行").click();
+  await test.getByRole("alert").waitFor();
+  assert.match(await recap.innerText(), /5 次/);
+  assert.equal(await transfer.count(), 0);
+  await button(test, "重新运行").click();
+  await transfer.waitFor();
+  await recap.getByText(/6 次，已获导师帮助 7 次/).waitFor();
   assert.equal(requests, beforePass);
+  for (const width of [360,390]) {
+    await page.setViewportSize({width, height:844});
+    await button(page.getByRole("group", {name:"学习工作台面板"}), "学习").click();
+    await recap.scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(screenshots, "recap-" + width + ".png")});
+    assert.ok(await test.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.setViewportSize({width:1280,height:860});
   await page.screenshot({path:join(screenshots,"transfer-entry.png")});
   async function decline(control) {
     // Fail closed even if the confirmation regresses. No real POST can leave the page.
@@ -3188,6 +3262,12 @@ async function verifyCoaching(service) {
   await button(page, "编辑").click();
   await button(page, "运行测试").click();
   await ask.first().waitFor();
+  assert.match(await recap.innerText(), /1 次，尚无导师反馈/);
+  await button(page, "01　消息与单次调用").click();
+  await button(page, "编辑").click();
+  assert.match(await recap.innerText(), /7 次，已获导师帮助 7 次/);
+  await button(page, "03　实现工具调用").click();
+  await button(page, "编辑").click();
   const tool = await send(ask.first(), "tools");
   await ladder(tool, "tools");
   const toolSolved = starter.replace(/raise NotImplementedError\("练习 03：等待工具"\)/, "return await tool(argument)");
@@ -3209,7 +3289,31 @@ async function verifyCoaching(service) {
   assert.equal(direct.body.teachingStyle, "direct");
   assert.match(direct.answer, /unknown_tool/);
   assert.doesNotMatch(direct.answer, /await tool/);
-  console.log("P22-A selected cases, follow-up and removed context verified", service.base);
+  assert.match(await recap.innerText(), /2 次，已获导师帮助 9 次/);
+  await check(toolSolved, "全部通过 · 4 / 4");
+  assert.match(await recap.innerText(), /3 次，已获导师帮助 9 次/);
+  await page.screenshot({path:join(screenshots,"direct-passed.png")});
+  await button(page, "重置代码").click();
+  await recap.waitFor({state:"hidden"});
+  await button(page, "01　消息与单次调用").click();
+  await button(page, "编辑").click();
+  assert.equal(await recap.count(), 0);
+  await check(solved, "全部通过 · 2 / 2");
+  assert.match(await recap.innerText(), /1 次，尚无导师反馈/);
+  await page.screenshot({path:join(screenshots,"no-hints.png")});
+  await page.reload();
+  await editor.waitFor();
+  assert.equal(await recap.count(), 0);
+  await pasteCode(page, editor, "def build_messages(:");
+  await button(page, "运行测试").click();
+  await test.getByText("未通过 · 0 / 1", {exact:true}).waitFor();
+  await send(ask.first(), "first-load");
+  assert.match(await recap.innerText(), /本次尚无有效测试，已获导师帮助 1 次/);
+  await check(solved, "全部通过 · 2 / 2");
+  assert.match(await recap.innerText(), /1 次，已获导师帮助 1 次/);
+  await page.screenshot({path:join(screenshots,"first-load-passed.png")});
+  await verifyNativeZoom(page,service);
+  console.log("P22 A-D case, dismissal, cancellation, coaching, transfer, practice and reset passed", service.base);
   await page.context().close();
 }
 

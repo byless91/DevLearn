@@ -182,11 +182,16 @@ async function sha256(text: string) {
 }
 
 export type PageCheck = {
+  practice?: { attempts: number; helpCount: number; failedIndex: number; streak: number };
   running: boolean;
   error?: string;
   result?: CheckResult;
   snapshot?: { buffer: BufferDraft; version: number; left: boolean };
 };
+
+export function ranExerciseCases(result: CheckResult) {
+  return result.cases.length > 0 && result.cases[0].name !== "加载练习与检查入口";
+}
 
 export function formatTestSummary(result: CheckResult, item = result.cases.find(c => !c.passed)) {
   const count = result.cases.filter(c => c.passed).length + "/" + result.cases.length;
@@ -642,6 +647,7 @@ export function LessonPane({
     const showTrust = mode === "custom" && customConfirmOpen;
     if (!hasPageCheckActivity && !showTrust) return null;
     const result = currentPageCheck?.result;
+    const practice = currentPageCheck?.practice;
     const running = Boolean(currentPageCheck?.running);
     const error = currentPageCheck?.error ?? "";
     const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
@@ -721,6 +727,10 @@ export function LessonPane({
         </div>
         {expanded && (
           <div className="code-test-drawer-body">
+            {practice && <p className="practice-recap">
+              {practice.attempts ? `本次已测试 ${practice.attempts} 次` : "本次尚无有效测试"}，{practice.helpCount ? `已获导师帮助 ${practice.helpCount} 次` : "尚无导师反馈"}。
+              {practice.streak >= 3 && result && ranExerciseCases(result) && !staleCheck && "同一项连续未通过，可以请导师举个例子。"}
+            </p>}
             {progress === "completed" && (!result?.passed || staleCheck) && <small>本章曾标记完成，当前测试单独记录。</small>}
             {completionError && <p role="alert">{completionError}</p>}
             {showTrust ? (

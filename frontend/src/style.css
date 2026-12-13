@@ -4879,6 +4879,12 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   overflow-y: auto;
   padding: 10px 14px 12px;
 }
+.code-test-drawer .practice-recap {
+  margin: 0 0 6px;
+  color: #cbd5e1;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
 .code-test-drawer .page-check-cases li {
   background: #1c2331;
   border-color: #2b3548;

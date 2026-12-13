@@ -118,4 +118,12 @@ test("Pi uses the selected model and registered skill text without ambient resou
     assert.ok(!prompt.includes(root.replaceAll("\\", "/")) && !prompt.includes(JSON.stringify(root).slice(1, -1)));
     assert.doesNotMatch(JSON.stringify({ system, messages }), /P4_(UNTRUSTED_SKILL|AMBIENT_CONTEXT|FIXTURE_SERVER_CREDENTIAL)|SKILL\.md/);
   }
+  const output = process.env.DEVLEARN_BROWSER_RESULT_DIR;
+  if (output) {
+    await mkdir(output, {recursive:true});
+    const inputs = requests.slice(3).map(({ id, system, messages }) => ({
+      model: id, system: JSON.parse(system), user: messages.findLast(m => m.role === "user").content,
+    }));
+    await writeFile(join(output, "pi-inputs.json"), JSON.stringify(inputs, null, 2));
+  }
 });

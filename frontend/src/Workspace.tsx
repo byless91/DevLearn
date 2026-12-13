@@ -25,6 +25,7 @@ import {
   type Course,
   type DiskFile,
   type PageCheck,
+  ranExerciseCases,
   type LessonTab,
   type Progress,
   type ProjectDigest,
@@ -695,9 +696,35 @@ export function Workspace() {
     setDiskRetry((value) => value + 1);
   }
 
+  function updatePageCheck(check: PageCheck) {
+    const { snapshot, result } = check;
+    const current = course?.builtIn && !binding
+      && snapshot && !snapshot.left
+      && snapshot.buffer === buffers.current.get(bufferKey) && snapshot.buffer.version === snapshot.version;
+    setPageChecks(previous => {
+      let practice = previous[lessonKey]?.practice;
+      if (current && result && !practice) {
+        practice = { attempts: 0, helpCount: 0, failedIndex: -1, streak: 0 };
+      }
+      if (current && result && practice && ranExerciseCases(result)) {
+        const failedIndex = result.cases.findIndex(item => !item.passed);
+        practice = {
+          attempts: practice.attempts + 1,
+          helpCount: practice.helpCount,
+          failedIndex,
+          streak: failedIndex < 0 ? 0 : practice.failedIndex === failedIndex ? practice.streak + 1 : 1,
+        };
+      }
+      return { ...previous, [lessonKey]: { ...check, practice } };
+    });
+  }
+
   function resetScratch() {
     if (!course?.builtIn || binding) return;
     clearScratch(bufferKey);
+    // All Mini Agent chapters share the same practice file.
+    setPageChecks(previous => Object.fromEntries(Object.entries(previous).map(([key, check]) =>
+      [key, key.startsWith(scope + "/") ? { ...check, practice: undefined } : check])));
     buffers.current.delete(bufferKey);
     setSelected({ key: "", selection: "", version: 1, source: "editor" });
     setScratchResetTick((value) => value + 1);
@@ -1892,7 +1919,7 @@ export function Workspace() {
             onCodeChange={() => setCodeChangeTick((value) => value + 1)}
             currentPageCheck={pageCheck}
             staleCheck={staleCheck}
-            onPageCheckChange={(check) => setPageChecks(prev => ({ ...prev, [lessonKey]: check }))}
+            onPageCheckChange={updatePageCheck}
           />
         )}
         </div>
@@ -1948,6 +1975,15 @@ export function Workspace() {
           check={currentLessonCheck}
           onClearSelection={() => setSelected((prev) => ({ ...prev, selection: "" }))}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
+          onPracticeHelp={(result) => {
+            if (lessonRef.current !== lessonKey) return;
+            setPageChecks(previous => {
+              const check = previous[lessonKey];
+              const { practice, snapshot } = check ?? {};
+              if (!practice || check.result !== result || !snapshot || snapshot.buffer.version !== snapshot.version) return previous;
+              return { ...previous, [lessonKey]: { ...check, practice: { ...practice, helpCount: practice.helpCount + 1 } } };
+            });
+          }}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
           onReplyArrived={() => { if (panelRef.current !== "导师") setTutorUnread(true); }} />
       </div>

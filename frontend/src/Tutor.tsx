@@ -55,6 +55,7 @@ export interface TutorProps {
   sessionsClearedTick?: number;
   onOpenSettings?: () => void;
   onProposal: (id: string) => void;
+  onPracticeHelp: (result: CheckResult) => void;
   onCompleted: (context: TutorReply["context"]) => void;
   onReplyArrived?: (runId: string) => void;
   onCloseGraphTutor?: () => void;
@@ -444,7 +445,7 @@ export function Tutor(props: TutorProps) {
             event.seq > seq + 1) throw new Error("事件需要重新同步");
       } catch {
         source.close();
-        void api(base).then((r) => attach(r, live, question)).catch((err) => {
+        void api(base).then((r) => attach(r, live, question, completed)).catch((err) => {
           fail(errorMessage(err));
           setBusy(false);
         });
@@ -765,8 +766,9 @@ export function Tutor(props: TutorProps) {
         true,
         relation ? undefined : outgoing,
         transfer ? () => setPrediction(transfer === "transfer" ? validCheck : undefined)
-        : diagnostic && step && teachingStyle === "guided" ? () => {
-          setTarget(prev => prev === diagnostic ? { ...prev, level: prev.level + 1 } : prev);
+        : diagnostic && step ? () => {
+          props.onPracticeHelp(diagnostic.result);
+          if (teachingStyle === "guided") setTarget(prev => prev === diagnostic ? { ...prev, level: prev.level + 1 } : prev);
         } : undefined,
       );
     } catch (e) {
