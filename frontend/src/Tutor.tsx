@@ -66,11 +66,14 @@ type RelationRef = components["schemas"]["RelationRef"];
 type HistoryView = components["schemas"]["HistoryView"];
 type SessionResetResponse = components["schemas"]["SessionResetResponse"];
 
+export type ProjectFileAttachResult = "added" | "exists" | "full" | "unavailable";
+
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
   transfer: () => void;
   ask: (result: CheckResult, item: CheckCase) => void;
   focusInput: () => void;
+  attachProjectFile: (filePath: string) => ProjectFileAttachResult;
 }
 
 type CoachAction = NonNullable<components["schemas"]["Start"]["coachAction"]>;
@@ -792,11 +795,58 @@ export function Tutor(props: TutorProps) {
     }
   }
 
+  function attachProjectFile(filePath: string): ProjectFileAttachResult {
+    const matchedFile = props.projectDigest?.files.find((item) => item.path === filePath);
+    if (props.showingGraph || diskAssist || !props.projectDigest || !matchedFile || !validProjectFilePaths.has(filePath)) {
+      return "unavailable";
+    }
+    const option: TutorReferenceOption =
+      referenceOptions.find((item) => item.kind === "project_file" && item.id === filePath)
+      ?? {
+        kind: "project_file",
+        id: filePath,
+        label: filePath,
+        sublabel: matchedFile.reason,
+        digestVersion: props.projectDigest.fetchedAt,
+      };
+    const key = referenceOptionKey(option);
+    if (activeRefKeys.has(key)) {
+      setRefPicker(null);
+      textareaRef.current?.focus();
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return "exists";
+    }
+    if (activeRefs.length >= MAX_REFERENCES) {
+      setRefPicker(null);
+      textareaRef.current?.focus();
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return "full";
+    }
+    if (refPicker?.mode === "mention") {
+      setSelectedRefsByScope((previous) => {
+        const list = activeRefs;
+        if (list.some((existing) => referenceOptionKey(existing) === key) || list.length >= MAX_REFERENCES) {
+          return previous;
+        }
+        return { ...previous, [canonicalScope]: [...list, option] };
+      });
+      setRefPicker(null);
+      setRefActiveIndex(0);
+      textareaRef.current?.focus();
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    } else {
+      pickReference(option);
+      textareaRef.current?.focus();
+    }
+    return "added";
+  }
+
   useImperativeHandle(props.ref, () => ({
     explain: (relation) => { void send(relation); },
     transfer: () => { void send(undefined, undefined, undefined, "transfer"); },
     ask: (result, item) => { void send(undefined, undefined, { result, item, level: 0 }); },
     focusInput: () => { textareaRef.current?.focus(); },
+    attachProjectFile,
   }));
 
   const turns = threads[canonicalScope] ?? [];

@@ -254,6 +254,8 @@ export interface LessonPaneProps {
   onOpenNodeStudy: (packId: string, nodeId: string) => void;
   onTransfer: () => void;
   onAskTutor: (result: CheckResult, item: CheckCase) => void;
+  onFocusTutor?: () => void;
+  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
   onQuoteToTutor?: (snippet: string) => void;
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;
@@ -312,6 +314,8 @@ export function LessonPane({
   onOpenNodeStudy,
   onAskTutor,
   onTransfer,
+  onFocusTutor,
+  onReferenceProjectFile,
   onQuoteToTutor,
   onChooseWorkspace,
   onOpenBindingDialog,
@@ -1147,6 +1151,8 @@ export function LessonPane({
         includeFullDigest={includeFullProjectDigest}
         onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
         onDigestChange={onProjectDigestChange}
+        onFocusTutor={onFocusTutor}
+        onReferenceProjectFile={onReferenceProjectFile}
         leading={
           chapter.knowledgeIds.length > 0 ? (
             <div className="knowledge-links" aria-label="本章知识">

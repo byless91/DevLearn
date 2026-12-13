@@ -3212,11 +3212,16 @@ async function verifyProjectReading(service) {
   await page.setViewportSize({width:1440,height:960});
   await project.press("Enter");
   await panel.getByText(/将联网读取/).waitFor();
+  await panel.locator(".digest-steps").getByText("1 选择来源").waitFor();
+  await panel.locator(".digest-subtitle").getByText(/让右侧 AI 导师只读分析外部项目/).waitFor();
+  await panel.locator(".digest-preset-note").getByText(/推荐看点：对照生产级消息结构与工具调用请求格式/).waitFor();
+  assert.equal(await panel.locator("form code").count(), 1);
   await shot("confirm");
   await page.keyboard.press("Escape");
   await project.press("Enter");
   await click("本机只读目录");
   await path.fill(dirs[0]);
+  assert.equal(await panel.locator("form code").count(), 0);
   assert.equal(writes.length,0);
   await click("确认读取");
   await button(panel,"使用此项目").waitFor();
@@ -3224,6 +3229,13 @@ async function verifyProjectReading(service) {
   assert.doesNotMatch(await panel.innerText(), /替换本机缓存|当前仍使用/);
   await shot("initial-preview");
   await click("使用此项目");
+  const guide = panel.locator(".digest-applied-guide");
+  await guide.getByText(/已接入 mini-agent.*目录与文件索引/).waitFor();
+  await panel.locator(".project-digest-optin-hint").getByText(/省上下文默认仅传索引/).waitFor();
+  await button(guide, "去向导师提问").click();
+  assert.ok(await draft.evaluate(el => el === document.activeElement));
+  await guide.getByRole("button", { name: "关闭提示" }).click();
+  await guide.waitFor({ state: "hidden" });
   await full.check();
   await draft.fill("先保留草稿 @loop");
   await page.locator(".tutor-ref-option").filter({hasText:"loop.py"}).last().click();
@@ -3272,6 +3284,10 @@ async function verifyProjectReading(service) {
   },{times:1});
   await click("确认读取");
   await held.promise;
+  const readingBtns = await panel.locator(".project-digest-reading-actions button").evaluateAll(els =>
+    els.map(el => { const r = el.getBoundingClientRect(); return Math.round(r.y + r.height / 2); }),
+  );
+  assert.ok(readingBtns.length === 2 && Math.abs(readingBtns[0] - readingBtns[1]) <= 2, JSON.stringify(readingBtns));
   await shot("reading");
   await click("收起");
   const cancelled = page.waitForResponse(r=>r.url().endsWith("/digest/cancel"));
@@ -3283,7 +3299,12 @@ async function verifyProjectReading(service) {
   await click("本机只读目录");
   await path.fill(join(data,"不存在"));
   await click("确认读取");
-  await panel.getByRole("alert").waitFor();
+  const missingAlert = panel.getByRole("alert");
+  await missingAlert.waitFor();
+  const missingText = await missingAlert.innerText();
+  assert.match(missingText, /未找到该本机目录或无法读取/);
+  assert.doesNotMatch(missingText, /练习文件/);
+  await button(panel, "重新读取").waitFor();
   await shot("error");
   assert.deepEqual(await digest(),original);
   await path.fill(dirs[1]);
@@ -3316,6 +3337,16 @@ async function verifyProjectReading(service) {
   await click("本机只读目录");
   await path.fill(dirs[1]);
   await click("确认读取");
+  await page.route("**/digest/apply", route => route.fulfill({
+    status: 409,
+    contentType: "application/json",
+    body: JSON.stringify({ detail: "预览已过期，请重新读取。" }),
+  }), { times: 1 });
+  await click("使用此项目");
+  await panel.getByRole("alert").getByText(/预览已过期/).waitFor();
+  assert.equal(await path.inputValue(), dirs[1]);
+  await button(panel, "重新读取").press("Enter");
+  await button(panel, "使用此项目").waitFor();
   await click("使用此项目");
   await attached.getByText(/项目索引/).waitFor();
   assert.doesNotMatch(await attached.innerText(),/全量源码|项引用/);
@@ -3328,6 +3359,15 @@ async function verifyProjectReading(service) {
   const payload = (await sent).postDataJSON();
   assert.ok(!payload.includeFullProjectDigest && !payload.references && payload.projectDigestVersion===updated.fetchedAt);
   await page.getByText("模拟 · 已完成",{exact:true}).waitFor();
+  await panel.locator(".project-digest-details > summary").click();
+  const refBtn = panel.getByRole("button", { name: "引用 loop.py 向导师提问" });
+  await refBtn.click();
+  await panel.getByText(/已将 loop\.py 加入右侧导师引用/).waitFor();
+  assert.ok(await draft.evaluate(el => el === document.activeElement));
+  await attached.getByText(/1 项引用/).waitFor();
+  await refBtn.click();
+  await panel.getByText(/已引用 loop\.py/).waitFor();
+  assert.ok(await draft.evaluate(el => el === document.activeElement));
   await page.reload();
   await attached.getByText(/项目索引/).waitFor();
   await project.press("Enter");

@@ -120,6 +120,8 @@ export interface NodeStudyMainProps {
   onDigestChange: (digest: ProjectDigest | null) => void;
   includeFullProjectDigest?: boolean;
   onIncludeFullProjectDigestChange?: (include: boolean) => void;
+  onFocusTutor?: () => void;
+  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
   onQuoteToTutor?: (snippet: string) => void;
 }
 
@@ -133,6 +135,8 @@ export function NodeStudyMain({
   onDigestChange,
   includeFullProjectDigest,
   onIncludeFullProjectDigestChange,
+  onFocusTutor,
+  onReferenceProjectFile,
   onQuoteToTutor,
 }: NodeStudyMainProps) {
   const [base, setBase] = useState<Pick<NodeStudyData, "markdown" | "resources" | "revision">>();
@@ -444,6 +448,8 @@ export function NodeStudyMain({
             includeFullDigest={includeFullProjectDigest}
             onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
             onDigestChange={onDigestChange}
+            onFocusTutor={onFocusTutor}
+            onReferenceProjectFile={onReferenceProjectFile}
           />
           <article className="lesson-guide node-study-reading" ref={readingRef}>
             <ReadingSelectionPopover

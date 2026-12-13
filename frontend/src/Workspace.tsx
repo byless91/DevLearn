@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { api, ApiError, errorMessage } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
-import { Tutor, type TutorControls } from "./Tutor";
+import { Tutor, type ProjectFileAttachResult, type TutorControls } from "./Tutor";
 import type { SaveNoteTarget, TutorReferenceOption } from "./TutorThread";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { ZoneBundleExportDialog } from "./ZoneBundleExportDialog";
@@ -1560,6 +1560,18 @@ export function Workspace() {
     requestAnimationFrame(() => tutor.current?.focusInput());
   }
 
+  function focusTutorInput() {
+    setPanel("导师");
+    tutor.current?.focusInput();
+    requestAnimationFrame(() => tutor.current?.focusInput());
+  }
+
+  function referenceProjectFile(filePath: string): ProjectFileAttachResult {
+    const result = tutor.current?.attachProjectFile(filePath) ?? "unavailable";
+    if (result !== "unavailable") setPanel("导师");
+    return result;
+  }
+
   const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
   const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
   const headerContext = contentVisible
@@ -1843,6 +1855,8 @@ export function Workspace() {
                 setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, include);
               }
             }}
+            onFocusTutor={focusTutorInput}
+            onReferenceProjectFile={referenceProjectFile}
             onQuoteToTutor={quoteToTutor}
           />
         )}
@@ -1913,6 +1927,8 @@ export function Workspace() {
               setPanel("导师");
               tutor.current?.ask(result, item);
             }}
+            onFocusTutor={focusTutorInput}
+            onReferenceProjectFile={referenceProjectFile}
             onQuoteToTutor={quoteToTutor}
             onChooseWorkspace={chooseWorkspace}
             onOpenBindingDialog={openBindingDialog}
