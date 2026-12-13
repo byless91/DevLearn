@@ -1872,6 +1872,10 @@ export function Workspace() {
             onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onOpenNodeStudy={openNodeStudy}
+            onTransfer={() => {
+              setPanel("导师");
+              tutor.current?.transfer();
+            }}
             onAskTutor={(result, item) => {
               setPanel("导师");
               tutor.current?.ask(result, item);

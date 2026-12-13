@@ -58,6 +58,7 @@ export function CheckResultCard({
   nextChapterNumber,
   onComplete,
   onNextChapter,
+  onTransfer,
   onAskTutor,
 }: {
   result?: CheckResult;
@@ -70,6 +71,7 @@ export function CheckResultCard({
   nextChapterNumber?: number;
   onComplete?: () => void;
   onNextChapter?: () => void;
+  onTransfer?: () => void;
   onAskTutor?: (result: CheckResult, item: CheckCase) => void;
 }) {
   if (!running && !error && !result) return null;
@@ -156,6 +158,7 @@ export function CheckResultCard({
                 进入第 {nextChapterNumber} 章
               </button>
             )}
+            {onTransfer && <button type="button" disabled={busyTutor} onClick={onTransfer}>换个情境试试</button>}
           </div>
         </div>
       )}

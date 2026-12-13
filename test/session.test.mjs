@@ -1491,3 +1491,14 @@ test("P22 edge cases point to their own branch", () => {
     }
   }
 });
+
+test("P22 transfer asks before explaining and uses changed conditions across five chapters", () => {
+  for (const [step, question, key] of [["messages","杭州","user、user、assistant"],["loop","上限为 1","limit"],
+    ["tools","convert","ValueError"],["guardrails","两轮","final"],["context","两条","任务占一个位置"]]) {
+    const cmd = {context:{step}, question:"换个情境试试", coachAction:"transfer", teachingStyle:"direct"};
+    const task = simulateCourseGuidance(cmd).join("");
+    assert.ok(task.includes(question) && task.includes("？") && !task.includes(key));
+    assert.ok(simulateCourseGuidance({...cmd, coachAction:"explain"}).join("").includes(key));
+    assert.ok(buildDynamicSystemPrompt(cmd).includes("不给答案"));
+  }
+});

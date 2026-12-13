@@ -136,7 +136,7 @@ export interface Start {
   sessionScope?: string;
   sessionEpoch?: number;
   teachingStyle?: "guided" | "direct";
-  coachAction?: "diagnose" | "locate" | "example" | "suggest";
+  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "explain";
   codeContext?: string;
   codeContextPath?: string;
   testSummary?: string;

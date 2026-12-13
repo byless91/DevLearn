@@ -245,6 +245,7 @@ export interface LessonPaneProps {
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
   onOpenNodeStudy: (packId: string, nodeId: string) => void;
+  onTransfer: () => void;
   onAskTutor: (result: CheckResult, item: CheckCase) => void;
   onQuoteToTutor?: (snippet: string) => void;
   onChooseWorkspace: (id: string) => void;
@@ -302,6 +303,7 @@ export function LessonPane({
   onShowGraph,
   onOpenNodeStudy,
   onAskTutor,
+  onTransfer,
   onQuoteToTutor,
   onChooseWorkspace,
   onOpenBindingDialog,
@@ -749,6 +751,7 @@ export function LessonPane({
                 nextChapterNumber={nextLesson ? chapterNumber + 2 : undefined}
                 onComplete={staleCheck ? undefined : onComplete}
                 onNextChapter={!staleCheck && nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
+                onTransfer={!staleCheck && mode === "builtin" ? onTransfer : undefined}
                 onAskTutor={staleCheck ? undefined : onAskTutor}
               />
             )}

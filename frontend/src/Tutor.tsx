@@ -66,6 +66,7 @@ type SessionResetResponse = components["schemas"]["SessionResetResponse"];
 
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
+  transfer: () => void;
   ask: (result: CheckResult, item: CheckCase) => void;
   focusInput: () => void;
 }
@@ -156,6 +157,7 @@ export function Tutor(props: TutorProps) {
   >(null);
   const [refActiveIndex, setRefActiveIndex] = useState(0);
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
+  const [prediction, setPrediction] = useState<CheckResult>();
   const [target, setTarget] = useState<Diagnosis>();
   const [includeTest, setIncludeTest] = useState(true);
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
@@ -210,8 +212,9 @@ export function Tutor(props: TutorProps) {
   );
   useEffect(() => {
     setTarget(undefined);
+    setPrediction(undefined);
     setIncludeTest(true);
-  }, [lessonContextKey, props.check, props.disk?.revision, props.disk?.dirty]);
+  }, [lessonContextKey, props.check, props.disk?.revision, props.disk?.dirty, props.sessionsClearedTick]);
   const validCheck = props.disk
     ? !props.disk.dirty && target?.result.revision === props.disk.revision ? target?.result : undefined
     : props.check;
@@ -546,6 +549,7 @@ export function Tutor(props: TutorProps) {
             };
       const result: SessionResetResponse = await api("/sessions/reset", body);
       setTarget(undefined);
+      setPrediction(undefined);
       scopeEpochs.current[result.scope] = result.sessionEpoch;
       setThreads((previous) => ({ ...previous, [result.scope]: [] }));
       setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
@@ -645,19 +649,26 @@ export function Tutor(props: TutorProps) {
     return false;
   }
 
-  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: Diagnosis) {
+  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: Diagnosis, transfer?: "transfer" | "explain") {
     const summary = diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
     const step = diagnostic && practice && summary ? steps[diagnostic.level] : undefined;
-    const coachAction: CoachAction | undefined = step?.[0];
-    const outgoing = step && diagnostic?.level ? step[1] : diagnostic
+    const coachAction: CoachAction | undefined = transfer ?? step?.[0];
+    if (transfer && (!practice || !validCheck?.passed || (transfer === "explain" && prediction !== validCheck))) return;
+    const outgoing = transfer === "transfer" ? "换个情境试试，先只出题。"
+      : transfer === "explain" ? "查看这道情境题的解释。"
+      : step && diagnostic?.level ? step[1] : diagnostic
       ? summary ? `请帮我排查用例「${Array.from(diagnostic.item.name).slice(0, 150).join("")}」，先核对结果差异。`
         : "本轮没有附带测试结果。请告诉我排查还需要哪些信息。"
       : (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
     if (!relation && selectionTooLong) return;
     const outgoingSelection = props.selection;
-    const fromInput = !relation && !diagnostic && overrideQuestion === undefined;
+    const fromInput = !relation && !transfer && !diagnostic && overrideQuestion === undefined;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
+    if (coachAction && actualMode === "real") {
+      const attached = textareaRef.current?.closest("form")?.querySelector("summary")?.title;
+      if (!attached || !window.confirm(`将向 ${configuredProviderLabel} 发送「${outgoing}」\n本轮附带 · ${attached}\n是否发送？`)) return;
+    }
     if (diagnostic) {
       if (props.disk ? props.disk.dirty || props.disk.revision !== diagnostic.result.revision
         : diagnostic.result !== props.check) return;
@@ -753,7 +764,8 @@ export function Tutor(props: TutorProps) {
         created,
         true,
         relation ? undefined : outgoing,
-        diagnostic && step && teachingStyle === "guided" ? () => {
+        transfer ? () => setPrediction(transfer === "transfer" ? validCheck : undefined)
+        : diagnostic && step && teachingStyle === "guided" ? () => {
           setTarget(prev => prev === diagnostic ? { ...prev, level: prev.level + 1 } : prev);
         } : undefined,
       );
@@ -765,6 +777,7 @@ export function Tutor(props: TutorProps) {
 
   useImperativeHandle(props.ref, () => ({
     explain: (relation) => { void send(relation); },
+    transfer: () => { void send(undefined, undefined, undefined, "transfer"); },
     ask: (result, item) => { void send(undefined, undefined, { result, item, level: 0 }); },
     focusInput: () => { textareaRef.current?.focus(); },
   }));
@@ -884,7 +897,10 @@ export function Tutor(props: TutorProps) {
         canSend={canSend}
         labels={labels}
         failures={failures}
-        coaching={activeStep && (steps[activeStep.level]
+        coaching={practice && prediction && prediction === validCheck
+          ? <button type="button" className="tutor-followup-chip"
+              onClick={() => void send(undefined, undefined, undefined, "explain")}>查看解释</button>
+          : activeStep && (steps[activeStep.level]
           ? <button type="button" className="tutor-followup-chip"
               onClick={() => void send(undefined, undefined, activeStep)}>{steps[activeStep.level][1]}</button>
           : <small>可以返回编辑区重测，或继续提问。</small>)}

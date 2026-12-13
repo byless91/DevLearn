@@ -7118,7 +7118,9 @@
                   "diagnose",
                   "locate",
                   "example",
-                  "suggest"
+                  "suggest",
+                  "transfer",
+                  "explain"
                 ]
               },
               {

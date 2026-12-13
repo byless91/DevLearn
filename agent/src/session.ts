@@ -242,56 +242,81 @@ const clues: Record<string, Clues> = {
 };
 
 // Keyed by the bundled checker names. These are teaching hints, never authorization.
-const branches: Record<string, [location: string, prediction: string, direct: string]> = {
+const branches: Record<string, [location: string, prediction: string, suggestion: string, direct: string]> = {
   "识别未知工具": ["在 TOOLS 中查找不存在的名字。检查查表失败时返回的前缀、分隔符和原名。",
     "字典里只有 blue。先查 red 再查 green，两次未命中，错误文本的哪一段应该变化？",
+    "把固定的未找到提示换成错误前缀与本次工具名的拼接。用两个未登记的名字重测，核对后缀。",
     '在 tool is None 分支返回 `return f"unknown_tool:{name}"`，无需调用工具。'],
   "回填工具结果": ["在 run_agent 里找工具返回后的消息追加点，比较角色与内容。",
     "寄出查询后收到回执，日志只记发信，下一轮能读到回执吗？",
+    "让工具输出占一条独立的消息，重测并对照请求与结果的先后顺序。",
     '工具完成后追加 `messages.append({"role":"tool","content":result})`，别漏掉前面的请求。'],
   "区分响应耗尽": ["检查 run_agent 进入循环后没有下一条响应时的出口。",
     "允许抽两张牌，牌堆却是空的。第一次抽牌时是次数已用完，还是牌已耗尽？",
+    "在取不到下一条响应时立即返回，分别传入空序列与一条文本重测。",
     '当 next 取回 None 时返回 `messages, "responses_exhausted"`。'],
   "区分轮次上限": ["设置 limit 为 0，检查 run_agent 循环外的返回原因。",
     "一张票都不允许使用时，需要先打开票箱才能知道次数已用完吗？",
+    "把用尽轮次的出口放在循环之后，用零轮和一轮重测。",
     '循环自然结束时返回 `messages, "limit"`，不要在循环后再取一次响应。'],
   "轮次上限仍然刹车": ["检查连续工具异常后 run_agent 的轮次是否仍在消耗。",
     "只准尝试两次，每次都失败，第三次还能发起吗？",
+    "让失败也消耗一次循环机会。重测连续失败时是否按上限退出。",
     '失败也占一轮，循环到达上限后返回 `messages, "limit"`。'],
   "正常工具不受影响": ["用合法数字检查 execute_tool 是否在正常路径返回文本。",
     "转换数字 42 成功，是否应该进入错误处理分支？",
+    "把错误格式化限制在异常处理区，重测数字文本与非数字文本。",
     "成功路径返回工具的实际结果，仅在异常分支生成错误文本。"],
   "出错后循环继续": ["检查工具错误是否作为消息回填，以及 run_agent 能否处理下一条文本。",
     "第一次查询失败，第二条已经是解释。若立即结束，哪条消息会消失？",
+    "让异常路径也生成工具消息，重测下一轮能否读到错误并给出答复。",
     "先确认工具错误已转成文本并回填，再检查下一轮能否记录助手回复并返回 final。"],
   "短对话原样保留": ["比较历史长度与上限，检查未超限时是否改变了顺序或重复首条。",
     "两个座位都有人，车里还有空位，要把第一位旅客再排一次吗？",
+    "在长列表拼接前给短列表单独出口，重测恰好等于上限的输入。",
     "长度不超过上限时直接返回 list(messages)。"],
   "窗口为 1 时只留任务": ["当 max_items 为 1，最近消息的剩余名额为零。检查 trim_messages 中负零起点的切片。",
     "若 a 是三张照片，a[-0:] 是空列表还是整本相册？",
+    "为剩余名额为零的情况保留一个只含原任务的列表。重测上限为 1 和 2 的输出。",
     "窗口为 1 时单独返回 messages[:1]，因为 -0 等于 0。"],
   "不修改原列表": ["比较调用 trim_messages 前后的输入对象，检查是否用了原地删除。",
     "两个人共用一张清单，其中一人划掉第一项，另一人看到的清单会变吗？",
+    "用新列表收集保留项，重测并在调用前后比较原列表。",
     "用切片和拼接构造新列表，不对传入的列表调用 pop 或 del。"],
   "加载练习与检查入口": ["检查报错行和上一行的括号、冒号、缩进及函数名。",
     "函数定义缺少冒号时，函数体中的打印语句有机会执行吗？",
+    "只修正第一处加载错误。重测后先看检查能否进入各个用例。",
     "先修复加载错误并核对检查入口，再运行用例。"],
+};
+
+const transfer: Record<string, [question: string, explanation: string]> = {
+  messages: ["用户先说「查天气」，又补充「在杭州」，助手最后才回复。三条消息的角色应怎样排列？为什么？",
+    "顺序是 user、user、assistant。每条记录对应一次实际发言，角色可以连续相同。若把第二条当成助手回复，就会误判是谁提供了地点。"],
+  loop: ["轮次上限为 1。第一轮收到工具请求并成功回填，响应列表里还剩一条最终文本。此时应报告什么停止原因？",
+    "应报告 limit。处理工具请求已经用完唯一一轮，下一条文本还没被读取。把上限改为 2 才能读到它并返回 final。"],
+  tools: ["分别调用未登记的 convert 和已登记的 to_int，都传入「三」。哪一次能进入工具函数？错误发生在哪一步？",
+    "convert 在查表时就会返回 unknown_tool:convert。to_int 会进入工具，转换参数时触发 ValueError。能否找到工具与工具执行是否成功是两个判断。"],
+  guardrails: ["只允许两轮。第一轮转换参数失败，第二轮模型返回「请提供数字」。怎样保留失败记录，又让用户看到这条答复？",
+    "先把转换异常转成工具错误文本，按 tool 角色回填。第二轮再记录助手的澄清请求，以 final 结束。若把异常直接抛出，第二轮没有机会运行。"],
+  context: ["历史依次是最初任务、追问、工具结果、最终答复。窗口只能放两条。会留下哪两条？此时还能查到工具返回的原文吗？",
+    "留下最初任务和最终答复。任务占一个位置，余下一个位置给最近记录。工具结果已不在窗口里，不能把最终答复当作工具原文。"],
 };
 
 function coaching(cmd: Start): string | undefined {
   const action = cmd.coachAction;
   const lesson = clues[cmd.context.step];
   if (!action || !lesson) return;
+  if (action === "transfer" || action === "explain") return transfer[cmd.context.step]?.[action === "transfer" ? 0 : 1];
   if (!cmd.testSummary) return "缺少当前测试结果，请先提供用例的输入、预期和实际返回值或异常。";
   const name = cmd.testSummary.match(/^本步测试未通过[^；]*；失败用例「([^」]+)」/)?.[1];
   const branch = name && branches[name];
   if (branch && Array.isArray(branch)) {
-    const [location, prediction, direct] = branch;
+    const [location, prediction, suggestion, direct] = branch;
     if (cmd.teachingStyle === "direct") return direct;
     if (action === "diagnose") return "只看这条检查，先找出实际结果与预期的第一处差异。若只有报错，请先定位报错位置。";
     if (action === "locate") return location;
     if (action === "example") return prediction;
-    return location + "只调整这条路径，重测并核对原先通过的用例。";
+    return suggestion;
   }
   return lesson[cmd.teachingStyle === "direct" ? "direct" : action];
 }
@@ -303,6 +328,8 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
   }
   const clue = coaching(cmd);
   if (clue && cmd.coachAction) {
+    if (cmd.coachAction === "transfer") return ["先预测一下。\n\n", clue, "\n\n想好后再查看解释。"];
+    if (cmd.coachAction === "explain") return ["核对思路。\n\n", clue, "\n"];
     const evidence = cmd.coachAction === "diagnose" && cmd.testSummary ? cmd.testSummary + "\n\n" : "";
     return [evidence || "这一步，", clue, cmd.coachAction === "suggest" ? "\n\n回到编辑区验证，也可以继续自由提问。" : "\n"];
   }
@@ -510,7 +537,11 @@ export function buildDynamicSystemPrompt(
     effectivePolicy += "\n\n" + noProjectContextPolicy;
   }
   const clue = coaching(cmd);
-  if (clue) {
+  if (clue && cmd.coachAction === "transfer") {
+    effectivePolicy += "\n\n只提出下面这一道预测题，不给答案、提示或评分。请学习者先独立预测。\n" + clue;
+  } else if (clue && cmd.coachAction === "explain") {
+    effectivePolicy += "\n\n解释上一道情境题的依据，不判分。核对要点：" + clue;
+  } else if (clue) {
     effectivePolicy += "\n\n本轮只处理当前用例。只陈述结果能证明的差异，不推断未提供的代码。"
       + (cmd.teachingStyle === "direct" ? "直接讲解。" : "只给当前一级的线索，禁止复述教材答案或给出可直接粘贴的完整解法。")
       + "本轮引导：" + clue;

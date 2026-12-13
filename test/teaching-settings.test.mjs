@@ -106,6 +106,12 @@ test("Pi uses the selected model and registered skill text without ambient resou
   assert.equal(requests.length, 9);
   assert.match(requests.at(-3).system, /execute_tool/);
   assert.match(requests.at(-2).system, /read_meter/);
+  await prompt(ids[0], undefined, {coachAction:"transfer", teachingStyle:"direct"});
+  assert.match(requests.at(-1).system, /只提出.*预测题/);
+  assert.doesNotMatch(requests.at(-1).system, /unknown_tool:convert/);
+  await prompt(ids[0], undefined, {coachAction:"explain", teachingStyle:"direct"});
+  assert.match(requests.at(-1).system, /unknown_tool:convert/);
+  assert.equal(requests.length, 11);
   for (const { system, messages, tools } of requests) {
     assert.deepEqual(tools, ["current_lesson"]);
     const prompt = JSON.stringify({ system, messages });

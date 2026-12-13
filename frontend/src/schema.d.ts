@@ -2521,7 +2521,7 @@ export interface components {
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
             /** Coachaction */
-            coachAction?: ("diagnose" | "locate" | "example" | "suggest") | null;
+            coachAction?: ("diagnose" | "locate" | "example" | "suggest" | "transfer" | "explain") | null;
             /**
              * Includelessoncontext
              * @default true

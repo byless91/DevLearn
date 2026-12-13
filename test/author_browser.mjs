@@ -3074,6 +3074,8 @@ async function verifyCoaching(service) {
   const ask = test.locator(".check-ask-tutor-btn");
   const summary = tutor.locator(".tutor-attachments summary");
   const turns = [];
+  let requests = 0;
+  page.on("request", r => { if (r.url().endsWith("/api/runs") && r.method() === "POST") requests++; });
   const send = async (control, name) => {
     const response = page.waitForResponse(r => r.url().endsWith("/api/runs") && r.request().method() === "POST");
     await control.press("Enter");
@@ -3145,7 +3147,43 @@ async function verifyCoaching(service) {
   const syntax = await send(ask.first(), "syntax");
   assert.match(syntax.body.testSummary, /语法错误/);
   assert.doesNotMatch(syntax.body.testSummary, /期望：|实际：/);
+  const transfer = button(test, "换个情境试试");
+  assert.equal(await transfer.count(), 0);
+  const beforePass = requests;
+  const solved = starter.replace("# TODO 01：把助手回复追加到消息列表。",
+    'messages.append({"role":"assistant","content":reply})');
+  await check(solved, "全部通过 · 2 / 2");
+  await transfer.waitFor();
+  assert.equal(requests, beforePass);
+  await page.screenshot({path:join(screenshots,"transfer-entry.png")});
+  async function decline(control) {
+    // Fail closed even if the confirmation regresses. No real POST can leave the page.
+    const block = route => route.abort();
+    await page.route("**/api/runs", block);
+    const mode = tutor.getByLabel("调用方式");
+    await mode.selectOption("real");
+    const count = requests;
+    let message = "";
+    page.once("dialog", async dialog => { message = dialog.message(); await dialog.dismiss(); });
+    await control.press("Enter");
+    assert.match(message, /本轮附带/);
+    assert.equal(requests, count);
+    await mode.selectOption("simulated");
+    await page.unroute("**/api/runs", block);
+  }
+  await decline(transfer);
+  const prediction = await send(transfer, "prediction");
+  assert.equal(prediction.body.coachAction, "transfer");
+  assert.match(prediction.answer, /杭州/);
+  assert.doesNotMatch(prediction.answer, /user、user/);
+  await decline(button(tutor, "查看解释"));
+  const explanation = await send(button(tutor, "查看解释"), "explanation");
+  assert.equal(explanation.body.coachAction, "explain");
+  assert.match(explanation.answer, /user、user、assistant/);
+  assert.equal(requests, beforePass + 2);
+  assert.equal(await page.locator(".course-progress-meta small").textContent(), "0 / 5");
   await check(starter, "未通过 · 0 / 2");
+  assert.equal(await transfer.count(), 0);
   await button(page, "03　实现工具调用").click();
   await button(page, "编辑").click();
   await button(page, "运行测试").click();
@@ -3159,6 +3197,10 @@ async function verifyCoaching(service) {
   const locate = await send(button(tutor, "再给一点提示"), "missing-locate");
   assert.match(locate.answer, /查表失败/);
   assert.doesNotMatch(locate.answer, /argument|await tool/);
+  await send(button(tutor, "看个小例子"), "missing-example");
+  const local = await send(button(tutor, "看局部建议"), "missing-suggest");
+  assert.match(local.answer, /两个未登记/);
+  assert.ok(!local.answer.includes(locate.answer));
   await button(tutor, "新对话").click();
   await tutor.locator(".tutor-welcome-card").waitFor();
   if (!await summary.evaluate(el => el.parentElement.open)) await summary.click();
