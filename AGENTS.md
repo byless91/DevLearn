@@ -38,5 +38,7 @@
 | P20 个人数据与隐私保护 | [P20 A–D 已验收签核](docs/P20_TASKS.md) |
 | P21 学习体验精简 | [P21 A–D 已验收签核](docs/P21_TASKS.md) |
 | P22 Agent 教学能力提升 | [P22 A–D 已验收签核](docs/P22_TASKS.md) |
+| P23 项目读取保护与界面精修 | [已批准启动，先审阅独立草图](docs/P23_TASKS.md) |
+| P24 Agent 教学质量验证与个性化辅导 | 原教学方向顺延，暂缓，未启动 |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
