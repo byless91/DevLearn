@@ -207,7 +207,8 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
         .model_dump_json(exclude={
             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-            "codeContext", "codeContextPath", "testSummary",
+            "codeContext", "codeContextPath", "testSummary", "coachAction",
+            "projectDigestVersion", "practiceState",
         })
         .encode()
     ).hexdigest()
