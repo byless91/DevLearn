@@ -328,6 +328,7 @@ export function LessonPane({
   const [isWide, setIsWide] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1280px)").matches : true,
   );
+  const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 851px)").matches);
   const [taskExpanded, setTaskExpanded] = useState(false);
   const [codeFullscreen, setCodeFullscreen] = useState(false);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
@@ -358,10 +359,15 @@ export function LessonPane({
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
-    const sync = () => setIsWide(query.matches);
+    const workbench = window.matchMedia("(min-width: 851px)");
+    const sync = () => { setIsWide(query.matches); setDesktop(workbench.matches); };
     sync();
     query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
+    workbench.addEventListener("change", sync);
+    return () => {
+      workbench.removeEventListener("change", sync);
+      query.removeEventListener("change", sync);
+    };
   }, []);
 
   useEffect(() => {
@@ -571,7 +577,11 @@ export function LessonPane({
   const openFile = (
     <div className="actions lesson-entry">
       <button className={guideAction && progress !== "completed" ? "primary" : undefined}
-        onClick={() => onSelectTab("编辑")}>打开 {course.file}</button>
+        onClick={() => onSelectTab("编辑")}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>
+          </svg>打开 {course.file}
+        </button>
     </div>
   );
   const runButton = (
@@ -1136,6 +1146,7 @@ export function LessonPane({
         key={lessonKey + "/" + activeChapter}
         projectId={course.id}
         resources={mergedResources}
+        fileAction={desktop && tab === "指导" && !plainReading && openFile}
         digest={projectDigest}
         includeFullDigest={includeFullProjectDigest}
         onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
@@ -1299,7 +1310,7 @@ export function LessonPane({
                   onDismiss={readingAsk.dismiss}
                 />
                 <div className="lesson-task-bar">
-                  {tab === "指导" && openFile}
+                  {!desktop && tab === "指导" && openFile}
                   {tab !== "指导" && (
                     <button
                       type="button"
@@ -1376,7 +1387,7 @@ export function LessonPane({
                   onAsk={onQuoteToTutor}
                   onDismiss={readingAsk.dismiss}
                 />
-                {!plainReading && openFile}
+                {!desktop && !plainReading && openFile}
                 <LessonReading
                   key={lessonKey}
                   chapterKey={lessonKey}

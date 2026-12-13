@@ -469,6 +469,17 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p23")) {
+      await zoom.goto(service.base);
+      await button(zoom, "打开 loop.py").waitFor();
+      await button(zoom, "项目读码").press("Enter");
+      await button(zoom, "确认读取").waitFor();
+      assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "read-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      console.log("P23 Edge native 125% and keyboard passed");
+      return;
+    }
     if (process.argv.includes("--p22")) {
       await zoom.goto(service.base);
       await button(zoom, "打开 loop.py").press("Enter");
@@ -896,7 +907,7 @@ async function verifyWorkbench(service) {
   });
   assert.equal(typographyCheck.fsXl, "28px", JSON.stringify(typographyCheck));
   assert.match(typographyCheck.fontMono, /JetBrains Mono/, JSON.stringify(typographyCheck));
-  assert.equal(typographyCheck.h1Size, "28px", JSON.stringify(typographyCheck));
+  assert.equal(typographyCheck.h1Size, "32px", JSON.stringify(typographyCheck));
   assert.ok(typographyCheck.pillDots >= 1, JSON.stringify(typographyCheck));
   // P12-A: compact single-row Meta Strip and deduplicated workspace binding CTA.
   const metaStripHeight = await page.locator(".project-resources-area").evaluate((node) => Math.round(node.getBoundingClientRect().height));
@@ -1707,7 +1718,10 @@ async function verifyWorkbench(service) {
   assert.equal(await page.locator(".lesson-meta-triggers .meta-strip-icon").count(), 2);
   await vibeResourcesTrigger.click();
   assert.equal(await vibeResourcesTrigger.getAttribute("aria-expanded"), "true");
-  const expandedMetaBg = await vibeResourcesTrigger.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const expandedMetaBg = await vibeResourcesTrigger.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished));
+    return getComputedStyle(el).backgroundColor;
+  });
   assert.equal(expandedMetaBg, "rgb(230, 244, 241)", `Expected soft active teal --selection on expanded meta trigger, got ${expandedMetaBg}`);
   const resourceLinks = page.locator(".resource-strip .resource-pill");
   assert.ok(await resourceLinks.count() >= 2);
@@ -3092,7 +3106,7 @@ async function verifyProjectReading(service) {
     if (["切换来源","清除缓存","重新同步"].includes(name)) await menu.press("Enter");
     await button(panel,name).press("Enter");
   };
-  const project = button(page,"项目读码");
+  const project = page.getByRole("button",{name:/^项目读码/});
   const path = panel.getByLabel("本机只读目录路径");
   const draft = page.getByLabel("导师问题");
   const attached = page.locator(".tutor-attachments summary");
@@ -3110,6 +3124,15 @@ async function verifyProjectReading(service) {
   await other.goto(service.base);
   await button(other,"打开 loop.py").waitFor();
   await shot("first");
+  await page.setViewportSize({width:1280,height:860});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const file = await button(page,"打开 loop.py").boundingBox();
+  const read = await project.boundingBox();
+  assert.ok(file.x < read.x && Math.abs(file.y - read.y) < 3 && read.y < 400);
+  const text = await page.locator(".lesson-guide:visible").evaluate(el => [el.clientWidth,getComputedStyle(el).fontSize]);
+  assert.ok(text[0] <= 704 && text[1] === "16px", JSON.stringify(text));
+  await shot("desktop-1280");
+  await page.setViewportSize({width:1440,height:960});
   await project.press("Enter");
   await panel.getByText(/将联网读取/).waitFor();
   await shot("confirm");
@@ -3129,6 +3152,8 @@ async function verifyProjectReading(service) {
   const original = await digest();
   const staleDraft = other.getByLabel("导师问题");
   await staleDraft.fill("未看到项目时的提问");
+  let otherRequests = 0;
+  other.on("request",req=>{ if(req.url().endsWith("/api/runs")) otherRequests++; });
   const refused = other.waitForResponse(r => r.url().endsWith("/api/runs"));
   await staleDraft.press("Control+Enter");
   const response = await refused;
@@ -3137,6 +3162,13 @@ async function verifyProjectReading(service) {
   await other.getByText(/项目缓存已变更/).waitFor();
   assert.equal(await staleDraft.inputValue(),"未看到项目时的提问");
   await other.screenshot({path:join(screenshots,"stale-tab.png")});
+  assert.equal(otherRequests,1);
+  assert.match(await other.locator(".tutor-attachments summary").innerText(),/项目索引/);
+  const resend = other.waitForResponse(r => r.url().endsWith("/api/runs"));
+  await staleDraft.press("Control+Enter");
+  assert.ok((await resend).ok());
+  await other.getByText("模拟 · 已完成",{exact:true}).waitFor();
+  assert.equal(otherRequests,2);
   await other.close();
   assert.match(await attached.innerText(),/全量源码、1 项引用/);
   await menu.press("Enter");
@@ -3209,6 +3241,7 @@ async function verifyProjectReading(service) {
   await click("确认清除");
   await panel.getByText("已清除本机缓存。").waitFor();
   assert.equal(await digest(),null);
+  await verifyNativeZoom(page, service);
   console.log("P23 project preview, late cancel, failure, discard, replacement, reference reset and clear passed",writes);
   await page.context().close();
 }
@@ -3450,7 +3483,8 @@ async function verifyCoaching(service) {
 async function verifySelectionLimit(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(7500);
-  await page.setViewportSize({ width: 360, height: 844 });
+  const desktop = process.argv.includes("--desktop");
+  await page.setViewportSize(desktop ? { width: 1280, height: 860 } : { width: 360, height: 844 });
   const panel = page.getByRole("group", { name: "学习工作台面板" });
   const prompt = page.getByLabel("导师问题");
   const runs = [];
@@ -3463,7 +3497,7 @@ async function verifySelectionLimit(service) {
   const editor = page.locator(".editor .monaco-editor .view-lines").first();
   await editor.click();
   await page.keyboard.press("Control+a");
-  await button(panel, "导师").click();
+  if (!desktop) await button(panel, "导师").click();
   await prompt.fill("为什么失败？ @工具调用");
   await page.locator(".tutor-ref-option").filter({ hasText: "工具调用" }).first().click();
   const draft = await prompt.inputValue();
@@ -3480,11 +3514,11 @@ async function verifySelectionLimit(service) {
   await warning.waitFor({ state: "hidden" });
   assert.match(await summary.innerText(), /本章正文、测试结果、1 项引用/);
   assert.equal(await prompt.inputValue(), draft);
-  await button(panel, "学习").click();
+  if (!desktop) await button(panel, "学习").click();
   await editor.click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+End");
-  await button(panel, "导师").click();
+  if (!desktop) await button(panel, "导师").click();
   await warning.waitFor({state: "hidden"});
   assert.equal(await prompt.inputValue(), draft);
   const response = page.waitForResponse(r => r.url().endsWith("/api/runs") && r.request().method() === "POST");

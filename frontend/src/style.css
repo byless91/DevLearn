@@ -225,7 +225,7 @@ button:hover:not(:disabled, :where(.code-editor *)) {
   text-align:left;
   font-size:var(--fs-sm);
 }
-@media (prefers-reduced-motion:no-preference) {
+@media (min-width: 851px) and (prefers-reduced-motion:no-preference) {
   :where(button, .action-menu summary):not(:where(.code-editor *)) {
     transition:background-color .12s, border-color .12s, color .12s;
   }
@@ -5544,5 +5544,85 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   }
   .bundle-import-tabs button {
     flex: 1 1 0;
+  }
+}
+
+@media (min-width: 851px) {
+  .workbench-chapter[data-tab="指导"] {
+    & > :is(.chapter-heading, .project-resources-area, .lesson-guide, .lesson-tabs),
+    & .lesson-task-card {
+      max-width: 704px;
+      margin-inline: auto;
+    }
+    & .chapter-heading h1 { font-size: 32px; }
+    & .project-resources-area { margin-block: 20px 24px; }
+    & .lesson-task-card {
+      width: 100%;
+      min-width: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      border-top: 1px solid var(--line);
+    }
+    & .lesson-task-bar:empty { display: none; }
+    & .lesson-guide { font-size: 16px; line-height: 1.8; }
+    & .lesson-guide h2 { margin: 28px 0 16px; font-size: 23px; }
+    & .lesson-guide h3 { margin-top: 24px; font-size: 17px; }
+    & .lesson-guide :not(pre) > code {
+      background: var(--selection);
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+  }
+  .lesson-meta-triggers:has(.lesson-entry) { margin-inline-start: 0; gap: 10px; }
+  .lesson-meta-triggers .lesson-entry { margin: 0; }
+  .lesson-entry button, .meta-strip-trigger.project-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 42px;
+    border-radius: var(--radius-control);
+    padding-inline: 14px;
+    font-size: var(--fs-base);
+  }
+  .meta-strip-trigger.project-trigger { color: var(--accent-strong); }
+  .lesson-meta-triggers .meta-strip-trigger:not(.project-trigger, :hover, [aria-expanded=true]),
+  .lesson-meta-strip .knowledge-pill:not(:hover, [aria-expanded=true]) {
+    box-shadow: none;
+    border-color: transparent;
+    background: transparent;
+  }
+  .tutor form.tutor-composer { border: 0; }
+  .tutor-input-surface {
+    min-width: 0;
+    background: var(--surface);
+    border: 1px solid var(--field-line);
+    border-radius: var(--radius-panel);
+    padding: 7px 3px 2px;
+  }
+  .tutor-input-surface:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(15,118,110,.14);
+  }
+  .tutor-input-surface .tutor-attachments { margin-inline: 10px; }
+  .tutor-attachments summary { white-space: normal; overflow-wrap: anywhere; }
+  .tutor-input-surface .tutor-composer-box,
+  .tutor-composer-foot,
+  .history .tutor-quick-prompts {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .tutor .tutor-mode-select[data-live=true] { color: #88400b; background: #fff5df; border-color: #d2a255; }
+  .history .tutor-quick-prompts { padding: 0; }
+  .tutor-quick-prompts .tutor-graph-actions { gap: 0; }
+  .tutor-quick-prompts .tutor-graph-prompt.is-intent {
+    padding: 14px 3px;
+    color: var(--accent-strong);
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
   }
 }

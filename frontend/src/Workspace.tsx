@@ -1399,6 +1399,19 @@ export function Workspace() {
     setFullProjectDigestByScope((previous) => ({ ...previous, [scopeKey]: next ? activeProjectDigest?.fetchedAt ?? '' : '' }));
   }
 
+  function updateNodeDigest(digest: ProjectDigest | null) {
+    if (!nodeStudy) return;
+    setNodeStudy(previous => previous && previous.packId === nodeStudy.packId && previous.nodeId === nodeStudy.nodeId
+      ? { ...previous, digest } : previous);
+    setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, false);
+  }
+
+  function updateCourseDigest(digest: ProjectDigest | null) {
+    if (lessonRef.current.split("/")[0] !== project) return;
+    setProjectDigest(digest);
+    setIncludeFullProjectDigestFor(`course:${project}`, false);
+  }
+
   const tutorReferenceOptions = useMemo<TutorReferenceOption[]>(() => {
     const items: TutorReferenceOption[] = [];
     if (!graphVisible && !nodeStudyActive && course) {
@@ -1824,12 +1837,7 @@ export function Workspace() {
                   : previous;
               });
             }}
-            onDigestChange={(digest) => {
-              setNodeStudy((previous) => previous && previous.packId === nodeStudy?.packId && previous.nodeId === nodeStudy.nodeId ? { ...previous, digest } : previous);
-              if (nodeStudy) {
-                setIncludeFullProjectDigestFor(`node:${nodeStudy.packId}:${nodeStudy.nodeId}`, false);
-              }
-            }}
+            onDigestChange={updateNodeDigest}
             includeFullProjectDigest={includeFullProjectDigest}
             onIncludeFullProjectDigestChange={(include) => {
               if (nodeStudy) {
@@ -1893,11 +1901,7 @@ export function Workspace() {
             includeFullProjectDigest={includeFullProjectDigest}
             onIncludeFullProjectDigestChange={(include) => setIncludeFullProjectDigestFor(`course:${project}`, include)}
             trustedTests={trustedTests.current}
-            onProjectDigestChange={(digest) => {
-              if (lessonRef.current.split("/")[0] !== project) return;
-              setProjectDigest(digest);
-              setIncludeFullProjectDigestFor(`course:${project}`, false);
-            }}
+            onProjectDigestChange={updateCourseDigest}
             onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
@@ -1956,6 +1960,7 @@ export function Workspace() {
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
           projectDigest={activeProjectDigest}
+          onDigestRefresh={nodeStudyActive ? updateNodeDigest : updateCourseDigest}
           includeFullProjectDigest={includeFullProjectDigest}
           onUseProjectIndex={() => setIncludeFullProjectDigestFor(activeDigestScope, false)}
           referenceOptions={tutorReferenceOptions}

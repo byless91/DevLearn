@@ -191,6 +191,7 @@ export interface ProjectResourcesPanelProps {
   includeFullDigest?: boolean;
   onIncludeFullDigestChange?: (include: boolean) => void;
   leading?: ReactNode;
+  fileAction?: ReactNode;
   onDigestChange: (digest: ProjectDigest | null) => void;
 }
 
@@ -202,6 +203,7 @@ export function ProjectResourcesPanel({
   includeFullDigest = false,
   onIncludeFullDigestChange,
   leading,
+  fileAction,
   onDigestChange,
 }: ProjectResourcesPanelProps) {
   const basePath = digestBasePath ?? `/projects/${projectId}`;
@@ -356,15 +358,9 @@ export function ProjectResourcesPanel({
       }
     }}>
       <div className="lesson-meta-strip">
-        {leading}
+        {!fileAction && leading}
         <div className="lesson-meta-triggers">
-          {resources.length > 0 && <button type="button" className="meta-strip-trigger"
-            aria-expanded={resourcesOpen} onClick={() => setResourcesOpen(!resourcesOpen)}>
-            <svg className="meta-strip-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              <path d="M3 2h6l4 4v8H3zM9 2v4h4M5 9h6M5 11h5"/>
-            </svg>
-            参考资源 ({resources.length})
-          </button>}
+          {fileAction}
           <button type="button" ref={trigger} className="meta-strip-trigger project-trigger"
             aria-expanded={open} disabled={stage === "saving"} onClick={() => {
               if (!digest && stage === "idle") configure();
@@ -374,10 +370,18 @@ export function ProjectResourcesPanel({
             <svg className="meta-strip-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/>
             </svg>
-            项目读码{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
+            项目读码{!open && digest && stage === "idle" && <span aria-label="已使用项目"> ✓</span>}{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
           </button>
           {!open && stage === "reading" && stop}
+          {resources.length > 0 && <button type="button" className="meta-strip-trigger"
+            aria-expanded={resourcesOpen} onClick={() => setResourcesOpen(!resourcesOpen)}>
+            <svg className="meta-strip-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <path d="M3 2h6l4 4v8H3zM9 2v4h4M5 9h6M5 11h5"/>
+            </svg>
+            参考资源 ({resources.length})
+          </button>}
         </div>
+        {fileAction && leading}
       </div>
 
       {resourcesOpen && <div className="resource-strip" role="region" aria-label="外部参考资源">

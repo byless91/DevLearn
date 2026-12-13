@@ -1,10 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
 import { formatTestSummary } from "./LessonPane";
 import type { CheckCase, CheckResult } from "./ExercisePanel";
-import { api, errorMessage } from "./api";
+import { api, ApiError, errorMessage } from "./api";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
-import type { ProjectDigest } from "./ResourceLinks";
+import { formatDisplaySourceRef, type ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import {
   referenceOptionKey,
@@ -30,6 +30,7 @@ export interface TutorProps {
   projectDigest?: ProjectDigest | null;
   includeFullProjectDigest?: boolean;
   onUseProjectIndex: () => void;
+  onDigestRefresh: (digest: ProjectDigest | null) => void;
   referenceOptions?: TutorReferenceOption[];
   saveNoteTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
@@ -774,7 +775,19 @@ export function Tutor(props: TutorProps) {
         } : undefined,
       );
     } catch (e) {
-      fail(errorMessage(e));
+      if (e instanceof ApiError && e.status === 409 && e.message.startsWith("项目缓存已变更")) {
+        const base = props.nodeContext
+          ? `/knowledge/nodes/${props.nodeContext.packId}/${props.nodeContext.nodeId}`
+          : `/projects/${props.project}`;
+        try {
+          const latest: ProjectDigest | null = await api(base + "/digest");
+          props.onDigestRefresh(latest);
+          const state = latest ? "已更新为 " + formatDisplaySourceRef(latest.sourceType, latest.sourceRef) + " 的索引" : "已移除项目附带";
+          fail("项目缓存已变更，" + state + "。问题未发送，请核对附带内容后重发。");
+        } catch {
+          fail("项目缓存已变更，更新失败。请先复制问题再刷新，核对附带内容后重发。");
+        }
+      } else fail(errorMessage(e));
       setBusy(false);
     }
   }
@@ -927,6 +940,7 @@ export function Tutor(props: TutorProps) {
         {selectionTooLong && (
           <p role="alert">选区超过 {MAX_SELECTION_CHARS} 字。请缩小选区，或展开「本轮附带」移除选区后发送。</p>
         )}
+        <div className="tutor-input-surface">
         <TutorContextBar
           showingGraph={props.showingGraph}
           graphContext={props.graphContext}
@@ -1056,7 +1070,7 @@ export function Tutor(props: TutorProps) {
                   : "针对当前知识图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）")
                 : props.nodeContext
                   ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
-                  : (props.courseQuestion || "输入你想问的问题（输入 @ 引用，Ctrl+Enter 发送）")
+                  : "问问本章内容，或用 @ 引用资料"
             }
             onKeyDown={(e) => {
               if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) {
@@ -1124,6 +1138,7 @@ export function Tutor(props: TutorProps) {
                   {tutorMode === "guided" && realAllowed && (
                     <select
                       className="tutor-mode-select"
+                      data-live={actualMode === "real"}
                       aria-label="调用方式"
                       value={actualMode}
                       onChange={(e) => {
@@ -1144,6 +1159,7 @@ export function Tutor(props: TutorProps) {
                   {realAllowed && (
                     <select
                       className="tutor-mode-select"
+                      data-live={actualMode === "real"}
                       aria-label="调用方式"
                       value={actualMode}
                       onChange={(e) => {
@@ -1165,6 +1181,7 @@ export function Tutor(props: TutorProps) {
               发送提问
             </button>
           </div>
+        </div>
         </div>
         </div>
         {diskAssist && (
