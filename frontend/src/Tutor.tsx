@@ -70,6 +70,11 @@ export interface TutorControls {
   focusInput: () => void;
 }
 
+type CoachAction = NonNullable<components["schemas"]["Start"]["coachAction"]>;
+type Diagnosis = { result: CheckResult; item: CheckCase; level: number };
+const steps = [
+  ["diagnose", "问导师排查"], ["locate", "再给一点提示"], ["example", "看个小例子"], ["suggest", "看局部建议"],
+] as const;
 const MAX_MEMORY_TURNS = 40;
 const MAX_QUESTION_CHARS = 1500;
 const MAX_SELECTION_CHARS = 2048;
@@ -151,7 +156,7 @@ export function Tutor(props: TutorProps) {
   >(null);
   const [refActiveIndex, setRefActiveIndex] = useState(0);
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
-  const [target, setTarget] = useState<{ result: CheckResult; item: CheckCase }>();
+  const [target, setTarget] = useState<Diagnosis>();
   const [includeTest, setIncludeTest] = useState(true);
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
@@ -213,6 +218,8 @@ export function Tutor(props: TutorProps) {
   const focused = target?.result === validCheck ? target?.item : undefined;
   const testSummary = !isNode && !props.showingGraph && includeTest && validCheck
     ? formatTestSummary(validCheck, focused) : undefined;
+  const practice = !props.disk && props.project === "mini-agent" && !isNode && !props.showingGraph;
+  const activeStep = practice && focused && testSummary && teachingStyle === "guided" ? target : undefined;
   const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
   const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
   const activeRefs = (selectedRefsByScope[canonicalScope] ?? []).filter((item) =>
@@ -386,10 +393,11 @@ export function Tutor(props: TutorProps) {
     }
   }
 
-  async function attach(run: TutorReply, live = false, question?: string) {
+  async function attach(run: TutorReply, live = false, question?: string, completed?: () => void) {
     const notifyArrival = (finalRun: TutorReply) => {
       if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
       notifiedRuns.current.add(finalRun.runId);
+      if (finalRun.status === "completed" && finalRun.text.trim()) completed?.();
       props.onReplyArrived?.(finalRun.runId);
     };
     remember(run, question);
@@ -637,9 +645,11 @@ export function Tutor(props: TutorProps) {
     return false;
   }
 
-  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: { result: CheckResult; item: CheckCase }) {
+  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: Diagnosis) {
     const summary = diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
-    const outgoing = diagnostic
+    const step = diagnostic && practice && summary ? steps[diagnostic.level] : undefined;
+    const coachAction: CoachAction | undefined = step?.[0];
+    const outgoing = step && diagnostic?.level ? step[1] : diagnostic
       ? summary ? `请帮我排查用例「${Array.from(diagnostic.item.name).slice(0, 150).join("")}」，先核对结果差异。`
         : "本轮没有附带测试结果。请告诉我排查还需要哪些信息。"
       : (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
@@ -730,6 +740,7 @@ export function Tutor(props: TutorProps) {
                 ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
               } : {}),
               ...(summary ? { testSummary: summary } : {}),
+              ...(coachAction ? { coachAction } : {}),
             };
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
@@ -742,6 +753,9 @@ export function Tutor(props: TutorProps) {
         created,
         true,
         relation ? undefined : outgoing,
+        diagnostic && step && teachingStyle === "guided" ? () => {
+          setTarget(prev => prev === diagnostic ? { ...prev, level: prev.level + 1 } : prev);
+        } : undefined,
       );
     } catch (e) {
       fail(errorMessage(e));
@@ -751,7 +765,7 @@ export function Tutor(props: TutorProps) {
 
   useImperativeHandle(props.ref, () => ({
     explain: (relation) => { void send(relation); },
-    ask: (result, item) => { void send(undefined, undefined, { result, item }); },
+    ask: (result, item) => { void send(undefined, undefined, { result, item, level: 0 }); },
     focusInput: () => { textareaRef.current?.focus(); },
   }));
 
@@ -870,6 +884,10 @@ export function Tutor(props: TutorProps) {
         canSend={canSend}
         labels={labels}
         failures={failures}
+        coaching={activeStep && (steps[activeStep.level]
+          ? <button type="button" className="tutor-followup-chip"
+              onClick={() => void send(undefined, undefined, activeStep)}>{steps[activeStep.level][1]}</button>
+          : <small>可以返回编辑区重测，或继续提问。</small>)}
         onQuickAsk={(question) => void send(undefined, question)}
         onExplainRelation={(relation) => void send(relation)}
         onApprove={(runId, callId, allow) => {

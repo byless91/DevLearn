@@ -1462,3 +1462,32 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("P22 guided actions add a verifiable clue for each page exercise", () => {
+  for (const [step, marker] of Object.entries({messages:"build_messages",loop:"run_agent",
+    tools:"execute_tool",guardrails:"异常分支",context:"trim_messages"})) {
+    const cmd = {context:{step}, teachingStyle:"guided", testSummary:"失败用例「第二项」", question:"排查"};
+    const answers = ["diagnose","locate","example","suggest"].map(coachAction =>
+      simulateCourseGuidance({...cmd, coachAction}).join(""));
+    assert.equal(new Set(answers).size, 4);
+    assert.ok(answers[1].includes(marker));
+    assert.match(answers[2], /？/);
+    assert.doesNotMatch(answers.slice(0,2).join(""), /messages\.append|return await tool/);
+    assert.ok(buildDynamicSystemPrompt({...cmd, coachAction:"locate"}).includes(marker));
+  }
+});
+
+test("P22 edge cases point to their own branch", () => {
+  for (const [step, name, marker] of [["tools","识别未知工具",/查表失败/],["loop","区分响应耗尽",/没有下一条响应/],
+    ["loop","区分轮次上限",/limit 为 0/],["context","窗口为 1 时只留任务",/负零/]]) {
+    const cmd = {context:{step}, teachingStyle:"guided", coachAction:"locate",
+      testSummary:"本步测试未通过（通过 3/4）；失败用例「"+name+"」", question:"排查"};
+    assert.match(simulateCourseGuidance(cmd).join(""), marker);
+    assert.match(buildDynamicSystemPrompt(cmd), marker);
+    if (step === "tools") {
+      const direct = simulateCourseGuidance({...cmd, teachingStyle:"direct"}).join("");
+      assert.match(direct, /unknown_tool/);
+      assert.doesNotMatch(direct, /await tool/);
+    }
+  }
+});

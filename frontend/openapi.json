@@ -7110,6 +7110,23 @@
             ],
             "title": "Teachingstyle"
           },
+          "coachAction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "diagnose",
+                  "locate",
+                  "example",
+                  "suggest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coachaction"
+          },
           "includeLessonContext": {
             "type": "boolean",
             "title": "Includelessoncontext",

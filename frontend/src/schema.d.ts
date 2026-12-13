@@ -2520,6 +2520,8 @@ export interface components {
             graph?: components["schemas"]["GraphRef"] | null;
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
+            /** Coachaction */
+            coachAction?: ("diagnose" | "locate" | "example" | "suggest") | null;
             /**
              * Includelessoncontext
              * @default true

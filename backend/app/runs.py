@@ -103,6 +103,7 @@ class Start(BaseModel):
     node: NodeRef | None = None
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
+    coachAction: Literal["diagnose", "locate", "example", "suggest"] | None = None
     includeLessonContext: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
     includeFullProjectDigest: bool = False
@@ -914,6 +915,11 @@ class Manager:
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
+            if body.coachAction and (
+                not course.built_in or bound or checking or body.disk or body.node or body.graph
+                or body.relation or body.exercise or not body.question or not body.testSummary
+            ):
+                raise HTTPException(422, "分步排查仅适用于附带测试结果的内置页面练习")
             if body.node is not None and (
                 bound or checking or body.relation is not None or body.graph is not None
                 or body.disk is not None or body.exercise
@@ -955,7 +961,7 @@ class Manager:
                 field: True
                 for field in (
                     "relation", "disk", "testToken", "project", "node", "graph",
-                    "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                    "teachingStyle", "codeContext", "codeContextPath", "testSummary", "coachAction",
                 )
                 if getattr(body, field) is None
             }
@@ -991,7 +997,7 @@ class Manager:
                         legacy.model_dump_json(exclude={
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
                             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-                            "codeContext", "codeContextPath", "testSummary",
+                            "codeContext", "codeContextPath", "testSummary", "coachAction",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -1179,7 +1185,7 @@ class Manager:
                 else selected.skillEnabled
             )
             effective_style = "guided" if guided else "direct"
-            skill_version = SKILL["version"] if guided and not relation and not checking else None
+            skill_version = SKILL["version"] if selected.skillEnabled and guided and not relation and not checking else None
             if model_id or skill_version:
                 run.execution = {"provider": selected.provider if model_id else None,
                                  "requestedModel": model_id, "model": None, "skillVersion": skill_version}
@@ -1244,6 +1250,7 @@ class Manager:
                 **({"referencedContext": referenced_context} if referenced_context else {}),
                 **({"codeContext": auto_code} if auto_code else {}),
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
+                **({"coachAction": body.coachAction} if body.coachAction else {}),
                 **({"testSummary": test_summary} if test_summary else {}),
                 **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),
                 **({"skillVersion": skill_version} if skill_version else {}),

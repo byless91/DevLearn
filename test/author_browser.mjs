@@ -3092,7 +3092,21 @@ async function verifyCoaching(service) {
   await button(page, "打开 loop.py").click();
   await button(page, "运行测试").click();
   await test.getByText("未通过 · 0 / 2", {exact:true}).waitFor();
+  async function ladder(first, chapter) {
+    const replies = [first.answer];
+    assert.equal(first.body.coachAction, "diagnose");
+    for (const [action, label] of [["locate","再给一点提示"], ["example","看个小例子"], ["suggest","看局部建议"]]) {
+      const step = await send(button(tutor, label), chapter + "-" + action);
+      assert.equal(step.body.coachAction, action);
+      assert.equal(step.body.testSummary, first.body.testSummary);
+      replies.push(step.answer);
+    }
+    assert.equal(new Set(replies).size, 4);
+    assert.doesNotMatch(replies.slice(0, 2).join(" "), /return await tool|messages\.append/);
+    await tutor.getByText("可以返回编辑区重测，或继续提问。").waitFor();
+  }
   const second = await send(ask.nth(1), "second");
+  await ladder(second, "messages");
   assert.match(second.body.question, /使用实际传入的内容/);
   assert.match(second.body.testSummary, /使用实际传入的内容.*期望：.*另一个回复.*实际：/);
   assert.ok(second.body.codeContext && !second.body.selection);
@@ -3131,6 +3145,28 @@ async function verifyCoaching(service) {
   const syntax = await send(ask.first(), "syntax");
   assert.match(syntax.body.testSummary, /语法错误/);
   assert.doesNotMatch(syntax.body.testSummary, /期望：|实际：/);
+  await check(starter, "未通过 · 0 / 2");
+  await button(page, "03　实现工具调用").click();
+  await button(page, "编辑").click();
+  await button(page, "运行测试").click();
+  await ask.first().waitFor();
+  const tool = await send(ask.first(), "tools");
+  await ladder(tool, "tools");
+  const toolSolved = starter.replace(/raise NotImplementedError\("练习 03：等待工具"\)/, "return await tool(argument)");
+  await check(toolSolved.replace('f"unknown_tool:{name}"', '"未找到"'), "未通过 · 3 / 4");
+  const missing = await send(ask.first(), "missing");
+  assert.match(missing.body.testSummary, /识别未知工具/);
+  const locate = await send(button(tutor, "再给一点提示"), "missing-locate");
+  assert.match(locate.answer, /查表失败/);
+  assert.doesNotMatch(locate.answer, /argument|await tool/);
+  await button(tutor, "新对话").click();
+  await tutor.locator(".tutor-welcome-card").waitFor();
+  if (!await summary.evaluate(el => el.parentElement.open)) await summary.click();
+  await button(tutor, "直接讲解").click();
+  const direct = await send(ask.first(), "direct");
+  assert.equal(direct.body.teachingStyle, "direct");
+  assert.match(direct.answer, /unknown_tool/);
+  assert.doesNotMatch(direct.answer, /await tool/);
   console.log("P22-A selected cases, follow-up and removed context verified", service.base);
   await page.context().close();
 }

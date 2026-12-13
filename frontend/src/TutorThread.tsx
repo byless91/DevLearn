@@ -302,6 +302,7 @@ export interface TutorThreadProps {
   canSend: boolean;
   labels: Record<TutorReply["status"], string>;
   failures: Record<string, string>;
+  coaching?: React.ReactNode;
   onQuickAsk: (question: string) => void;
   onExplainRelation: (relation: components["schemas"]["RelationRef"]) => void;
   onApprove: (runId: string, callId: string, allow: boolean) => void;
@@ -380,6 +381,7 @@ export function TutorThread({
   canSend,
   labels,
   failures,
+  coaching,
   onQuickAsk,
   onExplainRelation,
   onApprove,
@@ -538,9 +540,9 @@ export function TutorThread({
             />
           )}
         </div>
-        {isLatest && visible.status === "completed" && !busy && canSend && (
+        {isLatest && (coaching || visible.status === "completed") && !busy && canSend && (
           <div className="tutor-followups" aria-label="快捷追问">
-            {FOLLOWUP_CHIPS.map((chip) => (
+            {coaching ?? FOLLOWUP_CHIPS.map((chip) => (
               <button
                 key={chip}
                 type="button"

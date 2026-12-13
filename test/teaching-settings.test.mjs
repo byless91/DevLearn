@@ -98,6 +98,14 @@ test("Pi uses the selected model and registered skill text without ambient resou
   // Pi retains earlier user questions. New attachments and the new question must be clean.
   assert.doesNotMatch(JSON.stringify(removed), /另一个问题|<recent_test_summary>|<current_code_context/);
   assert.doesNotMatch(JSON.stringify(removed.messages.at(-1)), /使用实际传入/);
+  for (const action of ["diagnose","locate","example","suggest"]) {
+    await prompt(ids[0], undefined, {coachAction: action, teachingStyle:"guided", testSummary:"失败用例「等待已登记的异步工具」"});
+    assert.doesNotMatch(requests.at(-1).system, /每次只给一条可动手验证的线索|return await tool/);
+    assert.match(requests.at(-1).system, /只给当前一级/);
+  }
+  assert.equal(requests.length, 9);
+  assert.match(requests.at(-3).system, /execute_tool/);
+  assert.match(requests.at(-2).system, /read_meter/);
   for (const { system, messages, tools } of requests) {
     assert.deepEqual(tools, ["current_lesson"]);
     const prompt = JSON.stringify({ system, messages });

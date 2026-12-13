@@ -436,3 +436,17 @@ def test_real(client):
     )
     print("delta count", sum(e["type"] == "delta" for e in events))
     assert state["status"] == "completed" and state["text"]
+
+
+def test_coach_only_tunes_page_teaching(client):
+    data = dict(step="tools", question="核对差异", testSummary="失败用例「等待已登记的异步工具」",
+                coachAction="locate", teachingStyle="guided")
+    for change in ({"coachAction": "execute"}, {"exercise": True}, {"testSummary": None},
+                   {"graph": {"packId": "agent-development"}}):
+        body = {**data, **change, "key": str(uuid.uuid4())}
+        assert client.post("/api/runs", json=body).status_code == 422
+    assert client.post("/api/settings/tutor", json={"modelId": "glm-5.3-flashx", "skillEnabled": False}).is_success
+    state, events = outcome(client, start(client, **data))
+    assert "execute_tool" in state["text"] and "return await" not in state["text"]
+    assert not (state.get("execution") or {}).get("skillVersion")
+    assert not any(e["type"] in ("tool", "approval") for e in events)
