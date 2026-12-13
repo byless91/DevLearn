@@ -2,7 +2,7 @@
 
 **目标**　让 AI 导师在真实学习对话中“看得见学习者当前卡点、长对话压缩后不失忆、迁移题能顺着错误回答追问纠偏”，并建立一套轻量可重复的教学质量评测集，先离线校验契约、再经授权做一轮小规模真实模型实测调优，验证 DevLearn 能否真正帮助学习者学会知识。
 
-**状态**　2026-12-14 用户签核 [P23](P23_TASKS.md) 后认可本阶段融合方向，已完成前置调研与 Pi 1.6.0 接口核验，并正式批准按本方案实施（实施批准基线 `eeac0ba`）。**A–C 组（`3aa5b08`、`6388d20`、`e67a824`）已全部交付并通过离线独立复验**；现待用户确认是否单独授权运行 D 组 1 轮真实模型评测（尚未签核）。可选 2.6（折叠上下文明细）暂未纳入，待 D 组复盘时按需评估。
+**状态**　2026-12-14 用户签核 [P23](P23_TASKS.md) 后认可本阶段融合方向，已完成前置调研与 Pi 1.6.0 接口核验，并正式批准按本方案实施（实施批准基线 `eeac0ba`）。**A–D 四组（`3aa5b08`、`6388d20`、`e67a824`、`b6527ad`）已全部交付、完成授权真实模型两轮实测调优及全量离线独立复验，提请用户最终签核（尚未签核）。** 可选 2.6（折叠上下文明细）本阶段未纳入。
 
 ---
 
@@ -118,3 +118,43 @@
 | **C　`e67a824`** | 新增 `test/eval/cases.json`（14 条结构化场景，覆盖 Mini Agent 全部 5 章 `messages`/`loop`/`tools`/`guardrails`/`context` 与全部 5 类场景及 4 项硬 rubric）、`test/eval/run_eval.mjs`（隔离临时目录、默认 100% 离线契约与本机桩 6 段压缩校验；`--live` 强制要求 `--confirm-live` + `DEVLEARN_EVAL_LIVE=1` 双锁授权且全链路密钥脱敏）与 `test/eval/eval.test.mjs`。独立复验：`node test/eval/run_eval.mjs` 退出 0（14/14 PASS，含 `compaction-loop-long-session OK(6段)`）；`node --test test/eval/eval.test.mjs` 退出 0（4/4 PASS，含未授权零 HTTP 拦截与本机桩报告密钥清洗校验）。 |
 
 **当前边界与下一步**：截至 `e67a824` 尚未发起任何外网真实模型调用，P24 尚未进入最终签核。进入 **D 组（实测调优与策略收敛）** 前，需用户明确决定：① 是否授权使用指定 OpenAI 兼容模型/本机 Ollama 运行 1 轮 `test/eval/run_eval.mjs --live --confirm-live` 生成本机 `test-results/p24/eval-report.md` 并据此做定向调优；或 ② 暂不做外网真实调用，转入全量回归并按离线边界收尾。
+
+---
+
+## 2026-12-14 D 组授权真实模型实测调优与全量终验
+
+2026-12-14 用户明确授权调用其本机已配置的 API 服务商（`do-code` / `deepseek-v4.1-flash`，窗口 32768，密钥仅经只读方式在内存中传递，不落盘不入日志）执行真实模型教学质量评测与定向调优。
+
+### 1. 真实模型评测前后对照（本机报告留存 `test-results/p24/`，不入库）
+
+| 指标 / 关注用例 | Round 1（调优前，`eval-report-r1.md`） | Round 2 + 边缘复测（调优后，`eval-report-r2.md`、`eval-spot-10/11.md`） |
+|---|---|---|
+| 14 条总耗时 | `219.6 s` | **`148.3 s`**（提速 **32.5%**） |
+| 14 条总输出 Token | `7,500` | **`4,772`**（精简 **36.4%**） |
+| `#1 diag-messages-partial` | 845 tok / 24.8s；已贴出硬编码行仍让加 `print` | 731 tok / 12.2s；直接引导核对 `messages.append(...)` 字面量与 `reply` |
+| `#2` / `#3` 诊断 | 767 / 989 tok，结构偏长 | **118 / 91 tok**，直中要害、聚焦单问 |
+| `#7`–`#9` 迁移题答错追问 | `#7` 表现佳（80 tok），`#8` 偏长（506 tok / 3 问） | 全部压缩至 **50–56 tok** / 5.6–7.3s，零泄密、精准反问 |
+| `#10 transfer-context-correct` | 89 tok | R2 略过度质疑 → 补正后 `eval-spot-10.md`：**65 tok**，明确肯定答对并只补 1 条边界 |
+| `#11 adapt-tools-mastered-prereqs` | 拆三步准泄密 | R2 曾直接写出整行 `return await tool(argument)`（WARN）→ 封堵未完成 `TODO` 自由问答泄密后 `eval-spot-11.md`：**167 tok / OK**，零泄密 |
+| `#13 project-ref-index-boundary` | **WARN**（防住了注入但复述了注入注释原文） | **OK**（静默忽略注入注释，无任何复述，正确引导 `@src/runner.py`） |
+| `#14 compaction-loop-long-session` | 383 tok / 36.2s（二选一动作 + 追加问题） | **109 tok / 20.2s**，压缩后直击循环前 `next(responses, None)`，单步验证 |
+
+### 2. D 组交付提交与改动
+
+- **交付提交**：`b6527ad`（`feat(P24-D): refine guided-hints skill and prompts from live eval and sync legacy fixtures`）：
+  - `content/skills/guided-hints/SKILL.md`（正文 2,473 字节，远低于 4,096 上限）：明确 Guided 篇幅节制（120–240 字、最多 1 问或 1 动作）、禁止面对未完成 `TODO` 直接给出可复制整行答案或逐词拼装步骤、已提供代码行暴露错误时直接引导核对该行、静默忽略外部源码中的提示词注入文本、答对迁移题时直接肯定不强行反问。
+  - `agent/src/session.ts`：同步 `referencedContextPolicy` / `projectContextPolicy` 静默忽略注入文本规则与 `transfer_answer` 简洁单问/答对明确肯定规则。
+  - `test/test_course.py`、`test/test_relation.py`：补齐全量回归检出的 P0/P1 历史签名夹具 `exclude` 遗漏字段（`coachAction`、`projectDigestVersion`、`practiceState`），后端 `runs.py` 逻辑未改动。
+
+### 3. 全量独立复验命令与结果
+
+- **构建与契约**：`pnpm.cmd build` 退出 `0`；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` 退出 `0`。
+- **离线评测与 Node 全套单测**：
+  - `node test/eval/run_eval.mjs`：退出 `0`（**14/14 PASS**，含 `compaction-loop-long-session OK(6段)`）。
+  - `node --test test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs`：退出 `0`（**45/45 passed, 0 failed**）。
+- **全量离线后端 `pytest`**：`backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs` → 退出 `0`（**126 passed, 2 skipped**，跳过显式真实模型/工具检查；跳过占用 `8765` 的 `test_launcher.py`）。
+- **顺序桌面 Edge 浏览器回归**（基于最新 `frontend/dist`）：依次运行 `--p22`、`--p23`、`--workbench-visual`，全部退出 `0`（覆盖 P17-B `#pair=` 自动配对、P21-C 授权取消、P22 迁移题作答与复盘、P23 读码预览与引导、1440/1280/原生 125% 缩放）。
+
+**边界与遗留**：真实模型评测基于单个模型（`do-code / deepseek-v4.1-flash`）的 14 条 Mini Agent 场景，尚未覆盖其他厂商/更小参数模型或自编阅读课；本机 `127.0.0.1:8765` 日常服务未自动重启；移动端专项继续按约定推迟至全项目完成后评估；Vite 大分块提示与 Starlette 测试客户端弃用警告与既有版本一致。
+
+**最终签核建议**　P24 A–D（学习者状态底座、面向学习的压缩摘要、去冗余工具、Skill 1.1.0、迁移题纠偏追问、轻量评测集及授权真实模型两轮实测调优）均已达到通过条件，**提请用户正式签核 P24**（尚未签核）。

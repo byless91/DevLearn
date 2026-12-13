@@ -41,6 +41,6 @@
 | P21 学习体验精简 | [P21 A–D 已验收签核](docs/P21_TASKS.md) |
 | P22 Agent 教学能力提升 | [P22 A–D 已验收签核](docs/P22_TASKS.md) |
 | P23 项目读取保护与界面精修 | [P23 A–D 与选图/引导精修已验收签核](docs/P23_TASKS.md) |
-| P24 Agent 教学质量验证与个性化辅导 | [A–C 已交付复验，待确认 D 组真实评测授权](docs/P24_TASKS.md) |
+| P24 Agent 教学质量验证与个性化辅导 | [A–D 与授权实测调优已复验，待用户签核](docs/P24_TASKS.md) |
 
 后续阶段的目标与先后顺序见[总指导书第 14 节](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)。各阶段进入调研时再细化。
