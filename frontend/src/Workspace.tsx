@@ -1632,11 +1632,11 @@ export function Workspace() {
               });
             })}
           >
-            学习
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M2 5q5-2 10 0 5-2 10 0v14q-5-2-10 0-5-2-10 0zM12 5v14"/></svg>学习
           </button>
-          <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => requestLeave(() => showGraph())}>知识关系图谱</button>
+          <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => requestLeave(() => showGraph())}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M11 7 5 17m8-10 6 10M7 19h10M15 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M23 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>知识关系图谱</button>
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
-            onClick={() => requestLeave(openContent)}>课程与内容</button>
+            onClick={() => requestLeave(openContent)}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>课程与内容</button>
         </div>
         {nodeStudyActive ? (
           <NodeStudyRail

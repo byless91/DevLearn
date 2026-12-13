@@ -20,8 +20,14 @@ export function inferResourceKind(url: string): CourseResource["kind"] {
   return "doc";
 }
 
+function projectName(kind: string, path: string) {
+  const clean = path.trim().replace(/[\\/]+$/, "");
+  if (kind === "github") return clean.replace(/^https:\/\/github\.com\//i, "").split("/tree/")[0];
+  return clean.split(/[\\/]/).pop() || path;
+}
+
 function formatKb(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
+  return bytes < 512 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
 export function formatDisplaySourceRef(sourceType: string, sourceRef: string): string {
@@ -245,7 +251,8 @@ export function ProjectResourcesPanel({
     if (!open || stage === "idle" || stage === "saving") return;
     const field = panel.current?.querySelector<HTMLElement>("[data-first]");
     field?.focus({preventScroll: true});
-    field?.closest("form, .digest-step")?.scrollIntoView({block:"nearest"});
+    field?.closest("form, .project-digest-bar")?.scrollIntoView({block:"nearest"});
+    field?.closest("footer")?.scrollIntoView({block:"nearest"});
   }, [stage, open]);
 
   function select(next: typeof source) {
@@ -341,13 +348,32 @@ export function ProjectResourcesPanel({
 
   const files = (data: Pick<ProjectDigest, "files" | "tree">) => <>
     <ul className="project-digest-files">
-      {data.files.map(item => <li key={item.path}><code>{item.path}</code>
-        <span className="project-digest-meta">{item.reason} · {formatKb(item.bytes)}</span></li>)}
+      {data.files.map(item => <li key={item.path} title={item.reason}>
+        {stage === "preview" && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.5" fill="none">
+          <path d={/\.(md|txt|rst)$/i.test(item.path) ? "M4 2h8l4 4v12H4zM11 2v5h5M7 10h6M7 14h4" : "m6 6-4 4 4 4m8-8 4 4-4 4M12 3 8 17"}/>
+        </svg>}
+        <code>{item.path}</code>
+        <span className="project-digest-meta">{stage !== "preview" && item.reason + " · "}{formatKb(item.bytes)}</span></li>)}
     </ul>
     {data.tree && <details className="project-digest-tree"><summary>精简目录树</summary><pre>{data.tree}</pre></details>}
   </>;
   const stop = <button type="button" data-first onClick={() => reset("已取消读取，当前项目未变。")}>取消读取</button>;
   const cancel = () => reset(stage === "preview" ? "已放弃预览，当前项目未变。" : "");
+  const folder = <svg className="meta-strip-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/>
+  </svg>;
+  const projectControl = <>
+    <button type="button" ref={trigger} className="meta-strip-trigger project-trigger"
+      aria-expanded={open} disabled={stage === "saving"} onClick={() => {
+        if (!digest && stage === "idle") configure();
+        else if (editing) cancel();
+        else setOpen(!open);
+      }}>
+      {folder}
+      项目读码{!open && digest && stage === "idle" && <span aria-label="已使用项目"> ✓</span>}{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
+    </button>
+    {!open && stage === "reading" && stop}
+  </>;
   const selectedName = digest && formatDisplaySourceRef(digest.sourceType, digest.sourceRef);
   return (
     <div className="project-resources-area" onKeyDown={event => {
@@ -358,30 +384,18 @@ export function ProjectResourcesPanel({
       }
     }}>
       <div className="lesson-meta-strip">
-        {!fileAction && leading}
+        {leading}
         <div className="lesson-meta-triggers">
-          {fileAction}
-          <button type="button" ref={trigger} className="meta-strip-trigger project-trigger"
-            aria-expanded={open} disabled={stage === "saving"} onClick={() => {
-              if (!digest && stage === "idle") configure();
-              else if (editing) cancel();
-              else setOpen(!open);
-            }}>
-            <svg className="meta-strip-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/>
-            </svg>
-            项目读码{!open && digest && stage === "idle" && <span aria-label="已使用项目"> ✓</span>}{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
-          </button>
-          {!open && stage === "reading" && stop}
+          {!fileAction && projectControl}
           {resources.length > 0 && <button type="button" className="meta-strip-trigger"
             aria-expanded={resourcesOpen} onClick={() => setResourcesOpen(!resourcesOpen)}>
             <svg className="meta-strip-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
               <path d="M3 2h6l4 4v8H3zM9 2v4h4M5 9h6M5 11h5"/>
             </svg>
             参考资源 ({resources.length})
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="m2 4 4 4 4-4"/></svg>
           </button>}
         </div>
-        {fileAction && leading}
       </div>
 
       {resourcesOpen && <div className="resource-strip" role="region" aria-label="外部参考资源">
@@ -392,9 +406,11 @@ export function ProjectResourcesPanel({
         </a>)}
       </div>}
 
+      <div className={fileAction ? "lesson-read-head" : "project-inline"}>
+      {fileAction && <div className="lesson-meta-triggers">{fileAction}{projectControl}</div>}
       {open && (digest || error || notice || stage !== "idle") && (
         <div ref={panel} className="project-digest-bar" role="region" aria-label="Agent 项目读码">
-          {digest && <div className="project-digest-row" role="status">
+          {digest && stage !== "preview" && <div className="project-digest-row" role="status">
             <span className="digest-current">当前项目</span>
             <strong className="project-digest-ref" title={digest.target || digest.sourceRef}>{selectedName}</strong>
             <span className="project-digest-badge">{digest.files.length} 个文件 · {formatKb(digest.totalBytes)} · {includeFullDigest ? "附带源码" : "仅索引"}</span>
@@ -438,11 +454,39 @@ export function ProjectResourcesPanel({
             <button type="button" onClick={() => {setOpen(false); trigger.current?.focus();}}>收起</button>{stop}
           </div>}
           {stage === "preview" && preview && <div className="digest-step candidate">
-            <strong>预览文件清单 · {preview.files.length} 个文件 · {formatKb(preview.totalBytes)}</strong>
-            <p><code>{target}</code></p>{files(preview)}
-            <p className="digest-impact">当前项目未变。确认后{digest ? "替换本机缓存并移除旧文件引用" : "在本机缓存"}，导师默认仅附带索引。预览 2 分钟内有效。</p>
-            <div className="actions"><button type="button" data-first onClick={cancel}>放弃</button>
-              <button type="button" className="primary" onClick={commit}>使用此项目</button></div>
+            <header>
+              <h3>{folder}项目预览</h3>
+              <small>{kind === "local" ? "本机只读目录" : "GitHub 公开项目"}</small>
+            </header>
+            <div className="candidate-source">
+              <strong>{projectName(kind, target)}</strong>
+              <small>{target.trim()}</small>
+            </div>
+            <div className="candidate-count">
+              <strong>已读取的文件</strong>
+              <small>{preview.files.length} 个文件 · {formatKb(preview.totalBytes)}</small>
+            </div>
+            {files(preview)}
+            <p className="digest-impact">
+              {digest ? <>当前仍使用 <strong title={digest.target || digest.sourceRef}>{projectName(digest.sourceType, digest.sourceRef)}</strong>（{includeFullDigest ? "附带源码" : "仅索引"}）。使用后替换本机缓存并移除旧引用。</>
+                : "选择「使用此项目」后才会在本机缓存。"}
+              源文件不变，导师默认仅附带索引。
+            </p>
+            <footer>
+              <small>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/>
+                </svg>
+                预览有效期 2 分钟
+              </small>
+              <div className="actions">
+                <button type="button" data-first onClick={cancel}>放弃预览</button>
+                <button type="button" className="primary" onClick={commit}>
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="m3 10 5 5 9-10"/></svg>
+                  使用此项目
+                </button>
+              </div>
+            </footer>
           </div>}
           {stage === "clear" && <div className="digest-step">
             <strong>清除项目缓存？</strong><p>移除本机缓存和当前文件引用，不删除源文件，也不会撤回历史对话。</p>
@@ -462,6 +506,7 @@ export function ProjectResourcesPanel({
           </>}
         </div>
       )}
+      </div>
     </div>
   );
 }

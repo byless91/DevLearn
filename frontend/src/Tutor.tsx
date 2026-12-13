@@ -883,6 +883,7 @@ export function Tutor(props: TutorProps) {
             title="开启当前场景的新对话（不影响其他课程或知识点）"
             onClick={() => void resetCurrentSession()}
           >
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"><path d="M8 3H2v11h11V8M6 8l7-7 2 2-7 7-3 1z"/></svg>
             {resetting ? "重置中…" : "新对话"}
           </button>
           {props.onCloseGraphTutor && (
@@ -1107,6 +1108,7 @@ export function Tutor(props: TutorProps) {
                 <button
                   type="button"
                   className="tutor-ref-trigger"
+                  aria-label={"+ 引用" + (activeRefs.length ? " (" + activeRefs.length + "/3)" : "")}
                   aria-haspopup="listbox"
                   aria-expanded={Boolean(refPicker)}
                   disabled={busy || activeRefs.length >= MAX_REFERENCES}
@@ -1121,7 +1123,8 @@ export function Tutor(props: TutorProps) {
                     }
                   }}
                 >
-                  + 引用{activeRefs.length > 0 ? ` (${activeRefs.length}/3)` : ""}
+                  <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M9 12l6-6a2 2 0 0 1 3 3l-8 8a5 5 0 0 1-7-7l9-9M8 5l-3 3"/></svg>
+                  <span className="ref-plus">+ </span>引用{activeRefs.length > 0 ? ` (${activeRefs.length}/3)` : ""}
                 </button>
               )}
               {boundLocal ? (

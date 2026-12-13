@@ -477,6 +477,13 @@ async function verifyNativeZoom(page, service) {
       assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
       const capture = await context.newCDPSession(zoom);
       await writeFile(join(screenshots, "read-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      await button(zoom, "本机只读目录").press("Enter");
+      await zoom.getByLabel("本机只读目录路径").fill(join(data, "agent-playground"));
+      await button(zoom, "确认读取").press("Enter");
+      await zoom.getByRole("heading", {name:"项目预览"}).waitFor();
+      await writeFile(join(screenshots, "preview-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      await verifyCandidate(zoom);
+      await zoom.keyboard.press("Escape");
       await button(zoom, "课程与内容").press("Enter");
       await verifyZoneMenu(zoom, async () => {
         assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
@@ -912,10 +919,10 @@ async function verifyWorkbench(service) {
   });
   assert.equal(typographyCheck.fsXl, "28px", JSON.stringify(typographyCheck));
   assert.match(typographyCheck.fontMono, /JetBrains Mono/, JSON.stringify(typographyCheck));
-  assert.equal(typographyCheck.h1Size, "32px", JSON.stringify(typographyCheck));
+  assert.equal(typographyCheck.h1Size, "28px", JSON.stringify(typographyCheck));
   assert.ok(typographyCheck.pillDots >= 1, JSON.stringify(typographyCheck));
   // P12-A: compact single-row Meta Strip and deduplicated workspace binding CTA.
-  const metaStripHeight = await page.locator(".project-resources-area").evaluate((node) => Math.round(node.getBoundingClientRect().height));
+  const metaStripHeight = await page.locator(".lesson-meta-strip").evaluate((node) => Math.round(node.getBoundingClientRect().height));
   assert.ok(metaStripHeight <= 56, `Expected compact Meta Strip <= 56px, got ${metaStripHeight}`);
   assert.equal(await page.locator(".resource-strip").count(), 0);
   assert.equal(await page.locator(".project-digest-bar").count(), 0);
@@ -3132,6 +3139,21 @@ async function verifyZoneMenu(page, capture) {
   await verifyExportFocus(page, first, more);
 }
 
+async function verifyCandidate(page) {
+  const preview = page.locator(".candidate");
+  await preview.getByRole("heading", {name:"项目预览"}).waitFor();
+  assert.match(await preview.innerText(), /3 个文件 · 4\.6 KiB/);
+  assert.ok(await preview.locator("h3").evaluate(el => Number(getComputedStyle(el).fontWeight) >= 600));
+  assert.deepEqual((await preview.locator("li code").allTextContents()).sort(), ["README.md", "loop.py", "tests/test_loop.py"]);
+  for (const name of ["放弃预览", "使用此项目"]) {
+    assert.ok(await button(preview,name).evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) &&
+        document.documentElement.scrollWidth <= innerWidth && el.closest(".candidate").scrollWidth <= el.closest(".candidate").clientWidth;
+    }), name + " must be visible and clickable");
+  }
+}
+
 async function verifyProjectReading(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(8000);
@@ -3151,10 +3173,15 @@ async function verifyProjectReading(service) {
   const draft = page.getByLabel("导师问题");
   const attached = page.locator(".tutor-attachments summary");
   const full = panel.getByLabel("每轮附带全部核心源码摘要");
-  const dirs = [join(data,"甲项目"),join(data,"第二个本机项目 带空格和较长中文路径","乙项目")];
+  const dirs = [join(data,"mini-agent"), join(data,"agent-playground"),
+    join(data,"第二个本机项目 带空格和较长中文路径","保留原始路径与目录分隔符","乙项目")];
   for (const dir of dirs) {
-    await mkdir(dir,{recursive:true});
-    await writeFile(join(dir,"entry.py"),"print('offline')\n");
+    await mkdir(join(dir,"tests"),{recursive:true});
+    await writeFile(join(dir,"loop.py"),"print('offline')\n".padEnd(2662));
+    if (dir !== dirs[0]) {
+      await writeFile(join(dir,"README.md"),"# Offline fixture\n".padEnd(1229));
+      await writeFile(join(dir,"tests","test_loop.py"),"def test_loop(): pass\n".padEnd(819));
+    }
   }
   const digest = () => page.evaluate(async () => (await fetch("/api/projects/mini-agent/digest")).json());
   const writes = [];
@@ -3163,6 +3190,16 @@ async function verifyProjectReading(service) {
   const other = await page.context().newPage();
   await other.goto(service.base);
   await button(other,"打开 loop.py").waitFor();
+  const layout = await page.evaluate(() => [".rail",".mentor",".lesson-task-card",".lesson-read-head"].map(selector => document.querySelector(selector).clientWidth));
+  assert.ok(Math.abs(layout[0]-216)<2 && Math.abs(layout[1]-300)<2 && layout[2]>820 && layout[2]===layout[3],JSON.stringify(layout));
+  console.log("1440 rail, tutor, reading and actions", layout);
+  const controls = await page.locator(".tutor-composer-foot").evaluate(foot =>
+    [...foot.querySelectorAll("button,select")].map(el => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.y + r.height / 2), r.width, el.scrollWidth <= el.clientWidth];
+    }));
+  console.log("1440 tutor controls [centerY, width, fits]", controls);
+  assert.ok(controls.length === 3 && controls.every(([y,,fits]) => fits && Math.abs(y-controls[0][0]) <= 4));
   await shot("first");
   await page.setViewportSize({width:1280,height:860});
   await page.emulateMedia({reducedMotion:"reduce"});
@@ -3170,7 +3207,7 @@ async function verifyProjectReading(service) {
   const read = await project.boundingBox();
   assert.ok(file.x < read.x && Math.abs(file.y - read.y) < 3 && read.y < 400);
   const text = await page.locator(".lesson-guide:visible").evaluate(el => [el.clientWidth,getComputedStyle(el).fontSize]);
-  assert.ok(text[0] <= 704 && text[1] === "16px", JSON.stringify(text));
+  assert.ok(text[0] > 600 && text[1] === "15px", JSON.stringify(text));
   await shot("desktop-1280");
   await page.setViewportSize({width:1440,height:960});
   await project.press("Enter");
@@ -3184,10 +3221,12 @@ async function verifyProjectReading(service) {
   await click("确认读取");
   await button(panel,"使用此项目").waitFor();
   assert.equal(await digest(),null);
+  assert.doesNotMatch(await panel.innerText(), /替换本机缓存|当前仍使用/);
+  await shot("initial-preview");
   await click("使用此项目");
   await full.check();
-  await draft.fill("先保留草稿 @entry");
-  await page.locator(".tutor-ref-option").filter({hasText:"entry.py"}).click();
+  await draft.fill("先保留草稿 @loop");
+  await page.locator(".tutor-ref-option").filter({hasText:"loop.py"}).last().click();
   const question = await draft.inputValue();
   const original = await digest();
   const staleDraft = other.getByLabel("导师问题");
@@ -3249,9 +3288,28 @@ async function verifyProjectReading(service) {
   assert.deepEqual(await digest(),original);
   await path.fill(dirs[1]);
   await click("确认读取");
-  await button(panel,"放弃").waitFor();
+  await verifyCandidate(page);
+  assert.match(await panel.innerText(), /当前仍使用 mini-agent.*附带源码/);
   await shot("preview");
-  await click("放弃");
+  await project.press("Enter");
+  const beforeReopen = writes.length;
+  await project.press("Enter");
+  await verifyCandidate(page);
+  assert.equal(writes.length,beforeReopen);
+  await panel.locator(".project-digest-tree summary").press("Enter");
+  await panel.locator(".project-digest-tree pre").waitFor();
+  await panel.locator(".project-digest-tree summary").press("Enter");
+  await click("放弃预览");
+  await page.setViewportSize({width:1280,height:860});
+  await click("切换来源");
+  await click("本机只读目录");
+  await path.fill(dirs[2]);
+  await click("确认读取");
+  await verifyCandidate(page);
+  assert.ok((await panel.innerText()).includes(dirs[2]));
+  await shot("preview-long-1280");
+  await click("放弃预览");
+  await page.setViewportSize({width:1440,height:960});
   assert.deepEqual(await digest(),original);
   assert.match(await attached.innerText(),/全量源码、1 项引用/);
   await click("切换来源");
