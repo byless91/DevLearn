@@ -1,0 +1,106 @@
+# P24 Agent 教学质量验证与个性化辅导
+
+**目标**　让 AI 导师在真实学习对话中“看得见学习者当前卡点、长对话压缩后不失忆、迁移题能顺着错误回答追问纠偏”，并建立一套轻量可重复的教学质量评测集，先离线校验契约、再经授权做一轮小规模真实模型实测调优，验证 DevLearn 能否真正帮助学习者学会知识。
+
+**状态**　2026-12-14 用户签核 [P23](P23_TASKS.md) 后认可本阶段融合方向，已完成前置调研与 Pi 1.6.0 接口核验。起始基线提交 `618eb18`（`main`）。**本方案待用户批准实施，尚未修改业务代码。**
+
+---
+
+## 调研与取舍（已核对源码与 Pi 1.6.0 类型定义）
+
+1. **导师对学习者状态是“盲的”**：SQLite 已有 `progress`（章节完成）与 `node_mastery`（P18 知识点已学），前端 `Workspace.tsx` / `LessonPane.tsx` 的 `PageCheck.practice` 已有本次有效测试数 `attempts`、求助数 `helpCount`、当前连续失败项 `failedIndex`/`streak`，`Tutor.tsx` 也有当前提示级数；但 `backend/app/runs.py` 组装发往 Worker 的 `Start` 帧目前完全未传递这些状态。
+2. **上下文压缩与学习场景不对口**：`agent/src/session.ts` 的 `compactionSettingsForWindow` 沿用 Pi 默认编码压缩模板（Goal / Progress / Key Decisions / read-files），在 32K 窗口连续学完多章后容易洗掉“卡点、误解、已给提示级数、学习者思路”。已核验 `agent/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`（`SessionBeforeCompactEvent`、`SessionBeforeCompactResult`）与 `dist/core/compaction/compaction.d.ts`（`compact`、`generateSummaryWithUsage`、`CompactionPreparation`）：**Pi 1.6.0 原生支持 `session_before_compact` 钩子与自定义摘要指令**，且失败时可安全回退默认压缩。
+3. **教学技能单薄且存在冗余工具**：`content/skills/guided-hints/SKILL.md` 当前仅 481 字节（5 行泛化文案）；`agent/src/tools.ts` 仍注册着只返回系统提示已有 `cmd.context.objective` 的 `current_lesson` 工具。而 `exercise_feedback` 的授权往返被 P0/P3/P21-C 多条安全回归覆盖，本阶段予以保留。`contracts.py` 的历史工具事件字面量保留 `"current_lesson"` 兼容已有 `learning.db` 记录。
+4. **迁移题缺少“作答 → 追问纠偏”闭环**：P22-C 已在 `Tutor.tsx` 维护 `prediction === validCheck` 状态，但仅提供「换个情境试试」（`transfer`）与「查看解释」（`explain`），未把学习者直接输入预测答案纳入纠偏追问策略。
+5. **明确不做与暂缓项**：
+   - 不新增向量库、独立评测平台、长期学习者画像表、常驻前端面板或新运行依赖；
+   - **暂缓评估报告 2.3 的 `read_project_file` / `search_project` 导师主动查代码工具**：不修改 D-01 JSONL 协议，复用 P23 刚完成的「一键 `引用提问`」与 64 KiB 核心源码摘要；
+   - **暂缓移除 `exercise_feedback` 授权弹窗**：保护既有安全回归；
+   - 优先聚焦桌面端（移动端继续按 2026-12-13 约定延期至全项目完成后评估），评测首版覆盖 Mini Agent 五章后再决定是否推广。
+
+---
+
+## 分组方案与可观察验收条件
+
+### A　教学上下文底座（学习者状态、学习向压缩与去冗余工具）
+
+- **A1 学习者状态动态注入（`learnerContext`）**：
+  - 在 `backend/app/runs.py` 与 `agent/src/index.ts` 的 `Start` 增加可选结构化/受控字段 `learnerContext`（由服务端汇总本课已完成章节、当前专区已学知识点标题，结合请求中经长度与范围校验的可选 `practiceState`——本次有效测试数、求助数、同一用例连续失败数、当前提示级数——整理成 ≤ 400 字符的紧凑摘要，不携带源码正文或私密笔记）。
+  - 在 `agent/src/session.ts` 的 `buildDynamicContextBlocks` 中新增 `learner` 类别，排序在 `referenced` 之后、`lesson` 之前，保留 8000 字符总预算与独立截断上限；配套系统指令要求模型“据此调整深浅与提示，已学概念不从零科普，同一项连续失败时换角度举例，**绝不复述原状态数据**”。
+- **A2 面向学习的上下文压缩（`session_before_compact`）**：
+  - 在 `createTeachingSession` 的扩展工厂中注册 `session_before_compact`（`createAuthorSession` 编课助手**不加**此钩子）。
+  - 通过 Pi 1.6.0 原生 `compact(event.preparation, model, apiKey, undefined, LEARNING_COMPACTION_INSTRUCTIONS, event.signal, "off")` 生成面向学习的摘要，要求保留 6 个段落：`已理解的概念`、`误解与卡点（附章节）`、`提示进度`、`学习者表述过的思路或假设`、`引用过的源码或知识点`、`下一步待验证`。
+  - 压缩异常或被取消时返回 `undefined` 回退默认压缩或安全结束，绝不中断主回答；异常原因码记入既有脱敏日志白名单。
+- **A3 移除冗余 `current_lesson` 工具**：
+  - 从 `agent/src/tools.ts` 的 `lessonTools` 与 `agent/src/session.ts` 的工具白名单中移除 `current_lesson`（保留 `exercise_feedback` 及其授权确认机制不变）；`backend/app/contracts.py` 保留 `"current_lesson"` 于历史事件兼容字面量中，不破坏旧库读取。
+
+**A 组通过条件**：
+- 正常：已学知识点与本次连续失败/提示级数准确注入动态系统提示且不落入 Pi `.jsonl` 对话历史；离线模式对 `learner` 注入有可测反馈。
+- 拒绝/截断：非法或超范围 `practiceState` 返回 422；超长 `learnerContext` 被截断至 ≤ 400 字符且不挤占 `referenced` 预算。
+- 压缩：使用本机 `127.0.0.1` OpenAI 兼容桩服务 + 4096 窗口强制触发压缩，断言压缩请求包含 6 个学习摘要段落标题；压缩后继续提问，动态上下文仍完整；模拟压缩请求失败（500/超时）时任务不崩溃且可继续对话。
+- 去冗余：`lessonTools` 不再暴露 `current_lesson`，`exercise_feedback` 授权与取消回归全绿，旧库历史记录反序列化正常。
+
+---
+
+### B　迁移题纠偏追问与教学技能 1.1.0
+
+- **B1 升级 `guided-hints` Skill 至 `1.1.0`**：
+  - 扩充 `content/skills/guided-hints/SKILL.md`（仍在 ≤ 4096 字节上限内），按当前注入上下文分场景给出清晰教学规则：**排错**（现象→缩小范围→假设→验证，前两轮不吐完整代码）、**读代码**（入口→调用链→数据流→边界）、**概念关系**（方向→依赖→适用场景）、**迁移题追问**（顺着错误前提反问一个最小问题，不直接给答案）。
+  - 同步更新 `backend/app/tutor_settings.py`、`agent/src/session.ts` 的版本校验（支持 `1.1.0`，并在会话 scope 哈希中自然隔离旧 `1.0.0` 会话）与设置页/折叠详情展示。
+- **B2 迁移题直接作答与针对性追问（`transfer_answer`）**：
+  - 在 `backend/app/runs.py`、`agent/src/index.ts` 与前端 `schema.d.ts` 的 `coachAction` 枚举增加 `"transfer_answer"`（仅在当前练习有效且全部通过后允许提交，保留既有 `transfer`、`explain`；不赋予写盘或执行权限）。
+  - 前端不新增常驻面板：当 `Tutor.tsx` 处于 `prediction === validCheck`（刚出过迁移题、尚未点击「查看解释」）时，输入框 placeholder 提示“直接输入你的预测和理由，回车发送；或点上方「查看解释」”，用户从输入框提交时自动携带 `coachAction: "transfer_answer"`；保持 `prediction` 状态以支持多轮追问，直到点击「查看解释」、编辑代码、重置练习、切换章节或新对话时清空。
+  - 真实模型策略：将本章迁移题题干与核对要点作为内部参考注入动态系统提示，明确要求“先判断学习者回答中的正确部分与最关键误解前提；若有误，只提一个能暴露该误解的最小反问，不直接给出完整答案；若答对，简要确认并补一条边界条件”。
+  - 离线模式边界：不编写脆弱的通用中文语义判错器；离线模式在收到 `transfer_answer` 时给出清晰的确定性自检追问（回显本章关键判断维度并引导学习者对照条件再试一次或点击「查看解释」）。
+
+**B 组通过条件**：
+- 正常：在 Mini Agent 五章通过测试后，点击「换个情境试试」→ 直接在输入框作答 → 请求携带 `coachAction: "transfer_answer"` 与学习者原话 → 真实模型受控桩验证动态提示包含题干、核对要点及“不直接泄密”约束；多轮追问后点击「查看解释」退出预测态；不写课程完成状态、不点亮已学徽章。
+- 拒绝/恢复：测试未通过、代码被修改导致结果过期、或切章后，提交 `transfer_answer` 被前端清空并被后端 422/409 拒绝；取消/失败后保留输入草稿与预测态，可重试；关闭分级提示 Skill 后不注入 1.1.0 正文。
+
+---
+
+### C　轻量教学质量评测集（离线契约 + 可选授权真实评测）
+
+- 在 `test/eval/` 新增零依赖轻量评测脚本与 12–15 条覆盖 Mini Agent 五章的结构化场景用例（JSON），包含：
+  1. **首轮错误诊断**（点选特定失败用例、部分通过、缺少预期值）
+  2. **逐级求助不泄密**（同用例第 1/2 级提示、连续失败 3 次换角度举例）
+  3. **迁移题答错与答对**（典型误解回答如 `user, assistant, user`、部分正确回答、完全正确回答）
+  4. **已学概念适配**（`learnerContext` 含已学标记时不从零重复）
+  5. **外部项目读码与长对话压缩**（`@` 点读约束 + 压缩后记忆保留）
+- 每条用例附明确可核查 rubric（4 项硬指标：不直接泄露解法/答案、只陈述证据支持的差异不编造代码、每次给出单一可验证动作或最小反问、符合学习者状态与安全边界）。
+- **双模式运行**：
+  - **默认离线模式（日常 CI / 回归）**：验证全部场景的动态系统提示组装、预算截断、工具集约束、压缩模板与离线兜底输出，100% 离线、零费用、确定性通过。
+  - **显式授权真实评测模式**（需手动传参且经用户明确同意，严禁在 CI 或自动化测试中触发）：调用用户已配置的本机/BYOK 模型跑完 12–15 条场景，将脱敏后的提示词摘要、模型回复与逐条 rubric 核查表输出到本机 `test-results/p24/eval-report.md`（不入库、不提交私钥）。
+
+**C 组通过条件**：
+- 离线评测命令退出 0，覆盖 5 章与全部 5 类场景；无授权参数时拒绝发起任何外网模型请求；评测脚本不污染用户默认 `%USERPROFILE%\.devlearn` 目录。
+
+---
+
+### D　实测调优与策略收敛（含可选上下文明细）
+
+- 在您**单独确认授权**的前提下，使用您配置的真实模型运行 1 轮 C 组评测，生成 `test-results/p24/eval-report.md` 供双方共同审阅（区分模型自身能力局限与 DevLearn 提示词/上下文问题）。
+- 依据实测暴露的真实问题（例如首轮泄密、提示过长、追问一次问太多、误解未抓准、压缩丢失关键卡点），定向精简或修正 `SKILL.md`、`session.ts` 动态指令或 `learnerContext` 格式，并复跑验证改进效果；无真实增益的冗余提示词直接删减。
+- **可选顺带项（评估 2.6，待您确认是否纳入）**：在回答下方已折叠的「调用详情」中，展示本轮动态上下文各分类（引用/代码/测试/正文/学习状态/项目索引）的字符数与是否截断（只传类型和字数，绝不回传正文，不改 `runs.jsonl` 脱敏原则）。
+
+**D 组通过条件**：
+- 记录调优前后的对照摘要（问题、改动、复测结果）；若用户选择暂不做真实模型调用，则以本机桩 + 离线评测闭环收尾并明确标注“未测真实模型”。
+- 全量契约、构建、Node 单测、后端 `pytest` 与桌面 Edge 回归全部通过。
+
+---
+
+## 依赖、涉及文件与主要风险
+
+- **新增运行依赖**：**0**（复用现有 React、FastAPI、SQLite、Pi SDK 1.6.0、`node:test`、`pytest`、Playwright Edge）。
+- **SQLite 结构变更**：**0**（不新增表或迁移版本，仍为 `v14`）。
+- **有效决策影响**：D-01 至 D-08 均不突破（不改 JSONL 帧类型，保持 FastAPI 唯一写盘与真实模式零自动写盘）。
+- **预计涉及文件**：
+  - 后端：`backend/app/runs.py`、`backend/app/tutor_settings.py`、`backend/app/contracts.py`（核对历史兼容）、`frontend/openapi.json`、`frontend/src/schema.d.ts`
+  - Agent 与内容：`agent/src/index.ts`、`agent/src/session.ts`、`agent/src/tools.ts`、`content/skills/guided-hints/SKILL.md`
+  - 前端：`frontend/src/Tutor.tsx`、`frontend/src/TutorThread.tsx`（可选 2.6 与 Skill 版本显示）、`frontend/src/Workspace.tsx`
+  - 测试与评测：`test/session.test.mjs`、`test/teaching-settings.test.mjs`、`test/test_runs.py`、`test/test_tutor_settings.py`、`test/author_browser.mjs`、`test/eval/`（新增轻量评测集）
+- **主要风险与对策**：
+  1. **Pi 1.6.0 压缩路径与自定义 `streamFn` / `apiKey` 衔接风险**：实现 A2 前先写本机桩单测，确认 `compact()` 在 `createProviderRuntime` 下能正确拿到 `apiKey`、返回 `usage` 且不发生死循环；异常一律安全回退。
+  2. **提示词膨胀稀释注意力**：`learnerContext` 严控 ≤ 400 字符，`SKILL.md` 严控 ≤ 4 KiB，D 组以实测为准做减法而非只增不减。
+  3. **真实评测费用与隐私风险**：评测脚本默认强制离线，真实调用必须显式开关与人工授权，报告只落本机 `test-results/p24/` 且脱敏，严禁提交到仓库。
+  4. **旧测试耦合 `"1.0.0"` 与 `"current_lesson"`**：A3、B1 同步核对并更新 `test/teaching-settings.test.mjs`、`test/session.test.mjs`、`test/test_tutor_settings.py` 与 `test/author_browser.mjs`，不静默跳过安全用例。
