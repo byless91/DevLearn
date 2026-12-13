@@ -3087,7 +3087,11 @@ async function verifyProjectReading(service) {
     await page.screenshot({path:join(screenshots,name+".png")});
   };
   const panel = page.getByRole("region", {name:"Agent 项目读码"});
-  const click = name => button(panel,name).press("Enter");
+  const menu = panel.locator(".action-menu summary");
+  const click = async name => {
+    if (["切换来源","清除缓存","重新同步"].includes(name)) await menu.press("Enter");
+    await button(panel,name).press("Enter");
+  };
   const project = button(page,"项目读码");
   const path = panel.getByLabel("本机只读目录路径");
   const draft = page.getByLabel("导师问题");
@@ -3135,6 +3139,12 @@ async function verifyProjectReading(service) {
   await other.screenshot({path:join(screenshots,"stale-tab.png")});
   await other.close();
   assert.match(await attached.innerText(),/全量源码、1 项引用/);
+  await menu.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await button(panel,"重新同步").evaluate(e => e === document.activeElement));
+  await shot("project-menu");
+  await page.keyboard.press("Escape");
+  assert.ok(await menu.evaluate(e => e === document.activeElement));
   await click("重新同步");
   assert.ok((await panel.innerText()).includes(dirs[0]));
   await click("取消");

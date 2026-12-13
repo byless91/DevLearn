@@ -1,3 +1,4 @@
+import { ActionMenu } from "./ActionMenu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import type { components } from "./schema";
@@ -216,6 +217,7 @@ export function ProjectResourcesPanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const read = useRef<{ id: string; controller: AbortController } | undefined>(undefined);
+  const returnToMenu = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const kind = source === "local" ? "local" : "github";
@@ -251,6 +253,7 @@ export function ProjectResourcesPanel({
   }
 
   function configure(resync = false) {
+    returnToMenu.current = Boolean(digest);
     setOpen(true);
     setNotice("");
     setError("");
@@ -272,7 +275,11 @@ export function ProjectResourcesPanel({
     setOpen(stage !== "choose" || Boolean(digest));
     setNotice(message);
     setError("");
-    requestAnimationFrame(() => trigger.current?.focus());
+    requestAnimationFrame(() => {
+      const menu = returnToMenu.current && panel.current?.querySelector("summary");
+      (menu || trigger.current)?.focus();
+      returnToMenu.current = false;
+    });
   }
 
   async function runSync(event: FormEvent) {
@@ -384,13 +391,14 @@ export function ProjectResourcesPanel({
       {open && (digest || error || notice || stage !== "idle") && (
         <div ref={panel} className="project-digest-bar" role="region" aria-label="Agent 项目读码">
           {digest && <div className="project-digest-row" role="status">
+            <span className="digest-current">当前项目</span>
             <strong className="project-digest-ref" title={digest.target || digest.sourceRef}>{selectedName}</strong>
             <span className="project-digest-badge">{digest.files.length} 个文件 · {formatKb(digest.totalBytes)} · {includeFullDigest ? "附带源码" : "仅索引"}</span>
-            {stage === "idle" && <div className="project-digest-actions">
+            {stage === "idle" && <ActionMenu label="项目操作">
               <button type="button" onClick={() => configure(true)}>重新同步</button>
               <button type="button" onClick={() => configure()}>切换来源</button>
-              <button type="button" onClick={() => { setStage("clear"); setNotice(""); setError(""); }}>清除缓存</button>
-            </div>}
+              <button type="button" className="danger-ghost" onClick={() => { returnToMenu.current = true; setStage("clear"); setNotice(""); setError(""); }}>清除缓存</button>
+            </ActionMenu>}
           </div>}
           {notice && <small role="status">{notice}</small>}
           {error && <p role="alert">{error}</p>}
@@ -425,7 +433,7 @@ export function ProjectResourcesPanel({
             <span role="status">正在读取项目 · {target}</span>
             <button type="button" onClick={() => {setOpen(false); trigger.current?.focus();}}>收起</button>{stop}
           </div>}
-          {stage === "preview" && preview && <div className="digest-step">
+          {stage === "preview" && preview && <div className="digest-step candidate">
             <strong>预览文件清单 · {preview.files.length} 个文件 · {formatKb(preview.totalBytes)}</strong>
             <p><code>{target}</code></p>{files(preview)}
             <p className="digest-impact">当前项目未变。确认后{digest ? "替换本机缓存并移除旧文件引用" : "在本机缓存"}，导师默认仅附带索引。预览 2 分钟内有效。</p>
