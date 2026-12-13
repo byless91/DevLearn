@@ -2,7 +2,7 @@
 
 **目标**　学习者点开一条失败用例，导师能围绕这条用例给出可验证的线索。卡住时可逐步求助，通过后可换个情境检验理解，并回看本次练习经历。
 
-**状态**　2026-12-13 用户已签核 [P21](P21_TASKS.md)，并批准按 `8d6d2a4` 实施 P22 A–D 全部四组。起始提交 `dd5e61e`（main）。执行者已接收任务，待交付复验。原批准方案保留如下。
+**状态**　2026-12-13 用户已签核 [P21](P21_TASKS.md)，并批准按 `8d6d2a4` 实施 P22 A–D 全部四组。起始提交 `dd5e61e`（main）。实施批准记录为 `90486e7`。四组已交付、通过独立复验并获用户签核。原批准方案保留如下。
 
 ## 调研与范围
 
@@ -56,3 +56,32 @@
 - 教学逻辑集中在 `agent/src/session.ts`。优先复用问题、摘要和教学风格。若需区分固定教学动作，最多增加一个可选枚举字段，由 `backend/app/runs.py` 校验，沿用 `agent/src/index.ts` 的 `Start` 传递，同步 OpenAPI 与前端声明。禁止靠解析任意中文问题决定权限。旧请求不受影响。新字段不承载源码或完整历史，不能授予执行、写盘或读取反馈权限。
 - 复用 `test/session.test.mjs`、`test/teaching-settings.test.mjs`、`test/test_runs.py`、`test/test_page_exercises.py` 和 `test/author_browser.mjs`。交付运行 `pnpm.cmd build`、上述 Node 单测及 pytest、工作台和 P21-C 浏览器回归。有契约改动时同步检查 OpenAPI、RunEvent 和 TypeScript 声明。使用临时库和随机端口，检查 360、390、1280、1440 px 与桌面 125% 缩放。
 - 每组记录提交、远端状态、实际命令、失败与恢复。用同一失败用例保留改前改后的问题、脱敏请求、导师回复和下一步操作，另附迁移题与复盘截图。区分离线模板、受控模型输入和真人学习效果。外部模型调用另行确认，未获授权前不测真实模型。独立复验后再请用户签核。
+
+## 2026-12-13 交付与独立复验
+
+四组提交均已推送，执行者核对 `origin/main` 到 `c66a442`。沿用原文件、会话和结果卡，未新增运行依赖、服务、数据表或模型权限。
+
+| 交付 | 复验结果 |
+|---|---|
+| A · `4cd3597` | 改前点第二项「使用实际传入的内容」，摘要却指向「保持角色与顺序」，取消附带后仍有自动选区。修复后问题、摘要和追问一致。移除后排查与重问都未带回代码或测试数据。部分通过、长输出、编辑失效和切章均已检查。 |
+| B · `8828752` | 首章和工具章逐级求助得到四条不同回复，前两轮未直接给出完整解法。第三章只错「识别未知工具」时曾误指向异步调用，复验后已定位到查表失败分支。取消、503 后重试、模拟超时、空回复及编辑后迟到的回复均未跳级。 |
+| C · `e56bcba` | 补正未知工具第四级建议重复的问题。五章均有情境题及解释。首章通过和跳过均未自动提问，主动看题、查看解释各一次请求，进度仍为 0/5。取消发送确认没有发出请求。 |
+| D · `c66a442` | 首次排查和直接讲解曾被漏计，加载错误曾沿用前一项连续失败提醒。两处已修正。首轮语法错误、求助、修复通过显示 1 次有效测试和 1 次帮助。切章后的迟到结果不计，切回保留原计数，重置及刷新清空。 |
+
+**复盘口径**　按项目、版本、练习目录和章节在页面内存中区分。以有效测试中首个失败项判断连续失败。加载错误不增加测试数，也不显示旧提醒。仅统计针对用例成功返回的排查、分级提示和直接讲解。普通问答和迁移题不计入。没有新增长期记录。
+
+**关键调用链**　`ExercisePanel` 将所选 `CheckCase` 经 `LessonPane`、`Workspace` 传给 `Tutor`，以 `PageCheck` 的代码版本和当前结果校验有效性。FastAPI 的 `runs.py` 校验可选枚举 `coachAction`，经 Worker 的 `Start` 传给 `session.ts`。离线回复和受控 Pi 输入复用教学线索。移除附带内容只影响后续发送，已发送的对话仍保留在原会话。
+
+**实际验证**
+
+- 执行者运行 `pnpm.cmd build`、`backend/.venv/Scripts/python.exe scripts/export_api.py`、`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` 通过。规划者在内存中比对 OpenAPI、RunEvent 并复查声明，一致。
+- 双方分别运行 `node --test test/session.test.mjs test/teaching-settings.test.mjs`，25 项通过。执行者运行 `backend/.venv/Scripts/python.exe -m pytest test/test_runs.py test/test_page_exercises.py -q -rs`，规划者禁用缓存及真实模型独立复跑同两组，均为 11 项通过、1 项真实模型测试跳过。
+- 执行者分别运行 `node test/author_browser.mjs frontend/dist` 加 `--workbench-visual`、`--p21-c`、`--p22`。窄屏测试先切回学习面板，工作台断言按实际勾选状态检查附带代码，另测取消附带。最终三组通过。规划者独立复跑 `--p22` 退出 0，另测切章迟到、求助失败重试和加载错误恢复。覆盖 360、390、1280、1440 px、键盘及 Edge 原生 125% 缩放。
+
+**本机证据**　`test-results/p22/` 下的 `before/turns.json` 与 `release-p22/turns.json` 可对照修复前后请求与回复，`release-unit/pi-inputs.json` 记录受控输入，`release-*.log` 为最终回归日志。独立截图见 `test-results/p22-review/` 下的 `LateD-back.png`、`D-check-load.png`、`D-check-passed.png` 及 `final/` 下的 `prediction.png`、`explanation.png`、`recap-360.png`、`recap-native-125.png`。仅留本机。
+
+**边界与遗留**　仅使用临时库、独立端口、离线模板和本机模型桩。未调用外部模型，未验证真实模型教学效果、费用和延迟，未做手机真机或真人学习评估。构建仍有较大分块提示，后端测试有 Starlette 测试客户端弃用警告。
+
+**验收建议**　P22 A–D 在批准范围内通过，建议签核。
+
+**用户签核**　2026-12-13 用户签核 P22 A–D，交付版本为 `c66a442`。上述验证边界继续有效。P23 方向待确认，尚未启动。
