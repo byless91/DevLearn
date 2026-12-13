@@ -2,7 +2,7 @@
 
 **目标**　让学习者在读取前知道来源与影响，读到一半能取消，看过文件清单后再决定是否替换当前项目。保留暖纸白、深青绿和工作台结构，减少重复信息，突出下一步操作。
 
-**状态**　2026-12-13 用户签核 [P22](P22_TASKS.md) 后批准启动本阶段。起始提交 `0cb69f8`（main）。[独立交互草图](../design-preview/p23.html) 复验后，用户已批准正式实施 A–D，移动端延期。正式实施基线 `1ff7024`，批准记录 `d971e19`。桌面 A–D 首版已交付并独立复验。用户指定两张图调整工作台及项目读码，待调整后复验，尚未签核。原拟议的教学质量验证与个性化辅导顺延为 P24，暂缓。
+**状态**　2026-12-13 用户签核 [P22](P22_TASKS.md) 后批准启动本阶段。起始提交 `0cb69f8`（main）。[独立交互草图](../design-preview/p23.html) 复验后，用户已批准正式实施 A–D，移动端延期。正式实施基线 `1ff7024`，批准记录 `d971e19`。桌面 A–D 首版已交付并独立复验；随后按用户选图完成工作台与项目读码精修（`df190bf`）并通过独立复验，提请用户签核（尚未签核）。原拟议的教学质量验证与个性化辅导顺延为 P24，暂缓。
 
 ## 调研和取舍
 
@@ -85,3 +85,18 @@
 - `DevLearn-original-refined.png` 控制整体。1440 px 时保留 48 px 顶栏、约 216 px 导航、300 px 导师栏，暖白底、宽版白色正文卡片、上方知识链接与参考资源。沿用小型线性图标、清晰的代码示例和合并的导师输入区。保留真实课程、状态和交互。
 - `C-project.png` 仅控制读码入口和面板。桌面指导页把「项目读码」放在「打开 loop.py」旁，展开后就在下方核对来源。圆角白底、浅青细边，标题「项目预览」与来源类型同排，展示真实项目名、路径、文件数量和体积、逐行文件及大小、浅青影响说明。底部左侧标明有效期，右侧「放弃预览」「使用此项目」。保留目录树入口，区分首次使用与替换，旧项目名、附带范围和缓存影响据实显示。其余区域不引入 C 图插画、头像或示例对话。
 - 复用 `ResourceLinks.tsx` 的课程与知识点共用面板，按需在 `LessonPane.tsx`、`Workspace.tsx`、导师与现有样式、浏览器回归内调整。避免重写读取状态、增加依赖、修改后端或存储。重点防止面板换位丢失预览、引用失效、中文长路径挤掉按钮。检查真实构建、两种桌面宽度、125% 缩放、键盘、取消和重试、放弃保留旧项目、应用与冲突保护，留存正式截图。移动端专项、真实模型和 P24 均不在本次范围。
+
+### 选图调整交付与独立复验
+
+- **交付提交**：`df190bf`（`feat(P23): refine desktop workbench layout and project preview card`），仅改动 `frontend/src/ResourceLinks.tsx`、`frontend/src/Tutor.tsx`、`frontend/src/Workspace.tsx`、`frontend/src/style.css` 与 `test/author_browser.mjs`；未修改后端或 SQLite 存储，未新增运行依赖。
+- **构建与契约校验**：`pnpm.cmd build` 退出 0；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` 退出 0。
+- **单测与后端回归**：
+  - `node --test test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs`：37 项通过，0 项失败。
+  - `backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test/test_project_sources.py test/test_knowledge_notes.py test/test_runs.py -q -rs`：24 项通过，跳过 1 项真实模型检查。
+- **顺序 Edge 浏览器端到端复验**（基于生产构建 `frontend/dist`）：
+  - `node test/author_browser.mjs frontend/dist --p23` 退出 0：1440 px 三栏与正文实测 `[216, 300, 840, 840]`，导师底栏 3 个控件居中对齐且无溢出；首次预览、替换预览、收起重开不丢失预览、精简目录树键盘展开、1280 px 中文长路径、原生 125% 缩放、取消/失败重试/放弃/应用/双标签页冲突与清除均通过。
+  - 顺序回归 `--workbench-visual`、`--p21-c --desktop`、`--p21-d`、`--p22` 全部退出 0（含 `#pair=` 自动配对、过长选区拦截、图谱可见性与 P22 教学引导）。
+- **独立截图核对**：已审阅本机 `test-results/p23-accept/refined/` 下的 `first.png`、`desktop-1280.png`、`initial-preview.png`、`preview.png`、`preview-long-1280.png`、`preview-native-125.png`、`read-native-125.png`、`used.png`、`stale-tab.png`、`graph-keyboard.png`、`catalog.png`、`catalog-native-125.png` 及 `test-results/p23-accept/refined-regression/p11b-node-study.png`；原版精修工作台比例、C 图项目预览卡片、长路径换行、125% 缩放、键盘焦点及知识点微课共用读码面板均无遮挡或溢出。
+- **未验证项与边界**：公网 GitHub 项目读取、真实付费/外网模型调用、本机 `127.0.0.1:8765` 日常服务重启，以及延期至全项目完成后的移动端专项验收均不在本次范围；构建大分块提示与 Starlette 测试客户端弃用警告与首版一致。
+
+**签核建议**　桌面 A–D 及用户选图后的工作台与项目读码精修均已通过独立复验，达到 P23 验收条件，提请用户最终签核（尚未签核；P24 仍暂缓）。
