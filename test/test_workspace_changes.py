@@ -242,7 +242,7 @@ def test_disk_context_reaches_controlled_pi(tmp_path, monkeypatch):
                 text=True, encoding="utf-8", capture_output=True, check=True, timeout=30,
             )
             captured = json.loads(probe.stdout)
-            assert captured["names"] == ["current_lesson"]
+            assert captured["names"] == []
             assert str(path.parent) not in captured["text"] and "import asyncio" not in captured["text"]
             payload = json.loads(captured["text"].splitlines()[-1])
             assert payload["context"]["selection"] == selected

@@ -458,3 +458,166 @@ def test_coach_only_tunes_page_teaching(client):
     assert "execute_tool" in state["text"] and "return await" not in state["text"]
     assert not (state.get("execution") or {}).get("skillVersion")
     assert not any(e["type"] in ("tool", "approval") for e in events)
+
+
+def test_p24a_learner_context_assembly_validation_and_legacy_tool_compat(client, tmp_path, monkeypatch):
+    import sqlite3
+    from backend.app.contracts import wire
+
+    manager = app.state.manager
+    sent = []
+
+    async def intercept(kind, **fields):
+        if kind == "start":
+            sent.append(fields)
+            manager.receive({"runId": fields["runId"], "type": "completed", "payload": {}})
+
+    monkeypatch.setattr(manager.worker, "send", intercept)
+
+    # 1. Empty progress / mastery / practiceState omits learnerContext cleanly.
+    rid0 = start(client, step="tools", question="初学提问")
+    assert outcome(client, rid0)[0]["status"] == "completed"
+    assert "learnerContext" not in sent[0]
+
+    # 2. Populate progress + node_mastery + private knowledge_notes via real HTTP APIs (notes MUST NEVER leak!).
+    course_ver = client.get("/api/projects/mini-agent?workspace=practice-a").json()["version"]
+    secret_note = "PRIVATE_USER_NOTE_SECRET_P24A"
+    assert client.post("/api/progress", json={"workspace": "practice-a", "step": "messages", "packVersion": course_ver}).status_code == 200
+    assert client.post("/api/progress", json={"workspace": "practice-a", "step": "loop", "packVersion": course_ver}).status_code == 200
+    assert client.post(
+        "/api/knowledge/nodes/agent-development/messages/mastery",
+        json={"mastered": True},
+    ).status_code == 200
+    assert client.post(
+        "/api/knowledge/nodes/agent-development/loop/mastery",
+        json={"mastered": True},
+    ).status_code == 200
+    assert client.post(
+        "/api/knowledge/nodes/agent-development/messages/append",
+        json={"markdown": secret_note},
+    ).status_code == 200
+
+    key1 = str(uuid.uuid4())
+    res1 = client.post(
+        "/api/runs",
+        json={
+            "key": key1,
+            "step": "tools",
+            "question": "帮我排查未知工具分支",
+            "practiceState": {
+                "attempts": 3,
+                "helpCount": 2,
+                "streak": 3,
+                "hintLevel": 2,
+                "failedLabel": "识别未知工具",
+            },
+        },
+    )
+    assert res1.status_code == 200, res1.text
+    assert outcome(client, res1.json()["runId"])[0]["status"] == "completed"
+    learner_ctx = sent[1].get("learnerContext")
+    assert learner_ctx is not None
+    assert len(learner_ctx) <= 400
+    assert "本步有效测试 3 次" in learner_ctx
+    assert "求助 2 次" in learner_ctx
+    assert "同一用例「识别未知工具」连续失败 3 次" in learner_ctx
+    assert "已看 2/4 级提示" in learner_ctx
+    assert "本课已完成章节：" in learner_ctx
+    assert "消息" in learner_ctx
+    assert "当前专区已学知识点：" in learner_ctx
+    assert secret_note not in learner_ctx
+
+    # Idempotency: reusing key1 with changed practiceState -> 409.
+    assert (
+        client.post(
+            "/api/runs",
+            json={
+                "key": key1,
+                "step": "tools",
+                "question": "帮我排查未知工具分支",
+                "practiceState": {
+                    "attempts": 4,
+                    "helpCount": 2,
+                    "streak": 3,
+                    "hintLevel": 2,
+                    "failedLabel": "识别未知工具",
+                },
+            },
+        ).status_code
+        == 409
+    )
+
+    # 3. Invalid / out-of-range / unknown practiceState fields or wrong scene -> 422.
+    bad_payloads = [
+        {"step": "tools", "question": "bad", "practiceState": {"attempts": -1}},
+        {"step": "tools", "question": "bad", "practiceState": {"attempts": 1000}},
+        {"step": "tools", "question": "bad", "practiceState": {"helpCount": -1}},
+        {"step": "tools", "question": "bad", "practiceState": {"streak": 1000}},
+        {"step": "tools", "question": "bad", "practiceState": {"hintLevel": 5}},
+        {"step": "tools", "question": "bad", "practiceState": {"failedLabel": "x" * 121}},
+        {"step": "tools", "question": "bad", "practiceState": {"failedLabel": "bad\nlabel"}},
+        {"step": "tools", "question": "bad", "practiceState": {"unknownExtra": 1}},
+        {
+            "question": "node rejects practiceState",
+            "node": {"packId": "agent-development", "nodeId": "tools"},
+            "practiceState": {"attempts": 1},
+        },
+        {
+            "question": "graph rejects practiceState",
+            "graph": {"packId": "agent-development"},
+            "practiceState": {"attempts": 1},
+        },
+    ]
+    for bad in bad_payloads:
+        res_bad = client.post("/api/runs", json={"key": str(uuid.uuid4()), **bad})
+        assert res_bad.status_code == 422, (bad, res_bad.status_code, res_bad.text)
+
+    # 4. Historical runs record containing legacy "current_lesson" tool event still deserializes cleanly.
+    legacy_event = wire.validate_python(
+        {
+            "runId": "legacy-run-1",
+            "sessionId": "mini-agent/practice-a",
+            "seq": 2,
+            "type": "tool",
+            "payload": {"name": "current_lesson", "stage": "tool_execution_end", "callId": "c1"},
+        }
+    )
+    assert legacy_event.payload.name == "current_lesson"
+
+    legacy_view = {
+        "runId": "legacy-run-db-1",
+        "sessionId": "mini-agent/practice-a",
+        "mode": "real",
+        "context": {
+            "project": "mini-agent",
+            "workspace": "practice-a",
+            "step": "tools",
+            "objective": "旧目标",
+            "file": "loop.py",
+            "selection": "",
+            "version": 1,
+        },
+        "status": "completed",
+        "seq": 4,
+        "text": "历史回答",
+        "metrics": {"firstTokenMs": 10, "totalMs": 20, "usage": None, "cost": None},
+        "pending": None,
+        "tool": {"name": "current_lesson", "stage": "tool_execution_end", "callId": "c1"},
+        "piSession": "legacy-pi",
+        "reason": None,
+    }
+    with sqlite3.connect(tmp_path / "learning.db") as db:
+        db.execute(
+            "INSERT INTO runs VALUES(?,?,?,?,?,?)",
+            (
+                "legacy-run-db-1",
+                str(uuid.uuid4()),
+                "legacy-sig",
+                "practice-a",
+                "tools",
+                json.dumps(legacy_view, ensure_ascii=False),
+            ),
+        )
+    loaded_legacy = client.get("/api/runs/legacy-run-db-1")
+    assert loaded_legacy.status_code == 200, loaded_legacy.text
+    assert loaded_legacy.json()["tool"]["name"] == "current_lesson"

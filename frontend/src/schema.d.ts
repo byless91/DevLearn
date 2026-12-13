@@ -2217,6 +2217,31 @@ export interface components {
             /** Legacy */
             legacy: boolean;
         };
+        /** PracticeState */
+        PracticeState: {
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /**
+             * Helpcount
+             * @default 0
+             */
+            helpCount: number;
+            /**
+             * Streak
+             * @default 0
+             */
+            streak: number;
+            /**
+             * Hintlevel
+             * @default 0
+             */
+            hintLevel: number;
+            /** Failedlabel */
+            failedLabel?: string | null;
+        };
         /** Preferences */
         Preferences: {
             /**
@@ -2644,6 +2669,7 @@ export interface components {
             codeContextPath?: string | null;
             /** Testsummary */
             testSummary?: string | null;
+            practiceState?: components["schemas"]["PracticeState"] | null;
         };
         /** State */
         State: {

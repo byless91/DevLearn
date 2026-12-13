@@ -6,10 +6,13 @@ import {
   buildDynamicSystemPrompt,
   buildTeachingPrompt,
   compactionSettingsForWindow,
+  createAuthorSession,
   createProviderRuntime,
   createTeachingSession,
   formatDisplaySourceRef,
+  LEARNING_COMPACTION_INSTRUCTIONS,
   MAX_DYNAMIC_CONTEXT_CHARS,
+  MAX_LEARNER_CONTEXT_CHARS,
   runPrompt,
   simulateCourseGuidance,
   simulateGraphGuidance,
@@ -1500,5 +1503,452 @@ test("P22 transfer asks before explaining and uses changed conditions across fiv
     assert.ok(task.includes(question) && task.includes("？") && !task.includes(key));
     assert.ok(simulateCourseGuidance({...cmd, coachAction:"explain"}).join("").includes(key));
     assert.ok(buildDynamicSystemPrompt(cmd).includes("不给答案"));
+  }
+});
+
+test("P24-A1 learnerContext injects right after referenced with <= 400 char cap, stays out of Pi .jsonl, and adapts offline guidance", async () => {
+  process.env.PI_OFFLINE = "1";
+  const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p24a1-learner-"));
+  const learnerMarker = "P24A1_LEARNER_STATE_MARKER_401";
+  const longLearner = `本次练习状态：同一用例「识别未知工具」连续失败 3 次，已看 2/4 级提示；${learnerMarker}；` + "已学知识点名称、".repeat(80);
+  assert.ok(longLearner.length > MAX_LEARNER_CONTEXT_CHARS);
+
+  const cmd = {
+    v: 1,
+    type: "start",
+    runId: "p24a1-r1",
+    requestId: "p24a1-req1",
+    mode: "real",
+    exercise: false,
+    question: "为什么未知工具还是没拦住？",
+    sessionScope: "course:mini-agent:1.0.0:practice-a",
+    sessionEpoch: 0,
+    modelId: "deepseek-v4.1-flash",
+    referencedContext: [
+      { kind: "chapter", id: "messages", label: "章节：消息与单次调用", content: "REF_CONTENT_FIRST_MARKER" },
+    ],
+    learnerContext: longLearner,
+    codeContext: "def execute_tool(name, arg):\n    return None\n",
+    codeContextPath: "loop.py",
+    testSummary: "本步测试未通过（通过 1/2）；失败用例「识别未知工具」",
+    lessonContext: {
+      stepId: "tools",
+      title: "工具调用",
+      markdown: "## 核心\n\n先检查工具是否已登记。",
+      truncated: false,
+    },
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      objective: "识别未知工具并异步执行已登记工具",
+      file: "loop.py",
+      version: 1,
+      selection: "",
+      packVersion: "1.0.0",
+    },
+  };
+
+  // 1. Order: referenced -> learner -> code -> test -> lesson; learner inner body <= 400 chars without crowding out referenced.
+  const blocks = buildDynamicContextBlocks(cmd);
+  assert.ok(blocks.kinds.has("referenced"));
+  assert.ok(blocks.kinds.has("learner"));
+  assert.ok(blocks.kinds.has("code"));
+  assert.ok(blocks.kinds.has("test"));
+  assert.ok(blocks.kinds.has("lesson"));
+  const idxRef = blocks.text.indexOf("<referenced_context>");
+  const idxLearner = blocks.text.indexOf("<learner_state>");
+  const idxCode = blocks.text.indexOf("<current_code_context");
+  const idxTest = blocks.text.indexOf("<recent_test_summary>");
+  const idxLesson = blocks.text.indexOf("<lesson_markdown_context>");
+  assert.ok(idxRef >= 0 && idxRef < idxLearner && idxLearner < idxCode && idxCode < idxTest && idxTest < idxLesson);
+  const learnerMatch = blocks.text.match(/<learner_state>\n([\s\S]*?)\n<\/learner_state>/);
+  assert.ok(learnerMatch);
+  assert.ok(learnerMatch[1].length <= MAX_LEARNER_CONTEXT_CHARS, `Expected <= 400, got ${learnerMatch[1].length}`);
+  assert.ok(learnerMatch[1].endsWith("…"));
+  assert.ok(blocks.text.includes("REF_CONTENT_FIRST_MARKER"));
+
+  // 2. Dynamic system prompt includes learner policy (forbids reciting raw <learner_state>); buildTeachingPrompt omits learnerContext.
+  const sysPrompt = buildDynamicSystemPrompt(cmd);
+  assert.ok(sysPrompt.includes("<learner_state>"));
+  assert.ok(sysPrompt.includes("严禁向学习者复述"));
+  const userPrompt = buildTeachingPrompt(cmd);
+  assert.ok(!userPrompt.includes("<learner_state>"));
+  assert.ok(!userPrompt.includes(learnerMarker));
+
+  // 3. Multi-turn Pi session transcript (.jsonl) never persists <learner_state>.
+  const seenSystemPrompts = [];
+  const runtime = await sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => assert.fail("writes disabled"),
+      delete: async () => assert.fail("delete disabled"),
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  });
+  runtime.registerProvider("do-code", {
+    baseUrl: "http://127.0.0.1:1",
+    api: "p24a1-fixture",
+    models: [{
+      id: "deepseek-v4.1-flash",
+      name: "deepseek-v4.1-flash",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 32768,
+      maxTokens: 2048,
+    }],
+    streamSimple(model, context) {
+      const system = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+        .join("\n");
+      seenSystemPrompts.push(system);
+      const message = {
+        role: "assistant",
+        content: [{ type: "text", text: "已结合状态调整提示角度。" }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason: "stop",
+        timestamp: Date.now(),
+        usage: {
+          input: 100,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 120,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      };
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "start", partial: { ...message, content: [] } };
+          yield { type: "done", reason: "stop", message };
+        },
+        async result() { return message; },
+      };
+    },
+  });
+  await runtime.setRuntimeApiKey("do-code", "P24A1_FIXTURE_KEY");
+  const model = runtime.getModel("do-code", "deepseek-v4.1-flash");
+
+  for (const turnCmd of [cmd, { ...cmd, runId: "p24a1-r2", requestId: "p24a1-req2", question: "第二轮无状态提问", learnerContext: undefined }]) {
+    const { session } = await createTeachingSession(turnCmd, root, runtime, model, []);
+    try {
+      await runPrompt(session, turnCmd, [], signal, async () => {});
+    } finally {
+      session.dispose();
+    }
+  }
+  assert.equal(seenSystemPrompts.length, 2);
+  assert.ok(seenSystemPrompts[0].includes("<learner_state>"));
+  assert.ok(seenSystemPrompts[0].includes(learnerMarker));
+  assert.ok(!seenSystemPrompts[1].includes("<learner_state>"));
+  assert.ok(!seenSystemPrompts[1].includes(learnerMarker));
+
+  const sessionDirs = await readdir(join(root, "sessions"));
+  const files = await readdir(join(root, "sessions", sessionDirs[0]));
+  const jsonlFile = files.find((f) => f.endsWith(".jsonl"));
+  const transcript = await readFile(join(root, "sessions", sessionDirs[0], jsonlFile), "utf8");
+  assert.ok(!transcript.includes("<learner_state>"));
+  assert.ok(!transcript.includes(learnerMarker));
+  assert.ok(transcript.includes("为什么未知工具还是没拦住？"));
+
+  // 4. Offline adaptation responds deterministically without leaking raw <learner_state> tags.
+  const repeatReply = simulateCourseGuidance({
+    ...cmd,
+    learnerContext: "本次练习状态：本步有效测试 4 次，同一用例「识别未知工具」连续失败 3 次，已看 2/4 级提示",
+  }).join("");
+  assert.ok(repeatReply.includes("换个更具体的输入输出对照角度"));
+  assert.ok(!repeatReply.includes("<learner_state>"));
+  assert.ok(!repeatReply.includes("本步有效测试 4 次"));
+
+  const masteredReply = simulateCourseGuidance({
+    ...cmd,
+    learnerContext: "本课已完成章节：消息与单次调用\n当前专区已学知识点：消息状态、Agent Loop",
+  }).join("");
+  assert.ok(masteredReply.includes("不再从零重复基础概念"));
+  assert.ok(!masteredReply.includes("<learner_state>"));
+
+  const nodeMasteredReply = simulateNodeGuidance(
+    {
+      packId: "agent-development",
+      packTitle: "Agent 开发",
+      nodeId: "tools",
+      title: "工具调用",
+      type: "concept",
+      summary: "摘要",
+      markdown: "正文",
+    },
+    undefined,
+    {
+      question: "如何理解调用协议？",
+      learnerContext: "当前专区已学知识点：消息状态、Agent Loop",
+    },
+  );
+  assert.ok(nodeMasteredReply.includes("不再从零重复基础概念"));
+  assert.ok(!nodeMasteredReply.includes("<learner_state>"));
+});
+
+test("P24-A2 session_before_compact uses 6 learning headings, preserves post-compaction dynamic system prompt, and survives compaction HTTP 500", async () => {
+  const http = await import("node:http");
+  const seenRequests = [];
+  let failCompaction = false;
+
+  const isCompactionBody = (parsed) => {
+    const msgs = parsed.messages ?? [];
+    const sys = msgs
+      .filter((m) => m.role === "system" || m.role === "developer")
+      .map((m) => String(m.content ?? ""))
+      .join("\n");
+    return sys.includes("context summarization assistant");
+  };
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const bodyText = Buffer.concat(chunks).toString("utf8");
+      const parsed = bodyText ? JSON.parse(bodyText) : {};
+      const compactionReq = isCompactionBody(parsed);
+      seenRequests.push({
+        url: req.url,
+        compaction: compactionReq,
+        messages: parsed.messages ?? [],
+        raw: bodyText,
+      });
+      if (req.url !== "/v1/chat/completions") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (compactionReq && failCompaction) {
+        res.writeHead(500, {
+          "Content-Type": "application/json",
+          "x-should-retry": "false",
+        });
+        res.end(JSON.stringify({ error: { message: "simulated compaction failure" } }));
+        return;
+      }
+      const replyText = compactionReq
+        ? [
+            "## 已理解的概念",
+            "- 学习者已理解消息列表角色顺序。",
+            "## 误解与卡点（附章节）",
+            "- 工具调用章节中对未知工具返回值格式仍有困惑。",
+            "## 提示进度",
+            "- 已提示到第 2 级。",
+            "## 学习者表述过的思路或假设",
+            "- 学习者认为 TOOLS.get 找不到时会抛异常。",
+            "## 引用过的源码或知识点",
+            "- execute_tool、loop.py。",
+            "## 下一步待验证",
+            "- 验证 dict.get 未命中时返回 None。",
+          ].join("\n")
+        : `第 ${seenRequests.filter((r) => !r.compaction).length} 轮教学回答：` + "详细分析当前实现与验证步骤。".repeat(160);
+      const isTurn3 = !compactionReq && bodyText.includes("压缩之后继续排查未知工具分支");
+      const usage = compactionReq
+        ? { prompt_tokens: 500, completion_tokens: 120, total_tokens: 620 }
+        : isTurn3
+          ? { prompt_tokens: 800, completion_tokens: 100, total_tokens: 900 }
+          : { prompt_tokens: 3100, completion_tokens: 300, total_tokens: 3400 };
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      const frame1 = {
+        id: "chatcmpl-p24a2",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: parsed.model || "compact-stub-model",
+        choices: [{ index: 0, delta: { role: "assistant", content: replyText }, finish_reason: null }],
+      };
+      const frame2 = {
+        id: "chatcmpl-p24a2",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: parsed.model || "compact-stub-model",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage,
+      };
+      res.write(`data: ${JSON.stringify(frame1)}\n\n`);
+      res.write(`data: ${JSON.stringify(frame2)}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/v1`;
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p24a2-compact-"));
+  const prevCwd = process.cwd();
+  const prevOffline = process.env.PI_OFFLINE;
+
+  try {
+    process.env.PI_OFFLINE = "1";
+    process.chdir(root);
+
+    const providerConfig = {
+      provider: "custom",
+      baseUrl,
+      modelId: "compact-stub-model",
+      contextWindow: 4096,
+      requiresApiKey: false,
+    };
+    const makeCmd = (runId, question, extra = {}) => ({
+      v: 1,
+      type: "start",
+      runId,
+      requestId: `req-${runId}`,
+      mode: "real",
+      exercise: false,
+      question,
+      sessionScope: "course:mini-agent:1.0.0:practice-a",
+      sessionEpoch: 0,
+      modelId: "compact-stub-model",
+      providerConfig,
+      runtimeKey: "sk-p24a2-stub-key",
+      context: {
+        project: "mini-agent",
+        workspace: "practice-a",
+        step: "tools",
+        objective: "处理未知工具并返回格式化前缀",
+        file: "loop.py",
+        version: 1,
+        selection: "",
+        packVersion: "1.0.0",
+      },
+      ...extra,
+    });
+
+    // Verify all 6 required headings exist in LEARNING_COMPACTION_INSTRUCTIONS.
+    for (const heading of [
+      "## 已理解的概念",
+      "## 误解与卡点（附章节）",
+      "## 提示进度",
+      "## 学习者表述过的思路或假设",
+      "## 引用过的源码或知识点",
+      "## 下一步待验证",
+    ]) {
+      assert.ok(LEARNING_COMPACTION_INSTRUCTIONS.includes(heading), `Missing heading: ${heading}`);
+    }
+
+    // Turn 1: seed initial conversation (~4500+ chars total with reply).
+    const turn1Frames = [];
+    await teach(
+      makeCmd("p24a2-t1", "第一轮问题：我以为 TOOLS.get 找不到工具名时会抛出 KeyError，帮我分析一下。"),
+      new AbortController().signal,
+      async (type, payload) => turn1Frames.push({ type, payload }),
+      [],
+    );
+
+    // Turn 2: total_tokens=3400 > 4096 - 1024 = 3072 -> forces threshold compaction on Turn 1!
+    const turn2Frames = [];
+    await teach(
+      makeCmd("p24a2-t2", "第二轮问题：那如果返回 None 之后我应该怎么处理未知工具？"),
+      new AbortController().signal,
+      async (type, payload) => turn2Frames.push({ type, payload }),
+      [],
+    );
+
+    const compactionEvents = turn2Frames.filter((f) => f.type === "compaction").map((f) => f.payload);
+    assert.ok(compactionEvents.some((e) => e.stage === "start"), "Expected compaction start event");
+    assert.ok(compactionEvents.some((e) => e.stage === "end" && e.compacted === true), "Expected compaction end with compacted=true");
+
+    const compactionReq = seenRequests.find((r) => r.compaction);
+    assert.ok(compactionReq, "Expected compaction HTTP request to local stub");
+    for (const heading of [
+      "已理解的概念",
+      "误解与卡点",
+      "提示进度",
+      "学习者表述过的思路或假设",
+      "引用过的源码或知识点",
+      "下一步待验证",
+    ]) {
+      assert.ok(compactionReq.raw.includes(heading), `Compaction HTTP request missing heading: ${heading}`);
+    }
+
+    // Turn 3 (after compaction): verify full dynamic system prompt is STILL injected and compacted summary is present!
+    const postMarker = "P24A2_POST_COMPACT_DYNAMIC_MARKER";
+    await teach(
+      makeCmd("p24a2-t3", "第三轮问题：压缩之后继续排查未知工具分支。", {
+        learnerContext: `本次练习状态：同一用例「识别未知工具」连续失败 2 次；${postMarker}`,
+        codeContext: "def execute_tool(name, arg):\n    tool = TOOLS.get(name)\n",
+        codeContextPath: "loop.py",
+        lessonContext: {
+          stepId: "tools",
+          title: "工具调用",
+          markdown: "## 工具查找\n\n未命中返回 unknown_tool。",
+          truncated: false,
+        },
+      }),
+      new AbortController().signal,
+      async () => {},
+      [],
+    );
+    const turn3Req = seenRequests.at(-1);
+    assert.equal(turn3Req.compaction, false);
+    const turn3System = turn3Req.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+    assert.ok(turn3System.includes("<learner_state>"));
+    assert.ok(turn3System.includes(postMarker));
+    assert.ok(turn3System.includes("<current_code_context"));
+    assert.ok(turn3System.includes("<lesson_markdown_context>"));
+    assert.ok(turn3Req.raw.includes("学习者认为 TOOLS.get 找不到时会抛异常"));
+
+    // Verify compaction failure (HTTP 500) does NOT crash the prompt turn and conversation can continue!
+    failCompaction = true;
+    const failScope = "course:mini-agent:1.0.0:practice-b";
+    await teach(
+      makeCmd("p24a2-f1", "失败测试第一轮：先产生足够长的首轮对话。", { sessionScope: failScope }),
+      new AbortController().signal,
+      async () => {},
+      [],
+    );
+    const failTurn2Frames = [];
+    await teach(
+      makeCmd("p24a2-f2", "失败测试第二轮：压缩返回 HTTP 500 时主回答不应崩溃。", { sessionScope: failScope }),
+      new AbortController().signal,
+      async (type, payload) => failTurn2Frames.push({ type, payload }),
+      [],
+    );
+    const failDelta = failTurn2Frames.filter((f) => f.type === "delta").map((f) => f.payload.text).join("");
+    assert.ok(failDelta.includes("教学回答"), "Main turn answer must complete even when compaction returns 500");
+    assert.ok(
+      failTurn2Frames.some((f) => f.type === "compaction" && f.payload.stage === "end" && f.payload.compacted === false),
+      "Expected compaction end with compacted=false on HTTP 500",
+    );
+
+    // Verify createAuthorSession does NOT attach session_before_compact.
+    const { runtime: authorRuntime, model: authorModel } = await createProviderRuntime(root, {
+      modelId: "compact-stub-model",
+      providerConfig,
+      runtimeKey: "sk-p24a2-stub-key",
+    });
+    const { session: authorSession } = await createAuthorSession(
+      {
+        ...makeCmd("p24a2-author", ""),
+        author: { kind: "chat", question: "润色开头", history: [] },
+      },
+      root,
+      authorRuntime,
+      authorModel,
+    );
+    try {
+      assert.equal(authorSession._extensionRunner.hasHandlers("session_before_compact"), false);
+    } finally {
+      authorSession.dispose();
+    }
+  } finally {
+    process.chdir(prevCwd);
+    if (prevOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = prevOffline;
+    await new Promise((resolve) => server.close(resolve));
   }
 });

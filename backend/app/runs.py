@@ -85,6 +85,26 @@ def canonical_graph_scope(pack_id: str) -> str:
     return f"graph:{pack_id}"
 
 
+class PracticeState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempts: int = Field(default=0, ge=0, le=999)
+    helpCount: int = Field(default=0, ge=0, le=999)
+    streak: int = Field(default=0, ge=0, le=999)
+    hintLevel: int = Field(default=0, ge=0, le=4)
+    failedLabel: str | None = Field(default=None, max_length=120)
+
+    @field_validator("failedLabel")
+    @classmethod
+    def clean_failed_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\0" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("失败用例名称不能包含控制字符")
+        cleaned = value.strip()
+        return cleaned or None
+
+
 class Start(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: uuid.UUID
@@ -111,6 +131,7 @@ class Start(BaseModel):
     codeContext: str | None = Field(default=None, max_length=2048)
     codeContextPath: str | None = Field(default=None, max_length=120)
     testSummary: str | None = Field(default=None, max_length=1200)
+    practiceState: PracticeState | None = None
 
     @field_validator("codeContext", "testSummary")
     @classmethod
@@ -141,9 +162,19 @@ class Start(BaseModel):
 
 MAX_LESSON_CONTEXT_CHARS = 3000
 MAX_REFERENCED_CONTEXT_CHARS = 6000
+MAX_LEARNER_CONTEXT_CHARS = 400
 MAX_DYNAMIC_CONTEXT_CHARS = 8000
 _BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
 _LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
+
+
+def _truncate_learner_context(text: str, max_chars: int = MAX_LEARNER_CONTEXT_CHARS) -> str:
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    if max_chars <= 1:
+        return cleaned[: max(0, max_chars)]
+    return cleaned[: max_chars - 1].rstrip() + "…"
 
 
 def _validate_project_file_ref(raw_path: str) -> str:
@@ -270,6 +301,7 @@ def _trim_json_str(text: str, max_json_chars: int) -> str:
 def _apply_dynamic_context_budget(
     *,
     referenced_context: list[dict] | None = None,
+    learner_context: str | None = None,
     code_context: str | None,
     test_summary: str | None,
     lesson_context: dict | None,
@@ -277,7 +309,7 @@ def _apply_dynamic_context_budget(
     graph_context: dict | None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
-) -> tuple[list[dict] | None, str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
+) -> tuple[list[dict] | None, str | None, str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
     remaining = max(0, max_chars)
 
     if referenced_context:
@@ -286,6 +318,13 @@ def _apply_dynamic_context_budget(
             referenced_context = _cap_referenced_items(referenced_context, remaining) if remaining >= 64 else None
         if referenced_context:
             remaining = max(0, remaining - sum(len(item["content"]) for item in referenced_context))
+
+    if learner_context:
+        learner_context = _truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS)
+        if len(learner_context) > remaining:
+            learner_context = _truncate_learner_context(learner_context, remaining) if remaining >= 32 else None
+        if learner_context:
+            remaining -= len(learner_context)
 
     if code_context:
         if len(code_context) > remaining:
@@ -380,7 +419,7 @@ def _apply_dynamic_context_budget(
                 "files": trimmed_files,
             }
 
-    return referenced_context, code_context, test_summary, lesson_context, node_context, graph_context, project_context
+    return referenced_context, learner_context, code_context, test_summary, lesson_context, node_context, graph_context, project_context
 
 
 class Run:
@@ -907,6 +946,60 @@ class Manager:
                 })
         return _cap_referenced_items(resolved, MAX_REFERENCED_CONTEXT_CHARS) or None
 
+    def _build_learner_context(
+        self,
+        body: Start,
+        course: Course,
+        *,
+        is_course: bool,
+        pack_id: str | None,
+    ) -> str | None:
+        lines: list[str] = []
+
+        # 1. Immediate practice state first so failure streak & hint progress are never crowded out.
+        if is_course and body.practiceState is not None:
+            ps = body.practiceState
+            parts: list[str] = []
+            if ps.attempts > 0:
+                parts.append(f"本步有效测试 {ps.attempts} 次")
+            if ps.helpCount > 0:
+                parts.append(f"求助 {ps.helpCount} 次")
+            if ps.streak > 0:
+                if ps.failedLabel:
+                    parts.append(f"同一用例「{ps.failedLabel}」连续失败 {ps.streak} 次")
+                else:
+                    parts.append(f"同一用例连续失败 {ps.streak} 次")
+            if ps.hintLevel > 0:
+                parts.append(f"已看 {ps.hintLevel}/4 级提示")
+            if parts:
+                lines.append("本次练习状态：" + "，".join(parts))
+
+        # 2. Completed chapters in current course/workspace (read-only progress query).
+        if is_course:
+            progress_map = self.history.progress(course.storage_scope(body.workspace))
+            completed_titles = [
+                lesson.title for lesson in course.lessons if progress_map.get(lesson.id) == "completed"
+            ]
+            if completed_titles:
+                lines.append("本课已完成章节：" + "、".join(completed_titles))
+
+        # 3. Mastered knowledge nodes in current zone/pack (read-only node_mastery query; never read notes).
+        if pack_id:
+            mastered_ids = set(self.history.mastered_nodes(pack_id))
+            if mastered_ids:
+                try:
+                    gview = graph_for(self, pack_id)
+                except HTTPException:
+                    gview = None
+                if gview is not None:
+                    mastered_titles = [node.title for node in gview.nodes if node.id in mastered_ids]
+                    if mastered_titles:
+                        lines.append("当前专区已学知识点：" + "、".join(mastered_titles))
+
+        if not lines:
+            return None
+        return _truncate_learner_context("\n".join(lines), MAX_LEARNER_CONTEXT_CHARS)
+
     async def start(self, body, owner):
         async with self.lock:
             course = (
@@ -927,6 +1020,7 @@ class Manager:
                 bound or checking or body.relation is not None or body.graph is not None
                 or body.disk is not None or body.exercise
                 or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
+                or body.practiceState is not None
             ):
                 raise HTTPException(422, "知识点学习提问不支持本机写盘、测试或关系解释参数")
             if body.graph is not None and (
@@ -934,7 +1028,7 @@ class Manager:
                 or body.disk is not None or body.exercise or body.selection
                 or body.codeContext is not None or body.codeContextPath is not None
                 or body.testSummary is not None or body.question is None
-                or body.includeFullProjectDigest
+                or body.includeFullProjectDigest or body.practiceState is not None
             ):
                 raise HTTPException(422, "图谱自由提问仅支持只读问答与问题正文")
             if body.node is None and body.graph is None and body.relation is None and not course.built_in and (
@@ -946,7 +1040,7 @@ class Manager:
                 or body.selection or body.exercise or body.question is not None or body.version != 1
                 or body.packVersion is None or body.teachingStyle is not None
                 or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
-                or body.references or body.includeFullProjectDigest
+                or body.references or body.includeFullProjectDigest or body.practiceState is not None
             ):
                 raise HTTPException(422, "测试需要本机练习和有效的单次授权")
             if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
@@ -964,7 +1058,8 @@ class Manager:
                 field: True
                 for field in (
                     "relation", "disk", "testToken", "project", "node", "graph",
-                    "teachingStyle", "codeContext", "codeContextPath", "testSummary", "coachAction", "projectDigestVersion",
+                    "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                    "coachAction", "projectDigestVersion", "practiceState",
                 )
                 if getattr(body, field) is None
             }
@@ -1002,7 +1097,8 @@ class Manager:
                         legacy.model_dump_json(exclude={
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
                             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-                            "codeContext", "codeContextPath", "testSummary", "coachAction", "projectDigestVersion",
+                            "codeContext", "codeContextPath", "testSummary", "coachAction",
+                            "projectDigestVersion", "practiceState",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -1044,7 +1140,7 @@ class Manager:
                     or body.question is not None or body.version != 1
                     or body.teachingStyle is not None or body.codeContext is not None
                     or body.codeContextPath is not None or body.testSummary is not None
-                    or body.references or body.includeFullProjectDigest
+                    or body.references or body.includeFullProjectDigest or body.practiceState is not None
                 ):
                     raise HTTPException(422, "图谱关系解释仅接受指定关系参数")
                 relation = relation_for(self, body.relation)
@@ -1231,8 +1327,29 @@ class Manager:
                         "markdown": cropped_md,
                         "truncated": was_truncated,
                     }
+            is_course_run = body.node is None and body.graph is None and relation is None and not checking
+            learner_pack_id = (
+                body.node.packId
+                if body.node is not None
+                else body.graph.packId
+                if body.graph is not None
+                else course.manifest.knowledgePack
+                if is_course_run
+                else None
+            )
+            learner_context = (
+                None
+                if (relation is not None or checking)
+                else self._build_learner_context(
+                    body,
+                    course,
+                    is_course=is_course_run,
+                    pack_id=learner_pack_id,
+                )
+            )
             (
                 referenced_context,
+                learner_context,
                 auto_code,
                 test_summary,
                 lesson_context,
@@ -1241,6 +1358,7 @@ class Manager:
                 project_context,
             ) = _apply_dynamic_context_budget(
                 referenced_context=referenced_context,
+                learner_context=learner_context,
                 code_context=auto_code,
                 test_summary=test_summary,
                 lesson_context=lesson_context,
@@ -1258,6 +1376,7 @@ class Manager:
                 **({"teachingStyle": effective_style} if not relation and not checking else {}),
                 **({"stepIndex": step_index} if step_index is not None else {}),
                 **({"referencedContext": referenced_context} if referenced_context else {}),
+                **({"learnerContext": learner_context} if learner_context else {}),
                 **({"codeContext": auto_code} if auto_code else {}),
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
                 **({"coachAction": body.coachAction} if body.coachAction else {}),

@@ -68,8 +68,8 @@ test("Pi uses the selected model and registered skill text without ambient resou
     assert.ok(model);
     const { session } = await createTeachingSession(cmd, root, runtime, model, tools);
     try {
-      assert.deepEqual(session.getActiveToolNames(), ["current_lesson"]);
-      await runPrompt(session, cmd, ["current_lesson"], signal, emit);
+      assert.deepEqual(session.getActiveToolNames(), []);
+      await runPrompt(session, cmd, [], signal, emit);
       assert.deepEqual(frames.find(([type]) => type === "usage")?.[1], {
         usage: { input: 13, output: 5, cacheRead: 1, cacheWrite: 0 },
         cost: null,
@@ -113,7 +113,7 @@ test("Pi uses the selected model and registered skill text without ambient resou
   assert.match(requests.at(-1).system, /unknown_tool:convert/);
   assert.equal(requests.length, 11);
   for (const { system, messages, tools } of requests) {
-    assert.deepEqual(tools, ["current_lesson"]);
+    assert.deepEqual(tools, []);
     const prompt = JSON.stringify({ system, messages });
     assert.ok(!prompt.includes(root.replaceAll("\\", "/")) && !prompt.includes(JSON.stringify(root).slice(1, -1)));
     assert.doesNotMatch(JSON.stringify({ system, messages }), /P4_(UNTRUSTED_SKILL|AMBIENT_CONTEXT|FIXTURE_SERVER_CREDENTIAL)|SKILL\.md/);
@@ -126,4 +126,68 @@ test("Pi uses the selected model and registered skill text without ambient resou
     }));
     await writeFile(join(output, "pi-inputs.json"), JSON.stringify(inputs, null, 2));
   }
+});
+
+test("P24-A3 lessonTools removes current_lesson, keeps exercise_feedback for non-disk exercises, and fails closed on unauthorized tools", async () => {
+  const signal = new AbortController().signal;
+  const emit = async () => {};
+  const base = {
+    v: 1,
+    type: "start",
+    runId: "r-tools",
+    requestId: "req-tools",
+    mode: "real",
+    exercise: false,
+    question: "说明当前步骤",
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      objective: "追踪调用结果",
+      file: "loop.py",
+      version: 1,
+      selection: "",
+    },
+  };
+
+  assert.deepEqual(lessonTools(base, signal, emit).map((t) => t.name), []);
+  assert.deepEqual(
+    lessonTools({ ...base, exercise: true, context: { ...base.context, disk: { revision: "r1", tutorMode: "guided", dirty: false } } }, signal, emit).map((t) => t.name),
+    [],
+  );
+  assert.deepEqual(
+    lessonTools({ ...base, exercise: true, context: { ...base.context, relation: { id: "e1", graphVersion: "1", source: { id: "a", title: "A" }, target: { id: "b", title: "B" }, kind: "uses", label: "使用", reason: "r", citations: [] } } }, signal, emit).map((t) => t.name),
+    [],
+  );
+  assert.deepEqual(
+    lessonTools({ ...base, exercise: true, graphContext: { packId: "agent-development", packTitle: "Agent 开发", packSummary: "", neighbors: [] } }, signal, emit).map((t) => t.name),
+    [],
+  );
+  assert.deepEqual(
+    lessonTools({ ...base, exercise: true }, signal, emit).map((t) => t.name),
+    ["exercise_feedback"],
+  );
+
+  // Legacy current_lesson or any unauthorized tool must fail closed with tool_policy.
+  const fakeSession = (activeTools) => ({
+    sessionId: "s-policy",
+    getActiveToolNames: () => activeTools,
+    subscribe: () => () => {},
+    prompt: async () => {},
+    waitForIdle: async () => {},
+  });
+  await assert.rejects(
+    runPrompt(fakeSession(["current_lesson"]), base, [], signal, emit),
+    /tool_policy/,
+  );
+  await assert.rejects(
+    runPrompt(
+      fakeSession(["current_lesson"]),
+      { ...base, context: { ...base.context, disk: { revision: "r1", tutorMode: "guided", dirty: false } } },
+      ["current_lesson"],
+      signal,
+      emit,
+    ),
+    /tool_policy/,
+  );
 });

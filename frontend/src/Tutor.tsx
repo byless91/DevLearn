@@ -46,6 +46,12 @@ export interface TutorProps {
   autoCodeContext?: string;
   autoCodePath?: string;
   check?: CheckResult;
+  practiceState?: {
+    attempts: number;
+    helpCount: number;
+    streak: number;
+    failedLabel?: string;
+  };
   onClearSelection?: () => void;
   version: number;
   title?: string;
@@ -702,6 +708,26 @@ export function Tutor(props: TutorProps) {
       const includeFullDigest = Boolean(
         !relation && !props.showingGraph && props.projectDigest && props.includeFullProjectDigest,
       );
+      const outgoingPracticeState: components["schemas"]["PracticeState"] | undefined = (() => {
+        if (relation || isNode || props.showingGraph || props.disk || !validCheck) return undefined;
+        const attempts = Math.min(999, Math.max(0, props.practiceState?.attempts ?? 0));
+        const helpCount = Math.min(999, Math.max(0, props.practiceState?.helpCount ?? 0));
+        const streak = Math.min(999, Math.max(0, props.practiceState?.streak ?? 0));
+        const hintLevel = Math.min(
+          4,
+          Math.max(0, diagnostic ? diagnostic.level : (target?.result === validCheck ? target.level : 0)),
+        );
+        const rawLabel = props.practiceState?.failedLabel?.trim();
+        const failedLabel = streak > 0 && rawLabel ? rawLabel.slice(0, 120) : undefined;
+        if (!attempts && !helpCount && !streak && !hintLevel) return undefined;
+        return {
+          attempts,
+          helpCount,
+          streak,
+          hintLevel,
+          ...(failedLabel ? { failedLabel } : {}),
+        };
+      })();
       const payload = relation
         ? {
           key: crypto.randomUUID(),
@@ -758,6 +784,7 @@ export function Tutor(props: TutorProps) {
                 ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
               } : {}),
               ...(summary ? { testSummary: summary } : {}),
+              ...(outgoingPracticeState ? { practiceState: outgoingPracticeState } : {}),
               ...(coachAction ? { coachAction } : {}),
             };
       const created: TutorReply = await api("/runs", payload);

@@ -47,18 +47,7 @@ export async function feedback(
 }
 export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
   if (cmd.context.relation || cmd.graphContext) return [];
-  const lesson = defineTool({
-    name: "current_lesson",
-    label: "当前学习目标",
-    description: "读取当前内置练习目标",
-    parameters: Type.Object({}),
-    async execute() {
-      return {
-        content: [{ type: "text", text: cmd.context.objective }],
-        details: {},
-      };
-    },
-  });
+  if (!cmd.exercise || cmd.context.disk) return [];
   const exercise = defineTool({
     name: "exercise_feedback",
     label: "内置反馈",
@@ -73,5 +62,5 @@ export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
       };
     },
   });
-  return cmd.exercise && !cmd.context.disk ? [lesson, exercise] : [lesson];
+  return [exercise];
 }

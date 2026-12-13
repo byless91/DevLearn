@@ -146,6 +146,7 @@ export interface Start {
   skillVersion?: string;
   author?: AuthorPrompt;
   referencedContext?: ReferencedContextItem[];
+  learnerContext?: string;
   projectContext?: ProjectContext;
   lessonContext?: LessonContext;
   nodeContext?: NodeContext;
@@ -324,6 +325,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
           teachingStyle: cmd.teachingStyle,
           skillVersion: cmd.skillVersion,
           referencedContext: cmd.referencedContext,
+          learnerContext: cmd.learnerContext,
         }),
         ...skillHint,
       ];

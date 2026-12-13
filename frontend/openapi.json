@@ -6403,6 +6403,53 @@
         ],
         "title": "PersonalNote"
       },
+      "PracticeState": {
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Attempts",
+            "default": 0
+          },
+          "helpCount": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Helpcount",
+            "default": 0
+          },
+          "streak": {
+            "type": "integer",
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Streak",
+            "default": 0
+          },
+          "hintLevel": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Hintlevel",
+            "default": 0
+          },
+          "failedLabel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failedlabel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PracticeState"
+      },
       "Preferences": {
         "properties": {
           "provider": {
@@ -7541,6 +7588,16 @@
               }
             ],
             "title": "Testsummary"
+          },
+          "practiceState": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PracticeState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

@@ -172,6 +172,7 @@ class Delta(Payload):
 
 
 class Tool(Payload):
+    # Retain "current_lesson" for backward-compatible deserialization of historical SQLite runs rows.
     name: Literal["exercise_feedback", "current_lesson"]
     stage: Literal["tool_execution_start", "tool_execution_end"]
     callId: str | None = None

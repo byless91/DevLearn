@@ -1383,6 +1383,17 @@ export function Workspace() {
     ? "代码已修改，需重新测试"
     : checked?.left ? "已切换章节，需重新测试" : "";
   const currentLessonCheck = staleCheck ? undefined : pageCheck?.result;
+  const currentPracticeState = !binding && !staleCheck && currentLessonCheck && pageCheck?.practice
+    ? {
+        attempts: pageCheck.practice.attempts,
+        helpCount: pageCheck.practice.helpCount,
+        streak: pageCheck.practice.streak,
+        failedLabel:
+          pageCheck.practice.failedIndex >= 0
+            ? currentLessonCheck.cases[pageCheck.practice.failedIndex]?.name
+            : undefined,
+      }
+    : undefined;
 
   const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
   const selectionScopeKey = nodeStudyActive && nodeStudyTarget
@@ -1996,6 +2007,7 @@ export function Workspace() {
           autoCodeContext={autoCodeInfo.context}
           autoCodePath={autoCodeInfo.path}
           check={currentLessonCheck}
+          practiceState={currentPracticeState}
           onClearSelection={() => setSelected((prev) => ({ ...prev, selection: "" }))}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onPracticeHelp={(result) => {
