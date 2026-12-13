@@ -1303,6 +1303,19 @@ summary { color: var(--muted); cursor: pointer; }
   background: var(--surface);
 }
 @media (min-width: 851px) {
+  .graph-canvas-top, .graph-stage .graph-canvas-dock {
+    box-shadow: 0 2px 6px rgba(24,24,27,.04);
+  }
+  .graph-canvas-top button:not(:hover, [aria-expanded=true], [aria-pressed=true]),
+  .graph-legend .graph-legend-chip[aria-pressed=false]:not(:hover),
+  .graph-results .actions button[aria-pressed=false]:not([data-mastered], :hover) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .graph-canvas-top .graph-search-input { border-color: var(--field-line); }
+  .graph-results summary { width: fit-content; color: var(--accent-strong); padding-block: 5px; }
+  .graph-results .actions { margin-top: 5px; gap: 4px; }
   .shell:not([data-view="graph-wide"]) .graph-search-input {
     width: 118px;
     min-width: 96px;
@@ -2127,6 +2140,24 @@ summary { color: var(--muted); cursor: pointer; }
   border-style: dashed;
   background: var(--canvas);
   box-shadow: none;
+}
+@media (min-width: 851px) {
+  .content-page-head h1 { font-size: 32px; }
+  .content-head-actions button:not(.primary,:hover,[aria-expanded=true]) {
+    color: var(--accent-strong);
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .content-group .course-row-actions .primary { padding-inline: 18px; }
+  .content-group .pack-list li.content-card:has(.action-menu) {
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 0;
+  }
 }
 .content-card-main {
   min-width: 0;

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useDesktop } from "./ActionMenu";
 import { api } from "./api";
 import { CheckResultCard, ExercisePanel, type CheckCase, type CheckResult } from "./ExercisePanel";
 import { extractProgressiveHints, LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
@@ -328,7 +329,7 @@ export function LessonPane({
   const [isWide, setIsWide] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1280px)").matches : true,
   );
-  const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 851px)").matches);
+  const desktop = useDesktop();
   const [taskExpanded, setTaskExpanded] = useState(false);
   const [codeFullscreen, setCodeFullscreen] = useState(false);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
@@ -359,15 +360,10 @@ export function LessonPane({
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
-    const workbench = window.matchMedia("(min-width: 851px)");
-    const sync = () => { setIsWide(query.matches); setDesktop(workbench.matches); };
+    const sync = () => setIsWide(query.matches);
     sync();
     query.addEventListener("change", sync);
-    workbench.addEventListener("change", sync);
-    return () => {
-      workbench.removeEventListener("change", sync);
-      query.removeEventListener("change", sync);
-    };
+    return () => query.removeEventListener("change", sync);
   }, []);
 
   useEffect(() => {

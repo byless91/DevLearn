@@ -338,7 +338,7 @@ type Props = {
   explain: (relation: { id: string; graphVersion: string; graphId?: string }) => void;
   onContextChange?: (context: GraphMentorContext | undefined) => void;
   onCloneZone?: (sourceId: string) => Promise<void>;
-  onExportZone?: (zoneId: string) => void;
+  onExportZone?: (zoneId: string, trigger: HTMLElement | null) => void;
   onZoneUpdated?: (updated: Knowledge) => void;
   onOpenNode?: (packId: string, nodeId: string) => void;
   zoneCourses?: { id: string; title: string }[];
@@ -1132,7 +1132,7 @@ export function Graph({
                       className="graph-zone-menu-item"
                       onClick={() => {
                         setZoneMenuOpen(false);
-                        onExportZone(data.packId);
+                        onExportZone(data.packId, zoneMenuButtonRef.current);
                       }}
                     >
                       导出专区包

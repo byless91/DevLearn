@@ -477,6 +477,11 @@ async function verifyNativeZoom(page, service) {
       assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
       const capture = await context.newCDPSession(zoom);
       await writeFile(join(screenshots, "read-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      await button(zoom, "课程与内容").press("Enter");
+      await verifyZoneMenu(zoom, async () => {
+        assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
+        await writeFile(join(screenshots, "catalog-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      });
       console.log("P23 Edge native 125% and keyboard passed");
       return;
     }
@@ -2543,6 +2548,7 @@ async function verifyWorkbench(service) {
   await button(page, "课程与内容").click();
   const p16ZonesSection = page.getByRole("region", { name: "学习专区列表" });
   const p16AgentZoneRow = p16ZonesSection.locator(".course-row").filter({ hasText: "Agent 开发" }).first();
+  await p16AgentZoneRow.locator(".action-menu summary").click();
   await button(p16AgentZoneRow, "导出专区包").click();
   await exportDialog.waitFor();
   await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
@@ -2687,6 +2693,7 @@ async function verifyWorkbench(service) {
     .locator(".course-row")
     .filter({ hasText: "Vibe Coding（我的副本）（导入副本）" })
     .first();
+  await importedZoneRow.locator(".action-menu summary").click();
   await button(importedZoneRow, "复制为我的专区").click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   const clonedImportedZoneId = await zoneSelect.inputValue();
@@ -2707,6 +2714,7 @@ async function verifyWorkbench(service) {
     .locator(".course-row")
     .filter({ has: exactImportedTitle })
     .first();
+  await cascadeTargetRow.locator(".action-menu summary").click();
   await button(cascadeTargetRow, "删除专区").click();
   const cascadeConfirm = cascadeTargetRow.getByRole("group", { name: "确认删除专区" });
   await cascadeConfirm.waitFor();
@@ -2722,6 +2730,7 @@ async function verifyWorkbench(service) {
     .locator(".course-row")
     .filter({ hasText: "当前专区" })
     .first();
+  await activeClonedRow.locator(".action-menu summary").click();
   await button(activeClonedRow, "删除专区").click();
   const simpleConfirm = activeClonedRow.getByRole("group", { name: "确认删除专区" });
   await simpleConfirm.waitFor();
@@ -3092,6 +3101,37 @@ async function pasteCode(page, editorHost, code) {
   }, code.replaceAll("\r\n", "\n"));
 }
 
+async function verifyExportFocus(page, action, trigger) {
+  await action.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "导出专区包" });
+  await dialog.locator("h2:focus").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  await trigger.and(page.locator(":focus")).waitFor({timeout:2500});
+  console.log("Export returned focus to", await trigger.evaluate(el => el.getAttribute("aria-label") || el.innerText));
+}
+
+async function verifyZoneMenu(page, capture) {
+  const zone = page.getByRole("region",{ name:"学习专区列表" }).locator(".course-row").filter({hasText:"Agent 开发"}).first();
+  const more = zone.locator(".action-menu summary");
+  await more.press("Enter");
+  await page.keyboard.press("Tab");
+  const first = button(zone, "导出专区包");
+  await first.waitFor();
+  assert.ok(await first.evaluate(el => el === document.activeElement));
+  assert.ok(await button(zone, "复制为我的专区").evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
+  }));
+  await capture();
+  await page.keyboard.press("Escape");
+  assert.ok(await more.evaluate(el => el === document.activeElement && !el.parentElement.open));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await first.evaluate(el => el === document.activeElement));
+  await verifyExportFocus(page, first, more);
+}
+
 async function verifyProjectReading(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(8000);
@@ -3241,6 +3281,27 @@ async function verifyProjectReading(service) {
   await click("确认清除");
   await panel.getByText("已清除本机缓存。").waitFor();
   assert.equal(await digest(),null);
+  await button(page, "知识关系图谱").press("Enter");
+  await button(page, "适应视图").waitFor();
+  const list = page.locator(".graph-results");
+  await list.locator("summary").press("Enter");
+  await button(list,"会话").press("Enter");
+  await page.locator(".graph-detail h2").getByText("会话", {exact:true}).waitFor();
+  assert.equal(await button(list,"会话").getAttribute("aria-pressed"), "true");
+  await shot("graph-keyboard");
+  const graphMore = page.locator(".graph-zone-menu-trigger");
+  await graphMore.press("Enter");
+  await verifyExportFocus(page, page.getByRole("menuitem", {name:"导出专区包"}), graphMore);
+  await page.setViewportSize({width:1280,height:860});
+  await button(page,"打开图谱导师").press("Enter");
+  await page.locator(".mentor .tutor:visible").waitFor();
+  await shot("graph-tutor");
+  await button(page,"课程与内容").press("Enter");
+  await verifyZoneMenu(page, () => shot("catalog-menu"));
+  await page.setViewportSize({width:1440,height:960});
+  await shot("catalog");
+  await button(page, "继续学习").press("Enter");
+  await button(page, "打开 loop.py").waitFor();
   await verifyNativeZoom(page, service);
   console.log("P23 project preview, late cancel, failure, discard, replacement, reference reset and clear passed",writes);
   await page.context().close();

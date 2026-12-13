@@ -962,9 +962,8 @@ export function Workspace() {
     requestAnimationFrame(() => zoneDialogTrigger.current?.focus({ preventScroll: true }));
   }
 
-  function openExportZoneDialog(zoneId: string) {
-    const focused = document.activeElement;
-    exportDialogTrigger.current = focused instanceof HTMLElement ? focused : null;
+  function openExportZoneDialog(zoneId: string, trigger: HTMLElement | null) {
+    exportDialogTrigger.current = trigger;
     setExportZoneId(zoneId);
   }
 

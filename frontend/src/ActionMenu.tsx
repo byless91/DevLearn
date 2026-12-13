@@ -1,4 +1,16 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+
+export function useDesktop() {
+  const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 851px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 851px)");
+    const sync = () => setDesktop(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  return desktop;
+}
 
 // Native disclosure: Tab follows the buttons in document order, Escape returns to the summary.
 export function ActionMenu({ label, children }: { label: string; children: ReactNode }) {

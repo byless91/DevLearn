@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ActionMenu, useDesktop } from "./ActionMenu";
 import { api } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
@@ -39,8 +40,9 @@ export function LocalContent({
   onOpenCreateZone: () => void;
   onCloneZone: (id: string) => Promise<void>;
   onRemoveZone: (zone: ZoneSummary, cascade?: boolean) => Promise<void>;
-  onExportZone: (zoneId: string) => void;
+  onExportZone: (zoneId: string, trigger: HTMLElement) => void;
 }) {
+  const desktop = useDesktop();
   const [bundleImportOpen, setBundleImportOpen] = useState(false);
   const [bundleImportBusy, setBundleImportBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -252,7 +254,7 @@ export function LocalContent({
         </div>
         <div className="content-head-actions">
           <button
-            className="primary"
+            className={desktop && courses.length ? undefined : "primary"}
             id="new-reading-course"
             disabled={draftBusy}
             onClick={() => void editDraft()}
@@ -528,6 +530,45 @@ export function LocalContent({
             const confirmingPack = Boolean(importedPack && confirmPackId === importedPack.id);
             const confirmingZone = zone.zoneKind === "custom" && confirmZoneId === zone.id;
             const badgeLabel = zone.zoneKind === "builtin" ? "内置专区" : zone.zoneKind === "custom" ? "自建专区" : "已导入";
+            const actions = (
+              <>
+                <button type="button" disabled={busy} onClick={event => {
+                  const button = event.currentTarget;
+                  onExportZone(zone.id, button.closest(".action-menu")?.querySelector("summary") ?? button);
+                }}>
+                  导出专区包
+                </button>
+                <button type="button" disabled={busy} onClick={() => void handleCloneZone(zone)}>
+                  复制为我的专区
+                </button>
+                {zone.zoneKind === "custom" && (
+                  <button
+                    type="button"
+                    className="danger-ghost"
+                    disabled={busy}
+                    aria-expanded={confirmingZone}
+                    onClick={() => {
+                      setError("");
+                      setZoneDeleteError("");
+                      setConfirmZoneId(confirmingZone ? undefined : zone.id);
+                    }}
+                  >
+                    删除专区
+                  </button>
+                )}
+                {importedPack && (
+                  <button
+                    type="button"
+                    className="danger-ghost"
+                    disabled={busy}
+                    aria-expanded={confirmingPack}
+                    onClick={() => { setError(""); setConfirmPackId(confirmingPack ? undefined : importedPack.id); }}
+                  >
+                    移除知识包
+                  </button>
+                )}
+              </>
+            );
             return (
               <li className="course-row content-card" key={zone.id}>
                 <div className="content-card-main">
@@ -545,38 +586,7 @@ export function LocalContent({
                   <button onClick={() => openGraph(zone.id)}>
                     {zone.zoneKind === "imported" ? "打开知识包" : "进入图谱"}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => onExportZone(zone.id)}>
-                    导出专区包
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => void handleCloneZone(zone)}>
-                    复制为我的专区
-                  </button>
-                  {zone.zoneKind === "custom" && (
-                    <button
-                      type="button"
-                      className="danger-ghost"
-                      disabled={busy}
-                      aria-expanded={confirmingZone}
-                      onClick={() => {
-                        setError("");
-                        setZoneDeleteError("");
-                        setConfirmZoneId(confirmingZone ? undefined : zone.id);
-                      }}
-                    >
-                      删除专区
-                    </button>
-                  )}
-                  {importedPack && (
-                    <button
-                      type="button"
-                      className="danger-ghost"
-                      disabled={busy}
-                      aria-expanded={confirmingPack}
-                      onClick={() => { setError(""); setConfirmPackId(confirmingPack ? undefined : importedPack.id); }}
-                    >
-                      移除知识包
-                    </button>
-                  )}
+                  {desktop ? <ActionMenu label={zone.title + " · 更多操作"}>{actions}</ActionMenu> : actions}
                 </div>
                 {confirmingZone && (() => {
                   const zoneCourses = allCourses.filter(
