@@ -2,7 +2,7 @@
 
 **目标**　让 AI 导师在真实学习对话中“看得见学习者当前卡点、长对话压缩后不失忆、迁移题能顺着错误回答追问纠偏”，并建立一套轻量可重复的教学质量评测集，先离线校验契约、再经授权做一轮小规模真实模型实测调优，验证 DevLearn 能否真正帮助学习者学会知识。
 
-**状态**　2026-12-14 用户签核 [P23](P23_TASKS.md) 后认可本阶段融合方向，已完成前置调研与 Pi 1.6.0 接口核验，并正式批准按本方案实施（实施批准基线 `eeac0ba`）。按 A → B → C 顺序完成离线实现与独立复验，进入 D 组真实模型评测前再单独请用户确认授权；可选 2.6（折叠上下文明细）暂不强加，待 D 组复盘时按需评估。
+**状态**　2026-12-14 用户签核 [P23](P23_TASKS.md) 后认可本阶段融合方向，已完成前置调研与 Pi 1.6.0 接口核验，并正式批准按本方案实施（实施批准基线 `eeac0ba`）。**A–C 组（`3aa5b08`、`6388d20`、`e67a824`）已全部交付并通过离线独立复验**；现待用户确认是否单独授权运行 D 组 1 轮真实模型评测（尚未签核）。可选 2.6（折叠上下文明细）暂未纳入，待 D 组复盘时按需评估。
 
 ---
 
@@ -104,3 +104,17 @@
   2. **提示词膨胀稀释注意力**：`learnerContext` 严控 ≤ 400 字符，`SKILL.md` 严控 ≤ 4 KiB，D 组以实测为准做减法而非只增不减。
   3. **真实评测费用与隐私风险**：评测脚本默认强制离线，真实调用必须显式开关与人工授权，报告只落本机 `test-results/p24/` 且脱敏，严禁提交到仓库。
   4. **旧测试耦合 `"1.0.0"` 与 `"current_lesson"`**：A3、B1 同步核对并更新 `test/teaching-settings.test.mjs`、`test/session.test.mjs`、`test/test_tutor_settings.py` 与 `test/author_browser.mjs`，不静默跳过安全用例。
+
+---
+
+## 2026-12-14 A–C 组交付与离线独立复验
+
+三组提交均保持零新增运行依赖、零 SQLite 表结构迁移（仍为 `v14`）、零 D-01 JSONL 协议帧类型变更，所有自动化验证 100% 离线（未设置 `DEVLEARN_TEST_REAL` / `DEVLEARN_EVAL_LIVE`）。
+
+| 组别与提交 | 交付内容与独立复验结果 |
+|---|---|
+| **A　`3aa5b08`** | `backend/app/runs.py` 新增严格校验 `PracticeState` 与只读 `_build_learner_context`（汇总 `progress`、`node_mastery` 与前端 `PageCheck.practice` + 提示级数，≤400 字符、绝不读取 `knowledge_notes`）；`Workspace.tsx` / `Tutor.tsx` 上报非过期练习状态；`agent/src/session.ts` 新增 `<learner_state>` 动态注入（排在 `referenced` 之后、`code/test/lesson` 之前，不落入 Pi `.jsonl`）、在 `createTeachingSession` 注册 Pi 1.6.0 `session_before_compact` 6 段学习摘要（`createAuthorSession` 不注册，异常安全回退）；`agent/src/tools.ts` 移除冗余 `current_lesson`（保留 `exercise_feedback` 授权与 `contracts.py` 历史兼容）。独立复验：`pnpm.cmd build`、`openapi-typescript --check`、Node 单测 40/40 通过（含本机桩 4096 窗口 6 段压缩与 500 故障存活）、`pytest` 26 passed / 1 skipped。 |
+| **B　`6388d20`** | `content/skills/guided-hints/SKILL.md` 升级为 `1.1.0`（正文 1,587 字节，含通用/排错/读代码/概念关系/迁移题追问 5 节），`tutor_settings.py` 与 `session.ts` 同步版本校验并自动隔离 `1.0.0` 旧会话；`runs.py`、`index.ts`、`session.ts` 与 `Tutor.tsx` 扩展 `coachAction: "transfer_answer"`，复用既有 `prediction === validCheck` 态实现输入框直接作答、多轮反问纠偏（真实策略注入内部核对要点与不泄密约束，离线提供 5 章确定性自检追问）、失败/取消保稿保态、不写完成进度或已学徽章，对空问题/失败摘要/无效步骤返回 422。独立复验：构建与 OpenAPI 校验通过、Node 单测 41/41 通过、`pytest` 25 passed / 1 skipped、Edge `--p22` 通过并审阅 `test-results/p24/p24b-check/transfer-answer-1.png`。 |
+| **C　`e67a824`** | 新增 `test/eval/cases.json`（14 条结构化场景，覆盖 Mini Agent 全部 5 章 `messages`/`loop`/`tools`/`guardrails`/`context` 与全部 5 类场景及 4 项硬 rubric）、`test/eval/run_eval.mjs`（隔离临时目录、默认 100% 离线契约与本机桩 6 段压缩校验；`--live` 强制要求 `--confirm-live` + `DEVLEARN_EVAL_LIVE=1` 双锁授权且全链路密钥脱敏）与 `test/eval/eval.test.mjs`。独立复验：`node test/eval/run_eval.mjs` 退出 0（14/14 PASS，含 `compaction-loop-long-session OK(6段)`）；`node --test test/eval/eval.test.mjs` 退出 0（4/4 PASS，含未授权零 HTTP 拦截与本机桩报告密钥清洗校验）。 |
+
+**当前边界与下一步**：截至 `e67a824` 尚未发起任何外网真实模型调用，P24 尚未进入最终签核。进入 **D 组（实测调优与策略收敛）** 前，需用户明确决定：① 是否授权使用指定 OpenAI 兼容模型/本机 Ollama 运行 1 轮 `test/eval/run_eval.mjs --live --confirm-live` 生成本机 `test-results/p24/eval-report.md` 并据此做定向调优；或 ② 暂不做外网真实调用，转入全量回归并按离线边界收尾。
