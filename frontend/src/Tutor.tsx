@@ -1,4 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react";
+import { formatTestSummary } from "./LessonPane";
+import type { CheckCase, CheckResult } from "./ExercisePanel";
 import { api, errorMessage } from "./api";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
@@ -42,8 +44,7 @@ export interface TutorProps {
   selectionSource?: "editor" | "reading";
   autoCodeContext?: string;
   autoCodePath?: string;
-  testSummary?: string;
-  testPassed?: boolean;
+  check?: CheckResult;
   onClearSelection?: () => void;
   version: number;
   title?: string;
@@ -65,7 +66,7 @@ type SessionResetResponse = components["schemas"]["SessionResetResponse"];
 
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
-  ask: (question: string, selectionOverride?: string) => void;
+  ask: (result: CheckResult, item: CheckCase) => void;
   focusInput: () => void;
 }
 
@@ -150,6 +151,7 @@ export function Tutor(props: TutorProps) {
   >(null);
   const [refActiveIndex, setRefActiveIndex] = useState(0);
   const [dismissedAutoCode, setDismissedAutoCode] = useState<Record<string, boolean>>({});
+  const [target, setTarget] = useState<{ result: CheckResult; item: CheckCase }>();
   const [includeTest, setIncludeTest] = useState(true);
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
@@ -201,8 +203,16 @@ export function Tutor(props: TutorProps) {
     !isNode && !props.showingGraph && !props.selection.trim()
     && props.autoCodeContext?.trim() && !dismissedAutoCode[lessonContextKey],
   );
-  useEffect(() => setIncludeTest(true), [lessonContextKey, props.testSummary]);
-  const testSummary = !isNode && !props.showingGraph && includeTest ? props.testSummary?.trim().slice(0, 1200) : undefined;
+  useEffect(() => {
+    setTarget(undefined);
+    setIncludeTest(true);
+  }, [lessonContextKey, props.check, props.disk?.revision, props.disk?.dirty]);
+  const validCheck = props.disk
+    ? !props.disk.dirty && target?.result.revision === props.disk.revision ? target?.result : undefined
+    : props.check;
+  const focused = target?.result === validCheck ? target?.item : undefined;
+  const testSummary = !isNode && !props.showingGraph && includeTest && validCheck
+    ? formatTestSummary(validCheck, focused) : undefined;
   const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
   const validProjectFilePaths = new Set((props.projectDigest?.files ?? []).map((item) => item.path));
   const activeRefs = (selectedRefsByScope[canonicalScope] ?? []).filter((item) =>
@@ -527,6 +537,7 @@ export function Tutor(props: TutorProps) {
               ...(props.project === "mini-agent" ? {} : { project: props.project }),
             };
       const result: SessionResetResponse = await api("/sessions/reset", body);
+      setTarget(undefined);
       scopeEpochs.current[result.scope] = result.sessionEpoch;
       setThreads((previous) => ({ ...previous, [result.scope]: [] }));
       setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
@@ -626,13 +637,22 @@ export function Tutor(props: TutorProps) {
     return false;
   }
 
-  async function send(relation?: RelationRef, overrideQuestion?: string, selectionOverride?: string) {
-    const outgoing = (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
-    if (!relation && selectionOverride === undefined && selectionTooLong) return;
-    const outgoingSelection = selectionOverride ?? props.selection;
-    const fromInput = !relation && overrideQuestion === undefined;
+  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: { result: CheckResult; item: CheckCase }) {
+    const summary = diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
+    const outgoing = diagnostic
+      ? summary ? `请帮我排查用例「${Array.from(diagnostic.item.name).slice(0, 150).join("")}」，先核对结果差异。`
+        : "本轮没有附带测试结果。请告诉我排查还需要哪些信息。"
+      : (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
+    if (!relation && selectionTooLong) return;
+    const outgoingSelection = props.selection;
+    const fromInput = !relation && !diagnostic && overrideQuestion === undefined;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
+    if (diagnostic) {
+      if (props.disk ? props.disk.dirty || props.disk.revision !== diagnostic.result.revision
+        : diagnostic.result !== props.check) return;
+      setTarget(diagnostic);
+    }
     setBusy(true);
     setRefPicker(null);
     fail("");
@@ -709,7 +729,7 @@ export function Tutor(props: TutorProps) {
                 codeContext: props.autoCodeContext!.slice(0, 2048),
                 ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
               } : {}),
-              ...(testSummary ? { testSummary } : {}),
+              ...(summary ? { testSummary: summary } : {}),
             };
       const created: TutorReply = await api("/runs", payload);
       if (fromInput) {
@@ -731,7 +751,7 @@ export function Tutor(props: TutorProps) {
 
   useImperativeHandle(props.ref, () => ({
     explain: (relation) => { void send(relation); },
-    ask: (question, selectionOverride) => { void send(undefined, question, selectionOverride); },
+    ask: (result, item) => { void send(undefined, undefined, { result, item }); },
     focusInput: () => { textareaRef.current?.focus(); },
   }));
 
@@ -887,7 +907,7 @@ export function Tutor(props: TutorProps) {
           testSummary={testSummary}
           onUseProjectIndex={props.onUseProjectIndex}
           onDismissTest={() => setIncludeTest(false)}
-          testPassed={isNode || props.showingGraph ? undefined : props.testPassed}
+          testPassed={isNode || props.showingGraph ? undefined : validCheck?.passed}
           nodeContext={props.nodeContext}
           projectDigest={props.showingGraph ? null : props.projectDigest}
           includeFullProjectDigest={props.includeFullProjectDigest}

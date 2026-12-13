@@ -20,7 +20,7 @@ type Props = {
   headerControls?: ReactNode;
   onEdit: () => void;
   completion: ReactNode;
-  onAskTutor?: (item: CheckCase) => void;
+  onAskTutor?: (result: CheckResult, item: CheckCase) => void;
 };
 
 function CheckCaseDiff({ item }: { item: CheckCase }) {
@@ -70,7 +70,7 @@ export function CheckResultCard({
   nextChapterNumber?: number;
   onComplete?: () => void;
   onNextChapter?: () => void;
-  onAskTutor?: (item: CheckCase) => void;
+  onAskTutor?: (result: CheckResult, item: CheckCase) => void;
 }) {
   if (!running && !error && !result) return null;
   const passedCount = result ? result.cases.filter((item) => item.passed).length : 0;
@@ -123,7 +123,7 @@ export function CheckResultCard({
                       type="button"
                       className="check-ask-tutor-btn"
                       disabled={busyTutor}
-                      onClick={() => onAskTutor(item)}
+                      onClick={() => onAskTutor(result, item)}
                     >
                       问导师排查
                     </button>
@@ -286,12 +286,12 @@ export function ExercisePanel(props: Props) {
               {item.passed ? "通过" : "未通过"} · {item.name}
               {item.detail && <small> · {item.detail}</small>}
             </span>
-            {!item.passed && props.onAskTutor && (
+            {checked && !item.passed && props.onAskTutor && (
               <button
                 type="button"
                 className="check-ask-tutor-btn"
                 disabled={busyTutor}
-                onClick={() => props.onAskTutor!(item)}
+                onClick={() => props.onAskTutor!(checked, item)}
               >
                 问导师排查
               </button>

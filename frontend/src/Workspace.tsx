@@ -16,7 +16,6 @@ import {
   clearScratch,
   ensureScratchBuffer,
   extractAutoCodeContext,
-  formatTestSummary,
   isPlainReadingCourse,
   LessonPane,
   type Binding,
@@ -1358,8 +1357,6 @@ export function Workspace() {
     ? "代码已修改，需重新测试"
     : checked?.left ? "已切换章节，需重新测试" : "";
   const currentLessonCheck = staleCheck ? undefined : pageCheck?.result;
-  const currentTestSummary = currentLessonCheck ? formatTestSummary(currentLessonCheck) : undefined;
-  const currentTestPassed = currentLessonCheck?.passed;
 
   const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
   const selectionScopeKey = nodeStudyActive && nodeStudyTarget
@@ -1875,9 +1872,9 @@ export function Workspace() {
             onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onOpenNodeStudy={openNodeStudy}
-            onAskTutor={(question, selectionOverride) => {
+            onAskTutor={(result, item) => {
               setPanel("导师");
-              tutor.current?.ask(question, selectionOverride);
+              tutor.current?.ask(result, item);
             }}
             onQuoteToTutor={quoteToTutor}
             onChooseWorkspace={chooseWorkspace}
@@ -1944,8 +1941,7 @@ export function Workspace() {
           selectionSource={selected.key === selectionScopeKey ? selected.source : undefined}
           autoCodeContext={autoCodeInfo.context}
           autoCodePath={autoCodeInfo.path}
-          testSummary={currentTestSummary}
-          testPassed={currentTestPassed}
+          check={currentLessonCheck}
           onClearSelection={() => setSelected((prev) => ({ ...prev, selection: "" }))}
           version={selected.key === lessonKey ? selected.version : (buffers.current.get(scope)?.version ?? 1)}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}

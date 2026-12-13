@@ -1245,19 +1245,7 @@ async function verifyWorkbench(service) {
   assert.equal(await tutor.locator(".tutor-earlier-toggle").count(), 0);
   await tutor.locator(".tutor-step-badge").first().getByText("第 1 章", { exact: true }).waitFor();
   assert.equal(await tutor.locator(".tutor-followup-chip").count(), 2);
-  const replaceMonacoCode = async (editorHost, code) => {
-    await editorHost.locator(".view-lines").click();
-    await page.keyboard.press("Control+a");
-    await editorHost.evaluate((node, text) => {
-      const target =
-        (document.activeElement && node.contains(document.activeElement) ? document.activeElement : null)
-        ?? node.querySelector("textarea.inputarea, .native-edit-context");
-      if (!target) throw new Error("Monaco input target not found");
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-    }, code.replaceAll("\r\n", "\n"));
-  };
+  const replaceMonacoCode = (host, code) => pasteCode(page, host, code);
   const nextAction = page.locator(".lesson button.primary:visible");
   await button(page, "编辑").click();
   await editor.waitFor();
@@ -2252,9 +2240,10 @@ async function verifyWorkbench(service) {
   await pageTestPanel.getByRole("button", { name: "问导师排查", exact: true }).first().click();
   const troubleshootPayload = (await askTroubleshootRequest).postDataJSON();
   assert.match(troubleshootPayload.question, /保持角色与顺序/);
-  assert.match(troubleshootPayload.question, /期望：/);
+  assert.match(troubleshootPayload.testSummary, /保持角色与顺序.*期望：/);
   assert.match(troubleshootPayload.testSummary ?? "", /本步测试未通过/);
-  assert.ok(troubleshootPayload.selection.length > 0 && troubleshootPayload.selection.length <= 2048);
+  assert.equal(troubleshootPayload.selection, "");
+  assert.equal(troubleshootPayload.codeContext, undefined);
   await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText(/保持角色与顺序/).waitFor();
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
   assert.ok(await viewportFits());
@@ -3062,6 +3051,90 @@ async function verifyGraphVisibility(service) {
   console.log("P21-D graph visibility passed", service.base);
 }
 
+async function pasteCode(page, editorHost, code) {
+  await editorHost.locator(".view-lines").click();
+  await page.keyboard.press("Control+a");
+  await editorHost.evaluate((node, text) => {
+    const target =
+      (document.activeElement && node.contains(document.activeElement) ? document.activeElement : null)
+      ?? node.querySelector("textarea.inputarea, .native-edit-context");
+    if (!target) throw new Error("Monaco input target not found");
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, code.replaceAll("\r\n", "\n"));
+}
+
+async function verifyCoaching(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(8000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const tutor = page.locator(".tutor");
+  const test = page.getByRole("region", { name: "本步测试" });
+  const ask = test.locator(".check-ask-tutor-btn");
+  const summary = tutor.locator(".tutor-attachments summary");
+  const turns = [];
+  const send = async (control, name) => {
+    const response = page.waitForResponse(r => r.url().endsWith("/api/runs") && r.request().method() === "POST");
+    await control.press("Enter");
+    const res = await response;
+    assert.ok(res.ok(), name + " " + res.status());
+    const { key, ...body } = res.request().postDataJSON();
+    await page.waitForFunction(id => sessionStorage.getItem("devlearn.last") === id, (await res.json()).runId);
+    const latest = tutor.locator('.tutor-turn[data-latest="true"]');
+    await latest.getByText("模拟 · 已完成", { exact: true }).waitFor();
+    const answer = await latest.locator(".tutor-response").innerText();
+    turns.push({ name, body, answer });
+    await writeFile(join(screenshots, "turns.json"), JSON.stringify(turns, null, 2));
+    await page.screenshot({path:join(screenshots, name + ".png")});
+    return {body, answer};
+  };
+  await button(page, "打开 loop.py").click();
+  await button(page, "运行测试").click();
+  await test.getByText("未通过 · 0 / 2", {exact:true}).waitFor();
+  const second = await send(ask.nth(1), "second");
+  assert.match(second.body.question, /使用实际传入的内容/);
+  assert.match(second.body.testSummary, /使用实际传入的内容.*期望：.*另一个回复.*实际：/);
+  assert.ok(second.body.codeContext && !second.body.selection);
+  assert.doesNotMatch(second.answer, /保持角色与顺序|你好/);
+  const prompt = tutor.getByLabel("导师问题");
+  await prompt.fill("再核对一次");
+  const follow = await send(button(tutor, "发送提问"), "follow");
+  assert.equal(follow.body.testSummary, second.body.testSummary);
+  const first = await send(ask.first(), "first");
+  assert.match(first.body.testSummary, /保持角色与顺序.*你好/);
+  assert.doesNotMatch(first.answer, /另一个问题/);
+  await summary.click();
+  await button(tutor, "取消自动附带本步代码").click();
+  await button(tutor, "取消附带本章内容").click();
+  await button(tutor, "移除测试结果").click();
+  await prompt.fill("不附带时怎么排查");
+  const removed = await send(ask.nth(1), "removed");
+  const retry = await send(button(tutor, "发送提问"), "without");
+  for (const { body } of [removed, retry]) {
+    assert.ok(!body.selection && !body.testSummary && !body.codeContext && !body.includeLessonContext && !body.references);
+    assert.doesNotMatch(body.question, /另一个|使用实际|保持角色|期望|实际：/);
+  }
+  const editor = page.locator(".editor .monaco-editor").first();
+  const starter = await readFile(resolve("content/project-packs/mini-agent/starter/loop.py"), "utf8");
+  async function check(code, expected) {
+    await pasteCode(page, editor, code);
+    await button(test, "重新运行").click();
+    await test.getByText(expected, {exact:true}).waitFor();
+  }
+  await check(starter.replace("# TODO 01：把助手回复追加到消息列表。",
+    'messages.append({"role":"assistant","content":"收到" if question == "你好" else "x" * 1500})'), "未通过 · 1 / 2");
+  const partial = await send(ask.first(), "partial");
+  assert.match(partial.body.testSummary, /1\/2.*使用实际传入.*实际：.*x+…/);
+  assert.ok([...partial.body.testSummary].length <= 1200);
+  await check("def build_messages(:", "未通过 · 0 / 1");
+  const syntax = await send(ask.first(), "syntax");
+  assert.match(syntax.body.testSummary, /语法错误/);
+  assert.doesNotMatch(syntax.body.testSummary, /期望：|实际：/);
+  console.log("P22-A selected cases, follow-up and removed context verified", service.base);
+  await page.context().close();
+}
+
 async function verifySelectionLimit(service) {
   const page = await pair(service, false);
   page.setDefaultTimeout(7500);
@@ -3117,7 +3190,8 @@ async function verifySelectionLimit(service) {
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
+  if (process.argv.includes("--p22")) await verifyCoaching(service);
+  else if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
   else if (process.argv.includes("--p21-d")) await verifyGraphVisibility(service);
   else if (process.argv.includes("--p19-d")) {
     await verifyCourseMastery(service);

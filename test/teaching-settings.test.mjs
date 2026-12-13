@@ -59,8 +59,8 @@ test("Pi uses the selected model and registered skill text without ambient resou
     context: { project: "mini-agent", workspace: "practice-a", step: "tools",
       objective: "追踪调用结果", file: "loop.py", version: 1, selection: "", packVersion: "1.0.0" },
   };
-  async function prompt(modelId, skillVersion) {
-    const cmd = { ...common, modelId, skillVersion };
+  async function prompt(modelId, skillVersion, fields = {}) {
+    const cmd = { ...common, modelId, skillVersion, ...fields };
     const frames = [];
     const emit = async (type, data) => frames.push([type, data]);
     const tools = lessonTools(cmd, signal, emit);
@@ -88,6 +88,16 @@ test("Pi uses the selected model and registered skill text without ambient resou
   assert.deepEqual(requests.map((entry) => entry.id), [ids[0], ids[0], ids[1]]);
   assert.match(requests[0].system, /每次只给一条可动手验证的线索/);
   assert.doesNotMatch(requests[1].system, /每次只给一条可动手验证的线索/);
+  const failure = "本步测试未通过（通过 0/2）；失败用例「使用实际传入的内容」；期望：另一个回复；实际：另一个问题";
+  await prompt(ids[0], undefined, { testSummary: failure, context: {...common.context, step:"messages"},
+    question:"请帮我排查用例「使用实际传入的内容」" });
+  assert.ok(requests.at(-1).system.includes(failure));
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /保持角色与顺序|你好/);
+  await prompt(ids[0], undefined, { question:"本轮没有附带测试结果。请告诉我排查还需要哪些信息。" });
+  const removed = requests.at(-1);
+  // Pi retains earlier user questions. New attachments and the new question must be clean.
+  assert.doesNotMatch(JSON.stringify(removed), /另一个问题|<recent_test_summary>|<current_code_context/);
+  assert.doesNotMatch(JSON.stringify(removed.messages.at(-1)), /使用实际传入/);
   for (const { system, messages, tools } of requests) {
     assert.deepEqual(tools, ["current_lesson"]);
     const prompt = JSON.stringify({ system, messages });

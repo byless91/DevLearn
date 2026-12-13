@@ -203,6 +203,9 @@ const BUILTIN_STEP_COACHING: Record<string, string> = {
 
 export function simulateCourseGuidance(cmd: Start): [string, string, string] {
   const { context, question } = cmd;
+  if (!cmd.testSummary && question === "本轮没有附带测试结果。请告诉我排查还需要哪些信息。") {
+    return ["这轮没有测试结果。", "请提供一条失败用例的输入、预期和实际返回值或异常。", "也可以重新运行测试后，从结果中选择要排查的一条。"];
+  }
   const chapterTag = cmd.stepIndex
     ? `第 ${cmd.stepIndex} 章 · ${context.title ?? context.step}`
     : (context.title ?? context.step);
@@ -222,7 +225,7 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
     const failed = /未通过|失败/.test(cmd.testSummary);
     part1Lines.push(
       failed
-        ? `最近测试反馈：${cmd.testSummary.trim()}。建议先盯住首条失败用例的「期望 vs 实际」差异，缩小排查范围。`
+        ? `最近测试反馈：${cmd.testSummary.trim()}。请对照这条用例的输入和返回值，标出第一处不同；没有实际值时先记录异常或输出。`
         : `最近测试状态：${cmd.testSummary.trim()}。可以继续确认边界输入是否同样稳妥。`,
     );
   } else if (question?.trim()) {
@@ -451,7 +454,8 @@ export function buildTeachingPrompt(cmd: Start): string {
       : cmd.readOnlyCourse
         ? stepAnnotation + styleNote + "本次只读课程的学习情境和问题（严禁调用任何写或执行工具）：\n"
         : instruction + stepAnnotation + styleNote + "本次内置练习的学习情境和问题\n";
-  return header + JSON.stringify({ context, question });
+  const evidence = cmd.testSummary ? "当前测试只以本轮 recent_test_summary 为准。只分析选中的用例，缺失的值请询问，不从历史推断本次输出或原因。\n" : "";
+  return header + evidence + JSON.stringify({ context, question });
 }
 const authorChatPolicy = [
   "你是 DevLearn 的中文编课写作助手。",

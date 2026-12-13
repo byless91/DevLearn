@@ -188,35 +188,21 @@ export type PageCheck = {
   snapshot?: { buffer: BufferDraft; version: number; left: boolean };
 };
 
-export function formatTestSummary(result: CheckResult): string {
-  const total = result.cases.length;
-  const passedCount = result.cases.filter((item) => item.passed).length;
-  if (result.passed) {
-    return `本步测试全部通过（${passedCount}/${total}）`;
+export function formatTestSummary(result: CheckResult, item = result.cases.find(c => !c.passed)) {
+  const count = result.cases.filter(c => c.passed).length + "/" + result.cases.length;
+  if (result.passed) return `本步测试全部通过（${count}）`;
+  const parts = [`本步测试未通过（通过 ${count}）`];
+  if (item) {
+    const clip = (text: string, limit: number) => {
+      const chars = Array.from(text);
+      return chars.length > limit ? chars.slice(0, limit - 1).join("") + "…" : text;
+    };
+    parts.push(`失败用例「${clip(item.name, 150)}」`);
+    if (item.detail) parts.push("原因：" + clip(item.detail, 180));
+    if (item.expected != null) parts.push("期望：" + clip(item.expected, 400));
+    if (item.actual != null) parts.push("实际：" + clip(item.actual, 400));
   }
-  const firstFailed = result.cases.find((item) => !item.passed);
-  if (!firstFailed) {
-    return `本步测试未通过（${passedCount}/${total}）`;
-  }
-  const parts = [
-    `本步测试未通过（通过 ${passedCount}/${total}）`,
-    `首条失败用例「${firstFailed.name}」`,
-  ];
-  if (firstFailed.detail) parts.push(`原因：${firstFailed.detail}`);
-  if (firstFailed.expected != null) parts.push(`期望：${firstFailed.expected}`);
-  if (firstFailed.actual != null) parts.push(`实际：${firstFailed.actual}`);
-  const text = parts.join("；");
-  return text.length <= 1200 ? text : text.slice(0, 1199) + "…";
-}
-
-function buildTroubleshootQuestion(failedCase: CheckCase, stepTitle: string): string {
-  const parts = [`我在「${stepTitle}」运行测试时，用例「${failedCase.name}」未通过`];
-  if (failedCase.detail) parts.push(`原因：${failedCase.detail}`);
-  if (failedCase.expected != null) parts.push(`期望：${failedCase.expected}`);
-  if (failedCase.actual != null) parts.push(`实际：${failedCase.actual}`);
-  parts.push("请结合我当前的代码帮我排查哪里出了问题，先给我关键排查思路。");
-  const text = parts.join("；");
-  return text.length <= 1500 ? text : text.slice(0, 1499) + "…";
+  return parts.join("；");
 }
 
 export interface LessonPaneProps {
@@ -259,7 +245,7 @@ export interface LessonPaneProps {
   onSelectTab: (tab: LessonTab) => void;
   onShowGraph: (id?: string, pack?: string) => void;
   onOpenNodeStudy: (packId: string, nodeId: string) => void;
-  onAskTutor: (question: string, selectionOverride?: string) => void;
+  onAskTutor: (result: CheckResult, item: CheckCase) => void;
   onQuoteToTutor?: (snippet: string) => void;
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;
@@ -504,21 +490,6 @@ export function LessonPane({
           ? { ...prev, loading: false, error: cause.message || "暂时无法读取知识点详情" }
           : prev));
       });
-  }
-
-  function handleAskTutorForCase(failedCase: CheckCase, mode: "builtin" | "custom" | "disk") {
-    if (tutorBusy) return;
-    const code = mode === "builtin"
-      ? ensureScratchBuffer(buffers, bufferKey, course.starter).text
-      : mode === "custom"
-        ? ensureScratchBuffer(buffers, customPythonKey, customStarter).text
-        : (buffers.get(bufferKey)?.text ?? diskFile?.text ?? "");
-    const snippet = extractAutoCodeContext(
-      code,
-      mode === "custom" ? undefined : builtinFocusPattern,
-    );
-    const question = buildTroubleshootQuestion(failedCase, chapter.title);
-    onAskTutor(question, snippet);
   }
 
   async function runPageTest(trusted = false) {
@@ -778,7 +749,7 @@ export function LessonPane({
                 nextChapterNumber={nextLesson ? chapterNumber + 2 : undefined}
                 onComplete={staleCheck ? undefined : onComplete}
                 onNextChapter={!staleCheck && nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
-                onAskTutor={staleCheck ? undefined : (failedCase) => handleAskTutorForCase(failedCase, mode)}
+                onAskTutor={staleCheck ? undefined : onAskTutor}
               />
             )}
           </div>
@@ -1359,7 +1330,7 @@ export function LessonPane({
               }
               onEdit={() => onSelectTab("编辑")}
               completion={completionActions}
-              onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
+              onAskTutor={onAskTutor}
             />
           )}
           {tab !== "测试" && renderCodeRegion(true)}
@@ -1379,7 +1350,7 @@ export function LessonPane({
               hidden={tab !== "测试"}
               onEdit={() => onSelectTab("编辑")}
               completion={completionActions}
-              onAskTutor={(failedCase) => handleAskTutorForCase(failedCase, "disk")}
+              onAskTutor={onAskTutor}
             />
           )}
           {tab === "测试" ? null : tab === "指导" ? (
