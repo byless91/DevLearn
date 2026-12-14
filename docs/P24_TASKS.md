@@ -160,3 +160,18 @@
 **最终签核建议**　P24 A–D（学习者状态底座、面向学习的压缩摘要、去冗余工具、Skill 1.1.0、迁移题纠偏追问、轻量评测集及授权真实模型两轮实测调优）均已达到通过条件，**提请用户正式签核 P24**（尚未签核）。
 
 **用户签核**　2026-12-14 用户正式签核 P24 A–D（交付提交 `3aa5b08`、`6388d20`、`e67a824`、`b6527ad`，终验记录 `c908f8f`）。单模型实测范围、本机 8765 服务重启与延期移动端专项边界继续有效。下一阶段方向待用户确认，尚未启动。
+
+---
+
+## 2026-12-14 P24-Fix 独立复核修复与数据口径订正
+
+保留上述既有签核记录。针对 2026-12-14 独立复核检出的正式链路边界与评测口径问题，经用户批准追加紧凑收口修复（交付提交 `b4f41b9`，零新增运行依赖、零新表、零 D-01 协议变更、零额外真实模型调用）：
+
+- **正式链路修复**：
+  1. `frontend/src/Tutor.tsx`：移除测试附带（`!includeTest`）时同步排除 `practiceState`（首次发送、续问、重试均不回传）；点选具体失败用例与 `failedLabel` 不一致时省略 `streak` 与 `failedLabel`；`attach()` 拉终态详情失败且输入框无新草稿时触发恢复回调。
+  2. `backend/app/main.py` & `backend/app/runs.py`：在 `Manager` 进程内存中维护 `page_passes` 与 `transfer_issued`（零新表），`POST /api/exercises/run` 通过/失败同步更新，会话重置/清空同步失效；`transfer` / `transfer_answer` / `explain` 资格由服务端核验并与 `testSummary` 附带解耦。
+  3. `agent/src/session.ts`、`backend/app/storage.py` & `backend/app/runs.py`：正式路径 `learningSession` 将 `skillVersion` 纳入目录哈希与 `scope.json`，同步更新 `pi_session_dir_name` 与 `cleanup_pi_sessions()` 兼容旧目录和孤儿清理；`session_before_compact` 异常回退记录白名单脱敏原因码（`compaction_extension_failed` / `compaction_aborted`），绝不记录正文。
+- **评测脚本加固与历史数据口径订正**：
+  1. `test/eval/run_eval.mjs`：对齐 D-05（远端仅允许 `https://` 且拦截私网/链路本地/元数据地址）；`--out` 严格限定在 `test-results/p24/` 内且已有文件须显式 `--overwrite`；跨全部回合累计 `usage` 并将缺失轮次标为 `未知`；显式输出 `实际触发压缩次数`，压缩用例为 0 次时标记为 `未覆盖 / WARN`；收紧 `transfer` 问号预警阈值至 `> 1`（其它 Guided `> 2`）。
+  2. **既有两轮报告口径订正**：上节 Round 1/2 所记输出 Token（`7,500 → 4,772`）仅涵盖每例末轮输出量，不含第 14 例前 2 个前置回合，不可据此推算完整会话总费用；第 14 例 6 段学习摘要已由离线 4096 窗口本机桩证实（`OK(6段)`），但 32K 窗口两轮真实评测未实际触发压缩（`compactionCount = 0`），真实模型压缩后的跨轮记忆保持仍属未验证项。
+- **独立复验结果**（100% 离线）：`pnpm.cmd build`、`openapi-typescript --check`、`node test/eval/run_eval.mjs`（14/14 PASS）、Node 全套单测 **45/45 passed**、全量离线 `pytest test --ignore=test/test_launcher.py` **127 passed, 2 skipped**、桌面 Edge 顺序回归 `--p22` / `--p23` / `--workbench-visual` 全部退出 `0`。
