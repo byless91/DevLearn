@@ -1920,9 +1920,14 @@ test("P24-A2 session_before_compact uses 6 learning headings, preserves post-com
     );
     const failDelta = failTurn2Frames.filter((f) => f.type === "delta").map((f) => f.payload.text).join("");
     assert.ok(failDelta.includes("教学回答"), "Main turn answer must complete even when compaction returns 500");
+    const failCompactionEnd = failTurn2Frames.find(
+      (f) => f.type === "compaction" && f.payload.stage === "end" && f.payload.compacted === false,
+    );
+    assert.ok(failCompactionEnd, "Expected compaction end with compacted=false on HTTP 500");
+    assert.equal(failCompactionEnd.payload.reason, "compaction_extension_failed");
     assert.ok(
-      failTurn2Frames.some((f) => f.type === "compaction" && f.payload.stage === "end" && f.payload.compacted === false),
-      "Expected compaction end with compacted=false on HTTP 500",
+      !JSON.stringify(failTurn2Frames).includes("simulated compaction failure"),
+      "Compaction fallback event must NOT leak raw upstream error text",
     );
 
     // Verify createAuthorSession does NOT attach session_before_compact.
@@ -1964,11 +1969,49 @@ test("P24-B guided-hints 1.1.0 asset size/rules, session isolation, and transfer
     assert.ok(body.includes(heading), `Expected SKILL.md to contain ${heading}`);
   }
 
-  // Scope hash isolates skill 1.1.0 sessions from old 1.0.0 sessions.
+  // Scope hash isolates skill 1.1.0 sessions from old 1.0.0 sessions in BOTH legacy and canonical paths.
   const root = await mkdtemp(join(tmpdir(), "devlearn-p24b-scope-"));
   const s10 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", JSON.stringify(["deepseek-v4.1-flash", "1.0.0"]));
   const s11 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", JSON.stringify(["deepseek-v4.1-flash", "1.1.0"]));
   assert.notEqual(s10.getSessionDir(), s11.getSessionDir());
+
+  // Canonical (scope, epoch, skillVersion) isolation & scope.json metadata.
+  const c11a = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.1.0",
+  });
+  c11a.appendMessage({ role: "user", content: "v1.1 turn", timestamp: Date.now() });
+  const c11b = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.1.0",
+  });
+  const c10 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.0.0",
+  });
+  const cNone = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+  });
+  assert.equal(c11a.getSessionDir(), c11b.getSessionDir());
+  assert.equal(c11a.getSessionId(), c11b.getSessionId());
+  assert.notEqual(c11a.getSessionDir(), c10.getSessionDir());
+  assert.notEqual(c11a.getSessionDir(), cNone.getSessionDir());
+  assert.notEqual(c10.getSessionDir(), cNone.getSessionDir());
+  const marker11 = JSON.parse(await readFs(join(c11a.getSessionDir(), "scope.json"), "utf8"));
+  assert.deepEqual(marker11, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.1.0",
+  });
+  const markerNone = JSON.parse(await readFs(join(cNone.getSessionDir(), "scope.json"), "utf8"));
+  assert.deepEqual(markerNone, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+  });
 
   // transfer_answer dynamic prompt & offline deterministic self-check across all 5 chapters.
   const chapters = [

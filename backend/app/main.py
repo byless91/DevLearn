@@ -263,12 +263,16 @@ async def reset_session(body: SessionResetRequest, request: Request):
         epoch = manager.history.reset_session(scope)
     except sqlite3.Error as exc:
         raise HTTPException(503, "无法重置对话，请重试") from exc
+    if body.kind == "course":
+        manager.clear_transfer_for_course(
+            request.cookies["devlearn"], course.manifest.id, course.manifest.version
+        )
     return SessionResetResponse(scope=scope, sessionEpoch=epoch)
 
 
 @app.post("/api/sessions/clear", response_model=SessionClearResponse)
 async def clear_sessions(request: Request):
-    return await request.app.state.manager.clear_sessions()
+    return await request.app.state.manager.clear_sessions(request.cookies.get("devlearn"))
 
 
 @app.get("/api/projects/{project}", response_model=CourseView)
@@ -327,7 +331,16 @@ async def run_page_exercise(body: PageExerciseRun, request: Request):
     try:
         if course.built_in and spec.checkId is not None:
             async with manager.page_check_semaphore:
-                return await execute_page_check(spec.checkId, raw)
+                result = await execute_page_check(spec.checkId, raw)
+            manager.record_page_check(
+                request.cookies["devlearn"],
+                course.manifest.id,
+                course.manifest.version,
+                body.step,
+                result.passed,
+                hashlib.sha256(raw).hexdigest(),
+            )
+            return result
         if spec.exercise is not None and spec.exercise.kind == "python_code":
             if not body.trustedCustomTest:
                 raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")

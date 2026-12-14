@@ -624,7 +624,64 @@ def test_p24a_learner_context_assembly_validation_and_legacy_tool_compat(client,
 
 
 def test_p24b_transfer_answer_validation_and_offline_followup(client):
-    # Valid transfer_answer on Mini Agent chapter (with passed testSummary or omitted testSummary).
+    from backend.app.course import EXERCISE_EDITS, PACK_DIR
+
+    starter = (PACK_DIR / "starter" / "loop.py").read_text(encoding="utf-8")
+    msg_anchor, msg_repl = EXERCISE_EDITS["messages"]
+    solved_messages = starter.replace(msg_anchor, msg_repl, 1)
+    tools_anchor, tools_repl = EXERCISE_EDITS["tools"]
+    solved_tools = starter.replace(tools_anchor, tools_repl, 1)
+
+    # 1. On a fresh DB with NO passing page-check, transfer / transfer_answer / explain MUST all be rejected (422).
+    for action, q in (
+        ("transfer", "换个情境试试，先只出题。"),
+        ("transfer_answer", "我觉得是 user、assistant、user"),
+        ("explain", "查看这道情境题的解释。"),
+    ):
+        res = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "step": "messages",
+                "question": q,
+                "coachAction": action,
+                "teachingStyle": "guided",
+                "testSummary": "本步测试全部通过（2/2）",
+            },
+        )
+        assert res.status_code == 422, (action, res.status_code, res.text)
+
+    # 2. Run passing page-check for messages -> transfer_answer/explain BEFORE transfer still rejected (422).
+    pass_msg = client.post(
+        "/api/exercises/run",
+        json={"project": "mini-agent", "step": "messages", "code": solved_messages},
+    )
+    assert pass_msg.status_code == 200 and pass_msg.json()["passed"] is True
+    for action in ("transfer_answer", "explain"):
+        res_before = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "step": "messages",
+                "question": "先直接作答或看解释",
+                "coachAction": action,
+                "teachingStyle": "guided",
+            },
+        )
+        assert res_before.status_code == 422, (action, res_before.status_code, res_before.text)
+
+    # Issue transfer question first -> completes cleanly and unlocks transfer_answer & explain.
+    rid_t1 = start(
+        client,
+        step="messages",
+        question="换个情境试试，先只出题。",
+        coachAction="transfer",
+        teachingStyle="guided",
+    )
+    st_t1, _ = outcome(client, rid_t1)
+    assert st_t1["status"] == "completed" and "杭州" in st_t1["text"]
+
+    # Valid transfer_answer on Mini Agent chapter (with passed testSummary).
     rid = start(
         client,
         step="messages",
@@ -643,7 +700,21 @@ def test_p24b_transfer_answer_validation_and_offline_followup(client):
     assert all(status != "completed" for status in progress.values()), progress
     assert client.get("/api/knowledge/graph").json().get("masteredNodes", []) == []
 
-    # Valid without testSummary when learner dismissed the test summary chip.
+    # Valid without testSummary when learner dismissed the test summary chip (after passing tools + issuing transfer).
+    pass_tools = client.post(
+        "/api/exercises/run",
+        json={"project": "mini-agent", "step": "tools", "code": solved_tools},
+    )
+    assert pass_tools.status_code == 200 and pass_tools.json()["passed"] is True
+    rid_t2 = start(
+        client,
+        step="tools",
+        question="换个情境试试，先只出题。",
+        coachAction="transfer",
+        teachingStyle="guided",
+    )
+    assert outcome(client, rid_t2)[0]["status"] == "completed"
+
     rid2 = start(
         client,
         step="tools",
@@ -653,6 +724,69 @@ def test_p24b_transfer_answer_validation_and_offline_followup(client):
     state2, _ = outcome(client, rid2)
     assert state2["status"] == "completed", state2
     assert "查表阶段" in state2["text"] and "unknown_tool:convert" not in state2["text"]
+
+    # 3. Running a failing page-check invalidates both page pass and prior transfer_issued immediately!
+    fail_tools = client.post(
+        "/api/exercises/run",
+        json={"project": "mini-agent", "step": "tools", "code": starter},
+    )
+    assert fail_tools.status_code == 200 and fail_tools.json()["passed"] is False
+    for action in ("transfer_answer", "transfer", "explain"):
+        res_after_fail = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "step": "tools",
+                "question": "重测失败后尝试迁移",
+                "coachAction": action,
+            },
+        )
+        assert res_after_fail.status_code == 422, (action, res_after_fail.status_code, res_after_fail.text)
+
+    # 4. reset_session invalidates prior transfer_issued for the reset course session.
+    reset_res = client.post("/api/sessions/reset", json={"kind": "course", "workspace": "practice-a"})
+    assert reset_res.status_code == 200, reset_res.text
+    res_after_reset = client.post(
+        "/api/runs",
+        json={
+            "key": str(uuid.uuid4()),
+            "step": "messages",
+            "question": "重置对话后直接提交迁移答案",
+            "coachAction": "transfer_answer",
+        },
+    )
+    assert res_after_reset.status_code == 422, res_after_reset.text
+
+    # Re-issue transfer after reset still works (page pass for messages still valid), and explain consumes it.
+    rid_t3 = start(
+        client,
+        step="messages",
+        question="换个情境试试，先只出题。",
+        coachAction="transfer",
+        teachingStyle="guided",
+    )
+    assert outcome(client, rid_t3)[0]["status"] == "completed"
+    rid_exp = start(
+        client,
+        step="messages",
+        question="查看这道情境题的解释。",
+        coachAction="explain",
+        teachingStyle="guided",
+    )
+    st_exp, _ = outcome(client, rid_exp)
+    assert st_exp["status"] == "completed" and "user、user、assistant" in st_exp["text"]
+    assert (
+        client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "step": "messages",
+                "question": "解释完再提交",
+                "coachAction": "transfer_answer",
+            },
+        ).status_code
+        == 422
+    )
 
     # Reject invalid / stale / failed / non-practice submissions with 422.
     invalid_cases = [
@@ -694,4 +828,76 @@ def test_p24b_transfer_answer_validation_and_offline_followup(client):
     for bad in invalid_cases:
         res = client.post("/api/runs", json={"key": str(uuid.uuid4()), **bad})
         assert res.status_code == 422, (bad, res.status_code, res.text)
+
+
+def test_p24_fix_cleanup_skill_version_dirs_and_compaction_reason_log(tmp_path):
+    import os
+    import time
+    from backend.app.course import Course
+    from backend.app.runs import Run, Start
+    from backend.app.storage import History, pi_session_dir_name
+
+    store = History(tmp_path)
+    try:
+        sessions_root = tmp_path / "worker" / "sessions"
+        sessions_root.mkdir(parents=True, exist_ok=True)
+        active_scope = "course:mini-agent:1.0.0:practice-a"
+        orphan_scope = "course:removed-course:1.0.0:practice-a"
+
+        assert pi_session_dir_name(active_scope, 0, "1.1.0") != pi_session_dir_name(active_scope, 0, "1.0.0")
+        assert pi_session_dir_name(active_scope, 0, "1.1.0") != pi_session_dir_name(active_scope, 0)
+
+        # Advance active epoch to 1 in tutor_sessions.
+        assert store.reset_session(active_scope) == 1
+
+        # Active epoch=1 dir with skillVersion=1.1.0 (must survive).
+        active_v11 = sessions_root / pi_session_dir_name(active_scope, 1, "1.1.0")
+        active_v11.mkdir(parents=True)
+        (active_v11 / "scope.json").write_text(
+            json.dumps({"scope": active_scope, "epoch": 1, "skillVersion": "1.1.0"}), encoding="utf-8"
+        )
+
+        # Archived epoch=0 dir with skillVersion=1.0.0 older than 30 days (must be removed even without scope.json).
+        old_v10 = sessions_root / pi_session_dir_name(active_scope, 0, "1.0.0")
+        old_v10.mkdir(parents=True)
+        old_f = old_v10 / "old.jsonl"
+        old_f.write_text("{}\n", encoding="utf-8")
+        stale = time.time() - 35 * 86400
+        os.utime(old_f, (stale, stale))
+        os.utime(old_v10, (stale, stale))
+
+        # Orphan dir with future skillVersion=2.0.0 recognized via scope.json (must be removed).
+        orphan_v20 = sessions_root / pi_session_dir_name(orphan_scope, 0, "2.0.0")
+        orphan_v20.mkdir(parents=True)
+        (orphan_v20 / "scope.json").write_text(
+            json.dumps({"scope": orphan_scope, "epoch": 0, "skillVersion": "2.0.0"}), encoding="utf-8"
+        )
+
+        removed = store.cleanup_pi_sessions(
+            sessions_root, valid_courses={"mini-agent"}, valid_zones={"agent-development"}
+        )
+        assert removed == 2
+        assert active_v11.is_dir()
+        assert not old_v10.exists()
+        assert not orphan_v20.exists()
+
+        # Compaction reason logging: whitelisted code recorded, arbitrary/leaked strings dropped.
+        r1 = Run(Start(key=uuid.uuid4(), question="test1"), "owner", Course())
+        store.create(r1, "sig1")
+        r1.record("compaction", {"stage": "end", "compacted": False, "reason": "compaction_extension_failed"})
+        r1.record("completed", {})
+        store.finish(r1)
+
+        r2 = Run(Start(key=uuid.uuid4(), question="test2"), "owner", Course())
+        store.create(r2, "sig2")
+        r2.record("compaction", {"stage": "end", "compacted": False, "reason": "SECRET_ERROR_BODY_SHOULD_DROP"})
+        r2.record("completed", {})
+        store.finish(r2)
+
+        entries = [json.loads(line) for line in (tmp_path / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert entries[0].get("compactionReason") == "compaction_extension_failed"
+        assert "compactionReason" not in entries[1]
+        assert "SECRET_ERROR_BODY_SHOULD_DROP" not in (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
+    finally:
+        store.db.close()
 

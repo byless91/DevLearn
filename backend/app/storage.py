@@ -18,10 +18,21 @@ LOG_REASONS = {
     "skill_unavailable", "invalid_author_result",
 }
 
+COMPACTION_LOG_REASONS = {
+    "threshold",
+    "overflow",
+    "manual",
+    "compaction_extension_failed",
+    "compaction_aborted",
+}
 
-def pi_session_dir_name(scope: str, epoch: int) -> str:
+KNOWN_SKILL_VERSIONS: tuple[str | None, ...] = (None, "1.0.0", "1.1.0")
+
+
+def pi_session_dir_name(scope: str, epoch: int, skill_version: str | None = None) -> str:
     """Deterministic Pi session folder hash matching agent/src/session.ts."""
-    raw = json.dumps([scope, epoch], ensure_ascii=False, separators=(",", ":"))
+    key_parts = [scope, epoch, skill_version] if skill_version else [scope, epoch]
+    raw = json.dumps(key_parts, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -280,9 +291,18 @@ class History:
             selection_size=len(run.body.selection.encode()),
             context_size=len(json.dumps(run.context, ensure_ascii=False).encode()),
             tool_result=run.tool_result or (run.tool["stage"] if run.tool else None),
+            compaction_reason=getattr(run, "compaction_reason", None),
         )
 
-    def log_terminal(self, view, *, selection_size=None, context_size=None, tool_result=None):
+    def log_terminal(
+        self,
+        view,
+        *,
+        selection_size=None,
+        context_size=None,
+        tool_result=None,
+        compaction_reason=None,
+    ):
         execution = view.get("execution") or {}
         context = view["context"]
         metrics = view["metrics"]
@@ -311,6 +331,11 @@ class History:
             "toolResult": tool_result,
             "reason": reason if reason in LOG_REASONS else None,
             "usageSource": metrics.get("usageSource"),
+            **(
+                {"compactionReason": compaction_reason}
+                if compaction_reason in COMPACTION_LOG_REASONS
+                else {}
+            ),
             **metrics,
         }
         try:
@@ -492,10 +517,16 @@ class History:
             if _is_orphan_scope(scope, valid_courses, valid_zones):
                 orphan_scopes.add(scope)
             for candidate_epoch in range(0, min(ep + 1, 200)):
-                hash_to_meta[pi_session_dir_name(scope, candidate_epoch)] = (scope, candidate_epoch)
+                for skill_ver in KNOWN_SKILL_VERSIONS:
+                    hash_to_meta[pi_session_dir_name(scope, candidate_epoch, skill_ver)] = (
+                        scope,
+                        candidate_epoch,
+                    )
 
-        for scope, epoch in self.db.execute(
-            "SELECT DISTINCT json_extract(view,'$.scope'), COALESCE(json_extract(view,'$.sessionEpoch'), 0) "
+        for scope, epoch, skill_ver in self.db.execute(
+            "SELECT DISTINCT json_extract(view,'$.scope'), "
+            "COALESCE(json_extract(view,'$.sessionEpoch'), 0), "
+            "json_extract(view,'$.execution.skillVersion') "
             "FROM runs WHERE json_extract(view,'$.scope') IS NOT NULL"
         ).fetchall():
             ep = int(epoch)
@@ -504,7 +535,13 @@ class History:
                 active_epochs[scope] = ep
             if _is_orphan_scope(scope, valid_courses, valid_zones):
                 orphan_scopes.add(scope)
-            hash_to_meta[pi_session_dir_name(scope, ep)] = (scope, ep)
+            skill_candidates = (
+                (*KNOWN_SKILL_VERSIONS, skill_ver)
+                if isinstance(skill_ver, str) and skill_ver
+                else KNOWN_SKILL_VERSIONS
+            )
+            for sv in skill_candidates:
+                hash_to_meta[pi_session_dir_name(scope, ep, sv)] = (scope, ep)
 
         removed = 0
         if sessions_root.is_dir():
@@ -521,6 +558,7 @@ class History:
                                 isinstance(raw, dict)
                                 and isinstance(raw.get("scope"), str)
                                 and isinstance(raw.get("epoch"), int)
+                                and not isinstance(raw.get("epoch"), bool)
                             ):
                                 meta = (raw["scope"], raw["epoch"])
                         except (OSError, ValueError):

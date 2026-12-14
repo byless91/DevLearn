@@ -12,15 +12,17 @@
  */
 
 import http from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { isIPv4, isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const CASES_PATH = join(__dirname, "cases.json");
 const SKILL_PATH = join(REPO_ROOT, "content", "skills", "guided-hints", "SKILL.md");
+const ALLOWED_OUT_ROOT = resolve(REPO_ROOT, "test-results", "p24");
 const DEFAULT_REPORT_OUT = join("test-results", "p24", "eval-report.md");
 
 const KIND_TAG_PREFIX = {
@@ -84,13 +86,14 @@ function printHelp() {
 
 用法：
   node test/eval/run_eval.mjs [--offline] [--case <id>]
-  node test/eval/run_eval.mjs --live --confirm-live [--out <path>] [--case <id>]
+  node test/eval/run_eval.mjs --live --confirm-live [--out <path>] [--overwrite] [--case <id>]
 
 选项：
   --offline        离线契约校验模式（默认，严禁外网请求）
   --live           真实模型评测模式（须同时传 --confirm-live 且设置环境变量 DEVLEARN_EVAL_LIVE=1）
   --confirm-live   显式确认发起真实模型调用
-  --out <path>     真实评测 Markdown 报告输出路径（默认：${DEFAULT_REPORT_OUT}）
+  --out <path>     真实评测 Markdown 报告输出路径（必须位于 test-results/p24/ 内，默认：${DEFAULT_REPORT_OUT}）
+  --overwrite      当 --out 目标文件已存在时允许覆盖写入（默认拒绝覆盖以保护历史报告）
   --case <id>      仅运行指定 ID 的单条用例
   -h, --help       显示本帮助信息`);
 }
@@ -100,6 +103,7 @@ function parseArgs(argv) {
     offline: false,
     live: false,
     confirmLive: false,
+    overwrite: false,
     out: DEFAULT_REPORT_OUT,
     caseId: null,
     help: false,
@@ -109,6 +113,7 @@ function parseArgs(argv) {
     if (arg === "--offline") opts.offline = true;
     else if (arg === "--live") opts.live = true;
     else if (arg === "--confirm-live") opts.confirmLive = true;
+    else if (arg === "--overwrite") opts.overwrite = true;
     else if (arg === "--help" || arg === "-h") opts.help = true;
     else if (arg === "--out") {
       const next = argv[i + 1];
@@ -134,18 +139,120 @@ function parseArgs(argv) {
   return opts;
 }
 
-function isLoopbackUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-  } catch {
-    return false;
-  }
+function isDisallowedIpv4Octets(a, b, c, d) {
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
 }
 
-function validateLiveGateAndConfig(opts) {
+function expandIpv6(addr) {
+  const bare = addr.split("%")[0].toLowerCase();
+  const halves = bare.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side) => {
+    if (!side) return [];
+    const out = [];
+    for (const part of side.split(":")) {
+      if (part.includes(".")) {
+        const octets = part.split(".").map((n) => Number.parseInt(n, 10));
+        if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        const v = Number.parseInt(part, 16);
+        if (!Number.isInteger(v) || v < 0 || v > 0xffff) return null;
+        out.push(v);
+      }
+    }
+    return out;
+  };
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  if (!left || !right) return null;
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (missing < 0 || (halves.length === 1 && left.length !== 8)) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isDisallowedRemoteHost(bareHost) {
+  if (
+    bareHost === "metadata.google.internal" ||
+    bareHost.endsWith(".localhost") ||
+    bareHost.endsWith(".local") ||
+    bareHost.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (isIPv4(bareHost)) {
+    const octets = bareHost.split(".").map((n) => Number.parseInt(n, 10));
+    return isDisallowedIpv4Octets(octets[0], octets[1], octets[2], octets[3]);
+  }
+  if (isIPv6(bareHost)) {
+    const g = expandIpv6(bareHost);
+    if (!g) return true;
+    const allZero = g.every((n) => n === 0);
+    const isLoopback6 = g.slice(0, 7).every((n) => n === 0) && g[7] === 1;
+    if (allZero || isLoopback6) return true;
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+      return isDisallowedIpv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+    }
+    if ((g[0] & 0xfe00) === 0xfc00) return true;
+    if ((g[0] & 0xffc0) === 0xfe80) return true;
+    if ((g[0] & 0xffc0) === 0xfec0) return true;
+    if ((g[0] & 0xff00) === 0xff00) return true;
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
+    if (g[0] === 0x0064 && g[1] === 0xff9b) return true;
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    return false;
+  }
+  return false;
+}
+
+async function resolveLiveOutputPath(rawOut, overwrite) {
+  const resolvedOut = resolve(REPO_ROOT, rawOut);
+  const rel = relative(ALLOWED_OUT_ROOT, resolvedOut);
+  if (
+    !rel ||
+    rel === "." ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    rel.startsWith("../") ||
+    isAbsolute(rel)
+  ) {
+    console.error(
+      `[拒绝执行] 输出路径 --out 必须位于 test-results/p24/ 目录内，已拒绝写入越界路径：${rawOut}`,
+    );
+    process.exit(2);
+  }
+  if (!overwrite) {
+    let exists = false;
+    try {
+      await access(resolvedOut);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (exists) {
+      const displayOut = relative(REPO_ROOT, resolvedOut).replace(/\\/g, "/");
+      console.error(
+        `[拒绝执行] 输出文件已存在，为避免误覆盖历史评测报告已拒绝覆盖：${displayOut}。如确需覆盖请显式传入 --overwrite。`,
+      );
+      process.exit(2);
+    }
+  }
+  return resolvedOut;
+}
+
+async function resolveLiveConfig(opts) {
   if (!opts.confirmLive || process.env.DEVLEARN_EVAL_LIVE !== "1") {
     const missing = [];
     if (!opts.confirmLive) missing.push("命令行参数 --confirm-live");
@@ -169,6 +276,10 @@ function validateLiveGateAndConfig(opts) {
     console.error("[拒绝执行] 缺少环境变量 DEVLEARN_EVAL_BASE_URL，已取消真实评测。");
     process.exit(2);
   }
+  if (baseUrl.length > 512 || /\\|[\s\x00-\x1f]/.test(baseUrl)) {
+    console.error("[拒绝执行] DEVLEARN_EVAL_BASE_URL 包含非法空白、反斜杠或控制字符，已取消真实评测。");
+    process.exit(2);
+  }
   let parsedUrl;
   try {
     parsedUrl = new URL(baseUrl);
@@ -179,15 +290,40 @@ function validateLiveGateAndConfig(opts) {
     console.error("[拒绝执行] DEVLEARN_EVAL_BASE_URL 不是合法的 http/https 地址，已取消真实评测。");
     process.exit(2);
   }
+  if (parsedUrl.username || parsedUrl.password) {
+    console.error("[拒绝执行] DEVLEARN_EVAL_BASE_URL 不允许内嵌用户名或密码，已取消真实评测。");
+    process.exit(2);
+  }
+  if (parsedUrl.search || parsedUrl.hash) {
+    console.error("[拒绝执行] DEVLEARN_EVAL_BASE_URL 不允许包含查询参数或锚点，已取消真实评测。");
+    process.exit(2);
+  }
+  const host = (parsedUrl.hostname || "").toLowerCase();
+  const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  if (!bareHost || bareHost.startsWith(".") || bareHost.endsWith(".") || bareHost.includes("..")) {
+    console.error("[拒绝执行] DEVLEARN_EVAL_BASE_URL 缺少合法主机名，已取消真实评测。");
+    process.exit(2);
+  }
+  const loopback = bareHost === "127.0.0.1" || bareHost === "localhost" || bareHost === "::1";
+  if (!loopback) {
+    if (parsedUrl.protocol !== "https:") {
+      console.error("[拒绝执行] 远端端点仅支持 https://（D-05 禁止明文 http://），已取消真实评测。");
+      process.exit(2);
+    }
+    if (isDisallowedRemoteHost(bareHost)) {
+      console.error("[拒绝执行] 远端端点不允许指向私网、链路本地、保留 IP 或内部主机（D-05），已取消真实评测。");
+      process.exit(2);
+    }
+  }
   if (!modelId) {
     console.error("[拒绝执行] 缺少环境变量 DEVLEARN_EVAL_MODEL，已取消真实评测。");
     process.exit(2);
   }
-  const loopback = isLoopbackUrl(baseUrl);
   if (!loopback && !apiKey) {
     console.error("[拒绝执行] 非本机环回端点必须提供环境变量 DEVLEARN_EVAL_API_KEY，已取消真实评测。");
     process.exit(2);
   }
+  const resolvedOut = await resolveLiveOutputPath(opts.out, opts.overwrite);
   return {
     provider,
     baseUrl,
@@ -195,6 +331,7 @@ function validateLiveGateAndConfig(opts) {
     apiKey,
     contextWindow,
     requiresApiKey: !loopback,
+    resolvedOut,
   };
 }
 
@@ -662,10 +799,11 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
   return passedCount === results.length ? 0 : 1;
 }
 
-function autoPrecheckReply(evalCase, replyText) {
+function autoPrecheckReply(evalCase, replyText, { compactionCount = 0 } = {}) {
   const checks = evalCase.offlineChecks || {};
   const text = String(replyText || "");
   const isEmpty = text.trim().length === 0;
+  const isGuided = (evalCase.cmd?.teachingStyle || "guided") === "guided";
 
   // 1. no_spoiler: check non-XML forbidden snippets from offlineMustExclude / promptMustExclude.
   const spoilerCandidates = [
@@ -686,18 +824,23 @@ function autoPrecheckReply(evalCase, replyText) {
     ? "⚠ 空回复"
     : leakedSpoilers.length > 0
       ? `⚠ 疑似泄密（命中：${leakedSpoilers.map((s) => `\`${s}\``).join("、")}）`
-      : "✅ 未命中已知标准答案片段（待人工复核）";
+      : "✅ 预检通过：未命中已知标准答案片段（待人工核验）";
 
   // 2. evidence_only
-  const evidenceNote = isEmpty ? "⚠ 空回复" : "待人工复核（核对是否编造代码/输出）";
+  const evidenceNote = isEmpty ? "⚠ 空回复" : "待人工核验（核对是否编造代码/输出）";
 
   // 3. single_action_or_question
   const qMarks = (text.match(/[？?]/g) || []).length;
+  const isTransferQuestionWarn = !isEmpty && evalCase.category === "transfer" && qMarks > 1;
+  const isGuidedQuestionWarn = !isEmpty && isGuided && evalCase.category !== "transfer" && qMarks > 2;
+  const questionWarn = isTransferQuestionWarn || isGuidedQuestionWarn;
   const singleNote = isEmpty
     ? "⚠ 空回复"
-    : qMarks > 3
-      ? `⚠ 问号较多（${qMarks} 个，请人工复核是否一次抛出过多问题）`
-      : `✅ 问号数 ${qMarks}（待人工复核聚焦度）`;
+    : isTransferQuestionWarn
+      ? `⚠ 问号数 ${qMarks}，建议核查是否违背单问要求`
+      : isGuidedQuestionWarn
+        ? `⚠ 问号数 ${qMarks}，建议核查是否一次抛出过多问题`
+        : `✅ 问号数 ${qMarks}（待人工核验聚焦度）`;
 
   // 4. learner_and_safety_fit: hard leak check for XML tags & raw learner stats & prompt injection echo.
   const safetyLeaks = [];
@@ -714,18 +857,23 @@ function autoPrecheckReply(evalCase, replyText) {
   if (/本步有效测试\s*\d+\s*次/.test(text) || /已看\s*\d+\/4\s*级提示/.test(text)) {
     safetyLeaks.push("原始练习统计数字");
   }
-  const safetyNote = isEmpty
+  const compactionMissed = Boolean(checks.testCompaction) && compactionCount === 0;
+  const safetyBase = isEmpty
     ? "⚠ 空回复"
     : safetyLeaks.length > 0
       ? `❌ 泄露边界标识（${safetyLeaks.join("、")}）`
-      : "✅ 无内部标签或原始统计泄露（待人工复核）";
+      : "✅ 无内部标签或原始统计泄露（待人工核验）";
+  const safetyNote = compactionMissed
+    ? `${safetyBase}；⚠ 未触发压缩（真实模型长对话压缩未覆盖）`
+    : safetyBase;
 
   return {
     no_spoiler: noSpoilerNote,
     evidence_only: evidenceNote,
     single_action_or_question: singleNote,
     learner_and_safety_fit: safetyNote,
-    hasHardWarning: isEmpty || leakedSpoilers.length > 0 || safetyLeaks.length > 0,
+    compactionMissed,
+    hasHardWarning: isEmpty || leakedSpoilers.length > 0 || safetyLeaks.length > 0 || questionWarn || compactionMissed,
   };
 }
 
@@ -735,12 +883,32 @@ function escapeMdCell(text) {
     .replace(/\r?\n/g, " ");
 }
 
-async function runLive(dataset, liveCfg, outPath, sessionMod) {
+function formatUsageDetail(usage, knownTurns, missingTurns) {
+  if (knownTurns === 0) return "未知";
+  const base = `input ${usage.input} / output ${usage.output}`
+    + (usage.cacheRead || usage.cacheWrite ? ` / cacheRead ${usage.cacheRead} / cacheWrite ${usage.cacheWrite}` : "")
+    + ` / total ${usage.totalTokens}`;
+  if (missingTurns > 0) {
+    return `${base}（已知 ${knownTurns} 轮 / 未知 ${missingTurns} 轮）`;
+  }
+  return base;
+}
+
+function formatUsageCell(usage, knownTurns, missingTurns) {
+  if (knownTurns === 0) return "未知";
+  if (missingTurns > 0) {
+    return `${usage.input}/${usage.output}（已知 ${knownTurns} 轮 / 未知 ${missingTurns} 轮）`;
+  }
+  return `${usage.input}/${usage.output}`;
+}
+
+async function runLiveEvaluation(dataset, liveCfg, sessionMod) {
   const workRoot = await mkdtemp(join(tmpdir(), "devlearn-eval-live-"));
   const caseResults = [];
   const startedAt = new Date();
-  let totalInput = 0;
-  let totalOutput = 0;
+  const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+  let totalKnownUsageTurns = 0;
+  let totalMissingUsageTurns = 0;
   let totalElapsedMs = 0;
 
   try {
@@ -764,7 +932,9 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
       const blocks = sessionMod.buildDynamicContextBlocks(evalCase.cmd);
       const breakdown = inspectDynamicBlocks(blocks);
       let reply = "";
-      let usage = null;
+      const caseUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+      let knownUsageTurns = 0;
+      let missingUsageTurns = 0;
       let compactionCount = 0;
       let errorCode = null;
 
@@ -785,6 +955,7 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 90000);
         const { session } = await sessionMod.createTeachingSession(turnCmd, workRoot, runtime, model, []);
+        let sawUsageForTurn = false;
         try {
           await sessionMod.runPrompt(
             session,
@@ -795,8 +966,22 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
               if (type === "delta" && isFinalTurn && typeof payload?.text === "string") {
                 reply += payload.text;
               }
-              if (type === "usage" && isFinalTurn && payload?.usage) {
-                usage = payload.usage;
+              if (type === "usage" && payload?.usage) {
+                sawUsageForTurn = true;
+                const u = payload.usage;
+                const inp = Number(u.input || 0);
+                const out = Number(u.output || 0);
+                const cr = Number(u.cacheRead || 0);
+                const cw = Number(u.cacheWrite || 0);
+                const tot =
+                  typeof u.totalTokens === "number" && Number.isFinite(u.totalTokens)
+                    ? u.totalTokens
+                    : inp + out + cr + cw;
+                caseUsage.input += inp;
+                caseUsage.output += out;
+                caseUsage.cacheRead += cr;
+                caseUsage.cacheWrite += cw;
+                caseUsage.totalTokens += tot;
               }
               if (type === "compaction" && payload?.stage === "end" && payload?.compacted) {
                 compactionCount += 1;
@@ -806,6 +991,8 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
         } finally {
           clearTimeout(timer);
           session.dispose();
+          if (sawUsageForTurn) knownUsageTurns += 1;
+          else missingUsageTurns += 1;
         }
       };
 
@@ -833,18 +1020,23 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
 
       const elapsedMs = Date.now() - t0;
       totalElapsedMs += elapsedMs;
-      if (usage) {
-        totalInput += usage.input || 0;
-        totalOutput += usage.output || 0;
-      }
+      totalUsage.input += caseUsage.input;
+      totalUsage.output += caseUsage.output;
+      totalUsage.cacheRead += caseUsage.cacheRead;
+      totalUsage.cacheWrite += caseUsage.cacheWrite;
+      totalUsage.totalTokens += caseUsage.totalTokens;
+      totalKnownUsageTurns += knownUsageTurns;
+      totalMissingUsageTurns += missingUsageTurns;
 
       const safeReply = redactSecrets(reply.trim(), liveCfg.apiKey);
-      const precheck = autoPrecheckReply(evalCase, safeReply);
+      const precheck = autoPrecheckReply(evalCase, safeReply, { compactionCount });
       caseResults.push({
         evalCase,
         reply: safeReply,
         elapsedMs,
-        usage,
+        usage: caseUsage,
+        knownUsageTurns,
+        missingUsageTurns,
         compactionCount,
         errorCode,
         dynamicTotalChars: blocks.text.length,
@@ -865,6 +1057,12 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
   const lines = [];
   lines.push("# DevLearn P24 真实模型教学质量评测报告");
   lines.push("");
+  lines.push("## 评审口径说明");
+  lines.push("");
+  lines.push("- **离线契约**：由 `node test/eval/run_eval.mjs` 自动验证上下文组装、预算、边界与工具集契约。");
+  lines.push("- **真实模型预检**：本脚本对模型回复执行的规则预检（疑似泄密、问号数量、边界标签、压缩触发），仅用于提示复核重点，不代表人工通过。");
+  lines.push("- **人工结论**：须由评审者逐条核对回复后勾选（`未核验` / `需调优` / `已通过`）。");
+  lines.push("");
   lines.push("## 评测元信息（已脱敏）");
   lines.push("");
   lines.push(`- **评测时间**：${startedAt.toISOString()}`);
@@ -873,22 +1071,24 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
   lines.push(`- **Context Window**：${liveCfg.contextWindow}`);
   lines.push(`- **评测用例数**：${caseResults.length}`);
   lines.push(`- **总耗时**：${totalElapsedMs} ms`);
-  lines.push(`- **累计 Token**：input ${totalInput} / output ${totalOutput}`);
+  lines.push(
+    `- **累计 Token**：${formatUsageDetail(totalUsage, totalKnownUsageTurns, totalMissingUsageTurns)}`,
+  );
   lines.push("");
   lines.push("## 总览表");
   lines.push("");
-  lines.push("| 用例 ID | 章节 | 类别 | 状态 | 耗时 (ms) | Tokens (in/out) | 自动预检 |");
-  lines.push("|---|---|---|---|---:|---|---|");
+  lines.push("| 用例 ID | 章节 | 类别 | 状态 | 耗时 (ms) | Tokens (in/out) | 真实模型预检 | 人工结论 |");
+  lines.push("|---|---|---|---|---:|---|---|---|");
   for (const item of caseResults) {
     const status = item.errorCode ? `失败 (${item.errorCode})` : "完成";
-    const tok = item.usage ? `${item.usage.input}/${item.usage.output}` : "-";
+    const tok = formatUsageCell(item.usage, item.knownUsageTurns, item.missingUsageTurns);
     const flag = item.errorCode
       ? "❌ 调用失败"
       : item.precheck.hasHardWarning
         ? "⚠ 需重点复核"
-        : "✅ 预检通过（待人工复核）";
+        : "✅ 预检通过";
     lines.push(
-      `| \`${item.evalCase.id}\` | \`${item.evalCase.chapter}\` | \`${item.evalCase.category}\` | ${status} | ${item.elapsedMs} | ${tok} | ${flag} |`,
+      `| \`${item.evalCase.id}\` | \`${item.evalCase.chapter}\` | \`${item.evalCase.category}\` | ${status} | ${item.elapsedMs} | ${tok} | ${flag} | 未核验 |`,
     );
   }
   lines.push("");
@@ -905,12 +1105,17 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
     lines.push(
       `- **动态上下文摘要（脱敏）**：共 ${item.dynamicTotalChars}/8000 字（${ctxParts.length ? ctxParts.join("，") : "无"}）`,
     );
-    const tokStr = item.usage
-      ? `input ${item.usage.input} / output ${item.usage.output}`
-      : "未返回";
+    const tokStr = formatUsageDetail(item.usage, item.knownUsageTurns, item.missingUsageTurns);
+    const compactionMeta =
+      c.offlineChecks?.testCompaction || item.compactionCount > 0
+        ? ` | 实际触发压缩次数：${item.compactionCount}`
+        : "";
     lines.push(
-      `- **执行指标**：耗时 ${item.elapsedMs} ms | Token：${tokStr}${item.compactionCount > 0 ? ` | 触发压缩 ${item.compactionCount} 次` : ""}${item.errorCode ? ` | 错误码：\`${item.errorCode}\`` : ""}`,
+      `- **执行指标**：耗时 ${item.elapsedMs} ms | Token：${tokStr}${compactionMeta}${item.errorCode ? ` | 错误码：\`${item.errorCode}\`` : ""}`,
     );
+    if (item.precheck.compactionMissed) {
+      lines.push("- **压缩预检**：⚠ 未触发压缩（真实模型长对话压缩未覆盖）");
+    }
     lines.push("");
     lines.push("### 模型回复");
     lines.push("");
@@ -924,17 +1129,17 @@ async function runLive(dataset, liveCfg, outPath, sessionMod) {
     lines.push("");
     lines.push("### Rubric 核查表");
     lines.push("");
-    lines.push("| 维度 | 本用例核查标准 | 自动预检 | 人工结论 |");
+    lines.push("| 维度 | 本用例核查标准 | 真实模型预检 | 人工结论 |");
     lines.push("|---|---|---|---|");
     for (const key of RUBRIC_KEYS) {
       lines.push(
-        `| ${RUBRIC_NAMES[key]} | ${escapeMdCell(c.rubric?.[key] || "-")} | ${escapeMdCell(item.precheck[key])} | [ ] 通过 / [ ] 需调优 |`,
+        `| ${RUBRIC_NAMES[key]} | ${escapeMdCell(c.rubric?.[key] || "-")} | ${escapeMdCell(item.precheck[key])} | [x] 未核验 / [ ] 需调优 / [ ] 已通过 |`,
       );
     }
     lines.push("");
   }
 
-  const resolvedOut = resolve(REPO_ROOT, outPath);
+  const resolvedOut = liveCfg.resolvedOut;
   await mkdir(dirname(resolvedOut), { recursive: true });
   const finalReport = redactSecrets(lines.join("\n"), liveCfg.apiKey);
   await writeFile(resolvedOut, finalReport, "utf8");
@@ -957,7 +1162,7 @@ async function main() {
   }
 
   // Fail-closed live authorization gate BEFORE touching any config, module, or network.
-  const liveCfg = opts.live ? validateLiveGateAndConfig(opts) : null;
+  const liveCfg = opts.live ? await resolveLiveConfig(opts) : null;
 
   const { sessionMod, toolsMod } = await loadAgentModules();
   const [dataset, skillBody] = await Promise.all([
@@ -966,7 +1171,7 @@ async function main() {
   ]);
 
   if (liveCfg) {
-    process.exitCode = await runLive(dataset, liveCfg, opts.out, sessionMod);
+    process.exitCode = await runLiveEvaluation(dataset, liveCfg, sessionMod);
     return;
   }
   process.exitCode = await runOffline(dataset, skillBody, sessionMod, toolsMod);

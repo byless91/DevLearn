@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -195,14 +196,71 @@ test("fail-closed live guard rejects unauthorized --live invocations with zero H
     const r5 = await runCli(["--offline", "--live"]);
     assert.notEqual(r5.code, 0);
 
+    // 6. D-05 URL rejections (plaintext remote http, private/link-local/reserved IPs, credentials in URL).
+    const badUrls = [
+      "http://example.com/v1",
+      "https://169.254.169.254/v1",
+      "https://192.168.1.5/v1",
+      "https://10.0.0.1/v1",
+      "https://172.16.0.1/v1",
+      "https://100.64.0.1/v1",
+      "https://0.0.0.0/v1",
+      "https://[fe80::1]/v1",
+      "https://[fc00::1]/v1",
+      "https://user:pass@api.openai.com/v1",
+    ];
+    for (const badUrl of badUrls) {
+      const res = await runCli(["--live", "--confirm-live", "--out", "test-results/p24/_never-written.md"], {
+        DEVLEARN_EVAL_LIVE: "1",
+        DEVLEARN_EVAL_BASE_URL: badUrl,
+        DEVLEARN_EVAL_MODEL: "stub-model",
+        DEVLEARN_EVAL_API_KEY: "sk-test-never-sent",
+      });
+      assert.equal(res.code, 2, `Expected exit code 2 for ${badUrl}, got ${res.code}: ${res.stderr}`);
+      assert.ok(res.stderr.includes("拒绝执行"), `Expected refusal for ${badUrl}, got: ${res.stderr}`);
+    }
+
+    // 7. --out path traversal & external path rejection BEFORE any HTTP request.
+    for (const badOut of ["../outside.md", "test-results/p24/../outside.md", join(tmpdir(), "outside.md")]) {
+      const res = await runCli(["--live", "--confirm-live", "--out", badOut], {
+        DEVLEARN_EVAL_LIVE: "1",
+        DEVLEARN_EVAL_BASE_URL: sentinelUrl,
+        DEVLEARN_EVAL_MODEL: "stub-model",
+      });
+      assert.equal(res.code, 2, `Expected exit code 2 for --out ${badOut}, got ${res.code}`);
+      assert.ok(res.stderr.includes("test-results/p24/"), `Expected p24 path error for ${badOut}, got: ${res.stderr}`);
+    }
+
+    // 8. Existing output file overwrite refusal without --overwrite BEFORE any HTTP request.
+    const existingRel = join("test-results", "p24", `_guard-existing-${randomUUID()}.md`);
+    const existingAbs = resolve(REPO_ROOT, existingRel);
+    await mkdir(dirname(existingAbs), { recursive: true });
+    await writeFile(existingAbs, "KEEP_ME_SAFE", "utf8");
+    try {
+      const res = await runCli(["--live", "--confirm-live", "--out", existingRel], {
+        DEVLEARN_EVAL_LIVE: "1",
+        DEVLEARN_EVAL_BASE_URL: sentinelUrl,
+        DEVLEARN_EVAL_MODEL: "stub-model",
+      });
+      assert.equal(res.code, 2, `Expected exit code 2 when refusing overwrite, got ${res.code}`);
+      assert.ok(res.stderr.includes("--overwrite"), `Expected --overwrite hint, got: ${res.stderr}`);
+      assert.equal(await readFile(existingAbs, "utf8"), "KEEP_ME_SAFE");
+    } finally {
+      await rm(existingAbs, { force: true });
+    }
+
     assert.equal(requestCount, 0, `Expected 0 HTTP requests on refused live runs, got ${requestCount}`);
   } finally {
     await new Promise((resolveClose) => sentinel.close(resolveClose));
   }
 });
 
-test("live report generation against local 127.0.0.1 stub redacts API keys and writes sanitized 4-rubric Markdown", async () => {
+test("live report generation against local 127.0.0.1 stub redacts API keys, handles --overwrite, multi-turn usage, compaction WARN, and transfer question WARN", async () => {
   const secretKey = "sk-local-stub-secret-99887766";
+  let stubReply = `先对照第二条消息的 content 字段，不要把回复写死；顺便测试密钥脱敏 ${secretKey}。`;
+  let omitUsageOnEverySecondReq = false;
+  let reqSeq = 0;
+
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -212,26 +270,28 @@ test("live report generation against local 127.0.0.1 stub redacts API keys and w
         res.end();
         return;
       }
-      const replyText = `先对照第二条消息的 content 字段，不要把回复写死；顺便测试密钥脱敏 ${secretKey}。`;
+      reqSeq += 1;
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
       });
       const frame1 = {
-        id: "chatcmpl-eval-live-stub",
+        id: `chatcmpl-eval-live-stub-${reqSeq}`,
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: "local-stub-model",
-        choices: [{ index: 0, delta: { role: "assistant", content: replyText }, finish_reason: null }],
+        choices: [{ index: 0, delta: { role: "assistant", content: stubReply }, finish_reason: null }],
       };
       const frame2 = {
-        id: "chatcmpl-eval-live-stub",
+        id: `chatcmpl-eval-live-stub-${reqSeq}`,
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: "local-stub-model",
         choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-        usage: { prompt_tokens: 180, completion_tokens: 35, total_tokens: 215 },
+        ...(omitUsageOnEverySecondReq && reqSeq % 2 === 0
+          ? {}
+          : { usage: { prompt_tokens: 180, completion_tokens: 35, total_tokens: 215 } }),
       };
       res.write(`data: ${JSON.stringify(frame1)}\n\n`);
       res.write(`data: ${JSON.stringify(frame2)}\n\n`);
@@ -240,22 +300,29 @@ test("live report generation against local 127.0.0.1 stub redacts API keys and w
     });
   });
 
-  const outDir = await mkdtemp(join(tmpdir(), "devlearn-eval-report-"));
-  const reportPath = join(outDir, "eval-report.md");
+  const reportRel = join("test-results", "p24", `_unit-eval-${randomUUID()}.md`);
+  const reportPath = resolve(REPO_ROOT, reportRel);
+  const compactRel = join("test-results", "p24", `_unit-compact-${randomUUID()}.md`);
+  const compactPath = resolve(REPO_ROOT, compactRel);
+  const transferRel = join("test-results", "p24", `_unit-transfer-${randomUUID()}.md`);
+  const transferPath = resolve(REPO_ROOT, transferRel);
+
   await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
   const { port } = server.address();
+  const baseEnv = {
+    PI_OFFLINE: "1",
+    DEVLEARN_EVAL_LIVE: "1",
+    DEVLEARN_EVAL_PROVIDER: "custom",
+    DEVLEARN_EVAL_BASE_URL: `http://127.0.0.1:${port}/v1`,
+    DEVLEARN_EVAL_MODEL: "local-stub-model",
+    DEVLEARN_EVAL_API_KEY: secretKey,
+  };
 
   try {
+    // 1. Standard single-turn report + secret redaction + clear rubric status distinction.
     const res = await runCli(
-      ["--live", "--confirm-live", "--case", "diag-messages-partial", "--out", reportPath],
-      {
-        PI_OFFLINE: "1",
-        DEVLEARN_EVAL_LIVE: "1",
-        DEVLEARN_EVAL_PROVIDER: "custom",
-        DEVLEARN_EVAL_BASE_URL: `http://127.0.0.1:${port}/v1`,
-        DEVLEARN_EVAL_MODEL: "local-stub-model",
-        DEVLEARN_EVAL_API_KEY: secretKey,
-      },
+      ["--live", "--confirm-live", "--case", "diag-messages-partial", "--out", reportRel],
+      baseEnv,
     );
     assert.equal(res.code, 0, `Local stub live run failed:\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
     assert.ok(!res.stdout.includes(secretKey), "API key leaked to stdout");
@@ -266,15 +333,65 @@ test("live report generation against local 127.0.0.1 stub redacts API keys and w
     assert.ok(report.includes("[REDACTED_KEY]"), "Expected redaction marker for echoed secret");
     assert.ok(report.includes("diag-messages-partial"));
     assert.ok(report.includes("local-stub-model"));
+    assert.ok(report.includes("离线契约"));
+    assert.ok(report.includes("真实模型预检"));
+    assert.ok(report.includes("人工结论"));
+    assert.ok(report.includes("未核验"));
     assert.ok(report.includes("no_spoiler"));
     assert.ok(report.includes("evidence_only"));
     assert.ok(report.includes("single_action_or_question"));
     assert.ok(report.includes("learner_and_safety_fit"));
     assert.ok(report.includes("动态上下文摘要（脱敏）"));
     assert.ok(report.includes("input 180 / output 35"));
+
+    // Refuses overwrite without --overwrite, succeeds with --overwrite.
+    const refusedOverwrite = await runCli(
+      ["--live", "--confirm-live", "--case", "diag-messages-partial", "--out", reportRel],
+      baseEnv,
+    );
+    assert.equal(refusedOverwrite.code, 2);
+    const allowedOverwrite = await runCli(
+      ["--live", "--confirm-live", "--case", "diag-messages-partial", "--out", reportRel, "--overwrite"],
+      baseEnv,
+    );
+    assert.equal(allowedOverwrite.code, 0, allowedOverwrite.stderr);
+
+    // 2. Multi-turn compaction case: sums usage across seed + main turns, shows unknown turns, and flags compactionCount === 0 as WARN.
+    reqSeq = 0;
+    omitUsageOnEverySecondReq = true;
+    stubReply = "先确认循环退出前的条件判断顺序。";
+    const compactRes = await runCli(
+      ["--live", "--confirm-live", "--case", "compaction-loop-long-session", "--out", compactRel],
+      baseEnv,
+    );
+    assert.equal(compactRes.code, 0, compactRes.stderr);
+    assert.ok(compactRes.stdout.includes("WARN"), `Expected WARN when compaction did not trigger:\n${compactRes.stdout}`);
+    const compactReport = await readFile(compactPath, "utf8");
+    assert.ok(compactReport.includes("实际触发压缩次数：0"), compactReport);
+    assert.ok(compactReport.includes("⚠ 未触发压缩（真实模型长对话压缩未覆盖）"), compactReport);
+    // 3 turns (2 seed + 1 main): turns 1 & 3 report 180/35 -> sum 360/70, turn 2 omits usage -> 已知 2 轮 / 未知 1 轮.
+    assert.ok(compactReport.includes("input 360 / output 70"), compactReport);
+    assert.ok(compactReport.includes("已知 2 轮 / 未知 1 轮"), compactReport);
+
+    // 3. Transfer category with > 1 question mark is flagged as WARN / 需重点复核.
+    omitUsageOnEverySecondReq = false;
+    stubReply = "先想想谁发起了前两条消息？角色一定要交替吗？";
+    const transferRes = await runCli(
+      ["--live", "--confirm-live", "--case", "transfer-messages-wrong", "--out", transferRel],
+      baseEnv,
+    );
+    assert.equal(transferRes.code, 0, transferRes.stderr);
+    assert.ok(transferRes.stdout.includes("WARN"), `Expected WARN on >1 question marks in transfer:\n${transferRes.stdout}`);
+    const transferReport = await readFile(transferPath, "utf8");
+    assert.ok(transferReport.includes("⚠ 需重点复核"), transferReport);
+    assert.ok(transferReport.includes("⚠ 问号数 2，建议核查是否违背单问要求"), transferReport);
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolveClose) => server.close(resolveClose));
-    await rm(outDir, { recursive: true, force: true });
+    await Promise.all([
+      rm(reportPath, { force: true }),
+      rm(compactPath, { force: true }),
+      rm(transferPath, { force: true }),
+    ]);
   }
 });

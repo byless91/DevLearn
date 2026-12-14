@@ -443,6 +443,10 @@ export function Tutor(props: TutorProps) {
         remember(latest, question);
         notifyArrival(latest);
       } catch (e) {
+        if (live && current.status !== "completed" && !notifiedRuns.current.has(run.runId)) {
+          notifiedRuns.current.add(run.runId);
+          onIncomplete?.();
+        }
         fail(errorMessage(e));
       }
       setBusy(false);
@@ -464,6 +468,10 @@ export function Tutor(props: TutorProps) {
       } catch {
         source.close();
         void api(base).then((r) => attach(r, live, question, completed, onIncomplete)).catch((err) => {
+          if (live && current.status !== "completed" && !notifiedRuns.current.has(run.runId)) {
+            notifiedRuns.current.add(run.runId);
+            onIncomplete?.();
+          }
           fail(errorMessage(err));
           setBusy(false);
         });
@@ -720,16 +728,19 @@ export function Tutor(props: TutorProps) {
         !relation && !props.showingGraph && props.projectDigest && props.includeFullProjectDigest,
       );
       const outgoingPracticeState: components["schemas"]["PracticeState"] | undefined = (() => {
-        if (relation || isNode || props.showingGraph || props.disk || !validCheck) return undefined;
+        if (relation || isNode || props.showingGraph || props.disk || !validCheck || !includeTest) return undefined;
         const attempts = Math.min(999, Math.max(0, props.practiceState?.attempts ?? 0));
         const helpCount = Math.min(999, Math.max(0, props.practiceState?.helpCount ?? 0));
-        const streak = Math.min(999, Math.max(0, props.practiceState?.streak ?? 0));
+        const rawStreak = Math.min(999, Math.max(0, props.practiceState?.streak ?? 0));
         const hintLevel = Math.min(
           4,
           Math.max(0, diagnostic ? diagnostic.level : (target?.result === validCheck ? target.level : 0)),
         );
         const rawLabel = props.practiceState?.failedLabel?.trim();
-        const failedLabel = streak > 0 && rawLabel ? rawLabel.slice(0, 120) : undefined;
+        const selectedCase = diagnostic?.item ?? focused;
+        const streakMatchesSelected = rawStreak > 0 && (!selectedCase || Boolean(rawLabel && selectedCase.name === rawLabel));
+        const streak = streakMatchesSelected ? rawStreak : 0;
+        const failedLabel = streakMatchesSelected && rawLabel ? rawLabel.slice(0, 120) : undefined;
         if (!attempts && !helpCount && !streak && !hintLevel) return undefined;
         return {
           attempts,
@@ -816,7 +827,9 @@ export function Tutor(props: TutorProps) {
         } : undefined,
         fromInput
           ? () => setDrafts((previous) =>
-              previous[submittedScope]?.trim() ? previous : { ...previous, [submittedScope]: submittedDraft },
+              !(previous[submittedScope] ?? "").trim()
+                ? { ...previous, [submittedScope]: submittedDraft }
+                : previous,
             )
           : undefined,
       );

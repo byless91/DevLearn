@@ -3485,14 +3485,21 @@ async function verifyCoaching(service) {
   assert.match(await recap.innerText(), /3 次，已获导师帮助 4 次/);
   assert.match(second.body.question, /使用实际传入的内容/);
   assert.match(second.body.testSummary, /使用实际传入的内容.*期望：.*另一个回复.*实际：/);
+  assert.equal(second.body.practiceState?.attempts, 3);
+  assert.equal(second.body.practiceState?.streak, 0);
+  assert.equal(second.body.practiceState?.failedLabel, undefined);
   assert.ok(second.body.codeContext && !second.body.selection);
   assert.doesNotMatch(second.answer, /保持角色与顺序|你好/);
   const prompt = tutor.getByLabel("导师问题");
   await prompt.fill("再核对一次");
   const follow = await send(button(tutor, "发送提问"), "follow");
   assert.equal(follow.body.testSummary, second.body.testSummary);
+  assert.equal(follow.body.practiceState?.streak, 0);
+  assert.equal(follow.body.practiceState?.failedLabel, undefined);
   const first = await send(ask.first(), "first");
   assert.match(first.body.testSummary, /保持角色与顺序.*你好/);
+  assert.equal(first.body.practiceState?.streak, 3);
+  assert.equal(first.body.practiceState?.failedLabel, "保持角色与顺序");
   assert.doesNotMatch(first.answer, /另一个问题/);
   await summary.click();
   await button(tutor, "取消自动附带本步代码").click();
@@ -3502,7 +3509,7 @@ async function verifyCoaching(service) {
   const removed = await send(ask.nth(1), "removed");
   const retry = await send(button(tutor, "发送提问"), "without");
   for (const { body } of [removed, retry]) {
-    assert.ok(!body.selection && !body.testSummary && !body.codeContext && !body.includeLessonContext && !body.references);
+    assert.ok(!body.selection && !body.testSummary && !body.practiceState && !body.codeContext && !body.includeLessonContext && !body.references);
     assert.doesNotMatch(body.question, /另一个|使用实际|保持角色|期望|实际：/);
   }
   const editor = page.locator(".editor .monaco-editor").first();

@@ -28,6 +28,20 @@ export const MAX_DYNAMIC_CONTEXT_CHARS = 8000;
 export const MAX_LEARNER_CONTEXT_CHARS = 400;
 export const GUIDED_HINTS_SKILL_VERSION = "1.1.0";
 
+type CompactionFallbackReason = "compaction_extension_failed" | "compaction_aborted";
+const ALLOWED_COMPACTION_REASONS = new Set<string>([
+  "threshold",
+  "overflow",
+  "manual",
+  "compaction_extension_failed",
+  "compaction_aborted",
+]);
+const sessionCompactionState = new WeakMap<AgentSession, { fallbackReason?: CompactionFallbackReason }>();
+
+function sanitizeCompactionReason(value: unknown): string | undefined {
+  return typeof value === "string" && ALLOWED_COMPACTION_REASONS.has(value) ? value : undefined;
+}
+
 export const LEARNING_COMPACTION_INSTRUCTIONS = [
   "请按学习辅导场景整理上述对话历史，使用以下 6 个固定段落输出简明中文摘要（若某项暂无内容请写「暂无」），不要编造未出现的事实：",
   "",
@@ -709,10 +723,12 @@ export async function learningSession(
   workspace: string,
   packVersion?: string,
   policyScope?: string,
-  canonical?: { scope: string; epoch: number },
+  canonical?: { scope: string; epoch: number; skillVersion?: string },
 ) {
   const keyInput = canonical
-    ? [canonical.scope, canonical.epoch]
+    ? (canonical.skillVersion
+      ? [canonical.scope, canonical.epoch, canonical.skillVersion]
+      : [canonical.scope, canonical.epoch])
     : (() => {
         const scopeParts = packVersion
           ? [project, workspace, packVersion]
@@ -726,7 +742,12 @@ export async function learningSession(
   await mkdir(dir, { recursive: true });
   if (canonical) {
     try {
-      await writeFile(join(dir, "scope.json"), JSON.stringify(canonical), "utf8");
+      const marker = {
+        scope: canonical.scope,
+        epoch: canonical.epoch,
+        ...(canonical.skillVersion ? { skillVersion: canonical.skillVersion } : {}),
+      };
+      await writeFile(join(dir, "scope.json"), JSON.stringify(marker), "utf8");
     } catch {
       // Metadata marker is best-effort; backend also derives hashes deterministically.
     }
@@ -758,6 +779,7 @@ export async function createTeachingSession(
   const settingsManager = SettingsManager.inMemory({
     compaction: compactionSettingsForWindow(model.contextWindow ?? 32768),
   });
+  const compactionState: { fallbackReason?: CompactionFallbackReason } = {};
   const resourceLoader = new DefaultResourceLoader({
     cwd: root,
     agentDir: root,
@@ -774,7 +796,11 @@ export async function createTeachingSession(
       // (including all dynamic transient contexts) without persisting them to the .jsonl transcript.
       pi.on("before_agent_start", () => ({ systemPrompt: effectivePolicy }));
       pi.on("session_before_compact", async (event, ctx) => {
-        if (event.signal.aborted) return undefined;
+        compactionState.fallbackReason = undefined;
+        if (event.signal.aborted) {
+          compactionState.fallbackReason = "compaction_aborted";
+          return undefined;
+        }
         try {
           const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
           const apiKey =
@@ -793,6 +819,9 @@ export async function createTeachingSession(
           );
           return { compaction: result };
         } catch {
+          compactionState.fallbackReason = event.signal.aborted
+            ? "compaction_aborted"
+            : "compaction_extension_failed";
           return undefined;
         }
       });
@@ -800,7 +829,7 @@ export async function createTeachingSession(
   });
   await resourceLoader.reload();
   const names = customTools.map((tool) => tool.name);
-  return createAgentSession({
+  const created = await createAgentSession({
     cwd: root,
     agentDir: root,
     model,
@@ -823,13 +852,19 @@ export async function createTeachingSession(
       cmd.skillVersion || (cmd.modelId && cmd.modelId !== DEFAULT_MODEL)
         ? JSON.stringify([cmd.modelId ?? DEFAULT_MODEL, cmd.skillVersion ?? null]) : undefined,
       cmd.sessionScope
-        ? { scope: cmd.sessionScope, epoch: cmd.sessionEpoch ?? 0 }
+        ? {
+            scope: cmd.sessionScope,
+            epoch: cmd.sessionEpoch ?? 0,
+            ...(cmd.skillVersion ? { skillVersion: cmd.skillVersion } : {}),
+          }
         : undefined,
     ),
     tools: names,
     customTools,
     thinkingLevel: "off",
   });
+  sessionCompactionState.set(created.session, compactionState);
+  return created;
 }
 
 function plainKey(value: unknown): string | undefined {
@@ -1105,19 +1140,25 @@ export async function runPrompt(
       await emit("compaction", {
         stage: "start",
         compacted: false,
-        reason: event.reason,
+        reason: sanitizeCompactionReason(event.reason),
       });
     }
     if (event.type === "compaction_end") {
+      const compactionState = sessionCompactionState.get(session);
+      const fallbackReason = compactionState?.fallbackReason;
+      if (compactionState) compactionState.fallbackReason = undefined;
       const compacted = Boolean(event.result) && !event.aborted && !event.errorMessage;
       const estimated = (event.result as { estimatedTokensAfter?: unknown } | undefined)?.estimatedTokensAfter;
       if (compacted && typeof estimated === "number" && Number.isFinite(estimated) && estimated >= 0) {
         estimatedTokensAfterCompaction = Math.round(estimated);
       }
+      const sanitizedReason =
+        fallbackReason
+        ?? (event.aborted ? "compaction_aborted" : sanitizeCompactionReason(event.reason));
       await emit("compaction", {
         stage: "end",
         compacted,
-        reason: event.reason,
+        reason: sanitizedReason,
       });
     }
     if (event.type === "agent_settled") {

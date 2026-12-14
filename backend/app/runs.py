@@ -13,7 +13,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import Worker
-from .storage import History
+from .storage import COMPACTION_LOG_REASONS, History
 from .contracts import DiskContext, NodeRef, State, wire
 from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
 from .knowledge import BUILTIN_GRAPHS, RELATION_LABELS, RelationRef, graph_for, relation_for
@@ -451,6 +451,7 @@ class Run:
         self.file_identity = None
         self.context_usage = None
         self.compacted = None
+        self.compaction_reason: str | None = None
         if body.disk:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
@@ -540,6 +541,9 @@ class Run:
                     self.compacted = True
                 elif self.compacted is None:
                     self.compacted = False
+                raw_reason = data.get("reason")
+                if isinstance(raw_reason, str) and raw_reason in COMPACTION_LOG_REASONS:
+                    self.compaction_reason = raw_reason
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
@@ -624,6 +628,8 @@ class Manager:
         self.workspaces = Workspaces(self.history.db, self.course)
         self.checks = ExerciseChecks(self.workspaces)
         self.page_check_semaphore = asyncio.Semaphore(2)
+        self.page_passes: dict[tuple[str, str, str, str], str] = {}
+        self.transfer_issued: set[tuple[str, str, str, str, int]] = set()
         self.check_task = None
         self.run_timeout = 150.0
         self.cancel_grace = 5.0
@@ -650,7 +656,35 @@ class Manager:
         except (OSError, sqlite3.Error):
             return 0
 
-    async def clear_sessions(self) -> dict:
+    def record_page_check(
+        self,
+        owner: str,
+        project_id: str,
+        pack_version: str,
+        step: str,
+        passed: bool,
+        code_sha256: str,
+    ) -> None:
+        key = (owner, project_id, pack_version, step)
+        if passed:
+            self.page_passes[key] = code_sha256
+        else:
+            self.page_passes.pop(key, None)
+            self.transfer_issued = {
+                entry for entry in self.transfer_issued if entry[:4] != key
+            }
+
+    def has_page_pass(self, owner: str, project_id: str, pack_version: str, step: str) -> bool:
+        return (owner, project_id, pack_version, step) in self.page_passes
+
+    def clear_transfer_for_course(self, owner: str, project_id: str, pack_version: str) -> None:
+        self.transfer_issued = {
+            entry
+            for entry in self.transfer_issued
+            if not (entry[0] == owner and entry[1] == project_id and entry[2] == pack_version)
+        }
+
+    async def clear_sessions(self, owner: str | None = None) -> dict:
         async with self.lock:
             if self.active:
                 raise HTTPException(409, "当前有正在执行的对话，请等待完成或取消后再清空")
@@ -658,6 +692,16 @@ class Manager:
                 if not run.context.get("check"):
                     del self.runs[rid]
                     self.keys.pop((run.owner, run.body.key), None)
+            if owner is None:
+                self.page_passes.clear()
+                self.transfer_issued.clear()
+            else:
+                self.page_passes = {
+                    k: v for k, v in self.page_passes.items() if k[0] != owner
+                }
+                self.transfer_issued = {
+                    entry for entry in self.transfer_issued if entry[0] != owner
+                }
             try:
                 removed = self.history.clear_all_tutor_sessions(self.worker.directory / "sessions")
             except sqlite3.Error as exc:
@@ -728,6 +772,25 @@ class Manager:
                             payload={"reason": run.reason},
                         )
                     )
+                if (
+                    run.status == "completed"
+                    and run.text.strip()
+                    and run.session_epoch is not None
+                    and run.body.coachAction in ("transfer", "explain")
+                ):
+                    pack_ver = run.context.get("packVersion") or self.course.manifest.version
+                    tkey = (
+                        run.owner,
+                        run.context["project"],
+                        pack_ver,
+                        run.body.step,
+                        run.session_epoch,
+                    )
+                    if run.body.coachAction == "transfer":
+                        if self.has_page_pass(run.owner, run.context["project"], pack_ver, run.body.step):
+                            self.transfer_issued.add(tkey)
+                    elif run.body.coachAction == "explain":
+                        self.transfer_issued.discard(tkey)
 
     def exited(self):
         if self.active and self.runs[self.active].body.testToken is None:
@@ -1126,6 +1189,23 @@ class Manager:
                 raise HTTPException(409, "课程版本已更新，请重新加载课程")
             if body.node is None and body.graph is None and body.relation is None and body.step not in course.steps:
                 raise HTTPException(422, "课程步骤不存在")
+            if body.coachAction in ("transfer", "transfer_answer", "explain"):
+                if not self.has_page_pass(owner, course.manifest.id, course.manifest.version, body.step):
+                    raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
+                if body.coachAction in ("transfer_answer", "explain"):
+                    scope_for_transfer = canonical_course_scope(
+                        course.manifest.id, course.manifest.version, body.workspace
+                    )
+                    epoch_for_transfer = self.history.session_epoch(scope_for_transfer)
+                    transfer_key = (
+                        owner,
+                        course.manifest.id,
+                        course.manifest.version,
+                        body.step,
+                        epoch_for_transfer,
+                    )
+                    if transfer_key not in self.transfer_issued:
+                        raise HTTPException(422, "请先点击「换个情境试试」获取迁移题，再提交作答或查看解释")
             relation = None
             node_brief = None
             node_context = None
