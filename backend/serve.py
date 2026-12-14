@@ -1,6 +1,7 @@
 """Windows single-process entry point. Reserve the port before touching persistent state."""
 
 from collections.abc import Mapping, Sequence
+from io import TextIOWrapper
 import os
 from pathlib import Path
 from shutil import which
@@ -36,6 +37,11 @@ def main(argv: Sequence[str] | None = None):
     args = sys.argv[1:] if argv is None else list(argv)
     if any(arg.startswith(("--backup", "--restore", "--into")) for arg in args):
         from backend.app.maintenance import maintenance
+        # Redirected Windows streams can inherit a code page that cannot print
+        # the maintenance message after a snapshot has already been written.
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, TextIOWrapper) and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors=stream.errors)
         return maintenance(args)
     preflight(ROOT)
     stdout_isatty = bool(getattr(sys.stdout, "isatty", lambda: False)())

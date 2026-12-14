@@ -55,6 +55,43 @@ def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
         db.close()
 
 
+def test_maintenance_redirected_output_is_utf8(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from backend.app.storage import History
+
+    profile = tmp_path / "临时库"
+    profile.mkdir()
+    History(profile).db.close()
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    # Simulate the legacy encoding Windows uses for redirected stdio.
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+
+    def cli(*args):
+        return subprocess.run(
+            [sys.executable, "-m", "backend.serve", *args], capture_output=True, timeout=12,
+        )
+
+    backup, target = tmp_path / "可信备份.db", tmp_path / "恢复 副本"
+    result = cli("--backup", backup)
+    assert result.returncode == 0, result.stderr
+    assert "备份完成" in result.stdout.decode("utf-8")
+    assert backup.is_file()
+
+    result = cli("--backup", backup)
+    assert result.returncode == 1
+    assert "目标文件已存在" in result.stderr.decode("utf-8")
+
+    result = cli("--restore", backup, "--into", target)
+    assert result.returncode == 0, result.stderr
+    assert "已恢复" in result.stdout.decode("utf-8")
+    assert (target / "learning.db").is_file()
+
+    result = cli("--restore", backup)
+    assert result.returncode == 2
+    assert "恢复须同时指定" in result.stderr.decode("utf-8")
+
+
 def test_personal_backup_restore(tmp_path, monkeypatch):
     import subprocess
     import sys
