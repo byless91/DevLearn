@@ -175,3 +175,4 @@
   1. `test/eval/run_eval.mjs`：对齐 D-05（远端仅允许 `https://` 且拦截私网/链路本地/元数据地址）；`--out` 严格限定在 `test-results/p24/` 内且已有文件须显式 `--overwrite`；跨全部回合累计 `usage` 并将缺失轮次标为 `未知`；显式输出 `实际触发压缩次数`，压缩用例为 0 次时标记为 `未覆盖 / WARN`；收紧 `transfer` 问号预警阈值至 `> 1`（其它 Guided `> 2`）。
   2. **既有两轮报告口径订正**：上节 Round 1/2 所记输出 Token（`7,500 → 4,772`）仅涵盖每例末轮输出量，不含第 14 例前 2 个前置回合，不可据此推算完整会话总费用；第 14 例 6 段学习摘要已由离线 4096 窗口本机桩证实（`OK(6段)`），但 32K 窗口两轮真实评测未实际触发压缩（`compactionCount = 0`），真实模型压缩后的跨轮记忆保持仍属未验证项。
 - **独立复验结果**（100% 离线）：`pnpm.cmd build`、`openapi-typescript --check`、`node test/eval/run_eval.mjs`（14/14 PASS）、Node 全套单测 **45/45 passed**、全量离线 `pytest test --ignore=test/test_launcher.py` **127 passed, 2 skipped**、桌面 Edge 顺序回归 `--p22` / `--p23` / `--workbench-visual` 全部退出 `0`。
+- **用户签核**：2026-12-14 用户正式签核 P24-Fix（交付提交 `b4f41b9`，复验与口径记录 `987ab65`）。上述离线与真实评测边界继续有效。
