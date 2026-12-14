@@ -56,9 +56,11 @@ jobs:
         shell: pwsh
         run: pnpm --filter devlearn-web build
 
-      - name: Run Node unit tests
+      - name: Run offline teaching eval & Node unit tests
         shell: pwsh
-        run: node --test test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+        run: |
+          node test/eval/run_eval.mjs
+          node --test test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
 
       - name: Run offline backend pytest suite
         shell: pwsh

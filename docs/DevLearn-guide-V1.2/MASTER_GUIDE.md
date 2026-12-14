@@ -1,5 +1,13 @@
 # DevLearn 工程技术学习平台开发总指导书 V1.2 Local Web 版
 
+> [!IMPORTANT]
+> **历史归档声明（已由现行文档取代）**：本文档为项目启动初期（P0 前）的历史蓝图，**仅保留作为产品愿景、初始闭环思路与两张前端参考图（`assets/graph.jpg`、`assets/workspace.jpg`）的历史归档，请勿将其作为当前技术栈、目录结构或主题规范的实施依据**。
+>
+> **现行唯一真相源**：多 Agent 协作与接手流程见 [AGENTS.md](../../AGENTS.md)；有效架构/安全/产品决策见 [DECISIONS.md](../DECISIONS.md)；当前真实架构、路由与测试见 [ARCHITECTURE.md](../ARCHITECTURE.md)；各阶段交付见 [PHASE_INDEX.md](../PHASE_INDEX.md)。
+>
+> 已被现行有效决策覆盖的主要变更包括：① 移除了 Tailwind CSS / shadcn/ui / Zustand / Vitest，采用纯手写 CSS Token 与 `node --test`（D-08）；② 全站采用浅色暖纸白 + 工程深青绿主题，仅 Monaco 编辑/Diff 区深色，且桌面端优先、移动端整体延期（D-06）；③ 目录为扁平模块化单仓而非下述多级分层骨架；④ 已扩展多专区、自编排阅读课、开放专区包、教材/笔记分离、两阶段项目读码保护及 P24 轻量教学评测，且移除了冗余 `current_lesson` 工具（D-07、D-09、D-10、D-11）；⑤ 支持任意 AI Agent 交替协作，不限于单一工具。
+
+> （以下为 V1.2 原始历史正文，保留未改写）
 > 面向 Codex 的长期工程指导文档。先调研、再制定当前阶段任务、经确认后实施；不得一次性生成整个项目。
 
 ## 0. 本版决策
@@ -281,3 +289,9 @@ JSONL 记录任务 ID、步骤、模型、上下文大小、真实 usage、耗�
     }
   }
 }
+
+
+## 20.本仓库地址
+
+git@github.com:byless91/DevLearn.git
+
