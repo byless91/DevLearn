@@ -34,6 +34,7 @@ export interface TutorProps {
   referenceOptions?: TutorReferenceOption[];
   saveNoteTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
+  onOpenNoteTarget?: (target: SaveNoteTarget) => void;
   step: string;
   lessons?: { id: string; title: string }[];
   file?: string;
@@ -1054,6 +1055,7 @@ export function Tutor(props: TutorProps) {
         onProposal={props.onProposal}
         saveNoteTargets={props.saveNoteTargets}
         onSaveToNote={props.onSaveToNote}
+        onOpenNoteTarget={props.onOpenNoteTarget}
       />
       <form
         className="tutor-composer"

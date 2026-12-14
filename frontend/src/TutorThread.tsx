@@ -39,6 +39,8 @@ type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
 type QuickPromptItem = { text: string; intent: QuickPromptIntent };
 
 const FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+const MIN_EXCERPT_CHARS = 2;
+const MAX_EXCERPT_CHARS = 8000;
 const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
   openai: "OpenAI",
   deepseek: "DeepSeek",
@@ -156,18 +158,50 @@ function TutorCodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) 
   );
 }
 
+type ExcerptSaveFeedback = {
+  saving?: boolean;
+  target?: SaveNoteTarget;
+  error?: string;
+  at?: number;
+};
+
+type ReplySelectionPopoverState = {
+  runId: string;
+  text: string;
+  top: number;
+  left: number;
+  menuWidth: number;
+  menuOffsetX: number;
+  menuAbove: boolean;
+};
+
+function isInsideIgnoredReplySelection(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(
+    el?.closest(
+      "button, summary, details.tutor-meta, details.run-details, .tutor-card-actions, .tutor-save-selection-popover, input, textarea",
+    ),
+  );
+}
+
 function TutorReplyActions({
   text,
   saveTargets,
   onSaveToNote,
+  onOpenNoteTarget,
+  excerptFeedback,
+  onClearExcerptFeedback,
 }: {
   text: string;
   saveTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
+  onOpenNoteTarget?: (target: SaveNoteTarget) => void;
+  excerptFeedback?: ExcerptSaveFeedback;
+  onClearExcerptFeedback?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [savedLabel, setSavedLabel] = useState("");
+  const [lastWholeSaved, setLastWholeSaved] = useState<{ target: SaveNoteTarget; label: string; at: number } | null>(null);
   const [saveError, setSaveError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const copyTimer = useRef<number | null>(null);
@@ -209,10 +243,15 @@ function TutorReplyActions({
     if (!onSaveToNote || saving) return;
     setSaving(true);
     setSaveError("");
+    onClearExcerptFeedback?.();
     setMenuOpen(false);
     try {
       await onSaveToNote(target, text);
-      setSavedLabel(saveTargets && saveTargets.length === 1 ? "✓ 已存笔记" : `✓ 已存入「${target.title}」`);
+      setLastWholeSaved({
+        target,
+        label: saveTargets && saveTargets.length === 1 ? "✓ 已存笔记" : `✓ 已存入「${target.title}」`,
+        at: Date.now(),
+      });
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : "保存笔记失败，请重试");
     } finally {
@@ -223,6 +262,11 @@ function TutorReplyActions({
   const targets = saveTargets ?? [];
   const canSave = Boolean(onSaveToNote && targets.length > 0);
   const singleTarget = targets.length === 1 ? targets[0] : undefined;
+  const savedLabel = lastWholeSaved?.label ?? "";
+  const activeJumpTarget = excerptFeedback?.target && (!lastWholeSaved || (excerptFeedback.at ?? 0) >= lastWholeSaved.at)
+    ? excerptFeedback.target
+    : lastWholeSaved?.target ?? null;
+  const displayedError = saveError || excerptFeedback?.error || "";
 
   return (
     <div className="tutor-card-actions" role="group" aria-label="回复操作">
@@ -280,7 +324,25 @@ function TutorReplyActions({
           )}
         </div>
       )}
-      {saveError && <small className="tutor-action-error" role="alert">{saveError}</small>}
+      {excerptFeedback?.saving && (
+        <span className="tutor-excerpt-status" role="status">正在保存摘记…</span>
+      )}
+      {!excerptFeedback?.saving && excerptFeedback?.target && (
+        <span className="tutor-excerpt-saved" role="status">
+          {targets.length === 1 ? "✓ 已存摘记" : `✓ 已存摘记至「${excerptFeedback.target.title}」`}
+        </span>
+      )}
+      {onOpenNoteTarget && activeJumpTarget && (
+        <button
+          type="button"
+          className="tutor-card-action-btn is-link"
+          title={`打开「${activeJumpTarget.title}」的我的笔记`}
+          onClick={() => onOpenNoteTarget(activeJumpTarget)}
+        >
+          查看笔记
+        </button>
+      )}
+      {displayedError && <small className="tutor-action-error" role="alert">{displayedError}</small>}
     </div>
   );
 }
@@ -310,6 +372,7 @@ export interface TutorThreadProps {
   onProposal: (id: string) => void;
   saveNoteTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
+  onOpenNoteTarget?: (target: SaveNoteTarget) => void;
 }
 
 function buildQuickPrompts(
@@ -396,14 +459,197 @@ export function TutorThread({
   onProposal,
   saveNoteTargets,
   onSaveToNote,
+  onOpenNoteTarget,
 }: TutorThreadProps) {
   const [showEarlier, setShowEarlier] = useState(false);
+  const [selectionPopover, setSelectionPopover] = useState<ReplySelectionPopoverState | null>(null);
+  const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
+  const [selectionSaving, setSelectionSaving] = useState(false);
+  const [excerptFeedbackByRun, setExcerptFeedbackByRun] = useState<Record<string, ExcerptSaveFeedback>>({});
   const logRef = useRef<HTMLElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const latest = turns[turns.length - 1];
+  const saveTargets = saveNoteTargets ?? [];
+  const canSaveExcerpt = Boolean(onSaveToNote && saveTargets.length > 0);
 
   useEffect(() => {
     setShowEarlier(false);
+    setSelectionPopover(null);
+    setSelectionMenuOpen(false);
+    setExcerptFeedbackByRun({});
   }, [threadKey]);
+
+  useEffect(() => {
+    if (!canSaveExcerpt) {
+      setSelectionPopover(null);
+      setSelectionMenuOpen(false);
+    }
+  }, [canSaveExcerpt]);
+
+  useEffect(() => {
+    if (!canSaveExcerpt) return;
+    const logEl = logRef.current;
+
+    function clearPopover() {
+      setSelectionPopover(null);
+      setSelectionMenuOpen(false);
+    }
+
+    function syncReplySelection() {
+      if (selectionSaving) return;
+      const threadEl = threadRef.current;
+      const scrollEl = logRef.current;
+      if (!threadEl || !scrollEl) {
+        clearPopover();
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        clearPopover();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const ancestorEl = range.commonAncestorContainer instanceof Element
+        ? range.commonAncestorContainer
+        : range.commonAncestorContainer.parentElement;
+      const replyEl = ancestorEl?.closest<HTMLElement>(".tutor-response[data-saveable-reply]");
+      if (!replyEl || !threadEl.contains(replyEl)) {
+        clearPopover();
+        return;
+      }
+      const startReply = (range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement)?.closest<HTMLElement>(".tutor-response[data-saveable-reply]");
+      const endReply = (range.endContainer instanceof Element
+        ? range.endContainer
+        : range.endContainer.parentElement)?.closest<HTMLElement>(".tutor-response[data-saveable-reply]");
+      if (startReply !== replyEl || endReply !== replyEl) {
+        clearPopover();
+        return;
+      }
+      if (
+        isInsideIgnoredReplySelection(range.startContainer)
+        || isInsideIgnoredReplySelection(range.endContainer)
+        || isInsideIgnoredReplySelection(range.commonAncestorContainer)
+      ) {
+        clearPopover();
+        return;
+      }
+      const trimmed = sel.toString().trim();
+      const charLen = [...trimmed].length;
+      if (charLen < MIN_EXCERPT_CHARS || charLen > MAX_EXCERPT_CHARS) {
+        clearPopover();
+        return;
+      }
+      const runId = replyEl.dataset.saveableReply;
+      if (!runId) {
+        clearPopover();
+        return;
+      }
+      const threadRect = threadEl.getBoundingClientRect();
+      const scrollRect = scrollEl.getBoundingClientRect();
+      if (threadRect.width <= 0) {
+        clearPopover();
+        return;
+      }
+      let rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        const firstRect = range.getClientRects()[0];
+        if (!firstRect) {
+          clearPopover();
+          return;
+        }
+        rect = firstRect;
+      }
+      const halfWidth = 56;
+      const rawLeft = rect.left - threadRect.left + rect.width / 2;
+      const minLeft = Math.min(halfWidth, threadRect.width / 2);
+      const maxLeft = Math.max(minLeft, threadRect.width - halfWidth);
+      const left = Math.round(Math.max(minLeft, Math.min(maxLeft, rawLeft)));
+      const aboveTop = rect.top - threadRect.top - 36;
+      const roomAbove = rect.top - scrollRect.top >= 40 && aboveTop >= 4;
+      const top = Math.round(roomAbove ? aboveTop : rect.bottom - threadRect.top + 6);
+      const menuWidth = Math.round(Math.min(208, Math.max(150, threadRect.width - 8)));
+      const menuMinCenter = Math.min(menuWidth / 2 + 4, threadRect.width / 2);
+      const menuMaxCenter = Math.max(menuMinCenter, threadRect.width - menuWidth / 2 - 4);
+      const menuCenter = Math.max(menuMinCenter, Math.min(menuMaxCenter, left));
+      const menuOffsetX = Math.round(menuCenter - left);
+      const menuAbove = rect.bottom + 180 > scrollRect.bottom && rect.top - scrollRect.top > 180;
+      setSelectionPopover((previous) => {
+        if (previous && (previous.runId !== runId || previous.text !== trimmed)) {
+          setSelectionMenuOpen(false);
+        }
+        return { runId, text: trimmed, top, left, menuWidth, menuOffsetX, menuAbove };
+      });
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearPopover();
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Escape") return;
+      syncReplySelection();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest(".tutor-save-selection-popover")) return;
+      setSelectionMenuOpen(false);
+      const threadEl = threadRef.current;
+      if (!threadEl || !(target instanceof Node) || !threadEl.contains(target)) {
+        setSelectionPopover(null);
+      }
+    };
+    const onScroll = () => {
+      clearPopover();
+    };
+
+    document.addEventListener("selectionchange", syncReplySelection);
+    document.addEventListener("mouseup", syncReplySelection);
+    document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    logEl?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      document.removeEventListener("selectionchange", syncReplySelection);
+      document.removeEventListener("mouseup", syncReplySelection);
+      document.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      logEl?.removeEventListener("scroll", onScroll);
+    };
+  }, [canSaveExcerpt, selectionSaving, threadKey, turns.length]);
+
+  async function handleSaveExcerpt(runId: string, target: SaveNoteTarget, snippet: string) {
+    if (!onSaveToNote || selectionSaving) return;
+    const cleaned = snippet.trim().slice(0, MAX_EXCERPT_CHARS);
+    if (!cleaned) return;
+    setSelectionSaving(true);
+    setSelectionMenuOpen(false);
+    setSelectionPopover(null);
+    window.getSelection()?.removeAllRanges();
+    setExcerptFeedbackByRun((previous) => ({
+      ...previous,
+      [runId]: { saving: true },
+    }));
+    try {
+      await onSaveToNote(target, cleaned);
+      setExcerptFeedbackByRun((previous) => ({
+        ...previous,
+        [runId]: { target, at: Date.now() },
+      }));
+    } catch (cause) {
+      setExcerptFeedbackByRun((previous) => ({
+        ...previous,
+        [runId]: {
+          error: cause instanceof Error ? cause.message : "保存摘记失败，请重试",
+        },
+      }));
+    } finally {
+      setSelectionSaving(false);
+    }
+  }
 
   useEffect(() => {
     const el = logRef.current;
@@ -470,7 +716,10 @@ export function TutorThread({
           </div>
           {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
           {visible.text && (
-            <div className="tutor-response">
+            <div
+              className="tutor-response"
+              data-saveable-reply={visible.status === "completed" && visible.text.trim() ? turn.runId : undefined}
+            >
               <Markdown
                 skipHtml
                 unwrapDisallowed
@@ -545,6 +794,16 @@ export function TutorThread({
               text={visible.text}
               saveTargets={saveNoteTargets}
               onSaveToNote={onSaveToNote}
+              onOpenNoteTarget={onOpenNoteTarget}
+              excerptFeedback={excerptFeedbackByRun[turn.runId]}
+              onClearExcerptFeedback={() => {
+                setExcerptFeedbackByRun((previous) => {
+                  if (!(turn.runId in previous)) return previous;
+                  const next = { ...previous };
+                  delete next[turn.runId];
+                  return next;
+                });
+              }}
             />
           )}
         </div>
@@ -590,7 +849,64 @@ export function TutorThread({
   return (
     <section className="history" ref={logRef} aria-live="polite">
       {turns.length > 0 ? (
-        <div className="tutor-thread">
+        <div className="tutor-thread" ref={threadRef}>
+          {canSaveExcerpt && selectionPopover && (
+            <div
+              className="tutor-save-selection-popover"
+              style={{ top: `${selectionPopover.top}px`, left: `${selectionPopover.left}px` }}
+              onMouseDown={(event) => event.preventDefault()}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              {saveTargets.length === 1 ? (
+                <button
+                  type="button"
+                  className="tutor-save-selection-btn"
+                  disabled={selectionSaving}
+                  title={`仅保存所选片段到「${saveTargets[0].title}」个人笔记`}
+                  onClick={() => void handleSaveExcerpt(selectionPopover.runId, saveTargets[0], selectionPopover.text)}
+                >
+                  存选中片段
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="tutor-save-selection-btn"
+                    disabled={selectionSaving}
+                    aria-haspopup="menu"
+                    aria-expanded={selectionMenuOpen}
+                    onClick={() => setSelectionMenuOpen((open) => !open)}
+                  >
+                    存选中片段 ▾
+                  </button>
+                  {selectionMenuOpen && (
+                    <div
+                      className={"tutor-save-selection-menu" + (selectionPopover.menuAbove ? " is-above" : "")}
+                      role="menu"
+                      aria-label="选择摘记目标知识点"
+                      style={{
+                        width: `${selectionPopover.menuWidth}px`,
+                        left: `calc(50% + ${selectionPopover.menuOffsetX}px)`,
+                      }}
+                    >
+                      <small className="tutor-save-menu-head">存选中片段至笔记</small>
+                      {saveTargets.map((target) => (
+                        <button
+                          key={`${target.packId}/${target.nodeId}`}
+                          type="button"
+                          role="menuitem"
+                          className="tutor-save-menu-item"
+                          onClick={() => void handleSaveExcerpt(selectionPopover.runId, target, selectionPopover.text)}
+                        >
+                          {target.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {earlierTurns.length > 0 && (
             <div className="tutor-earlier">
               <button

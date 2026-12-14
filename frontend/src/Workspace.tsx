@@ -8,7 +8,7 @@ import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { ZoneBundleExportDialog } from "./ZoneBundleExportDialog";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
-import { NodeStudyMain, NodeStudyRail, type NodeStudyData } from "./NodeStudy";
+import { NodeStudyMain, NodeStudyRail, type FocusNotesRequest, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
 import { parseHashRoute, sameHashRoute, useHashRoute, type HashRoute } from "./useHashRoute";
@@ -170,6 +170,8 @@ export function Workspace() {
   const [nodeStudyLoading, setNodeStudyLoading] = useState(false);
   const [nodeStudyError, setNodeStudyError] = useState("");
   const [nodeStudyRetry, setNodeStudyRetry] = useState(0);
+  const [focusNotesRequest, setFocusNotesRequest] = useState<FocusNotesRequest | null>(null);
+  const focusNotesTickRef = useRef(0);
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const graphNavButton = useRef<HTMLButtonElement>(null);
@@ -830,6 +832,7 @@ export function Workspace() {
   }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry]);
 
   function openNodeStudy(packId: string, nodeId: string) {
+    setFocusNotesRequest(null);
     setPanel("学习");
     navigate({ kind: "node", zoneId: activeZone, packId, nodeId });
   }
@@ -1558,6 +1561,29 @@ export function Workspace() {
     });
   }
 
+  function handleOpenNoteTarget(target: SaveNoteTarget) {
+    const sameNode = Boolean(
+      nodeStudyActive
+      && nodeStudyTarget?.packId === target.packId
+      && nodeStudyTarget?.nodeId === target.nodeId,
+    );
+    const openTargetNotes = () => {
+      const nextTick = focusNotesTickRef.current + 1;
+      focusNotesTickRef.current = nextTick;
+      setFocusNotesRequest({ packId: target.packId, nodeId: target.nodeId, tick: nextTick });
+      setPanel("学习");
+      if (!sameNode) {
+        const targetZone = zones.some((item) => item.id === target.packId) ? target.packId : activeZone;
+        navigate({ kind: "node", zoneId: targetZone, packId: target.packId, nodeId: target.nodeId });
+      }
+    };
+    if (sameNode) {
+      openTargetNotes();
+    } else {
+      requestLeave(openTargetNotes);
+    }
+  }
+
   function quoteToTutor(snippet: string) {
     const trimmed = snippet.trim().slice(0, 1200);
     if (!trimmed) return;
@@ -1869,6 +1895,10 @@ export function Workspace() {
             onFocusTutor={focusTutorInput}
             onReferenceProjectFile={referenceProjectFile}
             onQuoteToTutor={quoteToTutor}
+            focusNotesRequest={focusNotesRequest}
+            onConsumeFocusNotes={(tick) => {
+              setFocusNotesRequest((previous) => (previous && previous.tick === tick ? null : previous));
+            }}
           />
         )}
         <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>
@@ -1992,6 +2022,7 @@ export function Workspace() {
           referenceOptions={tutorReferenceOptions}
           saveNoteTargets={saveNoteTargets}
           onSaveToNote={handleSaveReplyToNote}
+          onOpenNoteTarget={handleOpenNoteTarget}
           step={step} lessons={lessonSummaries} file={course?.file} plainReading={plainReading}
           hasLessonContent={Boolean(chapter?.markdown?.trim())}
           chapterNumber={chapterNumber} chapterObjective={chapter?.objective}

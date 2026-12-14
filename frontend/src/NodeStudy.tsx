@@ -12,6 +12,7 @@ import type { components } from "./schema";
 
 export type NodeStudyData = components["schemas"]["NodeStudyView"];
 export type NodeMentorContext = components["schemas"]["NodeContextBrief"];
+export type FocusNotesRequest = { packId: string; nodeId: string; tick: number };
 
 const nodeTypeMeta: Record<NodeStudyData["type"], { label: string; color: string }> = {
   domain: { label: "领域", color: "#0f766e" },
@@ -123,6 +124,8 @@ export interface NodeStudyMainProps {
   onFocusTutor?: () => void;
   onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
   onQuoteToTutor?: (snippet: string) => void;
+  focusNotesRequest?: FocusNotesRequest | null;
+  onConsumeFocusNotes?: (tick: number) => void;
 }
 
 export function NodeStudyMain({
@@ -138,7 +141,11 @@ export function NodeStudyMain({
   onFocusTutor,
   onReferenceProjectFile,
   onQuoteToTutor,
+  focusNotesRequest,
+  onConsumeFocusNotes,
 }: NodeStudyMainProps) {
+  const [activeTab, setActiveTab] = useState<"material" | "notes">("material");
+  const [notesHighlighted, setNotesHighlighted] = useState(false);
   const [base, setBase] = useState<Pick<NodeStudyData, "markdown" | "resources" | "revision">>();
   const [personal, setPersonal] = useState(false);
   const editing = Boolean(base);
@@ -158,11 +165,22 @@ export function NodeStudyMain({
   const sizeError = limits.length ? `正文超过${limits.join("和")}上限，请精简后再保存。` : "";
   useUnsavedEdits(guard, dirty, busy, saveEdit);
   const readingRef = useRef<HTMLElement | null>(null);
+  const personalSectionRef = useRef<HTMLElement | null>(null);
+  const materialTabRef = useRef<HTMLButtonElement | null>(null);
+  const notesTabRef = useRef<HTMLButtonElement | null>(null);
+  const consumedFocusTickRef = useRef(0);
+  const highlightTimerRef = useRef<number | null>(null);
+  const focusNotesRef = useRef(focusNotesRequest);
+  focusNotesRef.current = focusNotesRequest;
   const readingAsk = useReadingSelectionAsk(
     readingRef,
     Boolean(onQuoteToTutor && !editing && !loading && !error && node),
-    `${node?.packId ?? ""}/${node?.nodeId ?? ""}/${editing}`,
+    `${node?.packId ?? ""}/${node?.nodeId ?? ""}/${editing}/${activeTab}`,
   );
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setBase(undefined);
@@ -170,7 +188,49 @@ export function NodeStudyMain({
     setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
+    setNotesHighlighted(false);
+    const pendingFocus = focusNotesRef.current;
+    const matchesPendingFocus = Boolean(
+      node
+      && pendingFocus
+      && pendingFocus.packId === node.packId
+      && pendingFocus.nodeId === node.nodeId
+      && pendingFocus.tick > consumedFocusTickRef.current,
+    );
+    if (!matchesPendingFocus) {
+      setActiveTab("material");
+    }
   }, [node?.packId, node?.nodeId]);
+
+  useEffect(() => {
+    if (loading || !node || !focusNotesRequest) return;
+    if (focusNotesRequest.packId !== node.packId || focusNotesRequest.nodeId !== node.nodeId) return;
+    if (focusNotesRequest.tick <= consumedFocusTickRef.current) return;
+    consumedFocusTickRef.current = focusNotesRequest.tick;
+    onConsumeFocusNotes?.(focusNotesRequest.tick);
+    if (editing && dirty) return;
+    if (editing) {
+      setBase(undefined);
+      setSaveError("");
+    }
+    setActiveTab("notes");
+    const reducedMotion = typeof window !== "undefined"
+      && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    setNotesHighlighted(true);
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setNotesHighlighted(false), 650);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const section = personalSectionRef.current;
+        if (!section) return;
+        const scrollTarget = section.lastElementChild instanceof HTMLElement ? section.lastElementChild : section;
+        scrollTarget.scrollIntoView({
+          block: "nearest",
+          behavior: reducedMotion ? "auto" : "smooth",
+        });
+      });
+    });
+  }, [node?.packId, node?.nodeId, loading, focusNotesRequest, editing, dirty, onConsumeFocusNotes]);
 
   useEffect(() => {
     if (!notice) return;
@@ -210,6 +270,7 @@ export function NodeStudyMain({
     if (!node) return;
     const source = isPersonal ? node.personal : node;
     setPersonal(isPersonal);
+    setActiveTab(isPersonal ? "notes" : "material");
     setDraftMarkdown(source.markdown);
     setDraftResources(source.resources);
     setConfirmingReset(undefined);
@@ -269,6 +330,7 @@ export function NodeStudyMain({
       onUpdated(restored);
       setBase(undefined);
       setConfirmingReset(undefined);
+      setActiveTab("material");
       setNotice(restored.hasDefault ? "已恢复内置默认教材。" : "已恢复默认知识点摘要。");
     } catch (cause) {
       setConflict(cause instanceof ApiError && cause.status === 409);
@@ -327,6 +389,8 @@ export function NodeStudyMain({
       {masteryBusy ? "正在更新…" : "标记为已学"}
     </button>
   );
+
+  const hasPersonalNotes = Boolean(node.personal.markdown.trim() || node.personal.resources.length > 0);
 
   return (
     <section className="node-study" aria-label={`知识点学习：${node.title}`}>
@@ -439,39 +503,145 @@ export function NodeStudyMain({
         </div>
       ) : (
         <>
-          <ProjectResourcesPanel
-            key={`${node.packId}/${node.nodeId}`}
-            projectId={node.nodeId}
-            digestBasePath={nodePath}
-            resources={node.resources}
-            digest={node.digest ?? null}
-            includeFullDigest={includeFullProjectDigest}
-            onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
-            onDigestChange={onDigestChange}
-            onFocusTutor={onFocusTutor}
-            onReferenceProjectFile={onReferenceProjectFile}
-          />
-          <article className="lesson-guide node-study-reading" ref={readingRef}>
-            <ReadingSelectionPopover
-              popover={readingAsk.popover}
-              onAsk={onQuoteToTutor}
-              onDismiss={readingAsk.dismiss}
-            />
-            <LessonReading key={`${node.packId}/${node.nodeId}/${node.updatedAt ?? "default"}`}>
-              {node.markdown}
-            </LessonReading>
-            <section className="node-study-personal" aria-label="我的笔记">
-              <div className="node-study-head-top">
-                <h2>我的笔记</h2>
-                <button type="button" disabled={busy || masteryBusy} onClick={() => beginEdit(true)}>编辑笔记</button>
-              </div>
-              {node.personal.legacy && <p className="hint">原有内容，仅自己可见</p>}
-              {node.personal.markdown && <LessonReading>{node.personal.markdown}</LessonReading>}
-              {node.personal.resources.map((link) => (
-                <p key={link.url}><a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}</a> {link.note}</p>
-              ))}
-            </section>
-          </article>
+          <div
+            className="node-study-tabs"
+            role="tablist"
+            aria-label="知识点视图"
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                event.preventDefault();
+                const next = activeTab === "material" ? "notes" : "material";
+                setActiveTab(next);
+                requestAnimationFrame(() => {
+                  (next === "material" ? materialTabRef.current : notesTabRef.current)?.focus();
+                });
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                setActiveTab("material");
+                requestAnimationFrame(() => materialTabRef.current?.focus());
+              } else if (event.key === "End") {
+                event.preventDefault();
+                setActiveTab("notes");
+                requestAnimationFrame(() => notesTabRef.current?.focus());
+              }
+            }}
+          >
+            <button
+              ref={materialTabRef}
+              id="node-tab-material"
+              type="button"
+              role="tab"
+              className="node-study-tab"
+              aria-selected={activeTab === "material"}
+              aria-controls="node-panel-material"
+              tabIndex={activeTab === "material" ? 0 : -1}
+              onClick={() => setActiveTab("material")}
+            >
+              教材
+            </button>
+            <button
+              ref={notesTabRef}
+              id="node-tab-notes"
+              type="button"
+              role="tab"
+              className="node-study-tab"
+              aria-selected={activeTab === "notes"}
+              aria-controls="node-panel-notes"
+              tabIndex={activeTab === "notes" ? 0 : -1}
+              title={hasPersonalNotes ? "我的笔记（已有笔记）" : "我的笔记（暂无内容）"}
+              onClick={() => setActiveTab("notes")}
+            >
+              <span>我的笔记</span>
+              {hasPersonalNotes && <span className="node-study-tab-dot" aria-hidden="true" />}
+            </button>
+          </div>
+          {activeTab === "material" ? (
+            <div
+              id="node-panel-material"
+              role="tabpanel"
+              aria-labelledby="node-tab-material"
+              className="node-study-tabpanel"
+            >
+              <ProjectResourcesPanel
+                key={`${node.packId}/${node.nodeId}`}
+                projectId={node.nodeId}
+                digestBasePath={nodePath}
+                resources={node.resources}
+                digest={node.digest ?? null}
+                includeFullDigest={includeFullProjectDigest}
+                onIncludeFullDigestChange={onIncludeFullProjectDigestChange}
+                onDigestChange={onDigestChange}
+                onFocusTutor={onFocusTutor}
+                onReferenceProjectFile={onReferenceProjectFile}
+              />
+              <article className="lesson-guide node-study-reading" ref={readingRef}>
+                <ReadingSelectionPopover
+                  popover={readingAsk.popover}
+                  onAsk={onQuoteToTutor}
+                  onDismiss={readingAsk.dismiss}
+                />
+                <LessonReading key={`${node.packId}/${node.nodeId}/${node.updatedAt ?? "default"}`}>
+                  {node.markdown}
+                </LessonReading>
+              </article>
+            </div>
+          ) : (
+            <div
+              id="node-panel-notes"
+              role="tabpanel"
+              aria-labelledby="node-tab-notes"
+              className="node-study-tabpanel"
+            >
+              <article className="lesson-guide node-study-reading is-notes-view" ref={readingRef}>
+                <ReadingSelectionPopover
+                  popover={readingAsk.popover}
+                  onAsk={onQuoteToTutor}
+                  onDismiss={readingAsk.dismiss}
+                />
+                <section
+                  ref={personalSectionRef}
+                  className={"node-study-personal" + (notesHighlighted ? " is-highlighted" : "")}
+                  aria-label="我的笔记"
+                >
+                  <div className="node-study-head-top node-study-personal-head">
+                    <h2>我的笔记</h2>
+                    <button
+                      type="button"
+                      className={!hasPersonalNotes ? "primary" : undefined}
+                      disabled={busy || masteryBusy}
+                      onClick={() => beginEdit(true)}
+                    >
+                      编辑笔记
+                    </button>
+                  </div>
+                  {node.personal.legacy && <p className="hint">原有内容，仅自己可见</p>}
+                  {hasPersonalNotes ? (
+                    <>
+                      {node.personal.markdown.trim() && (
+                        <LessonReading key={`${node.packId}/${node.nodeId}/notes/${node.personal.revision}`}>
+                          {node.personal.markdown}
+                        </LessonReading>
+                      )}
+                      {node.personal.resources.length > 0 && (
+                        <div className="node-study-personal-links">
+                          {node.personal.resources.map((link) => (
+                            <p key={link.url}>
+                              <a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}</a>
+                              {link.note ? ` ${link.note}` : ""}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="node-study-notes-empty">
+                      还没有个人笔记。可在右侧导师回答中划选片段点击「存选中片段」，或点击「编辑笔记」记录要点。
+                    </p>
+                  )}
+                </section>
+              </article>
+            </div>
+          )}
           <footer className="lesson-footer-meta node-study-footer">
             <span>
               {node.hasOverride && node.updatedAt

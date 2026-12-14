@@ -469,6 +469,21 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p26")) {
+      await zoom.goto(`${service.base}/#/zone/agent-development/node/agent-development/messages`);
+      const zoomNode = zoom.getByRole("region", { name: "知识点学习：消息" });
+      await zoomNode.getByRole("heading", { name: "消息", exact: true, level: 1 }).waitFor();
+      await zoomNode.getByRole("tab", { name: "我的笔记" }).click();
+      await zoomNode.locator(".node-study-personal").waitFor();
+      assert.deepEqual(
+        await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]),
+        [1.25, true],
+      );
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "p26-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      console.log("P26 Edge native 125% and keyboard passed");
+      return;
+    }
     if (process.argv.includes("--p23")) {
       await zoom.goto(service.base);
       await button(zoom, "打开 loop.py").waitFor();
@@ -2061,10 +2076,12 @@ async function verifyWorkbench(service) {
   await tutorPane.locator(".tutor-response").getByText(/README\.md/).first().waitFor();
   await tutorPane.locator(".tutor-response").getByText(/src\/main\.py/).first().waitFor();
   assert.equal(await nodePrompt.inputValue(), "");
-  // P14-B: clicking 存为笔记 on Node Study appends directly and updates live markdown without reload!
+  // P14-B / P26-B: clicking 存为笔记 on Node Study appends directly and 查看笔记 jumps straight to 我的笔记 tab!
   const nodeReplyActions = tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-card-actions');
   await button(nodeReplyActions, "存为笔记").click();
   await button(nodeReplyActions, "✓ 已存笔记").waitFor();
+  await button(nodeReplyActions, "查看笔记").click();
+  await nodeStudyPane.getByRole("tab", { name: "我的笔记", selected: true }).waitFor();
   await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11b-node-study.png") });
@@ -2085,6 +2102,8 @@ async function verifyWorkbench(service) {
   );
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  await nodeStudyPane.getByRole("tab", { name: "教材", selected: true }).waitFor();
+  await nodeStudyPane.getByRole("tab", { name: "我的笔记" }).click();
   await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
   await button(nodeStudyPane, "恢复默认").click();
   const resetConfirm = nodeStudyPane.getByRole("group", { name: "确认恢复默认内容" });
@@ -2099,6 +2118,7 @@ async function verifyWorkbench(service) {
   await resetNotice.getByText("已恢复内置默认教材。", { exact: true }).waitFor();
   await resetNotice.getByRole("button", { name: "关闭提示", exact: true }).click();
   assert.equal(await resetNotice.count(), 0);
+  await nodeStudyPane.getByRole("tab", { name: "教材", selected: true }).waitFor();
   await nodeStudyPane.getByRole("heading", { name: "一句话说人话", exact: true }).waitFor();
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -2915,6 +2935,8 @@ async function verifyEditing(service) {
   await button(page, "编辑教材").click();
   assert.equal(await input.inputValue(), "另一窗口");
   await button(page, "取消").first().click();
+  await page.getByRole("tab", { name: "我的笔记" }).click();
+  await other.getByRole("tab", { name: "我的笔记" }).click();
   await button(page, "编辑笔记").press("Enter");
   await button(other, "编辑笔记").click();
   await other.getByLabel("笔记正文").fill("私人笔记 · 另一窗口");
@@ -3787,10 +3809,205 @@ async function verifySelectionLimit(service) {
   console.log("P21-C oversized selection blocked before POST, reselected line sent with test, lesson and reference", service.base);
 }
 
+async function verifyP26Notes(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(10000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  const tutor = page.locator(".tutor");
+  const prompt = tutor.getByLabel("导师问题");
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+
+  const selectInside = async (selector, maxChars = 18) => page.evaluate(({ sel, limit }) => {
+    const root = document.querySelector(sel);
+    if (!root) throw new Error("Missing container: " + sel);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement?.closest("button, summary, details, .tutor-save-selection-popover")) continue;
+      const text = node.textContent?.trim() ?? "";
+      if (text.length >= 6) {
+        const start = node.textContent.indexOf(text);
+        const end = Math.min(node.textContent.length, start + Math.min(limit, text.length));
+        const range = new Range();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return selection?.toString().trim() ?? "";
+      }
+    }
+    throw new Error("No selectable text found inside " + sel);
+  }, { sel: selector, limit: maxChars });
+
+  // 1. Course chapter 1 (multi-target: messages + loop): ask tutor, verify ignored button selection, Esc dismiss, error recovery, multi-target excerpt save, and cross-page 查看笔记 jump.
+  await prompt.fill("请说明消息结构和对话历史的关系");
+  await prompt.press("Control+Enter");
+  const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  const fullReplyText = ((await latestTurn.locator(".tutor-response").textContent()) ?? "").trim();
+  assert.ok(fullReplyText.length > 24);
+
+  // Selecting text inside a reply action button must NOT open excerpt popover.
+  await page.evaluate(() => {
+    const btn = document.querySelector('.tutor-turn[data-latest="true"] .tutor-card-actions button');
+    if (!btn || !btn.firstChild) throw new Error("Missing reply action button");
+    const range = new Range();
+    range.selectNodeContents(btn);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  assert.equal(await tutor.locator(".tutor-save-selection-popover").count(), 0);
+
+  // Select a partial excerpt inside completed .tutor-response -> popover appears & stays inside 300px tutor pane.
+  const courseExcerpt = await selectInside('.tutor-turn[data-latest="true"] .tutor-response[data-saveable-reply]', 14);
+  assert.ok(courseExcerpt.length >= 4 && courseExcerpt.length < fullReplyText.length);
+  const popover = tutor.locator(".tutor-save-selection-popover");
+  await popover.waitFor();
+  const clampedCheck = await page.evaluate(() => {
+    const hist = document.querySelector(".history").getBoundingClientRect();
+    const pop = document.querySelector(".tutor-save-selection-popover").getBoundingClientRect();
+    return {
+      okLeft: pop.left >= hist.left - 1,
+      okRight: pop.right <= hist.right + 1,
+      histLeft: hist.left,
+      histRight: hist.right,
+      popLeft: pop.left,
+      popRight: pop.right,
+    };
+  });
+  assert.ok(clampedCheck.okLeft && clampedCheck.okRight, `Popover overflowed tutor column: ${JSON.stringify(clampedCheck)}`);
+
+  // Escape dismisses popover cleanly.
+  await page.keyboard.press("Escape");
+  await popover.waitFor({ state: "hidden" });
+
+  // Re-select excerpt, open multi-target menu, verify menu stays inside 300px tutor column, and capture screenshot.
+  await selectInside('.tutor-turn[data-latest="true"] .tutor-response[data-saveable-reply]', 14);
+  await popover.waitFor();
+  await popover.getByRole("button", { name: "存选中片段 ▾", exact: true }).click();
+  const excerptMenu = popover.getByRole("menu", { name: "选择摘记目标知识点" });
+  await excerptMenu.waitFor();
+  const menuClamped = await page.evaluate(() => {
+    const hist = document.querySelector(".history").getBoundingClientRect();
+    const menu = document.querySelector(".tutor-save-selection-menu").getBoundingClientRect();
+    return menu.left >= hist.left - 1 && menu.right <= hist.right + 1;
+  });
+  assert.ok(menuClamped, "Multi-target excerpt menu overflowed 300px tutor column");
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p26-reply-excerpt.png") });
+
+  // Error path: simulated 400 limit error shows inline Chinese alert without swallowing error.
+  await page.route("**/api/knowledge/nodes/agent-development/messages/append", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "个人笔记正文超过 32 KiB 上限，请先精简后再保存。" }),
+    }),
+  { times: 1 });
+  await excerptMenu.getByRole("menuitem", { name: "消息", exact: true }).click();
+  await latestTurn.locator('.tutor-action-error[role="alert"]').getByText(/超过 32 KiB 上限/).waitFor();
+
+  // Recovery: re-select excerpt and save to 消息; verify ONLY the excerpt was sent.
+  await selectInside('.tutor-turn[data-latest="true"] .tutor-response[data-saveable-reply]', 14);
+  await popover.waitFor();
+  await popover.getByRole("button", { name: "存选中片段 ▾", exact: true }).click();
+  await excerptMenu.waitFor();
+  const appendReq = page.waitForRequest((req) =>
+    req.method() === "POST" && req.url().endsWith("/api/knowledge/nodes/agent-development/messages/append"),
+  );
+  await excerptMenu.getByRole("menuitem", { name: "消息", exact: true }).click();
+  const appendPayload = (await appendReq).postDataJSON();
+  assert.equal(appendPayload.markdown, courseExcerpt);
+  assert.ok(appendPayload.markdown.length < fullReplyText.length);
+  await latestTurn.locator(".tutor-excerpt-saved").getByText("✓ 已存摘记至「消息」", { exact: true }).waitFor();
+  const jumpBtn = button(latestTurn.locator(".tutor-card-actions"), "查看笔记");
+  await jumpBtn.waitFor();
+
+  // Cross-page direct jump from course page -> target node's 我的笔记 tab at top of viewport!
+  await jumpBtn.click();
+  const msgNodePane = page.getByRole("region", { name: "知识点学习：消息" });
+  await msgNodePane.getByRole("heading", { name: "消息", exact: true, level: 1 }).waitFor();
+  const msgNotesTab = msgNodePane.getByRole("tab", { name: "我的笔记" });
+  const msgMaterialTab = msgNodePane.getByRole("tab", { name: "教材" });
+  assert.equal(await msgNotesTab.getAttribute("aria-selected"), "true");
+  assert.equal(await msgNotesTab.locator(".node-study-tab-dot").count(), 1);
+  const msgPersonal = msgNodePane.locator(".node-study-personal");
+  await msgPersonal.getByText(courseExcerpt).waitFor();
+  const personalBox = await msgPersonal.boundingBox();
+  assert.ok(personalBox && personalBox.y < 420, `Expected notes panel near top without scrolling, got y=${personalBox?.y}`);
+  const personalText = (await msgPersonal.textContent()) ?? "";
+  assert.ok(personalText.includes(courseExcerpt));
+  assert.equal(personalText.includes(fullReplyText), false);
+  assert.ok(await viewportFits());
+  await page.screenshot({ path: join(screenshots, "p26-node-notes-tab.png") });
+
+  // 2. Keyboard navigation (ArrowLeft / ArrowRight) on NodeStudy tablist.
+  await msgNotesTab.focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await msgMaterialTab.getAttribute("aria-selected"), "true");
+  assert.ok(await msgMaterialTab.evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await msgNotesTab.getAttribute("aria-selected"), "true");
+  assert.ok(await msgNotesTab.evaluate((el) => el === document.activeElement));
+
+  // 3. Navigate to a neighbor node with empty notes: opens on 教材 by default, empty state guidance, single-target excerpt save + same-node jump + whole-reply save intact.
+  await page.goto(`${service.base}/#/zone/agent-development/node/agent-development/tools`);
+  const toolsPane = page.getByRole("region", { name: "知识点学习：工具调用" });
+  await toolsPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
+  const toolsMaterialTab = toolsPane.getByRole("tab", { name: "教材" });
+  const toolsNotesTab = toolsPane.getByRole("tab", { name: "我的笔记" });
+  assert.equal(await toolsMaterialTab.getAttribute("aria-selected"), "true");
+  assert.equal(await toolsNotesTab.locator(".node-study-tab-dot").count(), 0);
+  await toolsNotesTab.click();
+  await toolsPane.locator(".node-study-notes-empty").getByText(/还没有个人笔记/).waitFor();
+  await toolsMaterialTab.click();
+
+  await prompt.fill("用一句话总结工具调用的职责");
+  await prompt.press("Control+Enter");
+  const nodeTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+  await nodeTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  const nodeExcerpt = await selectInside('.tutor-turn[data-latest="true"] .tutor-response[data-saveable-reply]', 12);
+  await popover.waitFor();
+  const singleSaveBtn = popover.getByRole("button", { name: "存选中片段", exact: true });
+  await singleSaveBtn.waitFor();
+  const singleAppendReq = page.waitForRequest((req) =>
+    req.method() === "POST" && req.url().endsWith("/api/knowledge/nodes/agent-development/tools/append"),
+  );
+  await singleSaveBtn.click();
+  assert.equal((await singleAppendReq).postDataJSON().markdown, nodeExcerpt);
+  await nodeTurn.locator(".tutor-excerpt-saved").getByText("✓ 已存摘记", { exact: true }).waitFor();
+  assert.equal(await toolsNotesTab.locator(".node-study-tab-dot").count(), 1);
+  await button(nodeTurn.locator(".tutor-card-actions"), "查看笔记").click();
+  assert.equal(await toolsNotesTab.getAttribute("aria-selected"), "true");
+  await toolsPane.locator(".node-study-personal").getByText(nodeExcerpt).waitFor();
+
+  // Whole-reply 存为笔记 button still works intact and 查看笔记 jumps from 教材 -> 我的笔记.
+  await toolsMaterialTab.click();
+  assert.equal(await toolsMaterialTab.getAttribute("aria-selected"), "true");
+  await button(nodeTurn.locator(".tutor-card-actions"), "存为笔记").click();
+  await button(nodeTurn.locator(".tutor-card-actions"), "✓ 已存笔记").waitFor();
+  await button(nodeTurn.locator(".tutor-card-actions"), "查看笔记").click();
+  assert.equal(await toolsNotesTab.getAttribute("aria-selected"), "true");
+
+  // 1280px desktop fit check + native 125% Edge zoom check.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert.ok(await viewportFits());
+  await verifyNativeZoom(page, service);
+  await page.context().close();
+  console.log("P26 reply excerpt save, multi-target picker, error recovery, node tabs, cross-page jump and native 125% passed", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p23")) await verifyProjectReading(service);
+  if (process.argv.includes("--p26")) await verifyP26Notes(service);
+  else if (process.argv.includes("--p23")) await verifyProjectReading(service);
   else if (process.argv.includes("--p22")) await verifyCoaching(service);
   else if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
   else if (process.argv.includes("--p21-d")) await verifyGraphVisibility(service);
