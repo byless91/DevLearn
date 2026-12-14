@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档已更新至 **P24-Fix**（SQLite `v14`，`guided-hints 1.1.0`）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
+> 本文档已更新至 **P25**（SQLite `v14`，`guided-hints 1.1.0`）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -42,7 +42,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | [zones.py](../backend/app/zones.py) | `/api/zones`：`GET/POST ""`、`PUT /{zone_id}`、`POST /{zone_id}/remove` | 多学习专区管理、自定义图谱节点与关系编辑、课程跨专区归属与级联删除 |
 | [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zones/{zone_id}/bundle`（`GET /summary`、`POST /export` 下载）与 `/api/zones/bundles`（`POST /preview/zip`、`POST /preview/github`、`POST /confirm`、`POST /cancel`） | 开放学习专区包（`.zip` / 公开 GitHub URL）打包导出、防 Zip-Bomb 与结构校验、冲突策略（升级/副本）与单事务导入 |
 | [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT/DELETE ""`、`POST /append`、`POST /mastery`、`GET /digest`、`POST /digest/preview`、`POST /digest/cancel`、`POST /digest/apply`、`DELETE /digest` | 可分享教材（`knowledge_materials`）与私人笔记（`knowledge_notes`）分区读写、导师摘记追加、已学标记切换与节点级两阶段项目读码保护 |
-| [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /preview`、`POST /cancel`、`POST /apply`、`DELETE ""` | 课程级外部 GitHub / 本机只读项目核心源码精选（≤12 文件 / 64 KiB、敏感文件过滤）与两阶段预览确认替换 |
+| [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /preview`、`POST /cancel`、`POST /apply`、`DELETE ""` | 课程级外部 GitHub / 本机只读项目核心源码精选（≤12 文件 / 64 KiB、敏感文件过滤）与静态 HTTPS 参考文档直读（SSRF 校验 + `html.parser` 正文提取 ≤32 KiB），统一走两阶段预览确认替换 |
 | [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /legacy`、`POST /test` | 可插拔 OpenAI 兼容服务商偏好、防 SSRF 校验、内存/DPAPI 独立凭据管理、旧明文迁移/清除与 `/models` 连通性探测 |
 | [author.py](../backend/app/author.py) | `/api/author/drafts`：`GET/POST ""`、`GET/POST /{draft_id}`、`POST /{draft_id}/copy`、`POST /{draft_id}/delete`、`POST /{draft_id}/publication`、`POST /{draft_id}/publish`、`POST /{draft_id}/prepare-review`、`POST /{draft_id}/tasks`、`GET /{draft_id}/tasks/{run_id}`、`POST /{draft_id}/adopt`、`POST /{draft_id}/test-python` | 自编排阅读课草稿 CRUD、乐观修订锁、原地再发布与进度迁移、编课助手拟题/审题及自编 Python 题试跑 |
 
@@ -67,7 +67,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | `knowledge_tags` | `PRIMARY KEY (name, pack_id, pack_version, node_id)` | 跨知识包的个人节点标签 |
 | `course_drafts` | `id`, `revision`, `document`, `published_id` | 自编排阅读课草稿、乐观修订锁与发布课程 ID 绑定 |
 | `custom_zones` | `id`, `revision`, `document` | 用户自建学习专区图谱与节点/关系定义 |
-| `project_digests` | `scope PRIMARY KEY`, `source_type`, `source_ref`, `manifest`, `payload` | 课程或知识点关联的外部 GitHub / 本机只读项目核心源码摘要缓存 |
+| `project_digests` | `scope PRIMARY KEY`, `source_type`, `source_ref`, `manifest`, `payload` | 课程或知识点关联的外部 GitHub / 本机只读项目或静态参考文档摘要缓存 |
 | `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at`, `legacy` | 私人笔记、导师摘记、个人链接及旧库混合内容（默认不导出、不注入直接提问） |
 | `knowledge_materials` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 可编辑、复制与确认导入/分享的教材正文及链接（直接提问与 `@` 引用默认来源） |
 | `node_mastery` | `PRIMARY KEY (pack_id, node_id)`, `mastered_at` | 知识点微课手动「已学」状态（独立于标签，导出自动排除，删除专区/节点级联清理） |

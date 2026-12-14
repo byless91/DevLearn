@@ -477,7 +477,7 @@ async function verifyNativeZoom(page, service) {
       assert.deepEqual(await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]), [1.25, true]);
       const capture = await context.newCDPSession(zoom);
       await writeFile(join(screenshots, "read-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
-      await button(zoom, "本机只读目录").press("Enter");
+      await button(zoom, "本机目录").press("Enter");
       await zoom.getByLabel("本机只读目录路径").fill(join(data, "agent-playground"));
       await button(zoom, "确认读取").press("Enter");
       await zoom.getByRole("heading", {name:"项目预览"}).waitFor();
@@ -1147,8 +1147,11 @@ async function verifyWorkbench(service) {
   await page.waitForFunction(() => document.activeElement?.textContent === "全屏编码");
   await editor.locator(".view-lines").click();
   await page.keyboard.press("Control+a");
-  await page.locator(".tutor-context-chip.is-selection").getByText(/已选 \d+ 行/).waitFor();
+  await page.locator(".tutor-selection-quote").getByText(/已选 \d+ 行/).waitFor();
+  assert.equal(await page.locator(".tutor-selection-quote").isVisible(), true);
+  assert.equal(await page.getByLabel("导师问题").getAttribute("placeholder"), "针对这段选中代码提问，或让导师帮你排查逻辑");
   await button(page, "清除代码选区").click();
+  assert.equal(await page.locator(".tutor-selection-quote").count(), 0);
   await page.locator(".tutor-context-bar").getByText(/loop\.py · 第 1 章/).waitFor();
   assert.equal(await page.locator(".code-surface-bar").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(28, 35, 49)");
   const darkBackground = () => page.locator(".editor .monaco-editor-background").first().evaluate((node) => getComputedStyle(node).backgroundColor);
@@ -1236,10 +1239,14 @@ async function verifyWorkbench(service) {
   await readingAskPopover.waitFor();
   await readingAskPopover.click();
   await readingAskPopover.waitFor({ state: "hidden" });
-  await tutor.locator(".tutor-context-chip.is-selection").getByText(/已引用正文 · \d+ 字/).waitFor();
+  await tutor.locator(".tutor-selection-quote").getByText(/已引用正文 · \d+ 字/).waitFor();
+  assert.ok(((await tutor.locator(".tutor-selection-quote-excerpt").textContent()) ?? "").trim().length >= 4);
+  assert.equal(await tutorPrompt.getAttribute("placeholder"), "针对这段引用提问，例如「为什么这里要这样做？」");
+  assert.equal(await tutor.getByRole("button", { name: "清除引用选区" }).count(), 1);
   assert.ok(await tutorPrompt.evaluate((el) => el === document.activeElement));
   await button(tutor, "清除引用选区").click();
-  assert.equal(await tutor.locator(".tutor-context-chip.is-selection").count(), 0);
+  assert.equal(await tutor.locator(".tutor-selection-quote").count(), 0);
+  assert.equal(await tutorPrompt.getAttribute("placeholder"), "问问本章内容，或用 @ 引用资料");
   // P14-A / P17-A: 审批工具演练 checkbox removed; dismissible 附带本章内容 × toggles includeLessonContext.
   assert.equal(await tutor.locator('input[type="checkbox"]').count(), 0);
   await button(tutor, "取消附带本章内容").click();
@@ -1886,6 +1893,7 @@ async function verifyWorkbench(service) {
   await page.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (2)" }).click();
   assert.equal(await page.locator(".resource-strip .resource-pill").count(), 2);
+  assert.equal(await page.locator(".resource-strip .resource-pill-read").count(), 1);
   assert.equal(await page.getByLabel("调用方式").inputValue(), "simulated");
 
   const sampleProject = join(data, "p10b-sample-repo");
@@ -1895,7 +1903,7 @@ async function verifyWorkbench(service) {
 
   await page.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const digestBar = page.getByRole("region", { name: "Agent 项目读码" });
-  await button(digestBar, "本机只读目录").click();
+  await button(digestBar, "本机目录").click();
   await digestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(digestBar, "确认读取").click();
   await button(digestBar, "使用此项目").click();
@@ -2022,7 +2030,7 @@ async function verifyWorkbench(service) {
 
   await nodeStudyPane.locator(".lesson-meta-triggers").getByRole("button", { name: "项目读码" }).click();
   const nodeDigestBar = nodeStudyPane.getByRole("region", { name: "Agent 项目读码" });
-  await button(nodeDigestBar, "本机只读目录").click();
+  await button(nodeDigestBar, "本机目录").click();
   await nodeDigestBar.getByLabel("本机只读目录路径").fill(sampleProject);
   await button(nodeDigestBar, "确认读取").click();
   await button(nodeDigestBar, "使用此项目").click();
@@ -2032,13 +2040,14 @@ async function verifyWorkbench(service) {
 
   await tutorPane.locator(".tutor-context-bar").getByText("知识点 · 工具调用", { exact: true }).waitFor();
   await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
-  // P14-A: floating text-selection 问导师 inside node micro-lesson reading body quotes selection into Tutor & focuses input.
+  // P14-A / P25-A: floating text-selection 问导师 inside node micro-lesson reading body shows visible quote bar & focuses input.
   await selectReadingText(".node-study-reading");
   const nodeAskPopover = nodeStudyPane.locator(".reading-ask-popover");
   await nodeAskPopover.waitFor();
   await nodeAskPopover.click();
   await nodeAskPopover.waitFor({ state: "hidden" });
-  await tutorPane.locator(".tutor-context-chip.is-selection").getByText(/已引用正文 · \d+ 字/).waitFor();
+  await tutorPane.locator(".tutor-selection-quote").getByText(/已引用正文 · \d+ 字/).waitFor();
+  assert.equal(await tutorPane.getByRole("button", { name: "清除引用选区" }).count(), 1);
   const nodePrompt = tutorPane.getByLabel("导师问题");
   assert.ok(await nodePrompt.evaluate((el) => el === document.activeElement));
   const nodeRunReq = page.waitForRequest((request) =>
@@ -3210,16 +3219,65 @@ async function verifyProjectReading(service) {
   assert.ok(text[0] > 600 && text[1] === "15px", JSON.stringify(text));
   await shot("desktop-1280");
   await page.setViewportSize({width:1440,height:960});
-  await project.press("Enter");
-  await panel.getByText(/将联网读取/).waitFor();
+  // P25-A: prose selection -> 问导师 shows always-visible quote bar WITHOUT expanding 本轮附带, updates placeholder, no duplicate clear buttons.
+  const quotedSnippet = await page.evaluate(() => {
+    const root = document.querySelector(".lesson-guide");
+    if (!root) throw new Error("Missing .lesson-guide");
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement?.closest("button, textarea, input, summary, .reading-ask-popover")) continue;
+      const text = node.textContent?.trim() ?? "";
+      if (text.length >= 10) {
+        const range = new Range();
+        const start = node.textContent.indexOf(text);
+        const end = Math.min(node.textContent.length, start + 14);
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return node.textContent.slice(start, end).trim();
+      }
+    }
+    throw new Error("No selectable text in .lesson-guide");
+  });
+  await page.locator(".lesson-guide .reading-ask-popover").click();
+  const quoteBar = page.locator(".tutor-selection-quote");
+  await quoteBar.waitFor();
+  assert.equal(await page.locator(".tutor-attachments").evaluate((el) => el.open), false);
+  assert.ok(((await quoteBar.locator(".tutor-selection-quote-excerpt").textContent()) ?? "").includes(quotedSnippet));
+  assert.equal(await draft.getAttribute("placeholder"), "针对这段引用提问，例如「为什么这里要这样做？」");
+  await attached.click();
+  assert.equal(await page.locator(".tutor").getByRole("button", { name: "清除引用选区" }).count(), 1);
+  assert.equal(await page.locator(".tutor-context-chip.is-selection").count(), 0);
+  await attached.click();
+  await shot("p25-selection-quote");
+  await button(quoteBar, "清除引用选区").click();
+  assert.equal(await quoteBar.count(), 0);
+  assert.equal(await draft.getAttribute("placeholder"), "问问本章内容，或用 @ 引用资料");
+
+  // P25-C: expanding 参考资源 exposes 读入 buttons for both doc & GitHub resources; clicking 读入 preselects without auto-fetching.
+  await page.locator(".lesson-meta-triggers").getByRole("button", { name: "参考资源 (4)" }).click();
+  assert.equal(await page.locator(".resource-strip .resource-pill-read").count(), 4);
+  await page.getByRole("button", { name: "读取「Python asyncio 官方文档」供导师参考" }).click();
+  await panel.getByText(/将联网提取静态网页正文/).waitFor();
   await panel.locator(".digest-steps").getByText("1 选择来源").waitFor();
-  await panel.locator(".digest-subtitle").getByText(/让右侧 AI 导师只读分析外部项目/).waitFor();
+  await panel.locator(".digest-subtitle").getByText(/让右侧 AI 导师只读分析外部项目或参考文档/).waitFor();
+  const presetSelect = panel.getByLabel("参考资源");
+  assert.equal(await presetSelect.inputValue(), "https://docs.python.org/3/library/asyncio.html");
+  assert.ok(await button(panel, "确认读取").evaluate((el) => el === document.activeElement));
+  assert.equal(await panel.locator("form code").count(), 0);
+  assert.equal(writes.length, 0);
+  await presetSelect.selectOption("https://github.com/anthropics/anthropic-sdk-python");
+  await panel.getByText(/将联网读取公开 GitHub 项目/).waitFor();
   await panel.locator(".digest-preset-note").getByText(/推荐看点：对照生产级消息结构与工具调用请求格式/).waitFor();
-  assert.equal(await panel.locator("form code").count(), 1);
   await shot("confirm");
   await page.keyboard.press("Escape");
   await project.press("Enter");
-  await click("本机只读目录");
+  await click("本机目录");
   await path.fill(dirs[0]);
   assert.equal(await panel.locator("form code").count(), 0);
   assert.equal(writes.length,0);
@@ -3273,7 +3331,7 @@ async function verifyProjectReading(service) {
   await click("取消");
   assert.equal(writes.length,2);
   await click("切换来源");
-  await click("本机只读目录");
+  await click("本机目录");
   await path.fill(dirs[1]);
   const held = Promise.withResolvers(), resume = Promise.withResolvers();
   await page.route("**/digest/preview",async route=>{
@@ -3296,7 +3354,7 @@ async function verifyProjectReading(service) {
   assert.ok((await cancelled).ok());
   assert.deepEqual(await digest(),original);
   await click("切换来源");
-  await click("本机只读目录");
+  await click("本机目录");
   await path.fill(join(data,"不存在"));
   await click("确认读取");
   const missingAlert = panel.getByRole("alert");
@@ -3323,7 +3381,7 @@ async function verifyProjectReading(service) {
   await click("放弃预览");
   await page.setViewportSize({width:1280,height:860});
   await click("切换来源");
-  await click("本机只读目录");
+  await click("本机目录");
   await path.fill(dirs[2]);
   await click("确认读取");
   await verifyCandidate(page);
@@ -3334,7 +3392,7 @@ async function verifyProjectReading(service) {
   assert.deepEqual(await digest(),original);
   assert.match(await attached.innerText(),/全量源码、1 项引用/);
   await click("切换来源");
-  await click("本机只读目录");
+  await click("本机目录");
   await path.fill(dirs[1]);
   await click("确认读取");
   await page.route("**/digest/apply", route => route.fulfill({

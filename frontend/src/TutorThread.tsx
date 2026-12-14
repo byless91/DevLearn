@@ -320,10 +320,17 @@ function buildQuickPrompts(
 ): QuickPromptItem[] {
   const candidates: QuickPromptItem[] = [];
   if (projectDigest && projectDigest.files.length > 0) {
-    candidates.push(
-      { text: "帮我梳理这个项目的核心目录和入口调用链", intent: "walkthrough" },
-      { text: "这个项目最关键的配置或模块边界在哪里？", intent: "breakdown" },
-    );
+    if (projectDigest.sourceType === "doc") {
+      candidates.push(
+        { text: "帮我提炼这份参考文档的核心概念和关键用法", intent: "breakdown" },
+        { text: "这份文档和当前学习内容怎么对照理解？", intent: "walkthrough" },
+      );
+    } else {
+      candidates.push(
+        { text: "帮我梳理这个项目的核心目录和入口调用链", intent: "walkthrough" },
+        { text: "这个项目最关键的配置或模块边界在哪里？", intent: "breakdown" },
+      );
+    }
   }
   if (nodeContext) {
     candidates.push(
@@ -690,7 +697,6 @@ export interface TutorContextBarProps {
   chapterNumber?: number;
   title?: string;
   selection: string;
-  selectionSource?: "editor" | "reading";
   autoCodePath?: string;
   autoCodeActive?: boolean;
   onDismissAutoCode?: () => void;
@@ -707,7 +713,6 @@ export interface TutorContextBarProps {
   boundLocal?: boolean;
   actualMode?: "simulated" | "real";
   providerLabel?: string;
-  onClearSelection?: () => void;
 }
 
 export function TutorContextBar({
@@ -721,7 +726,6 @@ export function TutorContextBar({
   chapterNumber,
   title,
   selection,
-  selectionSource,
   autoCodePath,
   autoCodeActive,
   onDismissAutoCode,
@@ -738,20 +742,20 @@ export function TutorContextBar({
   boundLocal,
   actualMode,
   providerLabel,
-  onClearSelection,
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
-  const lines = trimmed ? selection.split(/\r?\n/).length : 0;
-  const chars = trimmed ? [...selection].length : 0;
   const stepLabel = chapterNumber !== undefined && chapterNumber >= 0
     ? `第 ${chapterNumber + 1} 章`
     : title ?? "当前步骤";
   const fileLabel = file || "当前文件";
+  const isDocDigest = projectDigest?.sourceType === "doc";
   const attachments = [
     showingGraph ? "图谱" : nodeContext ? "知识点教材" : hasLessonContent && includeLessonContext && "本章正文",
     trimmed ? "选区" : autoCodeActive && "本步代码",
     testSummary && "测试结果",
-    projectDigest && (includeFullProjectDigest ? "全量源码" : "项目索引"),
+    projectDigest && (isDocDigest
+      ? (includeFullProjectDigest ? "文档正文" : "文档索引")
+      : (includeFullProjectDigest ? "全量源码" : "项目索引")),
     references?.length ? references.length + " 项引用" : null,
   ].filter(Boolean).join("、");
   const summary = (boundLocal ? "本机文件 · " : "") + (attachments || "仅当前步骤信息");
@@ -770,47 +774,10 @@ export function TutorContextBar({
             {graphContext ? `图谱 · ${graphContext.nodeTitle}` : "图谱 · 全局问答"}
           </span>
         ) : nodeContext ? (
-          <>
-            <span className="tutor-context-chip">
-              知识点 · {nodeContext.title}
-            </span>
-            {trimmed && (
-              <span className="tutor-context-chip is-selection">
-                <span>已引用正文 · {chars} 字</span>
-                {onClearSelection && (
-                  <button
-                    type="button"
-                    className="tutor-context-clear"
-                    aria-label="清除引用选区"
-                    title="清除引用选区"
-                    onClick={onClearSelection}
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            )}
-          </>
-        ) : trimmed ? (
-          <span className="tutor-context-chip is-selection">
-            <span>
-              {selectionSource === "reading"
-                ? `已引用正文 · ${chars} 字`
-                : `${fileLabel} · 已选 ${lines} 行（${chars} 字）`}
-            </span>
-            {onClearSelection && (
-              <button
-                type="button"
-                className="tutor-context-clear"
-                aria-label={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
-                title={selectionSource === "reading" ? "清除引用选区" : "清除代码选区"}
-                onClick={onClearSelection}
-              >
-                ×
-              </button>
-            )}
+          <span className="tutor-context-chip">
+            知识点 · {nodeContext.title}
           </span>
-        ) : autoCodeActive && autoCodePath ? (
+        ) : !trimmed && autoCodeActive && autoCodePath ? (
           <span className="tutor-context-chip is-auto-code">
             <span>{autoCodePath} · 已自动附带本步代码</span>
             {onDismissAutoCode && (
@@ -884,16 +851,29 @@ export function TutorContextBar({
           <span
             className="tutor-context-chip is-project"
             title={
-              includeFullProjectDigest
-                ? `${projectDigest.sourceRef} · 每轮附带全部核心源码摘要`
-                : `${projectDigest.sourceRef} · 默认仅注入目录树与文件索引，可用 @文件名 点读源码`
+              isDocDigest
+                ? (includeFullProjectDigest
+                  ? `${projectDigest.sourceRef} · 每轮附带参考文档正文`
+                  : `${projectDigest.sourceRef} · 默认仅注入文档索引，可用 @ 点读正文`)
+                : (includeFullProjectDigest
+                  ? `${projectDigest.sourceRef} · 每轮附带全部核心源码摘要`
+                  : `${projectDigest.sourceRef} · 默认仅注入目录树与文件索引，可用 @文件名 点读源码`)
             }
           >
-            <span>{includeFullProjectDigest
-              ? `全量源码 · ${projectDigest.files.length} 个文件`
-              : `已索引 ${projectDigest.files.length} 个项目文件`}</span>
+            <span>{isDocDigest
+              ? (includeFullProjectDigest ? "文档正文" : "已索引参考文档")
+              : (includeFullProjectDigest
+                ? `全量源码 · ${projectDigest.files.length} 个文件`
+                : `已索引 ${projectDigest.files.length} 个项目文件`)}</span>
             {includeFullProjectDigest && (
-              <button type="button" className="tutor-context-clear" aria-label="改为仅附带项目索引" onClick={onUseProjectIndex}>×</button>
+              <button
+                type="button"
+                className="tutor-context-clear"
+                aria-label={isDocDigest ? "改为仅附带文档索引" : "改为仅附带项目索引"}
+                onClick={onUseProjectIndex}
+              >
+                ×
+              </button>
             )}
           </span>
         )}

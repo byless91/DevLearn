@@ -2329,7 +2329,7 @@ export interface components {
              * Sourcetype
              * @enum {string}
              */
-            sourceType: "github" | "local";
+            sourceType: "github" | "local" | "doc";
             /** Sourceref */
             sourceRef: string;
             /** Filecount */
@@ -2354,7 +2354,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "github" | "local";
+            kind: "github" | "local" | "doc";
             /** Target */
             target: string;
             /** Expected */
@@ -2370,7 +2370,7 @@ export interface components {
              * Sourcetype
              * @enum {string}
              */
-            sourceType: "github" | "local";
+            sourceType: "github" | "local" | "doc";
             /** Sourceref */
             sourceRef: string;
             /** Target */

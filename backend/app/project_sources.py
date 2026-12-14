@@ -1,11 +1,14 @@
-"""Read-only project source ingestion (GitHub HTTPS + local NTFS directory) with bounded heuristic selection."""
+"""Read-only project and reference document ingestion (GitHub HTTPS, local NTFS directory, static HTTPS doc) with bounded selection."""
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from html.parser import HTMLParser
+import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import socket
 import sqlite3
 import stat
 import secrets
@@ -24,6 +27,7 @@ from .workspaces import file_errors, identity, local_directory, metadata, pinned
 router = APIRouter(prefix="/api/projects")
 
 ALLOWED_GITHUB_HOSTS = {"api.github.com", "raw.githubusercontent.com"}
+ALLOWED_DOC_CONTENT_TYPES = {"text/html", "text/plain", "text/markdown", "application/xhtml+xml"}
 REQUEST_TIMEOUT = 15
 PREVIEW_TTL = 120
 MAX_FILE_BYTES = 32 * 1024
@@ -31,7 +35,13 @@ MAX_FILES = 12
 MAX_TOTAL_BYTES = 64 * 1024
 MAX_TREE_BYTES = 4 * 1024
 MAX_API_JSON_BYTES = 2 * 1024 * 1024
+MAX_DOC_HTML_BYTES = 512 * 1024
+MAX_DOC_REDIRECTS = 3
+MIN_DOC_TEXT_CHARS = 80
 MAX_LOCAL_SCAN_ENTRIES = 2000
+DOC_TRUNCATION_NOTE = "\n\n…（文档较长，已截取前 32 KiB 核心正文）"
+DOC_EMPTY_ERROR = "未能从该网页提取有效正文（可能依赖前端脚本渲染或存在访问限制），建议在浏览器打开后复制关键段落向导师提问。"
+DigestSourceType = Literal["github", "local", "doc"]
 
 SKIP_DIRS = {
     "node_modules", ".git", "dist", "build", ".next", ".nuxt", "target",
@@ -103,7 +113,7 @@ class DigestFileInfo(BaseModel):
 
 class ProjectDigestView(BaseModel):
     scope: str
-    sourceType: Literal["github", "local"]
+    sourceType: DigestSourceType
     sourceRef: str
     target: str | None = None
     fetchedAt: str
@@ -128,7 +138,7 @@ class ClearDigest(BaseModel):
 class ProjectDigestSync(ReadKey):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["github", "local"]
+    kind: DigestSourceType
     target: str = Field(min_length=1, max_length=512)
     expected: str | None
     excludePaths: list[str] = Field(default_factory=list, max_length=64)
@@ -258,6 +268,377 @@ def fetch_github_bytes(url: str, *, accept: str = "application/vnd.github+json",
 
 # Injectable fetch hook for offline unit tests.
 github_fetch = fetch_github_bytes
+
+
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    effective = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
+    return bool(
+        effective.is_global
+        and not effective.is_private
+        and not effective.is_loopback
+        and not effective.is_link_local
+        and not effective.is_multicast
+        and not effective.is_reserved
+        and not effective.is_unspecified
+    )
+
+
+def _resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    seen: set[str] = set()
+    ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    for _family, _socktype, _proto, _canonname, sockaddr in infos:
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        if raw_ip in seen:
+            continue
+        seen.add(raw_ip)
+        ips.append(ipaddress.ip_address(raw_ip))
+    return ips
+
+
+# Injectable DNS resolution hook for deterministic offline unit tests.
+doc_resolve_ips = _resolve_host_ips
+
+
+def parse_doc_target(url: str) -> str:
+    try:
+        validate_https_url(url, "请输入合法的公开 HTTPS 参考文档链接")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(422, "参考文档链接端口格式无效") from exc
+    if port is not None and port != 443:
+        raise HTTPException(422, "参考文档链接仅支持标准 HTTPS 443 端口")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        not host
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or "." not in host
+    ):
+        raise HTTPException(422, "出于安全限制，仅允许读取公开域名上的 HTTPS 参考文档")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise HTTPException(422, "出于安全限制，不支持直接读取 IP 地址链接")
+    try:
+        resolved = doc_resolve_ips(host)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "无法解析该文档域名，请检查链接是否正确") from exc
+    if not resolved or any(not _is_public_ip(ip) for ip in resolved):
+        raise HTTPException(422, "出于安全限制，仅允许读取解析为公网地址的公开 HTTPS 文档")
+    return url.split("#", 1)[0]
+
+
+class _SafeDocRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, max_redirects: int = MAX_DOC_REDIRECTS):
+        super().__init__()
+        self._max_redirects = max_redirects
+        self._redirects = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self._redirects >= self._max_redirects:
+            raise SSRFRedirectError(f"参考文档重定向次数过多（上限 {self._max_redirects} 次）")
+        self._redirects += 1
+        try:
+            parse_doc_target(newurl)
+        except HTTPException as exc:
+            raise SSRFRedirectError(str(exc.detail)) from exc
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_doc_bytes(url: str, *, max_bytes: int = MAX_DOC_HTML_BYTES) -> tuple[bytes, str, str]:
+    clean_url = parse_doc_target(url)
+    headers = {
+        "User-Agent": "DevLearn/1.0 (+https://github.com/byless91/DevLearn)",
+        "Accept": "text/html, text/markdown, text/plain;q=0.9, application/xhtml+xml;q=0.8",
+    }
+    req = UrlRequest(clean_url, headers=headers)
+    opener = build_opener(_SafeDocRedirectHandler())
+    try:
+        with opener.open(req, timeout=REQUEST_TIMEOUT) as response:
+            final_url = response.geturl()
+            try:
+                parse_doc_target(final_url)
+            except HTTPException as exc:
+                raise SSRFRedirectError(str(exc.detail)) from exc
+            raw_ct = response.headers.get("Content-Type", "")
+            media_type = raw_ct.split(";", 1)[0].strip().lower()
+            if media_type not in ALLOWED_DOC_CONTENT_TYPES:
+                raise HTTPException(
+                    422,
+                    f"该链接返回不支持的内容类型（{media_type or '未知'}），仅支持静态网页 HTML、Markdown 或纯文本文档",
+                )
+            raw = response.read(max_bytes + 1)
+    except HTTPException:
+        raise
+    except SSRFRedirectError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except HTTPError as exc:
+        if exc.code == 404:
+            raise HTTPException(404, "参考文档页面不存在（HTTP 404），请核对链接") from exc
+        if exc.code in (401, 403):
+            raise HTTPException(
+                422,
+                f"该参考文档存在访问限制（HTTP {exc.code}），建议在浏览器打开后复制关键段落向导师提问",
+            ) from exc
+        if exc.code == 429:
+            raise HTTPException(429, "目标文档站点访问频率受限（HTTP 429），请稍后重试") from exc
+        raise HTTPException(502, f"目标文档站点返回异常（HTTP {exc.code}），请稍后重试") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            502,
+            "无法连接该参考文档（可能超时或网络不可达），请重试或在浏览器打开后复制关键段落提问",
+        ) from exc
+    if len(raw) > max_bytes:
+        raise HTTPException(422, "参考文档体积超过安全读取上限（512 KiB），建议复制关键段落向导师提问")
+    return raw, media_type, final_url
+
+
+# Injectable fetch hook for offline unit tests.
+doc_fetch = fetch_doc_bytes
+
+
+_DOC_SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form", "iframe"}
+_DOC_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+_DOC_HEADING_LEVELS = {"h1": "#", "h2": "##", "h3": "###", "h4": "####"}
+
+
+class _DocHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_stack: list[str] = []
+        self._main_stack: list[str] = []
+        self._body_depth = 0
+        self._pre_depth = 0
+        self._in_title = False
+        self.title_parts: list[str] = []
+        self.main_parts: list[str] = []
+        self.body_parts: list[str] = []
+        self.all_parts: list[str] = []
+
+    def _emit(self, text: str) -> None:
+        if not text:
+            return
+        self.all_parts.append(text)
+        if self._body_depth > 0:
+            self.body_parts.append(text)
+        if self._main_stack:
+            self.main_parts.append(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower == "title":
+            self._in_title = True
+            return
+        if lower == "body":
+            self._body_depth += 1
+        if self._skip_stack:
+            if lower in _DOC_SKIP_TAGS and lower not in _DOC_VOID_TAGS:
+                self._skip_stack.append(lower)
+            return
+        if lower in _DOC_SKIP_TAGS:
+            if lower not in _DOC_VOID_TAGS:
+                self._skip_stack.append(lower)
+            return
+        attr_map = {k.lower(): (v or "").strip().lower() for k, v in attrs}
+        if lower in {"main", "article"} or attr_map.get("role") == "main":
+            self._main_stack.append(lower)
+        if lower in _DOC_HEADING_LEVELS:
+            self._emit(f"\n\n{_DOC_HEADING_LEVELS[lower]} ")
+        elif lower == "pre":
+            self._pre_depth += 1
+            self._emit("\n\n```\n")
+        elif lower == "code" and self._pre_depth == 0:
+            self._emit("`")
+        elif lower == "li":
+            self._emit("\n- ")
+        elif lower == "blockquote":
+            self._emit("\n\n> ")
+        elif lower == "p":
+            self._emit("\n\n")
+        elif lower in {"div", "section", "tr", "dt", "dd"}:
+            self._emit("\n")
+        elif lower == "br":
+            self._emit("\n")
+        elif lower == "hr":
+            self._emit("\n\n---\n\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower == "title":
+            self._in_title = False
+            return
+        if self._skip_stack:
+            if lower in self._skip_stack:
+                while self._skip_stack:
+                    popped = self._skip_stack.pop()
+                    if popped == lower:
+                        break
+            return
+        if lower in _DOC_HEADING_LEVELS or lower in {"p", "blockquote"}:
+            self._emit("\n\n")
+        elif lower == "pre":
+            if self._pre_depth > 0:
+                self._pre_depth -= 1
+                self._emit("\n```\n\n")
+        elif lower == "code" and self._pre_depth == 0:
+            self._emit("`")
+        elif lower in {"li", "tr", "dt", "dd"}:
+            self._emit("\n")
+        if self._main_stack and self._main_stack[-1] == lower:
+            self._main_stack.pop()
+        if lower == "body" and self._body_depth > 0:
+            self._body_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+            return
+        if self._skip_stack or not data:
+            return
+        if self._pre_depth > 0:
+            self._emit(data)
+        else:
+            collapsed = re.sub(r"[ \t\r\n]+", " ", data)
+            if collapsed:
+                self._emit(collapsed)
+
+
+def _clean_extracted_markdown(text: str) -> str:
+    lines: list[str] = []
+    in_fence = False
+    for raw_line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            lines.append(stripped)
+            continue
+        if in_fence:
+            lines.append(raw_line.rstrip())
+            continue
+        cleaned = re.sub(r"[ \t]+", " ", raw_line).strip()
+        lines.append(cleaned)
+    joined = "\n".join(lines)
+    joined = re.sub(r"\n{3,}", "\n\n", joined)
+    return joined.strip()
+
+
+def _truncate_doc_content(text: str, max_bytes: int = MAX_FILE_BYTES) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    note_bytes = len(DOC_TRUNCATION_NOTE.encode("utf-8"))
+    budget = max(64, max_bytes - note_bytes)
+    prefix = encoded[:budget].decode("utf-8", errors="ignore")
+    last_nl = prefix.rfind("\n")
+    if last_nl >= int(len(prefix) * 0.7):
+        prefix = prefix[:last_nl]
+    return prefix.rstrip() + DOC_TRUNCATION_NOTE
+
+
+def extract_doc_text(raw: bytes, media_type: str) -> tuple[str, str]:
+    if not raw or b"\0" in raw:
+        raise HTTPException(422, DOC_EMPTY_ERROR)
+    try:
+        decoded = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = raw.decode("utf-8", errors="replace")
+    normalized = decoded.replace("\r\n", "\n").replace("\r", "\n")
+
+    if media_type in {"text/plain", "text/markdown"}:
+        title = ""
+        for line in normalized.split("\n"):
+            m = re.match(r"^#{1,3}\s+(.+)$", line.strip())
+            if m:
+                title = m.group(1).strip()
+                break
+        text = re.sub(r"\n{3,}", "\n\n", normalized).strip()
+    else:
+        parser = _DocHTMLParser()
+        parser.feed(normalized)
+        parser.close()
+        title = re.sub(r"\s+", " ", "".join(parser.title_parts)).strip()
+        main_text = _clean_extracted_markdown("".join(parser.main_parts))
+        body_text = _clean_extracted_markdown("".join(parser.body_parts))
+        all_text = _clean_extracted_markdown("".join(parser.all_parts))
+        if len(re.sub(r"\s+", "", main_text)) >= MIN_DOC_TEXT_CHARS:
+            text = main_text
+        elif len(re.sub(r"\s+", "", body_text)) >= MIN_DOC_TEXT_CHARS:
+            text = body_text
+        else:
+            text = max((main_text, body_text, all_text), key=lambda s: len(re.sub(r"\s+", "", s)))
+
+    if len(re.sub(r"\s+", "", text)) < MIN_DOC_TEXT_CHARS:
+        raise HTTPException(422, DOC_EMPTY_ERROR)
+    return title, _truncate_doc_content(text, MAX_FILE_BYTES)
+
+
+def _build_doc_metadata(final_url: str, title: str, media_type: str) -> tuple[str, str]:
+    parsed = urlsplit(final_url)
+    host = (parsed.hostname or "doc").lower()
+    raw_segments = [seg for seg in parsed.path.split("/") if seg]
+    clean_segments: list[str] = []
+    for seg in raw_segments:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", seg).strip("-.")
+        if safe and safe not in {".", ".."}:
+            clean_segments.append(safe)
+    if not clean_segments:
+        clean_segments = ["index"]
+    last = clean_segments[-1]
+    lower_last = last.lower()
+    for html_ext in (".html", ".htm", ".xhtml"):
+        if lower_last.endswith(html_ext) and len(last) > len(html_ext):
+            last = last[:-len(html_ext)]
+            lower_last = last.lower()
+            break
+    if not (lower_last.endswith(".md") or lower_last.endswith(".txt")):
+        last = last + (".txt" if media_type == "text/plain" else ".md")
+    clean_segments[-1] = last
+    rel_path = _normalize_rel_path("/".join([host, *clean_segments]))
+    if len(rel_path) > 120:
+        rel_path = _normalize_rel_path(f"{host}/{last[:80]}")
+    if not rel_path:
+        rel_path = f"{host}/index.md"
+
+    clean_title = re.sub(r"\s+", " ", title).strip()
+    if len(clean_title) > 60:
+        clean_title = clean_title[:59].rstrip() + "…"
+    if clean_title:
+        source_ref = f"{clean_title}（{host}）"
+    else:
+        path_part = parsed.path if parsed.path and parsed.path != "/" else ""
+        source_ref = f"{host}{path_part}"
+        if len(source_ref) > 90:
+            source_ref = source_ref[:89].rstrip() + "…"
+    return source_ref, rel_path
+
+
+def sync_doc_source(target_url: str, exclude_paths: list[str], check: Callable[[], None]) -> tuple[str, str, list[dict]]:
+    del exclude_paths
+    check()
+    clean_url = parse_doc_target(target_url)
+    check()
+    raw, raw_ct, final_url = doc_fetch(clean_url, max_bytes=MAX_DOC_HTML_BYTES)
+    check()
+    media_type = raw_ct.split(";", 1)[0].strip().lower()
+    if media_type not in ALLOWED_DOC_CONTENT_TYPES:
+        raise HTTPException(
+            422,
+            f"该链接返回不支持的内容类型（{media_type or '未知'}），仅支持静态网页 HTML、Markdown 或纯文本文档",
+        )
+    title, content = extract_doc_text(raw, media_type)
+    source_ref, rel_path = _build_doc_metadata(final_url or clean_url, title, media_type)
+    text_bytes = len(content.encode("utf-8"))
+    files = [{"path": rel_path, "bytes": text_bytes, "reason": "参考文档", "content": content}]
+    return source_ref, rel_path, files
 
 
 def is_sensitive_project_path(rel_path: str) -> bool:
@@ -569,7 +950,7 @@ def load_project_digest(db, scope: str) -> tuple[ProjectDigestView, dict] | None
 def save_project_digest(
     db,
     scope: str,
-    source_type: Literal["github", "local"],
+    source_type: DigestSourceType,
     source_ref: str,
     tree: str,
     files: list[dict],
@@ -656,7 +1037,11 @@ async def preview(request: Request, scope: str, version: str, body: ProjectDiges
         raise HTTPException(409, "已有读取任务或未处理的预览，请先完成或放弃")
     entry = PendingRead(scope, version, request.cookies["devlearn"], Event(), body)
     reads[body.readId] = entry
-    sync = sync_github_project if body.kind == "github" else sync_local_project
+    sync = {
+        "github": sync_github_project,
+        "local": sync_local_project,
+        "doc": sync_doc_source,
+    }[body.kind]
     try:
         task = asyncio.to_thread(sync, body.target, body.excludePaths, entry.check)
         result = await asyncio.wait_for(task, timeout=32)

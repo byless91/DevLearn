@@ -522,3 +522,310 @@ def test_cancel_during_github_fetch_drops_late_results(tmp_path, monkeypatch):
         assert result.result().status_code == 409
         assert len(urls) == 1 and not app.state.manager.digest_reads
         assert client.get(path).json() == current
+
+
+def test_doc_target_ssrf_redirects_and_fetch_errors(monkeypatch):
+    import ipaddress
+
+    public_ip = [ipaddress.ip_address("93.184.216.34")]
+    monkeypatch.setattr(project_sources, "doc_resolve_ips", lambda _host: public_ip)
+
+    assert project_sources.parse_doc_target("https://docs.python.org/3/library/asyncio.html#coroutines") == (
+        "https://docs.python.org/3/library/asyncio.html"
+    )
+    assert project_sources.parse_doc_target("https://docs.python.org:443/3/") == "https://docs.python.org:443/3/"
+
+    # Scheme, credentials, non-443 port, localhost/.local, IP literals.
+    for bad_url in (
+        "http://docs.python.org/3/library/asyncio.html",
+        "https://user:pass@docs.python.org/3/",
+        "https://docs.python.org:8443/3/",
+        "https://localhost/docs",
+        "https://service.local/docs",
+        "https://app.localhost/docs",
+        "https://intranet/docs",
+        "https://127.0.0.1/docs",
+        "https://192.168.1.10/docs",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://[::1]/docs",
+        "https://8.8.8.8/docs",
+        "https://docs.python.org/3/\r\nInjected: 1",
+    ):
+        with pytest.raises(HTTPException) as exc:
+            project_sources.parse_doc_target(bad_url)
+        assert exc.value.status_code == 422, bad_url
+
+    # DNS returning private, loopback, link-local, IPv4-mapped loopback, or empty list must be rejected.
+    for bad_ips in (
+        [],
+        [ipaddress.ip_address("127.0.0.1")],
+        [ipaddress.ip_address("10.0.0.8")],
+        [ipaddress.ip_address("169.254.169.254")],
+        [ipaddress.ip_address("93.184.216.34"), ipaddress.ip_address("192.168.0.1")],
+        [ipaddress.ip_address("::ffff:127.0.0.1")],
+    ):
+        monkeypatch.setattr(project_sources, "doc_resolve_ips", lambda _host, ips=bad_ips: ips)
+        with pytest.raises(HTTPException) as exc:
+            project_sources.parse_doc_target("https://docs.example.com/guide")
+        assert exc.value.status_code == 422, bad_ips
+
+    # Redirect handler: blocks unsafe target and caps at 3 hops.
+    monkeypatch.setattr(
+        project_sources,
+        "doc_resolve_ips",
+        lambda host: [ipaddress.ip_address("10.0.0.2")] if host == "internal.example.com" else public_ip,
+    )
+    for unsafe_hop in (
+        "http://docs.python.org/3/",
+        "https://127.0.0.1/secret",
+        "https://internal.example.com/admin",
+    ):
+        handler = project_sources._SafeDocRedirectHandler()
+        with pytest.raises(project_sources.SSRFRedirectError):
+            handler.redirect_request(None, None, 302, "Found", {}, unsafe_hop)
+
+    class _DummyReq:
+        full_url = "https://docs.python.org/3/"
+        type = "https"
+        origin_req_host = "docs.python.org"
+        unredirected_hdrs = {}
+        headers = {}
+        data = None
+
+        def get_method(self):
+            return "GET"
+
+        def get_full_url(self):
+            return self.full_url
+
+    hop_handler = project_sources._SafeDocRedirectHandler(max_redirects=3)
+    for hop in range(3):
+        hop_handler.redirect_request(_DummyReq(), None, 302, "Found", {}, f"https://docs.python.org/hop/{hop}")
+    with pytest.raises(project_sources.SSRFRedirectError):
+        hop_handler.redirect_request(_DummyReq(), None, 302, "Found", {}, "https://docs.python.org/hop/4")
+
+    # Fetch error & Content-Type & size limit mapping.
+    monkeypatch.setattr(project_sources, "doc_resolve_ips", lambda _host: public_ip)
+    url = "https://docs.python.org/3/library/asyncio.html"
+
+    class _FakeResponse:
+        def __init__(self, body: bytes, content_type: str, final_url: str = url):
+            self._body = body
+            self.headers = {"Content-Type": content_type}
+            self._final_url = final_url
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def geturl(self):
+            return self._final_url
+
+        def read(self, n=-1):
+            return self._body if n < 0 else self._body[:n]
+
+    class _FakeOpener:
+        def __init__(self, result):
+            self.result = result
+
+        def open(self, req, timeout=None):
+            if isinstance(self.result, Exception):
+                raise self.result
+            return self.result
+
+    monkeypatch.setattr(
+        project_sources,
+        "build_opener",
+        lambda *_a, **_k: _FakeOpener(_FakeResponse(b"%PDF-1.7", "application/pdf")),
+    )
+    with pytest.raises(HTTPException) as pdf_exc:
+        project_sources.fetch_doc_bytes(url)
+    assert pdf_exc.value.status_code == 422
+
+    monkeypatch.setattr(
+        project_sources,
+        "build_opener",
+        lambda *_a, **_k: _FakeOpener(_FakeResponse(b"x" * (project_sources.MAX_DOC_HTML_BYTES + 10), "text/html")),
+    )
+    with pytest.raises(HTTPException) as big_exc:
+        project_sources.fetch_doc_bytes(url)
+    assert big_exc.value.status_code == 422
+
+    for err, expected_status in (
+        (HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"")), 404),
+        (HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b"")), 422),
+        (HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b"")), 429),
+        (HTTPError(url, 502, "Bad Gateway", {}, io.BytesIO(b"")), 502),
+        (URLError("connection timed out"), 502),
+    ):
+        monkeypatch.setattr(project_sources, "build_opener", lambda *_a, e=err, **_k: _FakeOpener(e))
+        with pytest.raises(HTTPException) as exc:
+            project_sources.fetch_doc_bytes(url)
+        assert exc.value.status_code == expected_status
+
+
+def test_doc_html_markdown_extraction_truncation_and_empty_shell():
+    sample_html = """<!doctype html>
+    <html>
+      <head>
+        <title>asyncio &mdash; Asynchronous I/O</title>
+        <style>.hidden { display: none; }</style>
+        <script>window.__BOOT__ = "SECRET_SCRIPT_NOISE";</script>
+      </head>
+      <body>
+        <nav><a href="/">Home</a><a href="/index">NAV_NOISE_ITEM</a></nav>
+        <main>
+          <h1>asyncio — Asynchronous I/O</h1>
+          <p>asyncio is a library to write concurrent code using the <code>async/await</code> syntax &amp; event loops.</p>
+          <ul>
+            <li>Run coroutines concurrently with TaskGroup and create_task.</li>
+            <li>Control subprocesses and network IO without blocking threads.</li>
+          </ul>
+          <pre><code>import asyncio
+async def main():
+    print("hello asyncio")
+asyncio.run(main())</code></pre>
+        </main>
+        <footer>Copyright Footer Noise</footer>
+      </body>
+    </html>
+    """.encode("utf-8")
+
+    title, text = project_sources.extract_doc_text(sample_html, "text/html")
+    assert title == "asyncio — Asynchronous I/O"
+    assert "SECRET_SCRIPT_NOISE" not in text
+    assert "NAV_NOISE_ITEM" not in text
+    assert "Copyright Footer Noise" not in text
+    assert "# asyncio — Asynchronous I/O" in text
+    assert "`async/await`" in text and "& event loops" in text
+    assert "asyncio.run(main())" in text
+
+    # JS-only shell (< 80 non-whitespace chars) is rejected with helpful 422 message.
+    js_shell = b"<html><head><title>App</title></head><body><div id='root'>Loading...</div><script>boot()</script></body></html>"
+    with pytest.raises(HTTPException) as empty_exc:
+        project_sources.extract_doc_text(js_shell, "text/html")
+    assert empty_exc.value.status_code == 422
+    assert "复制关键段落" in str(empty_exc.value.detail)
+
+    # Markdown / plain text extraction and 32 KiB truncation with notice.
+    long_md = ("# Spec Guide\n\n" + ("Line with asynchronous tool execution details.\n" * 1200)).encode("utf-8")
+    md_title, truncated = project_sources.extract_doc_text(long_md, "text/markdown")
+    assert md_title == "Spec Guide"
+    assert len(truncated.encode("utf-8")) <= project_sources.MAX_FILE_BYTES
+    assert truncated.endswith(project_sources.DOC_TRUNCATION_NOTE)
+
+
+def test_doc_source_preview_apply_replace_cancel_and_tutor_reference(tmp_path, monkeypatch):
+    import ipaddress
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    monkeypatch.setattr(
+        project_sources,
+        "doc_resolve_ips",
+        lambda _host: [ipaddress.ip_address("93.184.216.34")],
+    )
+
+    doc_url = "https://docs.python.org/3/library/asyncio.html"
+    doc_html = """<!doctype html>
+    <html>
+      <head><title>asyncio — Asynchronous I/O</title></head>
+      <body>
+        <main>
+          <h1>asyncio — Asynchronous I/O</h1>
+          <p>Coroutines declared with the async/await syntax are the preferred way of writing asyncio applications in Python.</p>
+          <p>Use asyncio.run(main()) to execute the top-level coroutine entry point and manage the event loop cleanly.</p>
+        </main>
+      </body>
+    </html>
+    """.encode("utf-8")
+
+    monkeypatch.setattr(
+        project_sources,
+        "doc_fetch",
+        lambda url, *, max_bytes=project_sources.MAX_DOC_HTML_BYTES: (doc_html, "text/html; charset=utf-8", url),
+    )
+    monkeypatch.setattr(
+        project_sources,
+        "github_fetch",
+        lambda url, **_k: (
+            b'{"default_branch":"main"}'
+            if url.endswith("/demo/repo")
+            else b'{"tree":[{"path":"README.md","type":"blob","size":24}]}'
+            if "git/trees" in url
+            else b"# Old GitHub Repo\nNotes.\n"
+        ),
+    )
+
+    path = "/api/projects/mini-agent/digest"
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        # First apply a GitHub digest, then atomically replace it with a static doc digest.
+        old_gh = use_digest(client, path, {"kind": "github", "target": "https://github.com/demo/repo"})
+        assert old_gh.status_code == 200, old_gh.text
+        assert old_gh.json()["sourceType"] == "github"
+
+        applied = use_digest(client, path, {"kind": "doc", "target": doc_url})
+        assert applied.status_code == 200, applied.text
+        digest = applied.json()
+        assert digest["sourceType"] == "doc"
+        assert digest["sourceRef"] == "asyncio — Asynchronous I/O（docs.python.org）"
+        assert digest["target"] == doc_url
+        assert len(digest["files"]) == 1
+        doc_rel_path = digest["files"][0]["path"]
+        assert doc_rel_path == "docs.python.org/3/library/asyncio.md"
+        assert digest["files"][0]["reason"] == "参考文档"
+
+        # Offline tutor run with @ reference to the extracted doc file.
+        run_resp = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "step": "tools",
+                "packVersion": "1.0.0",
+                "question": "asyncio.run 在工具调用里怎么用？",
+                "projectDigestVersion": digest["fetchedAt"],
+                "references": [{"kind": "project_file", "id": doc_rel_path}],
+            },
+        )
+        assert run_resp.status_code == 200, run_resp.text
+        state, _ = outcome(client, run_resp.json()["runId"])
+        assert state["status"] == "completed"
+        assert state["context"]["projectDigest"]["sourceType"] == "doc"
+        assert doc_rel_path in state["text"]
+        assert "已读取参考文档" in state["text"]
+
+        # Cancel during an in-flight doc preview leaves existing digest intact.
+        called, release = Event(), Event()
+
+        def slow_doc_fetch(url, *, max_bytes=project_sources.MAX_DOC_HTML_BYTES):
+            called.set()
+            assert release.wait(5)
+            return doc_html, "text/html", url
+
+        monkeypatch.setattr(project_sources, "doc_fetch", slow_doc_fetch)
+        with ThreadPoolExecutor() as pool:
+            read = {"readId": str(uuid.uuid4())}
+            fut = pool.submit(
+                client.post,
+                path + "/preview",
+                json={**read, "kind": "doc", "target": doc_url, "expected": digest["fetchedAt"]},
+            )
+            try:
+                assert called.wait(5)
+                assert client.post(path + "/cancel", json=read).status_code == 200
+            finally:
+                release.set()
+            assert fut.result().status_code == 409
+            assert client.get(path).json() == digest
+
+    # Persists across server restart.
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        reloaded = client.get(path).json()
+        assert reloaded["sourceType"] == "doc"
+        assert reloaded["files"][0]["path"] == "docs.python.org/3/library/asyncio.md"

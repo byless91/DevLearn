@@ -3221,12 +3221,6 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   font-size: var(--fs-xs);
   color: var(--detail);
 }
-.tutor-context-chip.is-selection {
-  background: var(--selection);
-  border-color: var(--control-hover-line);
-  color: var(--accent-strong);
-  font-weight: var(--fw-semibold);
-}
 .tutor-context-chip.is-auto-code {
   background: color-mix(in srgb, var(--selection) 55%, var(--surface));
   border-color: var(--control-hover-line);
@@ -3453,6 +3447,108 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .tutor-composer-box:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.14);
+}
+@keyframes tutor-quote-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.24);
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.2);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0);
+  }
+}
+.tutor-selection-quote {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  margin: 6px 8px 2px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: #edf6f4;
+  animation: tutor-quote-enter 650ms ease-out both;
+}
+.tutor-selection-quote.is-over-limit {
+  background: var(--danger-surface);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+  border-inline-start-color: var(--danger);
+}
+.tutor-selection-quote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.tutor-selection-quote-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-strong);
+}
+.tutor-selection-quote.is-over-limit .tutor-selection-quote-label {
+  color: var(--danger);
+}
+.tutor .tutor-selection-quote-clear {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong);
+  font-size: 14px;
+  line-height: 1;
+}
+.tutor .tutor-selection-quote-clear:hover:not(:disabled) {
+  background: rgba(15, 118, 110, 0.14);
+}
+.tutor-selection-quote.is-over-limit .tutor-selection-quote-clear {
+  color: var(--danger);
+}
+.tutor-selection-quote.is-over-limit .tutor-selection-quote-clear:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.12);
+}
+.tutor-selection-quote-excerpt {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--detail);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.tutor-selection-quote-alert {
+  margin: 2px 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--danger);
+  font-weight: var(--fw-semibold);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutor-selection-quote {
+    animation: none;
+  }
 }
 .tutor .tutor-composer-box textarea {
   width: 100%;
@@ -3793,6 +3889,44 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.resource-pill-group {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  overflow: hidden;
+}
+.resource-pill-group .resource-pill {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding-inline-end: 8px;
+}
+.resource-pill-read {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px 2px 8px;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: none;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-strong);
+  white-space: nowrap;
+}
+.resource-pill-read:hover:not(:disabled) {
+  background: var(--selection);
+  color: var(--accent-strong);
+}
+.resource-pill-read:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .resource-pill-ext {
   color: var(--muted);
   font-size: var(--fs-xs);
@@ -4110,7 +4244,14 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .digest-step.candidate .project-digest-files {max-height:200px;overflow:auto}
 .project-digest-form {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+}
+.digest-form-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 .digest-steps {
   display: flex;
@@ -4138,15 +4279,17 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   color: var(--accent-strong);
   font-weight: var(--fw-semibold);
 }
-.digest-form-head {
-  display: grid;
-  gap: 2px;
-}
 .project-digest-bar .digest-subtitle {
-  margin: 0;
+  margin: -2px 0 0;
   font-size: var(--fs-xs);
   color: var(--muted);
-  line-height: 1.55;
+  line-height: 1.5;
+}
+.project-digest-bar .digest-hint {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
 }
 .project-digest-bar .digest-preset-note {
   margin: -2px 0 0;
@@ -4212,6 +4355,15 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .project-digest-bar .digest-applied-guide button.digest-ask-tutor-btn:hover:not(:disabled) {
   background: var(--selection);
   border-color: var(--accent);
+}
+.project-digest-bar .digest-applied-guide button.digest-ask-tutor-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.project-digest-bar .digest-applied-guide button.digest-ask-tutor-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 .project-digest-bar .digest-applied-guide button.digest-guide-close {
   padding: 2px 6px;

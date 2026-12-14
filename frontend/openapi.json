@@ -6592,7 +6592,8 @@
             "type": "string",
             "enum": [
               "github",
-              "local"
+              "local",
+              "doc"
             ],
             "title": "Sourcetype"
           },
@@ -6641,7 +6642,8 @@
             "type": "string",
             "enum": [
               "github",
-              "local"
+              "local",
+              "doc"
             ],
             "title": "Kind"
           },
@@ -6691,7 +6693,8 @@
             "type": "string",
             "enum": [
               "github",
-              "local"
+              "local",
+              "doc"
             ],
             "title": "Sourcetype"
           },

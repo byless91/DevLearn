@@ -13,16 +13,40 @@ export const resourceKindLabels: Record<CourseResource["kind"], string> = {
   doc: "文档",
 };
 
+export function isGithubUrl(url: string): boolean {
+  return /^https:\/\/(?:www\.)?github\.com\//i.test(url.trim());
+}
+
 export function inferResourceKind(url: string): CourseResource["kind"] {
   const lower = url.trim().toLowerCase();
-  if (/^https:\/\/(?:www\.)?github\.com\//.test(lower)) return "github";
+  if (isGithubUrl(lower)) return "github";
   if (/^https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be|bilibili\.com|vimeo\.com)\//.test(lower)) return "video";
   return "doc";
 }
 
+function isReadableResource(item: CourseResource): boolean {
+  return isGithubUrl(item.url) || item.kind === "doc";
+}
+
+function kindForUrl(url: string): "github" | "doc" {
+  return isGithubUrl(url) ? "github" : "doc";
+}
+
 function projectName(kind: string, path: string) {
   const clean = path.trim().replace(/[\\/]+$/, "");
-  if (kind === "github") return clean.replace(/^https:\/\/github\.com\//i, "").split("/tree/")[0];
+  if (kind === "github") return clean.replace(/^https:\/\/(?:www\.)?github\.com\//i, "").split("/tree/")[0];
+  if (kind === "doc") {
+    if (/^https:\/\//i.test(clean)) {
+      try {
+        const parsed = new URL(clean);
+        const suffix = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
+        return parsed.hostname + suffix;
+      } catch {
+        return clean;
+      }
+    }
+    return clean;
+  }
   return clean.split(/[\\/]/).pop() || path;
 }
 
@@ -30,7 +54,7 @@ function formatKb(bytes: number): string {
   return bytes < 512 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
-function formatProjectReadError(cause: unknown, kind: "local" | "github"): string {
+function formatProjectReadError(cause: unknown, kind: "local" | "github" | "doc"): string {
   const raw = errorMessage(cause);
   if (kind === "local" && raw.includes("目录或练习文件不可用")) {
     return "未找到该本机目录或无法读取，请点「选择文件夹」重新选取或核对路径。";
@@ -226,11 +250,11 @@ export function ProjectResourcesPanel({
 }: ProjectResourcesPanelProps) {
   const basePath = digestBasePath ?? `/projects/${projectId}`;
   const path = basePath + "/digest";
-  const presets = resources.filter(item => item.kind === "github");
+  const readableResources = resources.filter(isReadableResource);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [stage, setStage] = useState<"idle" | "choose" | "resync" | "reading" | "preview" | "clear" | "saving">("idle");
-  const [source, setSource] = useState<"preset" | "github" | "local">("preset");
+  const [source, setSource] = useState<"preset" | "custom" | "local">("preset");
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<components["schemas"]["DigestPreview"]>();
   const [picking, setPicking] = useState(false);
@@ -239,11 +263,18 @@ export function ProjectResourcesPanel({
   const [appliedGuide, setAppliedGuide] = useState("");
   const read = useRef<{ id: string; controller: AbortController } | undefined>(undefined);
   const returnToMenu = useRef(false);
+  const focusSubmitNext = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const submitBtn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const kind = source === "local" ? "local" : "github";
+  const kind: "local" | "github" | "doc" = source === "local"
+    ? "local"
+    : stage === "resync" && digest
+      ? digest.sourceType
+      : kindForUrl(target);
   const editing = stage === "choose" || stage === "resync";
-  const selectedPreset = source === "preset" ? presets.find(item => item.url === target) : undefined;
+  const selectedPreset = source === "preset" ? readableResources.find(item => item.url === target) : undefined;
+  const isDocDigest = digest?.sourceType === "doc";
 
   function release() {
     const current = read.current;
@@ -264,6 +295,12 @@ export function ProjectResourcesPanel({
 
   useEffect(() => {
     if (!open || stage === "idle" || stage === "saving") return;
+    if (focusSubmitNext.current) {
+      focusSubmitNext.current = false;
+      submitBtn.current?.focus({ preventScroll: true });
+      submitBtn.current?.closest("form, .project-digest-bar")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     const field = panel.current?.querySelector<HTMLElement>("[data-first]");
     field?.focus({preventScroll: true});
     field?.closest("form, .project-digest-bar")?.scrollIntoView({block:"nearest"});
@@ -272,7 +309,7 @@ export function ProjectResourcesPanel({
 
   function select(next: typeof source) {
     setSource(next);
-    setTarget(next === "preset" ? presets[0].url : "");
+    setTarget(next === "preset" ? (readableResources[0]?.url ?? "") : "");
     setError("");
   }
 
@@ -284,12 +321,34 @@ export function ProjectResourcesPanel({
     setError("");
     if (resync && digest?.target) {
       setTarget(digest.target);
-      setSource(digest.sourceType);
+      setSource(digest.sourceType === "local" ? "local" : "custom");
       setStage("resync");
     } else {
-      select(presets.length ? "preset" : "local");
+      select(readableResources.length ? "preset" : "local");
       setStage("choose");
       if (resync) setNotice("旧缓存没有完整读取地址，请重新选择来源。");
+    }
+  }
+
+  function openWithResource(item: CourseResource) {
+    if (stage === "saving" || stage === "reading") return;
+    release();
+    setPreview(undefined);
+    returnToMenu.current = Boolean(digest);
+    const alreadyOpenChoose = open && stage === "choose";
+    focusSubmitNext.current = !alreadyOpenChoose;
+    setOpen(true);
+    setSource("preset");
+    setTarget(item.url);
+    setStage("choose");
+    setNotice("");
+    setAppliedGuide("");
+    setError("");
+    if (alreadyOpenChoose) {
+      requestAnimationFrame(() => {
+        submitBtn.current?.focus({ preventScroll: true });
+        submitBtn.current?.closest("form, .project-digest-bar")?.scrollIntoView({ block: "nearest" });
+      });
     }
   }
 
@@ -456,11 +515,31 @@ export function ProjectResourcesPanel({
       </div>
 
       {resourcesOpen && <div className="resource-strip" role="region" aria-label="外部参考资源">
-        {resources.map(item => <a key={item.url} className="resource-pill" href={item.url} target="_blank"
-          rel="noopener noreferrer" title={item.note ? item.title + " · " + item.note : item.url}>
-          <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
-          <span className="resource-pill-title">{item.title}</span><span aria-hidden="true">↗</span>
-        </a>)}
+        {resources.map(item => isReadableResource(item) ? (
+          <span key={item.url} className="resource-pill-group">
+            <a className="resource-pill" href={item.url} target="_blank"
+              rel="noopener noreferrer" title={item.note ? item.title + " · " + item.note : item.url}>
+              <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
+              <span className="resource-pill-title">{item.title}</span><span aria-hidden="true">↗</span>
+            </a>
+            <button
+              type="button"
+              className="resource-pill-read"
+              aria-label={`读取「${item.title}」供导师参考`}
+              title="在下方打开并预选该资料，确认后读取"
+              disabled={stage === "saving" || stage === "reading"}
+              onClick={() => openWithResource(item)}
+            >
+              读入
+            </button>
+          </span>
+        ) : (
+          <a key={item.url} className="resource-pill" href={item.url} target="_blank"
+            rel="noopener noreferrer" title={item.note ? item.title + " · " + item.note : item.url}>
+            <span className="resource-pill-kind" data-kind={item.kind}>{resourceKindLabels[item.kind]}</span>
+            <span className="resource-pill-title">{item.title}</span><span aria-hidden="true">↗</span>
+          </a>
+        ))}
       </div>}
 
       <div className={fileAction ? "lesson-read-head" : "project-inline"}>
@@ -468,9 +547,13 @@ export function ProjectResourcesPanel({
       {open && (digest || error || notice || appliedGuide || stage !== "idle") && (
         <div ref={panel} className="project-digest-bar" role="region" aria-label="Agent 项目读码">
           {digest && stage !== "preview" && <div className="project-digest-row" role="status">
-            <span className="digest-current">当前项目</span>
+            <span className="digest-current">{isDocDigest ? "当前文档" : "当前项目"}</span>
             <strong className="project-digest-ref" title={digest.target || digest.sourceRef}>{selectedName}</strong>
-            <span className="project-digest-badge">{digest.files.length} 个文件 · {formatKb(digest.totalBytes)} · {includeFullDigest ? "附带源码" : "仅索引"}</span>
+            <span className="project-digest-badge">
+              {isDocDigest
+                ? `${formatKb(digest.totalBytes)} · ${includeFullDigest ? "附带正文" : "仅索引"}`
+                : `${digest.files.length} 个文件 · ${formatKb(digest.totalBytes)} · ${includeFullDigest ? "附带源码" : "仅索引"}`}
+            </span>
             {stage === "idle" && <ActionMenu label="项目操作">
               <button type="button" onClick={() => configure(true)}>重新同步</button>
               <button type="button" onClick={() => configure()}>切换来源</button>
@@ -480,9 +563,22 @@ export function ProjectResourcesPanel({
           {appliedGuide && stage === "idle" && (
             <div className="digest-applied-guide" role="status" aria-live="polite">
               <p>
-                已接入 <strong>{appliedGuide}</strong>（当前仅向导师提供目录与文件索引）。在右侧输入 <code>@</code> 可点读单个文件源码，或直接向导师提问。
+                {isDocDigest ? (
+                  <>已接入参考文档 <strong>{appliedGuide}</strong>（默认仅向导师提供索引）。可一键引用正文提问，或在右侧输入 <code>@</code> 点读。</>
+                ) : (
+                  <>已接入 <strong>{appliedGuide}</strong>（当前仅向导师提供目录与文件索引）。在右侧输入 <code>@</code> 可点读单个文件源码，或直接向导师提问。</>
+                )}
               </p>
               <div className="digest-applied-actions">
+                {isDocDigest && onReferenceProjectFile && digest?.files[0] && (
+                  <button
+                    type="button"
+                    className="digest-ask-tutor-btn is-primary"
+                    onClick={() => handleReferenceFile(digest.files[0].path)}
+                  >
+                    引用此文档提问
+                  </button>
+                )}
                 {onFocusTutor && (
                   <button type="button" className="digest-ask-tutor-btn" onClick={onFocusTutor}>
                     去向导师提问
@@ -502,53 +598,75 @@ export function ProjectResourcesPanel({
           {notice && <small role="status">{notice}</small>}
           {error && <p role="alert">{error}</p>}
           {editing && <form className="project-digest-form" onSubmit={runSync}>
-            <ol className="digest-steps" aria-label="项目读码步骤">
-              <li aria-current="step">1 选择来源</li>
-              <li>2 预览文件</li>
-              <li>3 向导师提问</li>
-            </ol>
-            <div className="digest-form-head">
-              <strong>{stage === "resync" ? "重新同步" : digest ? "切换项目来源" : "选择项目来源"}</strong>
+            <div className="digest-form-top">
+              <strong>{stage === "resync" ? "重新同步" : digest ? "切换来源" : "选择资料来源"}</strong>
+              <ol className="digest-steps" aria-label="项目读码步骤">
+                <li aria-current="step">1 选择来源</li>
+                <li>2 预览确认</li>
+                <li>3 向导师提问</li>
+              </ol>
+            </div>
+            {!digest && stage === "choose" && (
               <p className="digest-subtitle">
                 {digestBasePath
-                  ? "让右侧 AI 导师只读分析外部项目，配合当前知识点对照架构与源码。"
-                  : "让右侧 AI 导师只读分析外部项目，配合本章对照架构与源码。"}
+                  ? "让右侧 AI 导师只读分析外部项目或参考文档，配合当前知识点对照理解。"
+                  : "让右侧 AI 导师只读分析外部项目或参考文档，配合本章对照架构与细节。"}
               </p>
-            </div>
+            )}
             {stage === "choose" && <>
-              <div className="project-digest-kind" role="group" aria-label="项目来源方式">
-                {presets.length > 0 && <button type="button" disabled={picking} aria-pressed={source === "preset"} onClick={() => select("preset")}>自带 GitHub</button>}
-                <button type="button" disabled={picking} aria-pressed={source === "local"} onClick={() => select("local")}>本机只读目录</button>
-                <button type="button" disabled={picking} aria-pressed={source === "github"} onClick={() => select("github")}>自定义链接</button>
+              <div className="project-digest-kind" role="group" aria-label="资料来源方式">
+                {readableResources.length > 0 && <button type="button" disabled={picking} aria-pressed={source === "preset"} onClick={() => select("preset")}>参考资源</button>}
+                <button type="button" disabled={picking} aria-pressed={source === "local"} onClick={() => select("local")}>本机目录</button>
+                <button type="button" disabled={picking} aria-pressed={source === "custom"} onClick={() => select("custom")}>自定义链接</button>
               </div>
               {source === "preset" ? <>
-                <select data-first aria-label="自带项目" value={target} onChange={e => { setTarget(e.target.value); setError(""); }}>
-                  {presets.map(item => <option value={item.url} key={item.url}>{item.title}</option>)}
+                <select data-first aria-label="参考资源" title={target} value={target} onChange={e => { setTarget(e.target.value); setError(""); }}>
+                  {readableResources.map(item => (
+                    <option value={item.url} key={item.url}>
+                      {item.title}（{isGithubUrl(item.url) ? "GitHub" : "文档"}）
+                    </option>
+                  ))}
                 </select>
                 {selectedPreset?.note?.trim() && (
                   <p className="digest-preset-note">推荐看点：{selectedPreset.note.trim()}</p>
                 )}
               </> : <div className="binding-path-row">
                 <input required data-first disabled={picking} value={target}
-                  aria-label={kind === "local" ? "本机只读目录路径" : "GitHub 项目或子目录链接"}
-                  placeholder={kind === "local" ? "填写本机目录绝对路径" : "https://github.com/owner/repo"}
+                  aria-label={source === "local" ? "本机只读目录路径" : "GitHub 项目或参考文档链接"}
+                  placeholder={source === "local" ? "填写本机目录绝对路径" : "https://github.com/owner/repo 或静态文档 HTTPS 链接"}
                   onChange={e => { setTarget(e.target.value); setError(""); }}/>
-                {kind === "local" && <button type="button" disabled={picking} onClick={pickLocalFolder}>{picking ? "正在打开…" : "选择文件夹"}</button>}
+                {source === "local" && <button type="button" disabled={picking} onClick={pickLocalFolder}>{picking ? "正在打开…" : "选择文件夹"}</button>}
               </div>}
             </>}
-            {target && (source === "preset" || stage === "resync") && <code className="digest-target-code">{target}</code>}
-            <p>{kind === "local" ? "仅读取本机目录，不修改文件。" : "将联网读取公开 GitHub 项目。"}最多选取 12 个核心文件，合计不超过 64 KiB。</p>
-            <p className="digest-impact">先预览清单，确认使用后才{digest ? "替换当前缓存，恢复旧来源需重新读取" : "在本机缓存"}。提问默认仅附带索引。</p>
+            {target && stage === "resync" && <code className="digest-target-code">{target}</code>}
+            {digest ? (
+              <p className="digest-impact">
+                {kind === "local"
+                  ? "仅只读扫描本机目录（最多 12 个文件 / 64 KiB），"
+                  : kind === "doc"
+                    ? "将联网提取静态网页正文（上限 32 KiB），"
+                    : "将联网读取公开 GitHub 项目（最多 12 个文件 / 64 KiB），"}
+                先预览，确认使用后才替换当前缓存，默认仅附带索引。
+              </p>
+            ) : (
+              <small className="digest-hint">
+                {kind === "local"
+                  ? "仅只读扫描本机目录（最多 12 个文件 / 64 KiB），先预览确认后再本机缓存，默认仅附带索引。"
+                  : kind === "doc"
+                    ? "将联网提取静态网页正文（上限 32 KiB），先预览确认后再本机缓存，默认仅附带索引。"
+                    : "将联网读取公开 GitHub 项目（最多 12 个文件 / 64 KiB），先预览确认后再本机缓存，默认仅附带索引。"}
+              </small>
+            )}
             <div className="actions">
               <button type="button" data-first={stage === "resync" || undefined} disabled={picking} onClick={cancel}>取消</button>
-              <button type="submit" className="primary" disabled={!target.trim() || picking}>{error ? "重新读取" : "确认读取"}</button>
+              <button ref={submitBtn} type="submit" className="primary" disabled={!target.trim() || picking}>{error ? "重新读取" : "确认读取"}</button>
             </div>
           </form>}
           {stage === "reading" && <div className="digest-step project-digest-reading">
             <div className="project-digest-reading-main" role="status">
               <span className="project-digest-spinner" aria-hidden="true"/>
               <div className="project-digest-reading-copy">
-                <strong>正在读取项目核心文件…</strong>
+                <strong>{kind === "doc" ? "正在提取参考文档正文…" : "正在读取项目核心文件…"}</strong>
                 <code title={target}>{target}</code>
               </div>
             </div>
@@ -559,22 +677,22 @@ export function ProjectResourcesPanel({
           </div>}
           {stage === "preview" && preview && <div className="digest-step candidate">
             <header>
-              <h3>{folder}项目预览</h3>
-              <small>{kind === "local" ? "本机只读目录" : "GitHub 公开项目"}</small>
+              <h3>{folder}{kind === "doc" ? "文档预览" : "项目预览"}</h3>
+              <small>{kind === "local" ? "本机只读目录" : kind === "doc" ? "参考文档" : "GitHub 公开项目"}</small>
             </header>
             <div className="candidate-source">
-              <strong>{projectName(kind, target)}</strong>
+              <strong>{selectedPreset?.title || projectName(kind, target)}</strong>
               <small>{target.trim()}</small>
             </div>
             <div className="candidate-count">
-              <strong>已读取的文件</strong>
-              <small>{preview.files.length} 个文件 · {formatKb(preview.totalBytes)}</small>
+              <strong>{kind === "doc" ? "已提取的文档" : "已读取的文件"}</strong>
+              <small>{kind === "doc" ? `正文 ${formatKb(preview.totalBytes)}` : `${preview.files.length} 个文件 · ${formatKb(preview.totalBytes)}`}</small>
             </div>
             {files(preview)}
             <p className="digest-impact">
-              {digest ? <>当前仍使用 <strong title={digest.target || digest.sourceRef}>{projectName(digest.sourceType, digest.sourceRef)}</strong>（{includeFullDigest ? "附带源码" : "仅索引"}）。使用后替换本机缓存并移除旧引用。</>
-                : "选择「使用此项目」后才会在本机缓存。"}
-              源文件不变，导师默认仅附带索引。
+              {digest ? <>当前仍使用 <strong title={digest.target || digest.sourceRef}>{projectName(digest.sourceType, digest.sourceRef)}</strong>（{includeFullDigest ? (digest.sourceType === "doc" ? "附带正文" : "附带源码") : "仅索引"}）。使用后替换本机缓存并移除旧引用。</>
+                : kind === "doc" ? "选择「使用此文档」后才会在本机缓存。" : "选择「使用此项目」后才会在本机缓存。"}
+              {kind === "doc" ? "原网页不变，导师默认仅附带索引。" : "源文件不变，导师默认仅附带索引。"}
             </p>
             <footer>
               <small>
@@ -587,28 +705,32 @@ export function ProjectResourcesPanel({
                 <button type="button" data-first onClick={cancel}>放弃预览</button>
                 <button type="button" className="primary" onClick={commit}>
                   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2"><path d="m3 10 5 5 9-10"/></svg>
-                  使用此项目
+                  {kind === "doc" ? "使用此文档" : "使用此项目"}
                 </button>
               </div>
             </footer>
           </div>}
           {stage === "clear" && <div className="digest-step">
-            <strong>清除项目缓存？</strong><p>移除本机缓存和当前文件引用，不删除源文件，也不会撤回历史对话。</p>
+            <strong>{isDocDigest ? "清除文档缓存？" : "清除项目缓存？"}</strong><p>移除本机缓存和当前文件引用，不删除源文件，也不会撤回历史对话。</p>
             <div className="actions"><button type="button" data-first onClick={cancel}>返回</button>
               <button type="button" className="danger-ghost" onClick={commit}>确认清除</button></div>
           </div>}
           {stage === "saving" && <span role="status">正在更新缓存…</span>}
           {digest && stage === "idle" && <>
             <details className="project-digest-details">
-              <summary>查看已读文件清单</summary>
+              <summary>{isDocDigest ? "查看已提取文档" : "查看已读文件清单"}</summary>
               <p>{digest.target || digest.sourceRef} · {digest.fetchedAt}</p>{files(digest)}
             </details>
             {onIncludeFullDigestChange && <div className="project-digest-optin-group">
               <label className="project-digest-optin">
                 <input type="checkbox" checked={includeFullDigest} onChange={e => onIncludeFullDigestChange(e.target.checked)}/>
-                每轮附带全部核心源码摘要
+                {isDocDigest ? "每轮附带文档正文" : "每轮附带全部核心源码摘要"}
               </label>
-              <small className="project-digest-optin-hint">省上下文默认仅传索引；平时建议在右侧用 @ 点读具体文件，需要通读多文件时再勾选。</small>
+              <small className="project-digest-optin-hint">
+                {isDocDigest
+                  ? "省上下文默认仅传索引；平时建议点击「引用提问」或用 @ 点读文档，需要每轮通读时再勾选。"
+                  : "省上下文默认仅传索引；平时建议在右侧用 @ 点读具体文件，需要通读多文件时再勾选。"}
+              </small>
             </div>}
           </>}
         </div>

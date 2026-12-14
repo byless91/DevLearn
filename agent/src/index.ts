@@ -9,7 +9,7 @@ const workerFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => workerFetch(input, { ...init, redirect: "error" });
 
 export interface ProjectContext {
-  sourceType: "github" | "local";
+  sourceType: "github" | "local" | "doc";
   sourceRef: string;
   tree: string;
   indexOnly?: boolean;
@@ -77,7 +77,7 @@ export interface Snapshot {
   version: number;
   knowledgeIds?: string[];
   projectDigest?: {
-    sourceType: "github" | "local";
+    sourceType: "github" | "local" | "doc";
     sourceRef: string;
     fileCount: number;
     totalBytes: number;

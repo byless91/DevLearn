@@ -202,6 +202,24 @@ export function Tutor(props: TutorProps) {
       : "simulated";
   const prompt = drafts[canonicalScope] ?? "";
   const error = failure?.scope === canonicalScope ? failure.message : "";
+  const trimmedSelection = props.showingGraph ? "" : props.selection.trim();
+  const selectionChars = trimmedSelection ? [...props.selection].length : 0;
+  const selectionLines = trimmedSelection ? props.selection.split(/\r?\n/).length : 0;
+  const selectionIsReading = props.selectionSource === "reading" || isNode;
+  const selectionPreview = trimmedSelection.replace(/\s+/g, " ");
+  const selectionTitle = trimmedSelection.length > 400
+    ? trimmedSelection.slice(0, 400) + "…"
+    : trimmedSelection;
+  const selectionLabel = selectionIsReading
+    ? `已引用正文 · ${selectionChars} 字`
+    : `${props.file || "当前文件"} · 已选 ${selectionLines} 行（${selectionChars} 字）`;
+  const clearSelectionLabel = selectionIsReading ? "清除引用选区" : "清除代码选区";
+  const handleClearSelection = props.showingGraph || !props.onClearSelection
+    ? undefined
+    : () => {
+        if (!isNode) dismissAutoCode();
+        props.onClearSelection?.();
+      };
   const selectionTooLong = !props.showingGraph && props.selection.length > MAX_SELECTION_CHARS
     && [...props.selection].length > MAX_SELECTION_CHARS;
   const canSend = props.showingGraph
@@ -1044,8 +1062,8 @@ export function Tutor(props: TutorProps) {
           void send();
         }}
       >
-        {selectionTooLong && (
-          <p role="alert">选区超过 {MAX_SELECTION_CHARS} 字。请缩小选区，或展开「本轮附带」移除选区后发送。</p>
+        {selectionTooLong && !trimmedSelection && (
+          <p role="alert">选区超过 {MAX_SELECTION_CHARS} 字。请缩小选区，或清除选区后发送。</p>
         )}
         <div className="tutor-input-surface">
         <TutorContextBar
@@ -1056,7 +1074,6 @@ export function Tutor(props: TutorProps) {
           chapterNumber={props.chapterNumber}
           title={props.title}
           selection={props.showingGraph ? "" : props.selection}
-          selectionSource={props.selectionSource}
           autoCodePath={props.autoCodePath}
           autoCodeActive={autoCodeActive}
           onDismissAutoCode={dismissAutoCode}
@@ -1075,10 +1092,6 @@ export function Tutor(props: TutorProps) {
           boundLocal={boundLocal}
           actualMode={actualMode}
           providerLabel={configuredProviderLabel}
-          onClearSelection={props.showingGraph || !props.onClearSelection ? undefined : () => {
-            if (!isNode) dismissAutoCode();
-            props.onClearSelection?.();
-          }}
         >
           {!boundLocal && (
             <div className="tutor-style-toggle" role="group" aria-label="教学风格">
@@ -1165,6 +1178,37 @@ export function Tutor(props: TutorProps) {
             </div>
           )}
         <div className="tutor-composer-box">
+          {trimmedSelection && (
+            <div
+              key={`${selectionIsReading ? "reading" : "editor"}:${selectionChars}:${trimmedSelection.slice(0, 48)}`}
+              className={"tutor-selection-quote" + (selectionTooLong ? " is-over-limit" : "")}
+              role="region"
+              aria-label={selectionIsReading ? "已引用的正文片段" : "已选中的代码片段"}
+            >
+              <div className="tutor-selection-quote-head">
+                <span className="tutor-selection-quote-label">{selectionLabel}</span>
+                {handleClearSelection && (
+                  <button
+                    type="button"
+                    className="tutor-selection-quote-clear"
+                    aria-label={clearSelectionLabel}
+                    title={clearSelectionLabel}
+                    onClick={handleClearSelection}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <p className="tutor-selection-quote-excerpt" title={selectionTitle}>
+                {selectionPreview}
+              </p>
+              {selectionTooLong && (
+                <p className="tutor-selection-quote-alert" role="alert">
+                  选区超过 {MAX_SELECTION_CHARS} 字，请缩小选区或点击右上角 × 清除后再发送。
+                </p>
+              )}
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             aria-label="导师问题"
@@ -1175,11 +1219,15 @@ export function Tutor(props: TutorProps) {
                 ? (props.graphContext
                   ? `围绕「${props.graphContext.nodeTitle}」或当前图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）`
                   : "针对当前知识图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）")
-                : props.nodeContext
-                  ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
-                  : awaitingTransferAnswer
-                    ? "直接输入你的预测和理由，回车发送；或点上方「查看解释」"
-                    : "问问本章内容，或用 @ 引用资料"
+                : awaitingTransferAnswer
+                  ? "直接输入你的预测和理由，回车发送；或点上方「查看解释」"
+                  : trimmedSelection
+                    ? (selectionIsReading
+                      ? "针对这段引用提问，例如「为什么这里要这样做？」"
+                      : "针对这段选中代码提问，或让导师帮你排查逻辑")
+                    : props.nodeContext
+                      ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
+                      : "问问本章内容，或用 @ 引用资料"
             }
             onKeyDown={(e) => {
               if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) {

@@ -59,7 +59,7 @@ class DiskContext(BaseModel):
 
 
 class ProjectDigestBrief(BaseModel):
-    sourceType: Literal["github", "local"]
+    sourceType: Literal["github", "local", "doc"]
     sourceRef: str
     fileCount: int
     totalBytes: int

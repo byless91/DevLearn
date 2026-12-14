@@ -1,6 +1,6 @@
-# DevLearn 有效决策记录（P0–P24）
+# DevLearn 有效决策记录（P0–P25）
 
-> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P24-Fix），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
+> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P25），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
 
 ---
 
@@ -75,8 +75,8 @@
 
 ## D-10：项目读码两阶段预览保护与独立 `@` 引用协作（P23）
 
-- **决定**：课程与知识点微课共用的外部项目读码（公开 GitHub 仓库 / 本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件）统一走 `preview → cancel / apply` 两阶段保护协议：选源或填路径不自动扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在 C 图预览卡展示真实文件清单与替换影响；只有点击「使用此项目」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带目录索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读文件清单中的一键「引用提问」按钮无缝衔接。
-- **关联源码与任务书**：[project_sources.py](../backend/app/project_sources.py)、[knowledge_notes.py](../backend/app/knowledge_notes.py)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[Tutor.tsx](../frontend/src/Tutor.tsx)、[P23 任务与签核](P23_TASKS.md)
+- **决定**：课程与知识点微课共用的外部资料读取（公开 GitHub 仓库/文件、本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件；**P25 新增静态 HTTPS 参考文档直读**，强制 `https://` + 443 端口 + 全量 DNS 公网 IP 与逐跳重定向防 SSRF 校验 + 响应头白名单 + 512 KiB 原始上限 + Python 标准库 `html.parser` 提取 `<main>`/`<article>`/`<body>` 正文 ≤ 32 KiB，空壳 JS 页返 422 引导）统一走 `preview → cancel / apply` 两阶段保护协议：选源、填路径或在「参考资源」点击「读入」均不自动发起扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在预览卡展示真实清单与替换影响；只有点击「使用此项目 / 使用此文档」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读清单「引用提问」或单文档应用引导条「引用此文档提问」无缝衔接；正文/代码选区统一在导师输入框正上方以常驻引用预览条呈现并支持一键清除。
+- **关联源码与任务书**：[project_sources.py](../backend/app/project_sources.py)、[knowledge_notes.py](../backend/app/knowledge_notes.py)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[Tutor.tsx](../frontend/src/Tutor.tsx)、[P23 任务与签核](P23_TASKS.md)、[P25 任务与签核](P25_TASKS.md)
 
 ## D-11：轻量教学辅导、学习状态注入与无画像评测边界（P22/P24）
 
