@@ -31,6 +31,15 @@ export interface LessonContext {
   truncated?: boolean;
 }
 
+export interface ExerciseContext {
+  kind: "short_answer" | "python_code";
+  prompt: string;
+  rationale?: string;
+  answer?: string;
+  transferPrompt?: string;
+  transferPoints?: string;
+}
+
 export interface NodeContext {
   packId: string;
   packTitle: string;
@@ -136,10 +145,11 @@ export interface Start {
   sessionScope?: string;
   sessionEpoch?: number;
   teachingStyle?: "guided" | "direct";
-  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain";
+  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain" | "self_test_review";
   codeContext?: string;
   codeContextPath?: string;
   testSummary?: string;
+  exerciseContext?: ExerciseContext;
   modelId?: string;
   providerConfig?: ProviderConfig;
   runtimeKey?: string;
@@ -154,12 +164,32 @@ export interface Start {
   readOnlyCourse?: boolean;
 }
 
+export type AuthorReviewPrompt = {
+  kind: "draft" | "review" | "add_tests" | "fix_code";
+  exerciseKind?: "short_answer" | "python_code";
+  title: string;
+  objective: string;
+  material: string;
+  knowledge: string[];
+  original?: {
+    kind?: "short_answer" | "python_code";
+    prompt: string;
+    answer: string;
+    rationale: string;
+    starterCode?: string;
+    testCode?: string;
+    transferPrompt?: string;
+    transferPoints?: string;
+  } | null;
+  intent: string;
+  testError?: string;
+};
+
 export type AuthorPrompt =
   | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
-  | { kind: "draft" | "review"; title: string; objective: string; material: string; knowledge: string[];
-      original?: { prompt: string; answer: string; rationale: string } | null; intent: string };
+  | AuthorReviewPrompt;
 
-function simulateReview(prompt: Extract<AuthorPrompt, { kind: "draft" | "review" }>) {
+function simulateReview(prompt: AuthorReviewPrompt) {
   const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
   if (!prompt.objective.trim() || !lines.length) {
     return {
@@ -170,10 +200,18 @@ function simulateReview(prompt: Extract<AuthorPrompt, { kind: "draft" | "review"
       exercise: null,
     };
   }
+  const actionHint =
+    prompt.kind === "add_tests"
+      ? "不自动补写 Python 边界测试脚本"
+      : prompt.kind === "fix_code"
+        ? "不自动根据试跑报错修复代码题"
+        : prompt.exerciseKind === "python_code"
+          ? "不自动生成或改写 Python 代码题"
+          : "不自动生成或改写题目";
   return {
     kind: "insufficient",
     feedback:
-      "当前为离线演示模式，不自动生成或改写题目（避免示例假题写入课程）。请点击「导师设置」配置 OpenAI / DeepSeek / Ollama 或自定义端点并切换至真实模型。",
+      `当前为离线演示模式，${actionHint}（避免示例假题写入课程）。请点击「导师设置」配置 OpenAI / DeepSeek / Ollama 或自定义端点并切换至真实模型。`,
     quote: null,
     exercise: null,
   };

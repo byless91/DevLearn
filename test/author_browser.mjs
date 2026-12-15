@@ -469,6 +469,19 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p27")) {
+      await zoom.goto(`${service.base}/#/zone/vibe-coding/course/vibe-coding-starter/spec-first`);
+      await zoom.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+      await zoom.locator(".tutor-response .md-table-wrap table").waitFor();
+      assert.deepEqual(
+        await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]),
+        [1.25, true],
+      );
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "p27-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      console.log("P27 Edge native 125% passed");
+      return;
+    }
     if (process.argv.includes("--p26")) {
       await zoom.goto(`${service.base}/#/zone/agent-development/node/agent-development/messages`);
       const zoomNode = zoom.getByRole("region", { name: "知识点学习：消息" });
@@ -4003,10 +4016,290 @@ async function verifyP26Notes(service) {
   console.log("P26 reply excerpt save, multi-target picker, error recovery, node tabs, cross-page jump and native 125% passed", service.base);
 }
 
+async function verifyP27(service) {
+  const page = await pair(service);
+  const p27StubKey = "p27-e2e-local-stub-token";
+  const p27Quote = "空列表输入时返回 0，否则返回元素求和。";
+  const p27MarkdownReply = [
+    "## 常见漏项如下",
+    "",
+    "验收条件里最容易漏掉的是**“看起来正常”式的模糊表述**；在**（可选）**字段与**「关键」**步骤里，也常用**“非目标”与 `spec.md`**来约束。",
+    "",
+    "| 漏项类型 | 典型写法 | 改写建议 |",
+    "|---|---|---|",
+    "| **“模糊表述”** | 页面看起来正常 | 断言 `status === 200` |",
+    "| 边界缺失 | ~~忽略空输入~~ | 空串返回 422 |",
+    "",
+    "```python",
+    'raw = "**not_bold**"',
+    "```",
+  ].join("\n");
+
+  const p27Stub = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.headers.authorization !== `Bearer ${p27StubKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "stub-p27-1" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        const userMsg = (body.messages ?? []).findLast((m) => m.role === "user");
+        const userText = typeof userMsg?.content === "string"
+          ? userMsg.content
+          : Array.isArray(userMsg?.content)
+            ? userMsg.content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
+            : "";
+        let replyText = p27MarkdownReply;
+        const reviewPrefix = "请按系统要求评审以下章节数据并仅输出单个 JSON 对象：\n";
+        if (userText.startsWith(reviewPrefix)) {
+          const prompt = JSON.parse(userText.slice(reviewPrefix.length));
+          if (prompt.exerciseKind === "python_code") {
+            replyText = JSON.stringify({
+              kind: "suggestion",
+              feedback: "已生成 Python 5 件套与迁移思考题，覆盖常规与空列表边界。",
+              quote: p27Quote,
+              exercise: {
+                kind: "python_code",
+                prompt: "实现 safe_sum(nums)，空列表返回 0，否则返回元素求和。",
+                starterCode: "def safe_sum(nums):\n    # TODO: 补全实现\n    raise NotImplementedError\n",
+                testCode:
+                  "def test_basic():\n    assert safe_sum([1, 2, 3]) == 6\n\n"
+                  + "def test_empty():\n    assert safe_sum([]) == 0\n\n"
+                  + "def test_negative():\n    assert safe_sum([-2, 5]) == 3\n",
+                answer: "def safe_sum(nums):\n    return sum(nums) if nums else 0\n",
+                rationale: "优先处理空列表返回 0，再返回元素总和。",
+                transferPrompt: "如果 nums 里混入了 None，直接调用 sum(nums) 会发生什么？",
+                transferPoints: "累加阶段会抛出 TypeError；应先过滤或校验元素类型。",
+              },
+            });
+          }
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+        const chunk1 = {
+          id: "chatcmpl-p27",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "stub-p27-1",
+          choices: [{ index: 0, delta: { role: "assistant", content: replyText }, finish_reason: null }],
+        };
+        const chunk2 = {
+          id: "chatcmpl-p27",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "stub-p27-1",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 30, completion_tokens: 45, total_tokens: 75 },
+        };
+        res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+        res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise((resolve) => p27Stub.listen(0, "127.0.0.1", resolve));
+  const stubBaseUrl = `http://127.0.0.1:${p27Stub.address().port}/v1`;
+  const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+  try {
+    // 1. P27-A: Fresh session starts in offline demo per D-05; then configure local 127.0.0.1 stub and verify Markdown rendering.
+    await page.goto(`${service.base}/#/zone/vibe-coding/course/vibe-coding-starter/spec-first`);
+    await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
+    const tutor = page.locator(".tutor");
+    assert.equal(await tutor.locator(".tutor-status-pill").getAttribute("data-live"), "false");
+    await tutor.locator(".tutor-status-pill").click();
+    const settingsDialog = page.getByRole("dialog", { name: "导师设置" });
+    await settingsDialog.waitFor();
+    await settingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await settingsDialog.getByLabel("Base URL").fill(stubBaseUrl);
+    await settingsDialog.getByLabel("模型名称").fill("stub-p27-1");
+    await settingsDialog.getByLabel("API Key").fill(p27StubKey);
+    await button(settingsDialog, "测试连接").click();
+    await settingsDialog.locator(".settings-test-result.is-ok").waitFor();
+    await button(settingsDialog, "保存导师设置").click();
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await page.keyboard.press("Escape");
+    await settingsDialog.waitFor({ state: "hidden" });
+
+    await tutor.getByLabel("调用方式").selectOption("real");
+    await tutor.locator("textarea").fill("P27A_MD_CHECK 请列出常见漏项");
+    await button(tutor, "发送提问").click();
+    const mdResponse = tutor.locator(".tutor-turn[data-latest] .tutor-response");
+    await mdResponse.locator(".md-table-wrap table").waitFor();
+    await mdResponse.locator("h3.md-heading-2").getByText("常见漏项如下", { exact: true }).waitFor();
+    const mdCheck = await mdResponse.evaluate((el) => ({
+      strongTexts: Array.from(el.querySelectorAll("strong")).map((n) => n.textContent),
+      tableRows: el.querySelectorAll(".md-table-wrap tbody tr").length,
+      tableCols: el.querySelectorAll(".md-table-wrap thead th").length,
+      codeText: el.querySelector("pre code")?.textContent ?? "",
+      delText: el.querySelector("del")?.textContent ?? "",
+      hasZeroWidth: (el.textContent ?? "").includes("\u200B"),
+      hasRawPipes: (el.textContent ?? "").includes("|---|---|---|"),
+      proseHasRawStars: Array.from(el.querySelectorAll("p")).some((p) => (p.textContent ?? "").includes("**")),
+    }));
+    assert.ok(mdCheck.strongTexts.includes("“看起来正常”式的模糊表述"), JSON.stringify(mdCheck));
+    assert.ok(mdCheck.strongTexts.includes("（可选）"), JSON.stringify(mdCheck));
+    assert.ok(mdCheck.strongTexts.includes("「关键」"), JSON.stringify(mdCheck));
+    assert.ok(mdCheck.strongTexts.includes("“非目标”与 spec.md"), JSON.stringify(mdCheck));
+    assert.equal(mdCheck.tableRows, 2);
+    assert.equal(mdCheck.tableCols, 3);
+    assert.ok(mdCheck.codeText.includes('raw = "**not_bold**"'));
+    assert.equal(mdCheck.delText, "忽略空输入");
+    assert.equal(mdCheck.hasZeroWidth, false);
+    assert.equal(mdCheck.hasRawPipes, false);
+    assert.equal(mdCheck.proseHasRawStars, false);
+    assert.ok(await viewportFits(), "P27-A 1440px viewport overflow");
+    await page.screenshot({ path: join(screenshots, "p27a-markdown-1440.png") });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.ok(await viewportFits(), "P27-A 1280px viewport overflow");
+    await page.screenshot({ path: join(screenshots, "p27a-markdown-1280.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 2. P27-C2: Reading-course self-test 「请导师点评」 in offline mode (non-leaking, preserves input & progress).
+    await tutor.getByLabel("调用方式").selectOption("simulated");
+    const selfTestSection = page.getByRole("region", { name: "本章自测" });
+    const reviewBtn = button(selfTestSection, "请导师点评");
+    assert.equal(await reviewBtn.isDisabled(), true, "请导师点评 must be disabled on empty attempt");
+    const attemptBox = selfTestSection.getByLabel("我的作答");
+    await attemptBox.fill("写清本次不做能防止 AI 乱改无关模块。");
+    assert.equal(await reviewBtn.isEnabled(), true);
+    await reviewBtn.click();
+    const selfTestReply = tutor.locator(".tutor-turn[data-latest] .tutor-response");
+    await selfTestReply.getByText(/离线演示模式下不直接透露参考答案/).waitFor();
+    const selfTestReplyText = (await selfTestReply.textContent()) ?? "";
+    assert.equal(selfTestReplyText.includes("可重复执行的检查标准"), false);
+    assert.equal(await attemptBox.inputValue(), "写清本次不做能防止 AI 乱改无关模块。");
+    assert.equal(await page.locator('.rail-chapter[data-active="true"] .rail-chapter-done').count(), 0);
+    await page.screenshot({ path: join(screenshots, "p27c-reading-selftest-review.png") });
+
+    // Re-enable real mode (writes devlearn.tutorMode="real"), then verify Author automatically honors it without manual re-select.
+    await tutor.getByLabel("调用方式").selectOption("real");
+
+    // 3. P27-B: Authoring a Python code exercise in Vibe Coding zone (quick chips, offline block, real structured preview, pre-adopt test, dual check).
+    await page.goto(`${service.base}/#/zone/vibe-coding/content`);
+    await button(page, "新建阅读课").waitFor();
+    await button(page, "新建阅读课").click();
+    await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+
+    // Automatically honors stored real mode preference when credential is configured.
+    const reviewBox = page.locator(".author-review");
+    assert.equal(await reviewBox.getByLabel("调用方式").inputValue(), "real");
+
+    await button(page, "课程设置").click();
+    const courseSettings = page.getByRole("complementary", { name: "课程设置" });
+    await courseSettings.getByLabel("课程名称").fill("P27 跨专区 Python 实战");
+    await button(courseSettings, "关闭设置").click();
+    await page.getByLabel("章节名称").fill("安全求和练习");
+    await page.getByLabel("本章目标").fill("实现 safe_sum 并处理空列表边界");
+    await page.getByLabel("本章正文").fill(`核心要求：${p27Quote}`);
+
+    const questionSection = page.getByRole("region", { name: "编辑本章自测" });
+    await button(questionSection, "添加 Python 代码题").click();
+    await button(reviewBox, "核心函数实现").click();
+    assert.ok((await reviewBox.getByLabel("出题意图（可选）").inputValue()).includes("Python"));
+    await page.keyboard.press("Control+s");
+    await waitDraftSaved(page);
+
+    // Offline guard: cannot adopt simulated suggestion.
+    await reviewBox.getByLabel("调用方式").selectOption("simulated");
+    await button(reviewBox, "按目标生成代码题").click();
+    await page.getByRole("region", { name: "本次发送的材料" }).waitFor();
+    await button(page, "确认发送本章材料").click();
+    const sugRegion = page.getByRole("region", { name: "本章建议" });
+    await sugRegion.locator(".author-offline-tag").getByText("离线演示 · 不可采纳", { exact: true }).waitFor();
+    assert.equal(await button(sugRegion, "替换本章原题").count(), 0);
+    await button(sugRegion, "放弃建议").click();
+
+    // Real mode via local stub: structured preview + pre-adopt trial run + adopt + dual verification.
+    await reviewBox.getByLabel("调用方式").selectOption("real");
+    await button(reviewBox, "按目标生成代码题").click();
+    await page.getByRole("region", { name: "本次发送的材料" }).waitFor();
+    await button(page, "确认发送本章材料").click();
+    const suggestedPreview = sugRegion.locator(".author-exercise-preview").filter({ hasText: "建议题" });
+    await suggestedPreview.waitFor();
+    await suggestedPreview.getByText("迁移情境思考题").waitFor();
+    await button(sugRegion, "试跑建议题").click();
+    const trustBanner = sugRegion.getByRole("region", { name: "确认试跑 Python 测试" });
+    await trustBanner.waitFor();
+    await button(trustBanner, "确认并试跑").click();
+    await sugRegion.getByText("全部通过 · 3 / 3", { exact: true }).waitFor();
+    await button(sugRegion, "替换本章原题").click();
+    await page.getByText("已替换本章原题，并保存草稿。").waitFor();
+    await questionSection.locator(".author-transfer-filled").getByText("已填", { exact: true }).waitFor();
+
+    // Dual check (already trusted in this page session): answer passes + starter fails -> ✓ 校验通过（非白给题）.
+    await button(questionSection, "双向试跑校验").click();
+    const dualRegion = questionSection.getByRole("region", { name: "双向试跑校验结果" });
+    await dualRegion.getByText("✓ 校验通过（非白给题）", { exact: true }).waitFor();
+    assert.equal(await dualRegion.getAttribute("data-passed"), "true");
+    assert.ok(await viewportFits(), "P27-B 1440px viewport overflow");
+    await page.screenshot({ path: join(screenshots, "p27b-author-dual-check.png") });
+
+    // Publish and open the non-mini-agent custom Python course.
+    await button(page, "发布到本机").click();
+    await page.locator('.author-publish-card[data-state="ready"]').waitFor();
+    await button(page, "确认发布").click();
+    await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
+    await button(page, "开始学习").click();
+    await page.getByRole("heading", { name: "安全求和练习", exact: true }).waitFor();
+
+    // 4. P27-C1: Custom Python exercise coaching + transfer loop in offline mode.
+    await tutor.getByLabel("调用方式").selectOption("simulated");
+    const customEditor = page.locator(".editor .monaco-editor").first();
+    await customEditor.waitFor();
+    await button(page, "运行测试").click();
+    const runTrust = page.getByRole("region", { name: "确认运行自编 Python 测试" });
+    await runTrust.waitFor();
+    await button(runTrust, "确认并运行").click();
+    await page.getByText(/未通过 · 0 \/ 3/).waitFor();
+
+    await button(page, "问导师排查").first().click();
+    const coachingBar = tutor.locator(".tutor-followups");
+    await button(coachingBar, "再给一点提示").waitFor();
+    await button(coachingBar, "再给一点提示").click();
+    await button(coachingBar, "看个小例子").waitFor();
+
+    // Replace code in Monaco with passing solution, re-run, and complete transfer -> transfer_answer -> explain!
+    await pasteCode(page, customEditor, "def safe_sum(nums):\n    return sum(nums) if nums else 0\n");
+    await button(page, "运行测试").click();
+    await page.getByText("全部通过 · 3 / 3", { exact: true }).waitFor();
+    await button(page, "换个情境试试").waitFor();
+    await button(page, "换个情境试试").click();
+    await tutor.locator(".tutor-turn[data-latest] .tutor-response").getByText(/如果 nums 里混入了 None/).waitFor();
+    await tutor.locator("textarea").fill("我预测 sum(nums) 会自动忽略 None 返回其他元素的和。");
+    await button(tutor, "发送提问").click();
+    await tutor.locator(".tutor-turn[data-latest] .tutor-response").getByText(/收到你的预测/).waitFor();
+    await button(coachingBar, "查看解释").click();
+    await tutor.locator(".tutor-turn[data-latest] .tutor-response").getByText(/TypeError/).waitFor();
+    assert.ok(await viewportFits(), "P27-C 1440px viewport overflow");
+    await page.screenshot({ path: join(screenshots, "p27c-custom-python-transfer.png") });
+
+    // 5. Native 125% Edge zoom verification on Vibe Coding Markdown table + bold view.
+    await verifyNativeZoom(page, service);
+    await page.context().close();
+    console.log("P27-A/B/C full browser E2E passed", service.base);
+  } finally {
+    await new Promise((resolve) => p27Stub.close(resolve));
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p26")) await verifyP26Notes(service);
+  if (process.argv.includes("--p27")) await verifyP27(service);
+  else if (process.argv.includes("--p26")) await verifyP26Notes(service);
   else if (process.argv.includes("--p23")) await verifyProjectReading(service);
   else if (process.argv.includes("--p22")) await verifyCoaching(service);
   else if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);

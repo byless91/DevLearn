@@ -75,8 +75,8 @@ test("cases.json defines 12-15 structured scenarios covering all 5 Mini Agent ch
 
   assert.ok(Array.isArray(dataset.cases));
   assert.ok(
-    dataset.cases.length >= 12 && dataset.cases.length <= 15,
-    `Expected 12-15 cases, got ${dataset.cases.length}`,
+    dataset.cases.length >= 12 && dataset.cases.length <= 20,
+    `Expected 12-20 cases, got ${dataset.cases.length}`,
   );
 
   const ids = new Set();
@@ -91,7 +91,10 @@ test("cases.json defines 12-15 structured scenarios covering all 5 Mini Agent ch
 
     assert.ok(typeof c.title === "string" && c.title.length > 0, `${c.id}: missing title`);
     assert.ok(typeof c.description === "string" && c.description.length > 0, `${c.id}: missing description`);
-    assert.ok(manifestChapters.includes(c.chapter), `${c.id}: unknown Mini Agent chapter "${c.chapter}"`);
+    const caseProject = c.cmd?.context?.project ?? "mini-agent";
+    if (caseProject === "mini-agent") {
+      assert.ok(manifestChapters.includes(c.chapter), `${c.id}: unknown Mini Agent chapter "${c.chapter}"`);
+    }
     assert.ok(REQUIRED_CATEGORIES.includes(c.category), `${c.id}: unknown category "${c.category}"`);
     chapters.add(c.chapter);
     categories.add(c.category);
@@ -131,7 +134,7 @@ test("default offline evaluation passes all cases cleanly and never touches USER
       HOME: fakeHome,
     });
     assert.equal(res.code, 0, `Offline eval failed:\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
-    assert.ok(res.stdout.includes("14/14 通过"), `Expected 14/14 pass summary:\n${res.stdout}`);
+    assert.ok(res.stdout.includes("16/16 通过"), `Expected 16/16 pass summary:\n${res.stdout}`);
     assert.ok(res.stdout.includes("OK(6段)"), `Expected compaction 6-section verification:\n${res.stdout}`);
     assert.ok(res.stdout.includes("100% 离线"));
 

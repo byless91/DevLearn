@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import Markdown from "react-markdown";
 import { api } from "./api";
+import { chatMarkdownComponents, chatMarkdownElements, markdownRemarkPlugins } from "./markdown";
 import type { components } from "./schema";
-
-const chatMarkdownElements = ["p", "ul", "ol", "li", "code", "pre", "strong", "em", "blockquote", "h3", "h4"];
 
 export type AuthorReply = components["schemas"]["AuthorRunView"];
 export type ReviewRequest = components["schemas"]["AuthorReview"];
@@ -90,11 +89,14 @@ export function useAuthorTask(draftId: string) {
 const authorErrorLabels: Record<string, string> = {
   missing_credential: "服务端尚未配置当前服务商的 API Key，请点击「配置模型」核对或切回离线演示。",
   provider_auth: "模型服务商认证失败，请在「导师设置」核对 API Key。",
+  provider_error: "模型服务商本次返回异常或响应中断，请稍后重试，或在「导师设置」测试连接。",
+  model_unavailable: "当前所选模型不可用，请在「导师设置」核对模型名称。",
+  worker_exited: "本地编课进程意外退出，请重试。",
   rate_limit: "模型服务商请求频率受限，请稍后重试。",
   provider_network: "无法连接模型服务商端点，请检查 Base URL 与网络状态。",
   model_timeout: "模型响应超时，可重试或切回离线演示。",
   tool_policy: "本次请求触发了安全策略限制，已中止。",
-  invalid_author_result: "返回的建议格式或原文引文有误，请重试。",
+  invalid_author_result: "模型返回的题目格式不完整或原文引文未命中（可能因输出过长被截断），请重试。",
   cancelled: "任务已取消，可继续编辑或重新发送。",
 };
 
@@ -211,7 +213,13 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
         <div className="author-chat-reply">
           <span className="author-chat-role">Agent</span>
           <div className="author-answer">
-            <Markdown skipHtml allowedElements={chatMarkdownElements} unwrapDisallowed>{turn.answer}</Markdown>
+            <Markdown
+              skipHtml
+              remarkPlugins={markdownRemarkPlugins}
+              allowedElements={chatMarkdownElements}
+              components={chatMarkdownComponents}
+              unwrapDisallowed
+            >{turn.answer}</Markdown>
           </div>
           {turn.meta && <small className="author-metrics">{turn.meta}</small>}
           <div className="author-chat-reply-actions">
@@ -225,7 +233,13 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
       {answer && <div className="author-chat-reply" role="status">
         <span className="author-chat-role">Agent</span>
         <div className="author-answer">
-          <Markdown skipHtml allowedElements={chatMarkdownElements} unwrapDisallowed>{answer}</Markdown>
+          <Markdown
+            skipHtml
+            remarkPlugins={markdownRemarkPlugins}
+            allowedElements={chatMarkdownElements}
+            components={chatMarkdownComponents}
+            unwrapDisallowed
+          >{answer}</Markdown>
         </div>
       </div>}
     </div>

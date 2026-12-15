@@ -108,14 +108,26 @@ class SelfTest(BaseModel):
     rationale: str = Field(default="", max_length=2000)
     starterCode: str = Field(default="", max_length=16_000)
     testCode: str = Field(default="", max_length=16_000)
+    transferPrompt: str = Field(default="", max_length=600)
+    transferPoints: str = Field(default="", max_length=1200)
 
     @model_validator(mode="after")
     def validate_exercise(self):
-        for value in (self.prompt, self.answer, self.rationale, self.starterCode, self.testCode):
+        for value in (
+            self.prompt,
+            self.answer,
+            self.rationale,
+            self.starterCode,
+            self.testCode,
+            self.transferPrompt,
+            self.transferPoints,
+        ):
             if "\0" in value:
                 raise ValueError("自测题内容不能包含空字符")
         self.prompt = self.prompt.strip()
         self.rationale = self.rationale.strip()
+        self.transferPrompt = self.transferPrompt.strip()
+        self.transferPoints = self.transferPoints.strip()
         if not self.prompt:
             raise ValueError("请填写题干")
         if self.kind == "short_answer":
@@ -134,6 +146,10 @@ class SelfTest(BaseModel):
             data.pop("kind", None)
             data.pop("starterCode", None)
             data.pop("testCode", None)
+        if not self.transferPrompt:
+            data.pop("transferPrompt", None)
+        if not self.transferPoints:
+            data.pop("transferPoints", None)
         return data
 
 

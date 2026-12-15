@@ -1964,6 +1964,10 @@ export function Workspace() {
               setPanel("导师");
               tutor.current?.transfer();
             }}
+            onReviewSelfTest={(attempt) => {
+              setPanel("导师");
+              tutor.current?.reviewSelfTest(attempt);
+            }}
             onAskTutor={(result, item) => {
               setPanel("导师");
               tutor.current?.ask(result, item);
@@ -2025,6 +2029,7 @@ export function Workspace() {
           onOpenNoteTarget={handleOpenNoteTarget}
           step={step} lessons={lessonSummaries} file={course?.file} plainReading={plainReading}
           hasLessonContent={Boolean(chapter?.markdown?.trim())}
+          hasPagePractice={Boolean(course?.builtIn || chapter?.exercise?.kind === "python_code")}
           chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}

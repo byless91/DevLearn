@@ -1,6 +1,6 @@
-# DevLearn 有效决策记录（P0–P25）
+# DevLearn 有效决策记录（P0–P27）
 
-> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P25），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
+> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P27），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
 
 ---
 
@@ -55,14 +55,14 @@
 
 ## D-07：自编排阅读课的草稿修订锁与只读快照发布
 
-- **决定**：自编排阅读课采用本地 `course_drafts` 表保存单层有序章节列表、稳定章节 ID、知识包节点关联与可选自测题，使用递增 `revision` 乐观锁防多标签页覆盖；发布核心必填仅为**课程名称、每章名称、每章正文**（主动添加自测题时再校验该题核心项），确认后在单事务内生成只读课程快照写入 `installed_packs`。已发布草稿支持原地编辑再发布（自动递增补丁版本并平滑迁移既有章节进度）与“另存为新课”；编课自由问答与拟题/审题使用独立空工具集作者会话，候选须经原文引用校验并由作者显式采纳。
+- **决定**：自编排阅读课采用本地 `course_drafts` 表保存单层有序章节列表、稳定章节 ID、知识包节点关联与可选自测题（`SelfTest` / `DraftQuestion` 零迁移支持可选迁移情境题支架 `transferPrompt` / `transferPoints`，空值省略兼容旧包），使用递增 `revision` 乐观锁防多标签页覆盖；发布核心必填仅为**课程名称、每章名称、每章正文**（主动添加自测题时再校验该题核心项），确认后在单事务内生成只读课程快照写入 `installed_packs`。已发布草稿支持原地编辑再发布（自动递增补丁版本并平滑迁移既有章节进度）与“另存为新课”；编课自由问答与拟题/审题使用独立空工具集作者会话（支持 `short_answer` 与 `python_code` 的 `draft` / `review` / `add_tests` / `fix_code` 及 `testsOnly` 局部采纳，候选须经原文引用校验并由作者显式采纳；与导师栏共享 `devlearn.tutorMode` 偏好并守住全新会话默认离线边界；单跑、双向试跑校验与建议题试跑均走显式信任确认）。
 - **生效范围与限制**：章节上限 12 章、每章最多一道自测题（简答或受控 Python 代码题）；自编 Python 题在当前页面按课程、版本、章节与测试脚本 SHA-256 记住确认，刷新后重认。
 - **重新评估条件**：出现明确的多前置分支课程或多人协作编课需求时，再评估是否引入版本迁移或画布编排。
-- **关联源码与任务书**：[author.py](../backend/app/author.py)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[P8 任务与签核](P8_TASKS.md)、[P11 任务与签核](P11_TASKS.md)
+- **关联源码与任务书**：[author.py](../backend/app/author.py)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[P8 任务与签核](P8_TASKS.md)、[P11 任务与签核](P11_TASKS.md)、[P27 任务与签核](P27_TASKS.md)
 
 ## D-08：个人可维护单仓库、克制增量与渐进式抽离
 
-- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），不引入重型 Monorepo 框架、前端路由库、数据库 ORM、向量检索、消息队列或额外 CSS/UI 组件库（P15-B 已移除未使用的 Tailwind 依赖，P17-B 抽出零依赖 `hashRoute.ts` / `useHashRoute.ts` 单源视图状态）。所有需求按统一判断顺序落地：**先保证体验与预期质量（正常/异常/恢复完整，不以减配体验换取少代码）→ 优先复用现有模块与数据结构 → 仅当职责独立、确实能降低耦合或真实复用时才新增文件、抽象层或配置项 → 替代旧路径时同步清理失效代码与冗余开关，避免只加不减**。对大文件坚持**“不因少建文件把无关职责硬塞进大文件，也不做形式化行数驱动的机械拆分”**。
+- **决定**：坚持个人可维护的单仓库结构（`frontend/`、`backend/`、`agent/`、`content/`、`test/`），不引入重型 Monorepo 框架、前端路由库、数据库 ORM、向量检索、消息队列或额外 CSS/UI 组件库（P15-B 已移除未使用的 Tailwind 依赖，P17-B 抽出零依赖 `hashRoute.ts` / `useHashRoute.ts` 单源视图状态，P27-A 经用户批准引入 1 个官方配套 `remark-gfm` 与共享 `markdown.tsx` 统一全站 3 处安全 Markdown 渲染）。所有需求按统一判断顺序落地：**先保证体验与预期质量（正常/异常/恢复完整，不以减配体验换取少代码）→ 优先复用现有模块与数据结构 → 仅当职责独立、确实能降低耦合或真实复用时才新增文件、抽象层或配置项 → 替代旧路径时同步清理失效代码与冗余开关，避免只加不减**。对大文件坚持**“不因少建文件把无关职责硬塞进大文件，也不做形式化行数驱动的机械拆分”**。
 - **生效范围与限制**：引入任何新的运行依赖、新增常驻服务或跨层架构调整前，均须说明成本与替代方案并获得用户确认；规划方案须在「取舍」中说明新增文件或抽象的必要性，复核阶段同步检查过度设计与冗余残留。
 - **重新评估条件**：当单模块承载多套紧耦合状态机导致回归成本显著上升时，围绕具体痛点做局部抽离。
 - **关联源码与任务书**：[架构现状 §6](ARCHITECTURE.md#6-模块演进护栏与离线测试入口)、[AGENTS.md](../AGENTS.md)、[P15 任务与签核](P15_TASKS.md)、[P17 任务与验收](P17_TASKS.md)
@@ -78,7 +78,7 @@
 - **决定**：课程与知识点微课共用的外部资料读取（公开 GitHub 仓库/文件、本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件；**P25 新增静态 HTTPS 参考文档直读**，强制 `https://` + 443 端口 + 全量 DNS 公网 IP 与逐跳重定向防 SSRF 校验 + 响应头白名单 + 512 KiB 原始上限 + Python 标准库 `html.parser` 提取 `<main>`/`<article>`/`<body>` 正文 ≤ 32 KiB，空壳 JS 页返 422 引导）统一走 `preview → cancel / apply` 两阶段保护协议：选源、填路径或在「参考资源」点击「读入」均不自动发起扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在预览卡展示真实清单与替换影响；只有点击「使用此项目 / 使用此文档」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读清单「引用提问」或单文档应用引导条「引用此文档提问」无缝衔接；正文/代码选区统一在导师输入框正上方以常驻引用预览条呈现并支持一键清除。
 - **关联源码与任务书**：[project_sources.py](../backend/app/project_sources.py)、[knowledge_notes.py](../backend/app/knowledge_notes.py)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[Tutor.tsx](../frontend/src/Tutor.tsx)、[P23 任务与签核](P23_TASKS.md)、[P25 任务与签核](P25_TASKS.md)
 
-## D-11：轻量教学辅导、学习状态注入与无画像评测边界（P22/P24）
+## D-11：轻量教学辅导、跨专区泛化与无画像评测边界（P22/P24/P27）
 
-- **决定**：导师教学增强坚持零新表、零长期画像库、零常驻新面板。`runs.py` 仅汇总当前会话的只读 `progress`、`node_mastery` 与前端附带的非过期 `PracticeState` 生成 ≤ 400 字 `learnerContext` 动态注入（不落入 Pi `.jsonl`，移除测试附带时同步排除 `practiceState`，不同失败用例不混用 `failedLabel`/`streak`）；页面练习的迁移题资格（`transfer` / `transfer_answer` / `explain`）由 FastAPI 进程内存 `page_passes` 与 `transfer_issued` 核验（与是否附带 `testSummary` 解耦），查看提示、作答迁移题与查看解释均不自动标记章节完成或点亮已学徽章。教学技能 `guided-hints`（`1.1.0`，≤ 4 KiB）通过 Pi 会话键 `[scope, epoch, skillVersion]` 自然隔离旧版本会话；冗余 `current_lesson` 工具已移除，保留 `exercise_feedback` 授权往返。
-- **关联源码与任务书**：[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[agent/src/tools.ts](../agent/src/tools.ts)、[SKILL.md](../content/skills/guided-hints/SKILL.md)、[P22 任务与签核](P22_TASKS.md)、[P24 任务与签核](P24_TASKS.md)
+- **决定**：导师教学增强坚持零新表、零长期画像库、零常驻新面板。`runs.py` 仅汇总当前会话的只读 `progress`、`node_mastery` 与前端附带的非过期 `PracticeState` 生成 ≤ 400 字 `learnerContext` 动态注入（不落入 Pi `.jsonl`，移除测试附带时同步排除 `practiceState`，不同失败用例不混用 `failedLabel`/`streak`）；页面练习的逐级求助与迁移题资格（`diagnose` / `locate` / `example` / `suggest` / `transfer` / `transfer_answer` / `explain`）同时覆盖内置 `Mini Agent` 与**任意专区的自编 Python 代码题**（均由 FastAPI 进程内存 `page_passes` 与 `transfer_issued` 核验，`python_code.answer` 绝不注入动态上下文以防 Guided 泄密）；阅读课简答自测支持「请导师点评」（`coachAction: "self_test_review"`，后端安全注入内部参考答案作核对要点，不直接背诵答案）。查看提示、作答迁移题、查看解释与自测点评均不自动标记章节完成或点亮已学徽章。教学技能 `guided-hints`（`1.1.0`，≤ 4 KiB）通过 Pi 会话键 `[scope, epoch, skillVersion]` 自然隔离旧版本会话；冗余 `current_lesson` 工具已移除，保留 `exercise_feedback` 授权往返。
+- **关联源码与任务书**：[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[agent/src/tools.ts](../agent/src/tools.ts)、[SKILL.md](../content/skills/guided-hints/SKILL.md)、[P22 任务与签核](P22_TASKS.md)、[P24 任务与签核](P24_TASKS.md)、[P27 任务与签核](P27_TASKS.md)

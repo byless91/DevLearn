@@ -22,9 +22,63 @@ type Publication = components["schemas"]["PublicationPreview"];
 type Issue = Publication["issues"][number];
 type ReviewState = { request?: ReviewRequest; materials?: ReviewInput; reply?: AuthorReply; error?: string };
 type PythonTestState = { running: boolean; result?: CheckResult; error: string };
+type DualCheckState = {
+  running: boolean;
+  answerResult?: CheckResult;
+  starterResult?: CheckResult;
+  error: string;
+  summaryForFix: string;
+};
+type PendingPythonAction =
+  | { kind: "single" }
+  | { kind: "dual" }
+  | { kind: "suggestion"; chapterId: string; runId: string; code: string; testCode: string };
+
 const draftsPath = "/author/drafts";
-const emptyQuestion: Question = { kind: "short_answer", prompt: "", answer: "", rationale: "", starterCode: "", testCode: "" };
-const questionKind = (question?: Question | null): "short_answer" | "python_code" =>
+const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
+function readStoredAssistantMode(): AssistantMode {
+  try {
+    return localStorage.getItem(TUTOR_MODE_STORAGE_KEY) === "real" ? "real" : "simulated";
+  } catch {
+    return "simulated";
+  }
+}
+function writeStoredAssistantMode(next: AssistantMode) {
+  try {
+    localStorage.setItem(TUTOR_MODE_STORAGE_KEY, next);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+const emptyQuestion: Question = {
+  kind: "short_answer",
+  prompt: "",
+  answer: "",
+  rationale: "",
+  starterCode: "",
+  testCode: "",
+  transferPrompt: "",
+  transferPoints: "",
+};
+const QUICK_INTENTS: Record<"short_answer" | "python_code", readonly { label: string; prompt: string }[]> = {
+  short_answer: [
+    { label: "挑错排坑", prompt: "设计一道工程挑错题：给出看似合理但存在隐蔽缺陷的做法，要求学习者定位问题并给出依据。" },
+    { label: "工程权衡", prompt: "设计一道工程权衡题：要求结合本章材料比较两种方案的取舍与适用边界。" },
+    { label: "边界判断", prompt: "设计一道边界判断自测题：聚焦空输入、异常分支或易忽略的前置条件。" },
+  ],
+  python_code: [
+    { label: "核心函数实现", prompt: "设计一道聚焦本章核心逻辑的 Python 函数实现题，附正常、边界与异常测试用例。" },
+    { label: "补边界测试", prompt: "重点补强空输入、极值、非法参数与异常分支的 Python 边界测试用例。" },
+    { label: "改错修复题", prompt: "设计一道带典型逻辑缺陷的初始代码题，要求学习者定位缺陷并修复通过全部测试。" },
+  ],
+};
+const REVIEW_KIND_LABELS: Record<ReviewRequest["kind"], string> = {
+  draft: "按目标出题",
+  review: "审题优化",
+  add_tests: "补边界测试",
+  fix_code: "按报错修复代码题",
+};
+const questionKind = (question?: { kind?: string } | null): "short_answer" | "python_code" =>
   question?.kind === "python_code" ? "python_code" : "short_answer";
 const isExerciseComplete = (question?: Question | null) => {
   if (!question) return false;
@@ -37,8 +91,113 @@ function formatSavedTime(date = new Date()) {
   return date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
 }
 const hasExerciseInput = (question?: Question | null) =>
-  Boolean(question && [question.prompt, question.answer, question.rationale, question.starterCode ?? "", question.testCode ?? ""]
-    .some((value) => value.trim()));
+  Boolean(
+    question &&
+      [
+        question.prompt,
+        question.answer,
+        question.rationale,
+        question.starterCode ?? "",
+        question.testCode ?? "",
+        question.transferPrompt ?? "",
+        question.transferPoints ?? "",
+      ].some((value) => value.trim()),
+  );
+
+function formatCheckFailureForAi(label: string, result?: CheckResult, error?: string): string {
+  if (error) return `${label}失败：${error}`.slice(0, 1400);
+  if (!result) return "";
+  const failed = result.cases.filter((item) => !item.passed);
+  const lines = failed.map((item) => {
+    const parts = [item.detail ?? ""];
+    if (item.expected) parts.push(`期望 ${item.expected}`);
+    if (item.actual) parts.push(`实际 ${item.actual}`);
+    const info = parts.filter(Boolean).join("；");
+    return `- ${item.name}${info ? `：${info}` : ""}`;
+  });
+  return `${label}未通过（通过 ${result.cases.length - failed.length}/${result.cases.length}）：\n${lines.join("\n")}`.slice(0, 1400);
+}
+
+function ExercisePreviewCard({
+  title,
+  exercise,
+}: {
+  title: string;
+  exercise: Question | components["schemas"]["SelfTest"];
+}) {
+  const isPython = questionKind(exercise) === "python_code";
+  return (
+    <div className="author-exercise-preview">
+      <div className="author-exercise-preview-head">
+        <h4>{title}</h4>
+        <span className="author-exercise-kind-badge">{isPython ? "Python 代码题" : "简答自测"}</span>
+      </div>
+      <div className="author-preview-block">
+        <span className="author-preview-label">{isPython ? "题目说明" : "题干"}</span>
+        <div className="self-test-text">{exercise.prompt}</div>
+      </div>
+      {isPython ? (
+        <>
+          {exercise.starterCode?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">初始代码</span>
+              <pre className="author-preview-code"><code>{exercise.starterCode}</code></pre>
+            </div>
+          )}
+          {exercise.testCode?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">测试脚本</span>
+              <pre className="author-preview-code"><code>{exercise.testCode}</code></pre>
+            </div>
+          )}
+          {exercise.answer?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">参考实现</span>
+              <pre className="author-preview-code"><code>{exercise.answer}</code></pre>
+            </div>
+          )}
+          {exercise.rationale?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">解题思路</span>
+              <div className="self-test-text">{exercise.rationale}</div>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {exercise.answer?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">参考答案</span>
+              <div className="self-test-text">{exercise.answer}</div>
+            </div>
+          )}
+          {exercise.rationale?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">判断依据</span>
+              <div className="self-test-text">{exercise.rationale}</div>
+            </div>
+          )}
+        </>
+      )}
+      {(exercise.transferPrompt?.trim() || exercise.transferPoints?.trim()) && (
+        <div className="author-preview-transfer">
+          {exercise.transferPrompt?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">迁移情境思考题</span>
+              <div className="self-test-text">{exercise.transferPrompt}</div>
+            </div>
+          )}
+          {exercise.transferPoints?.trim() && (
+            <div className="author-preview-block">
+              <span className="author-preview-label">核对要点</span>
+              <div className="self-test-text">{exercise.transferPoints}</div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function handleCodeTabKey(
   event: React.KeyboardEvent<HTMLTextAreaElement>,
@@ -138,7 +297,8 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const [chatTurns, setChatTurns] = useState<ChatEntry[]>([]);
   const [chatPartial, setChatPartial] = useState("");
   const [chatError, setChatError] = useState("");
-  const [assistantMode, setAssistantMode] = useState<AssistantMode>("simulated");
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>(() => readStoredAssistantMode());
+  const assistantModeTouched = useRef(false);
   const [tutorConfig, setTutorConfig] = useState<AuthorTutorConfig>({
     providerLabel: "DoCode",
     modelId: "deepseek-v4.1-flash",
@@ -153,8 +313,10 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
   const [pythonTests, setPythonTests] = useState<Record<string, PythonTestState>>({});
+  const [dualChecks, setDualChecks] = useState<Record<string, DualCheckState>>({});
+  const [suggestionTests, setSuggestionTests] = useState<Record<string, PythonTestState>>({});
   const [pythonTestTrusted, setPythonTestTrusted] = useState(false);
-  const [pythonConfirmOpen, setPythonConfirmOpen] = useState(false);
+  const [pendingPythonAction, setPendingPythonAction] = useState<PendingPythonAction | null>(null);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
   const askButton = useRef<HTMLButtonElement>(null);
@@ -192,6 +354,12 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const review = reviews[active];
   const name = (entry: Chapter, position: number) => entry.title || `第 ${position + 1} 章`;
 
+  function chooseAssistantMode(next: AssistantMode) {
+    assistantModeTouched.current = true;
+    setAssistantMode(next);
+    writeStoredAssistantMode(next);
+  }
+
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     let activeEffect = true;
@@ -203,6 +371,9 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             modelId: loaded.preferences.modelId,
             credentialConfigured: loaded.credentialConfigured,
           });
+          if (!loaded.credentialConfigured && !assistantModeTouched.current) {
+            setAssistantMode("simulated");
+          }
         }
       })
       .catch(() => {
@@ -310,7 +481,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     setPicking(undefined);
     setSelectionLen(0);
     setConfirmDeleteChapter(false);
-    setPythonConfirmOpen(false);
+    setPendingPythonAction(null);
     setShowOutline(false);
     if (showOutline) outlineButton.current?.focus();
   }
@@ -465,7 +636,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     } else askButton.current?.focus({ preventScroll: true });
   }
 
-  async function prepareReview(kind: ReviewRequest["kind"]) {
+  async function prepareReview(kind: ReviewRequest["kind"], testError = "") {
     const id = active;
     if (dirty) {
       reviewState(id, { ...reviews[id], error: "请先保存草稿，再发送本章材料。" });
@@ -477,7 +648,16 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       reviewState(id, { ...reviews[id], error: "选区超过 4000 字，请缩短后重试。" });
       return;
     }
-    const request: ReviewRequest = { kind, mode: assistantMode, chapterId: id, revision: saved.revision, excerpt, intent: reviewIntent[id] ?? "" };
+    const request: ReviewRequest = {
+      kind,
+      mode: assistantMode,
+      chapterId: id,
+      revision: saved.revision,
+      excerpt,
+      intent: reviewIntent[id] ?? "",
+      exerciseKind: activeExerciseKind,
+      testError: kind === "fix_code" ? testError.trim().slice(0, 1500) : "",
+    };
     try {
       const materials: ReviewInput = await api(`${draftsPath}/${saved.id}/prepare-review`, request);
       reviewState(id, { request, materials });
@@ -498,19 +678,29 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     finally { setReviewPending(undefined); }
   }
 
-  async function adopt(state: ReviewState) {
+  async function adopt(state: ReviewState, testsOnly = false) {
     if (!state.reply || state.reply.mode === "simulated" || busy || dirty || state.reply.context.version !== saved.revision) return;
     const id = active;
     setBusy(true);
     try {
       const result: Draft = await api(`${draftsPath}/${saved.id}/adopt`, {
-        runId: state.reply.runId, chapterId: id, revision: saved.revision,
+        runId: state.reply.runId,
+        chapterId: id,
+        revision: saved.revision,
+        testsOnly,
       });
       setSaved(result);
       setDocument(result.document);
       setPublication(undefined);
       reviewState(id, {});
-      triggerSaveFeedback(result.revision, chapter.exercise ? "已替换本章原题，并保存草稿。" : "已加入本章，并保存草稿。");
+      triggerSaveFeedback(
+        result.revision,
+        testsOnly
+          ? "已仅更新测试脚本，并保存草稿。"
+          : chapter.exercise
+            ? "已替换本章原题，并保存草稿。"
+            : "已加入本章，并保存草稿。",
+      );
     } catch (cause) { reviewState(id, { ...state, error: issueText(cause) }); }
     finally { setBusy(false); }
   }
@@ -585,6 +775,14 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
 
   const activeExerciseKind = questionKind(chapter.exercise);
   const currentPythonTest = pythonTests[active];
+  const currentDualCheck = dualChecks[active];
+  const canDualCheck = Boolean(
+    chapter.exercise &&
+      activeExerciseKind === "python_code" &&
+      (chapter.exercise.starterCode ?? "").trim() &&
+      (chapter.exercise.testCode ?? "").trim() &&
+      chapter.exercise.answer.trim(),
+  );
 
   async function runDraftPythonTest(trusted = false) {
     const exercise = chapter.exercise;
@@ -600,12 +798,12 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       return;
     }
     if (!trusted && !pythonTestTrusted) {
-      setPythonConfirmOpen(true);
+      setPendingPythonAction({ kind: "single" });
       return;
     }
     if (trusted) {
       setPythonTestTrusted(true);
-      setPythonConfirmOpen(false);
+      setPendingPythonAction(null);
     }
     setPythonTests((prev) => ({ ...prev, [chapterId]: { running: true, result: undefined, error: "" } }));
     try {
@@ -621,6 +819,118 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
         [chapterId]: { running: false, result: undefined, error: issueText(cause) },
       }));
     }
+  }
+
+  async function runDualPythonCheck(trusted = false) {
+    const exercise = chapter.exercise;
+    if (!exercise || questionKind(exercise) !== "python_code" || currentDualCheck?.running) return;
+    const starterCode = exercise.starterCode ?? "";
+    const testCode = exercise.testCode ?? "";
+    const answerCode = exercise.answer ?? "";
+    const chapterId = active;
+    if (!starterCode.trim() || !testCode.trim() || !answerCode.trim()) {
+      setDualChecks((prev) => ({
+        ...prev,
+        [chapterId]: {
+          running: false,
+          error: "请先填齐初始代码、测试脚本与参考实现后再执行双向校验。",
+          summaryForFix: "",
+        },
+      }));
+      return;
+    }
+    if (!trusted && !pythonTestTrusted) {
+      setPendingPythonAction({ kind: "dual" });
+      return;
+    }
+    if (trusted) {
+      setPythonTestTrusted(true);
+      setPendingPythonAction(null);
+    }
+    setDualChecks((prev) => ({
+      ...prev,
+      [chapterId]: { running: true, error: "", summaryForFix: "" },
+    }));
+    try {
+      const answerResult: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
+        code: answerCode,
+        testCode,
+        trustedCustomTest: true,
+      });
+      const starterResult: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
+        code: starterCode,
+        testCode,
+        trustedCustomTest: true,
+      });
+      const issues: string[] = [];
+      if (!answerResult.passed) {
+        issues.push(formatCheckFailureForAi("参考实现", answerResult));
+      }
+      if (starterResult.passed) {
+        issues.push(`初始代码意外通过了全部 ${starterResult.cases.length} 项测试（属于白给题），请保留核心 TODO 留白或增强测试断言。`);
+      }
+      setDualChecks((prev) => ({
+        ...prev,
+        [chapterId]: {
+          running: false,
+          answerResult,
+          starterResult,
+          error: "",
+          summaryForFix: issues.join("\n").slice(0, 1450),
+        },
+      }));
+    } catch (cause) {
+      const msg = issueText(cause);
+      setDualChecks((prev) => ({
+        ...prev,
+        [chapterId]: {
+          running: false,
+          error: msg,
+          summaryForFix: `双向试跑校验异常：${msg}`.slice(0, 1450),
+        },
+      }));
+    }
+  }
+
+  async function runSuggestionPythonTest(
+    chapterId: string,
+    runId: string,
+    code: string,
+    testCode: string,
+    trusted = false,
+  ) {
+    const key = `${chapterId}:${runId}`;
+    if (!code.trim() || !testCode.trim()) return;
+    if (!trusted && !pythonTestTrusted) {
+      setPendingPythonAction({ kind: "suggestion", chapterId, runId, code, testCode });
+      return;
+    }
+    if (trusted) {
+      setPythonTestTrusted(true);
+      setPendingPythonAction(null);
+    }
+    setSuggestionTests((prev) => ({ ...prev, [key]: { running: true, result: undefined, error: "" } }));
+    try {
+      const result: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
+        code,
+        testCode,
+        trustedCustomTest: true,
+      });
+      setSuggestionTests((prev) => ({ ...prev, [key]: { running: false, result, error: "" } }));
+    } catch (cause) {
+      setSuggestionTests((prev) => ({
+        ...prev,
+        [key]: { running: false, result: undefined, error: issueText(cause) },
+      }));
+    }
+  }
+
+  function confirmPendingPythonTest() {
+    const action = pendingPythonAction;
+    if (!action) return;
+    if (action.kind === "single") void runDraftPythonTest(true);
+    else if (action.kind === "dual") void runDualPythonCheck(true);
+    else void runSuggestionPythonTest(action.chapterId, action.runId, action.code, action.testCode, true);
   }
 
   function switchTrial(next: boolean) {
@@ -953,7 +1263,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                     type="button"
                     aria-pressed={activeExerciseKind === "short_answer"}
                     onClick={() => {
-                      setPythonConfirmOpen(false);
+                      setPendingPythonAction(null);
                       patchExercise({ kind: "short_answer" });
                     }}
                   >
@@ -1051,20 +1361,60 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                       onChange={(event) => patchExercise({ rationale: event.target.value })}
                     />
                   </label>
+                  <details className="author-transfer-details">
+                    <summary>
+                      <span>进阶：通过后迁移情境题（可选，供 AI 导师追问）</span>
+                      {(chapter.exercise.transferPrompt?.trim() || chapter.exercise.transferPoints?.trim()) && (
+                        <span className="author-transfer-filled">已填</span>
+                      )}
+                    </summary>
+                    <div className="author-transfer-fields">
+                      <label>
+                        迁移情境思考题（可选）
+                        <textarea
+                          ref={field(active, "transferPrompt")}
+                          rows={2}
+                          maxLength={600}
+                          value={chapter.exercise.transferPrompt ?? ""}
+                          placeholder="例：如果把输入改为空列表或把超时设为 0，结果会怎么变？"
+                          onChange={(event) => patchExercise({ transferPrompt: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        迁移题核对要点（可选，供导师追问纠偏）
+                        <textarea
+                          ref={field(active, "transferPoints")}
+                          rows={2}
+                          maxLength={1200}
+                          value={chapter.exercise.transferPoints ?? ""}
+                          placeholder="写出 2–3 条核对学习者预测是否到位的核心要点"
+                          onChange={(event) => patchExercise({ transferPoints: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </details>
                   <div className="actions author-python-actions">
                     <button
                       type="button"
                       className="primary"
-                      disabled={Boolean(currentPythonTest?.running)}
+                      disabled={Boolean(currentPythonTest?.running || currentDualCheck?.running)}
                       onClick={() => void runDraftPythonTest(false)}
                     >
                       {currentPythonTest?.running ? "试跑中…" : "试跑测试"}
                     </button>
                     <button
                       type="button"
+                      disabled={!canDualCheck || Boolean(currentPythonTest?.running || currentDualCheck?.running)}
+                      title={canDualCheck ? "依次校验：参考实现全部通过 + 初始代码至少 1 项未通过" : "填齐初始代码、测试脚本与参考实现后可用"}
+                      onClick={() => void runDualPythonCheck(false)}
+                    >
+                      {currentDualCheck?.running ? "双向校验中…" : "双向试跑校验"}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) {
-                          setPythonConfirmOpen(false);
+                          setPendingPythonAction(null);
                           edit({ exercise: null });
                         }
                       }}
@@ -1072,14 +1422,18 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                       移除自测题
                     </button>
                   </div>
-                  {pythonConfirmOpen && !pythonTestTrusted && (
+                  {pendingPythonAction && pendingPythonAction.kind !== "suggestion" && !pythonTestTrusted && (
                     <div className="python-trust-banner" role="region" aria-label="确认试跑 Python 测试">
-                      <p>将使用本机 Python 在 5 秒限时临时目录试跑测试脚本（优先运行参考实现，留空时运行初始代码），请确认脚本来源可信。</p>
+                      <p>
+                        {pendingPythonAction.kind === "dual"
+                          ? "将使用本机 Python 在 5 秒限时临时目录依次试跑参考实现（应全过）与初始代码（应未通过），请确认脚本来源可信。"
+                          : "将使用本机 Python 在 5 秒限时临时目录试跑测试脚本（优先运行参考实现，留空时运行初始代码），请确认脚本来源可信。"}
+                      </p>
                       <div className="actions">
-                        <button type="button" className="primary" onClick={() => void runDraftPythonTest(true)}>
+                        <button type="button" className="primary" onClick={confirmPendingPythonTest}>
                           确认并试跑
                         </button>
-                        <button type="button" onClick={() => setPythonConfirmOpen(false)}>取消</button>
+                        <button type="button" onClick={() => setPendingPythonAction(null)}>取消</button>
                       </div>
                     </div>
                   )}
@@ -1088,6 +1442,92 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                     running={Boolean(currentPythonTest?.running)}
                     error={currentPythonTest?.error ?? ""}
                   />
+                  {currentPythonTest?.result && !currentPythonTest.result.passed && !currentDualCheck?.summaryForFix && (
+                    <div className="actions author-fix-trigger-row">
+                      <button
+                        type="button"
+                        disabled={Boolean(assistant.pending)}
+                        onClick={() =>
+                          void prepareReview(
+                            "fix_code",
+                            formatCheckFailureForAi(
+                              chapter.exercise?.answer.trim() ? "参考实现" : "初始代码",
+                              currentPythonTest.result,
+                            ),
+                          )
+                        }
+                      >
+                        把报错发给 AI 修复
+                      </button>
+                    </div>
+                  )}
+                  {currentDualCheck && !currentDualCheck.running && (
+                    <div
+                      className="author-dual-check"
+                      role="region"
+                      aria-label="双向试跑校验结果"
+                      data-passed={
+                        Boolean(
+                          currentDualCheck.answerResult?.passed &&
+                            currentDualCheck.starterResult &&
+                            !currentDualCheck.starterResult.passed &&
+                            !currentDualCheck.error,
+                        )
+                      }
+                    >
+                      <div className="author-dual-check-head">
+                        <strong>双向试跑校验</strong>
+                        {currentDualCheck.answerResult?.passed &&
+                        currentDualCheck.starterResult &&
+                        !currentDualCheck.starterResult.passed ? (
+                          <span className="author-dual-pill is-ok">✓ 校验通过（非白给题）</span>
+                        ) : (
+                          <span className="author-dual-pill is-warn">需修正</span>
+                        )}
+                      </div>
+                      {currentDualCheck.error ? (
+                        <p className="author-dual-error" role="alert">{currentDualCheck.error}</p>
+                      ) : (
+                        <ul className="author-dual-list">
+                          {currentDualCheck.answerResult && (
+                            <li data-ok={currentDualCheck.answerResult.passed}>
+                              <span>① 参考实现</span>
+                              <span>
+                                {currentDualCheck.answerResult.passed
+                                  ? `✓ 全部通过（${currentDualCheck.answerResult.cases.length} / ${currentDualCheck.answerResult.cases.length}）`
+                                  : `✕ 未通过（${currentDualCheck.answerResult.cases.filter((c) => c.passed).length} / ${currentDualCheck.answerResult.cases.length}）`}
+                              </span>
+                            </li>
+                          )}
+                          {currentDualCheck.starterResult && (
+                            <li data-ok={!currentDualCheck.starterResult.passed}>
+                              <span>② 初始代码</span>
+                              <span>
+                                {!currentDualCheck.starterResult.passed
+                                  ? `✓ 符合预期（未通过 ${currentDualCheck.starterResult.cases.filter((c) => !c.passed).length} / ${currentDualCheck.starterResult.cases.length} 项）`
+                                  : `✕ 初始代码直接全过（共 ${currentDualCheck.starterResult.cases.length} 项，需保留 TODO 或加强测试）`}
+                              </span>
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                      {currentDualCheck.answerResult && !currentDualCheck.answerResult.passed && (
+                        <CheckResultCard result={currentDualCheck.answerResult} running={false} error="" />
+                      )}
+                      {currentDualCheck.summaryForFix && (
+                        <div className="actions author-fix-trigger-row">
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={Boolean(assistant.pending)}
+                            onClick={() => void prepareReview("fix_code", currentDualCheck.summaryForFix)}
+                          >
+                            把报错发给 AI 修复
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1104,6 +1544,38 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                       <textarea ref={field(active, key)} rows={3} maxLength={limit} value={chapter.exercise?.[key] ?? ""}
                         onChange={(event) => patchExercise({ [key]: event.target.value })} />
                     </label>)}
+                  <details className="author-transfer-details">
+                    <summary>
+                      <span>进阶：通过后迁移情境题（可选，供 AI 导师追问）</span>
+                      {(chapter.exercise.transferPrompt?.trim() || chapter.exercise.transferPoints?.trim()) && (
+                        <span className="author-transfer-filled">已填</span>
+                      )}
+                    </summary>
+                    <div className="author-transfer-fields">
+                      <label>
+                        迁移情境思考题（可选）
+                        <textarea
+                          ref={field(active, "transferPrompt")}
+                          rows={2}
+                          maxLength={600}
+                          value={chapter.exercise.transferPrompt ?? ""}
+                          placeholder="可选：设计一道改一个条件后的迁移思考题"
+                          onChange={(event) => patchExercise({ transferPrompt: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        迁移题核对要点（可选，供导师追问纠偏）
+                        <textarea
+                          ref={field(active, "transferPoints")}
+                          rows={2}
+                          maxLength={1200}
+                          value={chapter.exercise.transferPoints ?? ""}
+                          placeholder="写出 2–3 条核对学习者回答是否到位的核心要点"
+                          onChange={(event) => patchExercise({ transferPoints: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </details>
                   <button type="button" onClick={() => {
                     if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) edit({ exercise: null });
                   }}>移除自测题</button>
@@ -1122,14 +1594,42 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
               </div>
             )}
             <div className="author-review">
-              <AuthorModeControl mode={assistantMode} setMode={setAssistantMode}
+              <AuthorModeControl mode={assistantMode} setMode={chooseAssistantMode}
                 disabled={Boolean(assistant.pending)} config={tutorConfig} onOpenSettings={onOpenSettings} />
               <label>出题意图（可选）<input maxLength={500} value={reviewIntent[active] ?? ""}
+                placeholder={activeExerciseKind === "python_code" ? "可选：说明希望考查的函数契约、边界或改错方向" : "可选：说明希望考查的工程判断、权衡或排坑角度"}
                 onChange={(event) => setReviewIntent({ ...reviewIntent, [active]: event.target.value })} /></label>
+              <div className="author-intent-chips" role="group" aria-label="快捷出题方向">
+                {QUICK_INTENTS[activeExerciseKind].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    className="author-intent-chip"
+                    disabled={Boolean(assistant.pending)}
+                    onClick={() => setReviewIntent({ ...reviewIntent, [active]: chip.prompt })}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
               <div className="actions">
-                <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按本章目标拟题</button>
-                {chapter.exercise && activeExerciseKind === "short_answer" && (
-                  <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>
+                {activeExerciseKind === "python_code" ? (
+                  <>
+                    <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按目标生成代码题</button>
+                    {chapter.exercise && (
+                      <>
+                        <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 审题优化</button>
+                        <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("add_tests")}>AI 补边界测试</button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("draft")}>按本章目标拟题</button>
+                    {chapter.exercise && (
+                      <button disabled={Boolean(assistant.pending)} onClick={() => void prepareReview("review")}>请 AI 检查这道题</button>
+                    )}
+                  </>
                 )}
               </div>
               {reviewPending === active && <div role="status">
@@ -1140,44 +1640,132 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
               </div>}
               {review?.error && <p role="alert">{review.error}</p>}
               {review?.materials && !review.reply && reviewPending !== active && <section className="author-alert" aria-label="本次发送的材料">
-                <h3>本次发送的材料 · {assistantMode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}</h3>
+                <h3>
+                  本次发送的材料 · {REVIEW_KIND_LABELS[review.materials.kind]} ·{" "}
+                  {assistantMode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}
+                </h3>
                 <p>{[review.materials.title, review.materials.objective].filter(Boolean).join(" · ")}</p>
                 {review.materials.knowledge.length > 0 && <p>{review.materials.knowledge.join("、")}</p>}
                 <div className="self-test-text">{review.materials.material || "本章正文为空。"}</div>
-                {review.materials.original && <div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div>}
+                {review.materials.original && hasExerciseInput(review.materials.original) && (
+                  <ExercisePreviewCard title="当前题目" exercise={review.materials.original} />
+                )}
+                {review.materials.testError && (
+                  <div className="author-preview-block">
+                    <span className="author-preview-label">附带的试跑报错摘要</span>
+                    <pre className="author-preview-code"><code>{review.materials.testError}</code></pre>
+                  </div>
+                )}
                 {review.materials.intent && <p>{review.materials.intent}</p>}
-                <button disabled={dirty || saved.revision !== review.request?.revision || Boolean(assistant.pending) || realBlocked}
-                  onClick={() => void requestReview(review)}>确认发送本章材料</button>
-                <button onClick={() => reviewState(active, {})}>关闭材料预览</button>
-              </section>}
-              {review?.reply?.result && <section className="author-alert" aria-label="本章建议">
-                <div className="author-review-result-head">
-                  <h3>编课建议 · {review.reply.mode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}</h3>
-                  {review.reply.mode === "simulated" && (
-                    <span className="author-offline-tag">离线演示 · 不可采纳</span>
-                  )}
+                <div className="actions">
+                  <button className="primary" disabled={dirty || saved.revision !== review.request?.revision || Boolean(assistant.pending) || realBlocked}
+                    onClick={() => void requestReview(review)}>确认发送本章材料</button>
+                  <button onClick={() => reviewState(active, {})}>关闭材料预览</button>
                 </div>
-                {formatAuthorMetrics(review.reply) && <small className="author-metrics">{formatAuthorMetrics(review.reply)}</small>}
-                <p>{review.reply.result.feedback}</p>
-                {review.reply.result.quote && <blockquote>{review.reply.result.quote}</blockquote>}
-                <button onClick={() => jumpToMaterial(review.reply?.result?.quote ?? undefined)}>回到材料</button>
-                {review.materials?.original && <div><h4>原题</h4><div className="self-test-text">{Object.values(review.materials.original).join("\n")}</div></div>}
-                {review.reply.result.exercise && <div><h4>建议题</h4><div className="self-test-text">{Object.values(review.reply.result.exercise).join("\n")}</div></div>}
-                {(dirty || saved.revision !== review.reply.context.version) && <p role="status">草稿材料或修订已有变化，请重新核对并生成建议。</p>}
-                {review.reply.result.exercise && (
-                  <button
-                    className="primary"
-                    disabled={review.reply.mode === "simulated" || dirty || busy || saved.revision !== review.reply.context.version}
-                    onClick={() => void adopt(review)}
-                  >
-                    {chapter.exercise ? "替换本章原题" : "采纳到本章"}
-                  </button>
-                )}
-                {review.reply.mode === "simulated" && onOpenSettings && (
-                  <button type="button" onClick={onOpenSettings}>配置模型</button>
-                )}
-                <button onClick={() => reviewState(active, {})}>放弃建议</button>
               </section>}
+              {review?.reply?.result && (() => {
+                const reply = review.reply;
+                const result = reply.result;
+                if (!result) return null;
+                const suggested = result.exercise;
+                const suggestedIsPython = Boolean(suggested && questionKind(suggested) === "python_code");
+                const suggestionTestKey = `${active}:${reply.runId}`;
+                const suggestionTest = suggestionTests[suggestionTestKey];
+                const canAdoptTestsOnly = Boolean(
+                  review.request?.kind === "add_tests" &&
+                    suggestedIsPython &&
+                    chapter.exercise &&
+                    activeExerciseKind === "python_code",
+                );
+                const adoptDisabled =
+                  reply.mode === "simulated" || dirty || busy || saved.revision !== reply.context.version;
+                return (
+                  <section className="author-alert" aria-label="本章建议">
+                    <div className="author-review-result-head">
+                      <h3>编课建议 · {reply.mode === "real" ? `真实模型（${tutorConfig.providerLabel}）` : "离线演示"}</h3>
+                      {reply.mode === "simulated" && (
+                        <span className="author-offline-tag">离线演示 · 不可采纳</span>
+                      )}
+                    </div>
+                    {formatAuthorMetrics(reply) && <small className="author-metrics">{formatAuthorMetrics(reply)}</small>}
+                    <p>{result.feedback}</p>
+                    {result.quote && <blockquote>{result.quote}</blockquote>}
+                    <div className="actions author-review-quote-actions">
+                      <button type="button" onClick={() => jumpToMaterial(result.quote ?? undefined)}>回到材料</button>
+                    </div>
+                    {review.materials?.original && hasExerciseInput(review.materials.original) && (
+                      <ExercisePreviewCard title="原题" exercise={review.materials.original} />
+                    )}
+                    {suggested && (
+                      <ExercisePreviewCard title="建议题" exercise={suggested} />
+                    )}
+                    {suggested && suggestedIsPython && (
+                      <div className="author-suggestion-test">
+                        <div className="actions">
+                          <button
+                            type="button"
+                            disabled={Boolean(suggestionTest?.running)}
+                            onClick={() =>
+                              void runSuggestionPythonTest(
+                                active,
+                                reply.runId,
+                                suggested.answer?.trim() ? suggested.answer : (suggested.starterCode ?? ""),
+                                suggested.testCode ?? "",
+                                false,
+                              )
+                            }
+                          >
+                            {suggestionTest?.running ? "试跑建议题中…" : "试跑建议题"}
+                          </button>
+                        </div>
+                        {pendingPythonAction?.kind === "suggestion" &&
+                          pendingPythonAction.runId === reply.runId &&
+                          !pythonTestTrusted && (
+                            <div className="python-trust-banner" role="region" aria-label="确认试跑 Python 测试">
+                              <p>将使用本机 Python 在 5 秒限时临时目录试跑这份 AI 建议题的代码与测试脚本，请先检查代码并确认来源可信。</p>
+                              <div className="actions">
+                                <button type="button" className="primary" onClick={confirmPendingPythonTest}>
+                                  确认并试跑
+                                </button>
+                                <button type="button" onClick={() => setPendingPythonAction(null)}>取消</button>
+                              </div>
+                            </div>
+                          )}
+                        <CheckResultCard
+                          result={suggestionTest?.result}
+                          running={Boolean(suggestionTest?.running)}
+                          error={suggestionTest?.error ?? ""}
+                        />
+                      </div>
+                    )}
+                    {(dirty || saved.revision !== reply.context.version) && <p role="status">草稿材料或修订已有变化，请重新核对并生成建议。</p>}
+                    <div className="actions author-review-adopt-actions">
+                      {suggested && (
+                        <button
+                          className="primary"
+                          disabled={adoptDisabled}
+                          onClick={() => void adopt(review, false)}
+                        >
+                          {chapter.exercise ? "替换本章原题" : "采纳到本章"}
+                        </button>
+                      )}
+                      {canAdoptTestsOnly && (
+                        <button
+                          type="button"
+                          disabled={adoptDisabled}
+                          onClick={() => void adopt(review, true)}
+                        >
+                          仅采纳测试脚本
+                        </button>
+                      )}
+                      {reply.mode === "simulated" && onOpenSettings && (
+                        <button type="button" onClick={onOpenSettings}>配置模型</button>
+                      )}
+                      <button type="button" onClick={() => reviewState(active, {})}>放弃建议</button>
+                    </div>
+                  </section>
+                );
+              })()}
             </div>
           </section>
         </fieldset>
@@ -1264,7 +1852,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       {!trial && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
         pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
         cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)}
-        mode={assistantMode} setMode={setAssistantMode} modeDisabled={Boolean(assistant.pending)}
+        mode={assistantMode} setMode={chooseAssistantMode} modeDisabled={Boolean(assistant.pending)}
         config={tutorConfig} realBlocked={realBlocked} onOpenSettings={onOpenSettings} />}
       </div>
     </div>

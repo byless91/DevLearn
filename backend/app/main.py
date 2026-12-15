@@ -348,7 +348,16 @@ async def run_page_exercise(body: PageExerciseRun, request: Request):
             if not body.packVersion or body.testDigest != hashlib.sha256(script).hexdigest():
                 raise HTTPException(409, "测试脚本已变化或缺少确认信息，请保留答案并重新载入课程。")
             async with manager.page_check_semaphore:
-                return await execute_custom_check(raw, script)
+                result = await execute_custom_check(raw, script)
+            manager.record_page_check(
+                request.cookies["devlearn"],
+                course.manifest.id,
+                course.manifest.version,
+                body.step,
+                result.passed,
+                hashlib.sha256(raw).hexdigest(),
+            )
+            return result
     except CheckFailure as exc:
         raise check_failure_http(exc) from exc
     raise HTTPException(422, "当前章节未配置可运行的 Python 代码测试")

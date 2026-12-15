@@ -364,3 +364,174 @@ def test_check_case_expected_actual_truncation_and_openapi_contract():
     # OpenAPI CheckCase contract in frontend/openapi.json matches FastAPI app.openapi().
     exported = json.loads((Path(__file__).resolve().parents[1] / "frontend/openapi.json").read_text(encoding="utf-8"))
     assert exported["components"]["schemas"]["CheckCase"] == app.openapi()["components"]["schemas"]["CheckCase"]
+
+
+def test_p27c_custom_python_page_pass_unlocks_coaching_and_transfer_without_leaking_answer(tmp_path, monkeypatch):
+    import json
+    import uuid
+    from test_runs import outcome
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post("/api/author/drafts", json={"knowledgePack": "vibe-coding"}).json()
+        draft_id = created["id"]
+        path = f"/api/author/drafts/{draft_id}"
+        doc = created["document"]
+        ch = doc["chapters"][0]
+        ch_id = ch["id"]
+        test_code = (
+            "def test_basic():\n    assert safe_sum([1, 2]) == 3\n\n"
+            "def test_empty():\n    assert safe_sum([]) == 0\n"
+        )
+        secret_answer = "def safe_sum(nums):\n    # SECRET_REF_SOLUTION_42\n    return sum(nums) if nums else 0\n"
+        doc["title"] = "跨专区自编 Python 练习课"
+        ch.update(
+            title="安全求和",
+            objective="处理空列表与常规数字列表求和",
+            markdown="实现 `safe_sum(nums)`：空列表返回 0，否则返回元素之和。",
+            knowledgeIds=["vibe-coding"],
+            exercise={
+                "kind": "python_code",
+                "prompt": "实现 safe_sum(nums)",
+                "starterCode": "def safe_sum(nums):\n    raise NotImplementedError\n",
+                "testCode": test_code,
+                "answer": secret_answer,
+                "rationale": "空列表直接返回 0。",
+                "transferPrompt": "如果 nums 混入 None，直接 sum(nums) 会发生什么？",
+                "transferPoints": "会抛出 TypeError。",
+            },
+        )
+        assert client.post(path, json={"revision": 1, "document": doc}).status_code == 200
+        preview = client.post(f"{path}/publication", json={"revision": 2}).json()
+        assert preview["issues"] == []
+        assert client.post(f"{path}/publish", json={"revision": 2, "token": preview["token"]}).status_code == 200
+
+        digest = hashlib.sha256(test_code.encode("utf-8")).hexdigest()
+
+        # 1. Before passing, transfer is strictly rejected with 422.
+        unpassed_transfer = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "question": "换个情境试试，先只出题。",
+                "coachAction": "transfer",
+            },
+        )
+        assert unpassed_transfer.status_code == 422
+
+        # 2. Failed run records failure & allows diagnose -> locate -> example -> suggest with testSummary.
+        fail_res = client.post(
+            "/api/exercises/run",
+            json={
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "code": "def safe_sum(nums):\n    raise NotImplementedError\n",
+                "trustedCustomTest": True,
+                "testDigest": digest,
+            },
+        )
+        assert fail_res.status_code == 200 and fail_res.json()["passed"] is False
+
+        seen_frames = []
+        orig_send = app.state.manager.worker.send
+
+        async def spy_send(kind, **extra):
+            if kind == "start":
+                seen_frames.append(extra)
+            return await orig_send(kind, **extra)
+
+        monkeypatch.setattr(app.state.manager.worker, "send", spy_send)
+
+        for action in ("diagnose", "locate", "example", "suggest"):
+            run_resp = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "workspace": "practice-a",
+                    "project": draft_id,
+                    "packVersion": "1.0.0",
+                    "step": ch_id,
+                    "question": f"请求 {action}",
+                    "coachAction": action,
+                    "testSummary": "本步测试未通过（通过 0/2）；失败用例「test_basic」；详情：练习尚未实现",
+                },
+            )
+            assert run_resp.status_code == 200, run_resp.text
+            state, _ = outcome(client, run_resp.json()["runId"])
+            assert state["status"] == "completed" and state["text"].strip()
+            ex_ctx = seen_frames[-1].get("exerciseContext")
+            assert ex_ctx and ex_ctx["kind"] == "python_code"
+            assert "answer" not in ex_ctx
+            assert "SECRET_REF_SOLUTION_42" not in json.dumps(ex_ctx, ensure_ascii=False)
+
+        # 3. Passing run records page_passes & unlocks transfer -> transfer_answer -> explain.
+        pass_res = client.post(
+            "/api/exercises/run",
+            json={
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "code": "def safe_sum(nums):\n    return sum(nums) if nums else 0\n",
+                "trustedCustomTest": True,
+                "testDigest": digest,
+            },
+        )
+        assert pass_res.status_code == 200 and pass_res.json()["passed"] is True
+
+        tr_run = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "question": "换个情境试试，先只出题。",
+                "coachAction": "transfer",
+            },
+        )
+        assert tr_run.status_code == 200, tr_run.text
+        tr_state, _ = outcome(client, tr_run.json()["runId"])
+        assert tr_state["status"] == "completed"
+        assert "如果 nums 混入 None" in tr_state["text"]
+
+        ans_run = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "question": "我猜会忽略 None 返回剩下的和。",
+                "coachAction": "transfer_answer",
+            },
+        )
+        assert ans_run.status_code == 200, ans_run.text
+        ans_state, _ = outcome(client, ans_run.json()["runId"])
+        assert ans_state["status"] == "completed"
+        assert "收到你的预测" in ans_state["text"]
+
+        exp_run = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": draft_id,
+                "packVersion": "1.0.0",
+                "step": ch_id,
+                "question": "查看这道情境题的解释。",
+                "coachAction": "explain",
+            },
+        )
+        assert exp_run.status_code == 200, exp_run.text
+        exp_state, _ = outcome(client, exp_run.json()["runId"])
+        assert exp_state["status"] == "completed"
+        assert "TypeError" in exp_state["text"]
+

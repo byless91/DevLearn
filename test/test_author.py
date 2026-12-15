@@ -482,3 +482,229 @@ def test_author_minimal_required_publish_and_conditional_exercise(tmp_path, monk
         rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
         partial_py = client.post(f"{path}/publication", json={"revision": rev}).json()
         assert {i["field"] for i in partial_py["issues"]} == {"starterCode", "testCode"}
+
+
+def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_scaffold(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        manager = app.state.manager
+        calls = []
+
+        async def fake_send(kind, **extra):
+            calls.append((kind, extra))
+
+        monkeypatch.setattr(manager.worker, "send", fake_send)
+
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        path = f"{DRAFTS}/{draft_id}"
+        tasks = f"{path}/tasks"
+        doc = created["document"]
+        ch = doc["chapters"][0]
+        ch_id = ch["id"]
+        quote = "当输入列表为空时返回 0，否则返回元素求和。"
+        doc["title"] = "Python 编题升级测试"
+        ch.update(
+            title="列表求和",
+            objective="实现安全求和并处理空列表",
+            markdown=f"规则说明：{quote}",
+            knowledgeIds=["python"],
+            exercise=None,
+        )
+        rev = client.post(path, json={"revision": 1, "document": doc}).json()["revision"]
+
+        # 1. Reject add_tests / fix_code when no exercise exists or wrong kind or missing testError.
+        assert client.post(
+            f"{path}/prepare-review",
+            json={"kind": "add_tests", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev},
+        ).status_code == 422
+        assert client.post(
+            f"{path}/prepare-review",
+            json={"kind": "fix_code", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev, "testError": "err"},
+        ).status_code == 422
+
+        def finish_run(run_id, payload):
+            def push():
+                manager.receive({"runId": run_id, "type": "delta", "payload": {"text": json.dumps(payload, ensure_ascii=False)}})
+                manager.receive({"runId": run_id, "type": "completed", "payload": {}})
+            client.portal.call(push)
+            return client.get(f"{tasks}/{run_id}").json()
+
+        # 2. python_code draft rejects mismatched short_answer return as invalid_author_result.
+        bad_run = client.post(
+            tasks,
+            json={"kind": "draft", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
+        ).json()["runId"]
+        bad_done = finish_run(bad_run, {
+            "kind": "suggestion",
+            "feedback": "错误题型",
+            "quote": quote,
+            "exercise": {"kind": "short_answer", "prompt": "空列表返回什么？", "answer": "0", "rationale": "规则"},
+        })
+        assert (bad_done["status"], bad_done["reason"], bad_done["result"]) == ("failed", "invalid_author_result", None)
+
+        # 3. Valid python_code draft with 5-piece set + transferPrompt/transferPoints succeeds and adopts cleanly.
+        py_exercise = {
+            "kind": "python_code",
+            "prompt": "实现 safe_sum(nums)，空列表返回 0，否则返回总和。",
+            "starterCode": "def safe_sum(nums):\n    # TODO\n    raise NotImplementedError\n",
+            "testCode": "def test_basic():\n    assert safe_sum([1, 2]) == 3\n",
+            "answer": "def safe_sum(nums):\n    return sum(nums) if nums else 0\n",
+            "rationale": "注意空列表分支。",
+            "transferPrompt": "如果 nums 里混入了 None，直接 sum(nums) 会发生什么？",
+            "transferPoints": "会抛出 TypeError；需在求和前过滤或校验类型。",
+        }
+        draft_run = client.post(
+            tasks,
+            json={"kind": "draft", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
+        ).json()["runId"]
+        assert calls[-1][1]["author"]["exerciseKind"] == "python_code"
+        draft_done = finish_run(draft_run, {
+            "kind": "suggestion",
+            "feedback": "已按规则生成 Python 5 件套与迁移题。",
+            "quote": quote,
+            "exercise": py_exercise,
+        })
+        assert draft_done["status"] == "completed"
+        assert draft_done["result"]["exercise"]["transferPrompt"] == py_exercise["transferPrompt"]
+
+        adopted = client.post(f"{path}/adopt", json={"runId": draft_run, "chapterId": ch_id, "revision": rev})
+        assert adopted.status_code == 200, adopted.text
+        rev = adopted.json()["revision"]
+        saved_ex = adopted.json()["document"]["chapters"][0]["exercise"]
+        assert saved_ex["kind"] == "python_code"
+        assert saved_ex["transferPrompt"] == py_exercise["transferPrompt"]
+        assert saved_ex["transferPoints"] == py_exercise["transferPoints"]
+
+        # 4. Dual trial run works on the adopted python_code exercise (answer passes, starter fails).
+        ans_check = client.post(
+            f"{path}/test-python",
+            json={"code": saved_ex["answer"], "testCode": saved_ex["testCode"], "trustedCustomTest": True},
+        )
+        assert ans_check.status_code == 200 and ans_check.json()["passed"] is True
+        starter_check = client.post(
+            f"{path}/test-python",
+            json={"code": saved_ex["starterCode"], "testCode": saved_ex["testCode"], "trustedCustomTest": True},
+        )
+        assert starter_check.status_code == 200 and starter_check.json()["passed"] is False
+
+        # 5. add_tests + testsOnly=True adoption updates ONLY testCode while preserving prompt/starterCode/answer/transfer.
+        add_tests_preview = client.post(
+            f"{path}/prepare-review",
+            json={"kind": "add_tests", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev},
+        )
+        assert add_tests_preview.status_code == 200
+        assert add_tests_preview.json()["original"]["starterCode"] == py_exercise["starterCode"]
+        add_run = client.post(
+            tasks,
+            json={"kind": "add_tests", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
+        ).json()["runId"]
+        expanded_tests = (
+            "def test_basic():\n    assert safe_sum([1, 2]) == 3\n\n"
+            "def test_empty():\n    assert safe_sum([]) == 0\n\n"
+            "def test_negative():\n    assert safe_sum([-2, 5]) == 3\n"
+        )
+        add_done = finish_run(add_run, {
+            "kind": "suggestion",
+            "feedback": "补充了空列表与负数用例。",
+            "quote": quote,
+            "exercise": {
+                **py_exercise,
+                "prompt": "即便模型改了题干，testsOnly 也不应覆盖作者原题干",
+                "testCode": expanded_tests,
+            },
+        })
+        assert add_done["status"] == "completed"
+        partial_adopted = client.post(
+            f"{path}/adopt",
+            json={"runId": add_run, "chapterId": ch_id, "revision": rev, "testsOnly": True},
+        )
+        assert partial_adopted.status_code == 200, partial_adopted.text
+        rev = partial_adopted.json()["revision"]
+        after_partial = partial_adopted.json()["document"]["chapters"][0]["exercise"]
+        assert after_partial["testCode"] == expanded_tests
+        assert after_partial["prompt"] == py_exercise["prompt"]
+        assert after_partial["starterCode"] == py_exercise["starterCode"]
+        assert after_partial["transferPrompt"] == py_exercise["transferPrompt"]
+
+        # 6. fix_code requires non-empty testError (422 if blank) and forwards trimmed testError to worker.
+        assert client.post(
+            f"{path}/prepare-review",
+            json={"kind": "fix_code", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev, "testError": "   "},
+        ).status_code == 422
+        fix_preview = client.post(
+            f"{path}/prepare-review",
+            json={
+                "kind": "fix_code",
+                "exerciseKind": "python_code",
+                "chapterId": ch_id,
+                "revision": rev,
+                "testError": "  AssertionError: test_empty failed  ",
+            },
+        )
+        assert fix_preview.status_code == 200
+        assert fix_preview.json()["testError"] == "AssertionError: test_empty failed"
+
+        # 7. Publish preserves transferPrompt & transferPoints in installed course snapshot.
+        pub_preview = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert pub_preview["issues"] == []
+        pub = client.post(f"{path}/publish", json={"revision": rev, "token": pub_preview["token"]})
+        assert pub.status_code == 200, pub.text
+        view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
+        pub_ex = view["lessons"][0]["exercise"]
+        assert pub_ex["kind"] == "python_code"
+        assert pub_ex["transferPrompt"] == py_exercise["transferPrompt"]
+        assert pub_ex["transferPoints"] == py_exercise["transferPoints"]
+        assert pub_ex["testCode"] == expanded_tests
+
+        # 8. Blank saved exercise is omitted as original=None on kind="draft" prepare-review.
+        blank_draft = client.post(DRAFTS, json={}).json()
+        blank_path = f"{DRAFTS}/{blank_draft['id']}"
+        blank_doc = blank_draft["document"]
+        blank_ch = blank_doc["chapters"][0]
+        blank_ch.update(
+            title="空题草稿",
+            objective="测试空白题过滤",
+            markdown="规则：空输入返回空列表。",
+            exercise={"kind": "python_code", "prompt": "", "starterCode": "", "testCode": "", "answer": "", "rationale": ""},
+        )
+        blank_rev = client.post(blank_path, json={"revision": 1, "document": blank_doc}).json()["revision"]
+        blank_preview = client.post(
+            f"{blank_path}/prepare-review",
+            json={"kind": "draft", "exerciseKind": "python_code", "chapterId": blank_ch["id"], "revision": blank_rev},
+        )
+        assert blank_preview.status_code == 200
+        assert blank_preview.json()["original"] is None
+
+    # 9. checked_review tolerates prose-wrapped ```json``` fences & CRLF quote normalization while still rejecting fabricated quotes.
+    import pytest
+    from backend.app.author import ReviewInput, checked_review
+
+    crlf_material = "第一行说明\r\n第二行关键约束"
+    review_data = ReviewInput(
+        kind="draft",
+        exerciseKind="short_answer",
+        title="换行核对",
+        objective="检查引号与换行",
+        material=crlf_material,
+        knowledge=[],
+        original=None,
+        intent="",
+    )
+    valid_payload = {
+        "kind": "suggestion",
+        "feedback": "基于原文两行拟题。",
+        "quote": "第一行说明\n第二行关键约束",
+        "exercise": {"kind": "short_answer", "prompt": "第二行约束是什么？", "answer": "关键约束", "rationale": "见原文"},
+    }
+    wrapped_fence = f"以下是评审结果：\n```json\n{json.dumps(valid_payload, ensure_ascii=False)}\n```\n请查收。"
+    assert checked_review(wrapped_fence, review_data).quote == "第一行说明\n第二行关键约束"
+
+    wrapped_plain = f"评审结果如下：{json.dumps(valid_payload, ensure_ascii=False)}（完毕）"
+    assert checked_review(wrapped_plain, review_data).exercise.answer == "关键约束"
+
+    with pytest.raises(ValueError):
+        checked_review(json.dumps({**valid_payload, "quote": "不存在的编造引文"}, ensure_ascii=False), review_data)
+
+

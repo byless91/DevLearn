@@ -1,5 +1,11 @@
 import { useEffect, useState, type RefObject } from "react";
 import Markdown from "react-markdown";
+import {
+  editorialReadingMarkdownElements,
+  markdownRemarkPlugins,
+  readingMarkdownComponents,
+  readingMarkdownElements,
+} from "./markdown";
 import type { components } from "./schema";
 
 export type ReadingSelectionPopoverState = {
@@ -164,7 +170,6 @@ export function ReadingSelectionPopover({
   );
 }
 
-const markdownElements = ["h2", "h3", "p", "ol", "ul", "li", "code", "pre", "strong", "em", "blockquote"];
 type Question = components["schemas"]["SelfTest"];
 
 type MarkdownNode = { type: string; depth?: number; value?: string; children?: MarkdownNode[]; data?: { hName: string; hProperties?: { className: string } } };
@@ -262,6 +267,8 @@ export interface LessonReadingProps {
   chapterKey?: string;
   revealedHints?: number;
   onRevealedHintsChange?: (next: number) => void;
+  onReviewSelfTest?: (attempt: string) => void;
+  tutorBusy?: boolean;
 }
 
 export function LessonReading({
@@ -271,22 +278,53 @@ export function LessonReading({
   chapterKey,
   revealedHints,
   onRevealedHintsChange,
+  onReviewSelfTest,
+  tutorBusy = false,
 }: LessonReadingProps) {
   const parsed = editorial ? null : extractProgressiveHints(children);
   return <>
     {parsed ? <>
-      {parsed.before && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.before}</Markdown>}
+      {parsed.before && (
+        <Markdown
+          skipHtml
+          remarkPlugins={markdownRemarkPlugins}
+          allowedElements={readingMarkdownElements}
+          components={readingMarkdownComponents}
+          unwrapDisallowed
+        >{parsed.before}</Markdown>
+      )}
       <ProgressiveHints
         hints={parsed.hints}
         chapterKey={chapterKey}
         revealed={revealedHints}
         onRevealedChange={onRevealedHintsChange}
       />
-      {parsed.after && <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{parsed.after}</Markdown>}
-    </> : <Markdown skipHtml remarkPlugins={editorial ? [readingSections] : undefined}
-      allowedElements={editorial ? [...markdownElements, "aside", "details", "summary", "h4", "h5", "h6"] : markdownElements}
-      unwrapDisallowed>{children}</Markdown>}
-    {exercise && <SelfTest exercise={exercise} />}
+      {parsed.after && (
+        <Markdown
+          skipHtml
+          remarkPlugins={markdownRemarkPlugins}
+          allowedElements={readingMarkdownElements}
+          components={readingMarkdownComponents}
+          unwrapDisallowed
+        >{parsed.after}</Markdown>
+      )}
+    </> : (
+      <Markdown
+        skipHtml
+        remarkPlugins={editorial ? [...markdownRemarkPlugins, readingSections] : markdownRemarkPlugins}
+        allowedElements={editorial ? editorialReadingMarkdownElements : readingMarkdownElements}
+        components={readingMarkdownComponents}
+        unwrapDisallowed
+      >{children}</Markdown>
+    )}
+    {exercise && (
+      <SelfTest
+        exercise={exercise}
+        editorial={editorial}
+        onReviewSelfTest={onReviewSelfTest}
+        tutorBusy={tutorBusy}
+      />
+    )}
   </>;
 }
 
@@ -339,7 +377,13 @@ function ProgressiveHints({
     {revealed > 0 && <ol className="progressive-hints-list">
       {hints.slice(0, revealed).map((item, idx) => (
         <li key={idx}>
-          <Markdown skipHtml allowedElements={markdownElements} unwrapDisallowed>{item}</Markdown>
+          <Markdown
+            skipHtml
+            remarkPlugins={markdownRemarkPlugins}
+            allowedElements={readingMarkdownElements}
+            components={readingMarkdownComponents}
+            unwrapDisallowed
+          >{item}</Markdown>
         </li>
       ))}
     </ol>}
@@ -356,7 +400,17 @@ function ProgressiveHints({
   </section>;
 }
 
-function SelfTest({ exercise }: { exercise: Question }) {
+function SelfTest({
+  exercise,
+  editorial = false,
+  onReviewSelfTest,
+  tutorBusy = false,
+}: {
+  exercise: Question;
+  editorial?: boolean;
+  onReviewSelfTest?: (attempt: string) => void;
+  tutorBusy?: boolean;
+}) {
   const [visible, setVisible] = useState(false);
   const [attempt, setAttempt] = useState("");
   if (exercise.kind === "python_code") {
@@ -401,13 +455,28 @@ function SelfTest({ exercise }: { exercise: Question }) {
       </section>
     );
   }
+  const canReview = Boolean(!editorial && onReviewSelfTest);
+  const hasAttempt = Boolean(attempt.trim());
   return <section className="self-test" aria-label="本章自测">
     <h2>本章自测</h2>
     <div className="self-test-text">{exercise.prompt}</div>
     <label>我的作答<textarea rows={3} value={attempt} onChange={(event) => setAttempt(event.target.value)} /></label>
-    <button aria-expanded={visible} onClick={() => setVisible(!visible)}>
-      {visible ? "收起参考答案" : "查看参考答案"}
-    </button>
+    <div className="self-test-actions">
+      {canReview && (
+        <button
+          type="button"
+          className="primary self-test-review-btn"
+          disabled={!hasAttempt || tutorBusy}
+          title={hasAttempt ? "将我的作答发给右侧导师点评" : "请先在「我的作答」中输入你的思考"}
+          onClick={() => onReviewSelfTest?.(attempt.trim())}
+        >
+          {tutorBusy ? "导师回复中…" : "请导师点评"}
+        </button>
+      )}
+      <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}>
+        {visible ? "收起参考答案" : "查看参考答案"}
+      </button>
+    </div>
     {visible && <div aria-label="答案与依据" role="region">
       <h3>参考答案</h3><div className="self-test-text">{exercise.answer ?? ""}</div>
       {exercise.rationale?.trim() && (

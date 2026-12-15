@@ -1164,6 +1164,11 @@ export interface components {
             chapterId: string;
             /** Runid */
             runId: string;
+            /**
+             * Testsonly
+             * @default false
+             */
+            testsOnly: boolean;
         };
         /** ApplyRead */
         ApplyRead: {
@@ -1207,7 +1212,7 @@ export interface components {
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "draft" | "review";
+            kind: "draft" | "review" | "add_tests" | "fix_code";
             /**
              * Mode
              * @enum {string}
@@ -1225,6 +1230,17 @@ export interface components {
              * @default
              */
             intent: string;
+            /**
+             * Exercisekind
+             * @default short_answer
+             * @enum {string}
+             */
+            exerciseKind: "short_answer" | "python_code";
+            /**
+             * Testerror
+             * @default
+             */
+            testError: string;
         };
         /** AuthorRunView */
         AuthorRunView: {
@@ -1708,6 +1724,16 @@ export interface components {
              * @default
              */
             testCode: string;
+            /**
+             * Transferprompt
+             * @default
+             */
+            transferPrompt: string;
+            /**
+             * Transferpoints
+             * @default
+             */
+            transferPoints: string;
         };
         /** DraftRevision */
         DraftRevision: {
@@ -2486,7 +2512,13 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "draft" | "review";
+            kind: "draft" | "review" | "add_tests" | "fix_code";
+            /**
+             * Exercisekind
+             * @default short_answer
+             * @enum {string}
+             */
+            exerciseKind: "short_answer" | "python_code";
             /** Title */
             title: string;
             /** Objective */
@@ -2498,6 +2530,11 @@ export interface components {
             original?: components["schemas"]["DraftQuestion"] | null;
             /** Intent */
             intent: string;
+            /**
+             * Testerror
+             * @default
+             */
+            testError: string;
         };
         /** ReviewResult */
         ReviewResult: {
@@ -2549,6 +2586,16 @@ export interface components {
              * @default
              */
             testCode: string;
+            /**
+             * Transferprompt
+             * @default
+             */
+            transferPrompt: string;
+            /**
+             * Transferpoints
+             * @default
+             */
+            transferPoints: string;
         };
         /** SessionClearResponse */
         SessionClearResponse: {
@@ -2648,7 +2695,7 @@ export interface components {
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
             /** Coachaction */
-            coachAction?: ("diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain") | null;
+            coachAction?: ("diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain" | "self_test_review") | null;
             /**
              * Includelessoncontext
              * @default true

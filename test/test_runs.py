@@ -901,3 +901,104 @@ def test_p24_fix_cleanup_skill_version_dirs_and_compaction_reason_log(tmp_path):
     finally:
         store.db.close()
 
+
+def test_p27c_reading_self_test_review_injects_answer_internally_guards_422_and_preserves_progress(tmp_path, monkeypatch):
+    from test_workspaces import pair
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        seen = []
+        orig_send = app.state.manager.worker.send
+
+        async def spy_send(kind, **extra):
+            if kind == "start":
+                seen.append(extra)
+            return await orig_send(kind, **extra)
+
+        monkeypatch.setattr(app.state.manager.worker, "send", spy_send)
+
+        # 1. Valid self_test_review on Vibe Coding starter chapter 1 (spec-first).
+        resp = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "写清本次不做能防止代理乱改其他文件。",
+                "coachAction": "self_test_review",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        state, _ = outcome(client, resp.json()["runId"])
+        assert state["status"] == "completed"
+        assert "离线演示模式下不直接透露参考答案" in state["text"]
+        assert "可重复执行的检查标准" not in state["text"]
+
+        # Internal worker frame received short_answer exerciseContext WITH server-side answer.
+        ex_ctx = seen[-1].get("exerciseContext")
+        assert ex_ctx and ex_ctx["kind"] == "short_answer"
+        assert "可重复执行的检查标准" in ex_ctx["answer"]
+
+        # Progress must NOT be auto-completed (D-11).
+        view = client.get("/api/projects/vibe-coding-starter?workspace=practice-a").json()
+        assert view["progress"]["spec-first"] != "completed"
+
+        # 2. Normal Q&A on same chapter does NOT attach short_answer.answer into exerciseContext.
+        normal_resp = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "这一章讲了什么？",
+            },
+        )
+        assert normal_resp.status_code == 200
+        outcome(client, normal_resp.json()["runId"])
+        assert "answer" not in (seen[-1].get("exerciseContext") or {})
+
+        # 3. 422 guards: blank question, attached testSummary, or chapter without short_answer (mini-agent).
+        assert client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "   ",
+                "coachAction": "self_test_review",
+            },
+        ).status_code == 422
+        assert client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "我的作答",
+                "coachAction": "self_test_review",
+                "testSummary": "不应附带测试摘要",
+            },
+        ).status_code == 422
+        assert client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "mini-agent",
+                "packVersion": "1.0.0",
+                "step": "messages",
+                "question": "我的作答",
+                "coachAction": "self_test_review",
+            },
+        ).status_code == 422
+
+

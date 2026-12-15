@@ -253,6 +253,7 @@ export interface LessonPaneProps {
   onShowGraph: (id?: string, pack?: string) => void;
   onOpenNodeStudy: (packId: string, nodeId: string) => void;
   onTransfer: () => void;
+  onReviewSelfTest?: (attempt: string) => void;
   onAskTutor: (result: CheckResult, item: CheckCase) => void;
   onFocusTutor?: () => void;
   onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
@@ -314,6 +315,7 @@ export function LessonPane({
   onOpenNodeStudy,
   onAskTutor,
   onTransfer,
+  onReviewSelfTest,
   onFocusTutor,
   onReferenceProjectFile,
   onQuoteToTutor,
@@ -773,7 +775,7 @@ export function LessonPane({
                 nextChapterNumber={nextLesson ? chapterNumber + 2 : undefined}
                 onComplete={staleCheck ? undefined : onComplete}
                 onNextChapter={!staleCheck && nextLesson ? () => onGoChapter(nextLesson.id) : undefined}
-                onTransfer={!staleCheck && mode === "builtin" ? onTransfer : undefined}
+                onTransfer={!staleCheck && (mode === "builtin" || mode === "custom") ? onTransfer : undefined}
                 onAskTutor={staleCheck ? undefined : onAskTutor}
               />
             )}
@@ -1330,6 +1332,8 @@ export function LessonPane({
                   exercise={chapter.exercise}
                   revealedHints={revealedHints}
                   onRevealedHintsChange={updateRevealedHints}
+                  onReviewSelfTest={onReviewSelfTest}
+                  tutorBusy={tutorBusy}
                 >
                   {chapter.markdown}
                 </LessonReading>
@@ -1396,6 +1400,8 @@ export function LessonPane({
                   exercise={isCustomPython ? null : chapter.exercise}
                   revealedHints={revealedHints}
                   onRevealedHintsChange={updateRevealedHints}
+                  onReviewSelfTest={onReviewSelfTest}
+                  tutorBusy={tutorBusy}
                 >
                   {chapter.markdown}
                 </LessonReading>

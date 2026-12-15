@@ -124,7 +124,7 @@ class Start(BaseModel):
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
     coachAction: Literal[
-        "diagnose", "locate", "example", "suggest", "transfer", "transfer_answer", "explain"
+        "diagnose", "locate", "example", "suggest", "transfer", "transfer_answer", "explain", "self_test_review"
     ] | None = None
     includeLessonContext: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
@@ -306,12 +306,23 @@ def _apply_dynamic_context_budget(
     learner_context: str | None = None,
     code_context: str | None,
     test_summary: str | None,
+    exercise_context: dict | None = None,
     lesson_context: dict | None,
     node_context: dict | None,
     graph_context: dict | None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
-) -> tuple[list[dict] | None, str | None, str | None, str | None, dict | None, dict | None, dict | None, dict | None]:
+) -> tuple[
+    list[dict] | None,
+    str | None,
+    str | None,
+    str | None,
+    dict | None,
+    dict | None,
+    dict | None,
+    dict | None,
+    dict | None,
+]:
     remaining = max(0, max_chars)
 
     if referenced_context:
@@ -339,6 +350,28 @@ def _apply_dynamic_context_budget(
             test_summary = _trim_text_to_budget(test_summary, remaining) if remaining >= 32 else None
         if test_summary:
             remaining -= len(test_summary)
+
+    if exercise_context:
+        serialized = json.dumps(exercise_context, ensure_ascii=False)
+        if len(serialized) > remaining:
+            if remaining >= 64:
+                trimmed = dict(exercise_context)
+                for key in ("transferPoints", "rationale", "answer", "transferPrompt", "prompt"):
+                    if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining:
+                        break
+                    val = trimmed.get(key)
+                    if isinstance(val, str) and val:
+                        other_len = len(json.dumps({**trimmed, key: ""}, ensure_ascii=False))
+                        avail = max(0, remaining - other_len)
+                        if avail >= 24:
+                            trimmed[key] = _trim_json_str(val, avail)
+                        elif key != "prompt":
+                            trimmed.pop(key, None)
+                exercise_context = trimmed if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining else None
+            else:
+                exercise_context = None
+        if exercise_context:
+            remaining = max(0, remaining - len(json.dumps(exercise_context, ensure_ascii=False)))
 
     if lesson_context:
         md = lesson_context["markdown"]
@@ -421,7 +454,7 @@ def _apply_dynamic_context_budget(
                 "files": trimmed_files,
             }
 
-    return referenced_context, learner_context, code_context, test_summary, lesson_context, node_context, graph_context, project_context
+    return referenced_context, learner_context, code_context, test_summary, exercise_context, lesson_context, node_context, graph_context, project_context
 
 
 class Run:
@@ -1075,22 +1108,38 @@ class Manager:
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
-            if body.coachAction and (
-                not course.built_in or bound or checking or body.disk or body.node or body.graph
-                or body.relation or body.exercise or not (body.question or "").strip()
-                or (
-                    body.coachAction not in ("transfer", "transfer_answer", "explain")
-                    and not (body.testSummary or "").strip()
-                )
-                or (
-                    body.coachAction in ("transfer", "transfer_answer", "explain")
-                    and (
-                        (body.testSummary and ("未通过" in body.testSummary or "失败" in body.testSummary))
-                        or (body.practiceState is not None and body.practiceState.streak > 0)
-                    )
-                )
-            ):
-                raise HTTPException(422, "教学动作仅适用于内置页面练习，排查时须附带测试结果")
+            step_spec = (
+                course.steps.get(body.step)
+                if (body.node is None and body.graph is None and body.relation is None)
+                else None
+            )
+            has_custom_python = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "python_code")
+            has_short_answer = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "short_answer")
+            if body.coachAction:
+                if (
+                    bound or checking or body.disk or body.node or body.graph
+                    or body.relation or body.exercise or not (body.question or "").strip()
+                ):
+                    raise HTTPException(422, "教学动作仅适用于页面练习或本章自测，且须提供有效输入")
+                if body.coachAction == "self_test_review":
+                    if not has_short_answer or body.testSummary is not None or body.practiceState is not None:
+                        raise HTTPException(422, "导师点评仅适用于配置了简答自测题的章节，不支持附带代码测试参数")
+                else:
+                    if not (course.built_in or has_custom_python):
+                        raise HTTPException(422, "教学动作仅适用于内置或自编 Python 页面练习")
+                    if (
+                        body.coachAction not in ("transfer", "transfer_answer", "explain")
+                        and not (body.testSummary or "").strip()
+                    ):
+                        raise HTTPException(422, "教学动作排查时须附带测试结果")
+                    if (
+                        body.coachAction in ("transfer", "transfer_answer", "explain")
+                        and (
+                            (body.testSummary and ("未通过" in body.testSummary or "失败" in body.testSummary))
+                            or (body.practiceState is not None and body.practiceState.streak > 0)
+                        )
+                    ):
+                        raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
             if body.node is not None and (
                 bound or checking or body.relation is not None or body.graph is not None
                 or body.disk is not None or body.exercise
@@ -1420,6 +1469,26 @@ class Manager:
                         "truncated": was_truncated,
                     }
             is_course_run = body.node is None and body.graph is None and relation is None and not checking
+            exercise_context = None
+            if is_course_run and step_spec and step_spec.exercise:
+                ex = step_spec.exercise
+                if ex.kind == "python_code":
+                    exercise_context = {
+                        "kind": "python_code",
+                        "prompt": ex.prompt,
+                        **({"rationale": ex.rationale} if ex.rationale else {}),
+                        **({"transferPrompt": ex.transferPrompt} if ex.transferPrompt else {}),
+                        **({"transferPoints": ex.transferPoints} if ex.transferPoints else {}),
+                    }
+                else:
+                    exercise_context = {
+                        "kind": "short_answer",
+                        "prompt": ex.prompt,
+                        **({"rationale": ex.rationale} if ex.rationale else {}),
+                        **({"answer": ex.answer} if body.coachAction == "self_test_review" and ex.answer else {}),
+                        **({"transferPrompt": ex.transferPrompt} if ex.transferPrompt else {}),
+                        **({"transferPoints": ex.transferPoints} if ex.transferPoints else {}),
+                    }
             learner_pack_id = (
                 body.node.packId
                 if body.node is not None
@@ -1444,6 +1513,7 @@ class Manager:
                 learner_context,
                 auto_code,
                 test_summary,
+                exercise_context,
                 lesson_context,
                 node_context,
                 graph_context,
@@ -1453,6 +1523,7 @@ class Manager:
                 learner_context=learner_context,
                 code_context=auto_code,
                 test_summary=test_summary,
+                exercise_context=exercise_context,
                 lesson_context=lesson_context,
                 node_context=node_context,
                 graph_context=graph_context,
@@ -1473,6 +1544,7 @@ class Manager:
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
                 **({"coachAction": body.coachAction} if body.coachAction else {}),
                 **({"testSummary": test_summary} if test_summary else {}),
+                **({"exerciseContext": exercise_context} if exercise_context else {}),
                 **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),
                 **({"skillVersion": skill_version} if skill_version else {}),
                 **({"guidance": course.steps[body.step].feedback} if (body.node is None and body.graph is None and relation is None and not course.built_in) else {}),

@@ -14,11 +14,11 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 
 | 能力 | 你能做什么 |
 |---|---|
-| **多专区知识图谱与微课** | 在宽屏交互式图谱中切换/自建学习专区、拖拽整理布局、打个人标签；点开任意节点学习微课、编辑可分享教材或私密笔记，并手动标记「已学」点亮图谱徽章。 |
-| **阅读课与页面代码练习** | 学习内置 `Mini Agent` 编程课或阅读课（如《读懂一次 Agent 调用轨迹》）；页面内直接编辑运行 Python 测试，支持选中任意失败用例请导师逐级排查、通过后「换个情境试试」直接作答并获得苏格拉底式追问纠偏。 |
-| **安全可控的项目读码** | 在课程或知识点页展开「项目读码」，按「选源看点 → 预览文件清单与影响 → 确认再替换」读取公开 GitHub 仓库或本机只读目录（最多 12 个核心文件 / 64 KiB，自动过滤 `.env` 与密钥），读取后可对任意文件一键「引用提问」塞进导师 `@` 引用。 |
-| **懂进度的连续会话 AI 导师** | 按课程 / 知识点 / 图谱分别保持连续对话，长对话自动按学习要点做 6 段压缩；导师感知当前已学知识点与本步卡点（不复述原数据），支持 `@` 精准点读章节/知识点/项目文件，满意回答可一键沉淀为个人笔记。 |
-| **自编排阅读课与开放专区包** | 在应用内编写 Markdown 阅读课（可选简答或 Python 代码自测题）并原地发布更新；把你的图谱、教材与课程一键导出为 `.zip` 专区包，或直接从本地 ZIP / 公开 GitHub 链接导入他人的学习专区。 |
+| **多专区知识图谱与微课** | 在宽屏交互式图谱中切换/自建学习专区、拖拽整理布局、打个人标签；点开任意节点通过顶部「教材 / 我的笔记」直达视图学习微课或记录私密笔记，并手动标记「已学」点亮图谱徽章。 |
+| **阅读课与页面代码练习** | 学习内置 `Mini Agent` 编程课、`Vibe Coding 实战入门` 或任意自编课程；内置与自编 Python 题均支持页面测试、失败用例四级递进排查与通过后「换个情境试试」追问纠偏；阅读课支持「本章自测 → 请导师点评」反问核验。 |
+| **安全可控的项目与文档读码** | 在课程或知识点页展开「项目读码」，按「选源看点 → 预览清单与影响 → 确认再替换」读取公开 GitHub 仓库、本机只读目录（≤12 文件 / 64 KiB，自动过滤敏感文件）或静态 HTTPS 参考文档（严格防 SSRF），读取后可一键「引用提问」直挂导师 `@` 引用。 |
+| **懂进度的连续会话 AI 导师** | 按课程 / 知识点 / 图谱保持连续对话并自动按学习要点做 6 段压缩；感知已学进度与卡点，支持正文/代码划选常驻引用预览条、`@` 点读资料、GFM 表格与中文加粗清晰渲染，并可在导师回答中划选片段「存选中片段」或一键「查看笔记」直达。 |
+| **AI 辅助自编课与开放专区包** | 在应用内编写 Markdown 课程与简答/Python 代码自测题，支持 AI 生成 Python 5 件套、审题优化、补边界测试、一键「双向试跑校验」（参考实现全过 + 初始代码未通过）与报错一键回传 AI 修复；支持原地发布更新与 `.zip` / GitHub URL 开放专区包导出导入。 |
 | **本机 NTFS 练习区与备份** | 可选绑定本机空 NTFS 目录做真实磁盘练习、Diff 预览落盘与单步撤销；支持命令行一键在线备份/恢复 SQLite 学习库。 |
 
 ---
@@ -121,7 +121,7 @@ pnpm.cmd build
 .\backend\.venv\Scripts\python.exe scripts/export_api.py
 pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
 node test/eval/run_eval.mjs
-node --test test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
 .\backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q
 ```
 
@@ -130,6 +130,8 @@ node --test test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.m
 ```powershell
 node test/author_browser.mjs frontend/dist --p22
 node test/author_browser.mjs frontend/dist --p23
+node test/author_browser.mjs frontend/dist --p26
+node test/author_browser.mjs frontend/dist --p27
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --p21-c --desktop
 node test/author_browser.mjs frontend/dist --p21-d
@@ -143,5 +145,5 @@ node test/course_browser.mjs frontend/dist
 ## 文档导航与开源许可
 
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P24）](docs/PHASE_INDEX.md) · 最近阶段：[P23 项目读取保护与界面精修](docs/P23_TASKS.md) · [P24 Agent 教学质量验证与个性化辅导](docs/P24_TASKS.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P27）](docs/PHASE_INDEX.md) · 最近阶段：[P26 导师回复划词存摘记与笔记直达视图](docs/P26_TASKS.md) · [P27 Markdown 渲染修复、AI 辅助编题与跨专区教学泛化](docs/P27_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

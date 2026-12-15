@@ -40,6 +40,7 @@ export interface TutorProps {
   file?: string;
   plainReading?: boolean;
   hasLessonContent?: boolean;
+  hasPagePractice?: boolean;
   chapterNumber?: number;
   chapterObjective?: string;
   selection: string;
@@ -79,6 +80,7 @@ export interface TutorControls {
   explain: (relation: RelationRef) => void;
   transfer: () => void;
   ask: (result: CheckResult, item: CheckCase) => void;
+  reviewSelfTest: (attempt: string) => void;
   focusInput: () => void;
   attachProjectFile: (filePath: string) => ProjectFileAttachResult;
 }
@@ -251,7 +253,9 @@ export function Tutor(props: TutorProps) {
   const focused = target?.result === validCheck ? target?.item : undefined;
   const testSummary = !isNode && !props.showingGraph && includeTest && validCheck
     ? formatTestSummary(validCheck, focused) : undefined;
-  const practice = !props.disk && props.project === "mini-agent" && !isNode && !props.showingGraph;
+  const practice = Boolean(
+    !props.disk && !isNode && !props.showingGraph && (props.hasPagePractice ?? props.project === "mini-agent"),
+  );
   const awaitingTransferAnswer = Boolean(practice && validCheck?.passed && prediction && prediction === validCheck);
   const activeStep = practice && focused && testSummary && teachingStyle === "guided" ? target : undefined;
   const attachLesson = Boolean(!isNode && !props.showingGraph && props.hasLessonContent && includeLessonContext);
@@ -695,16 +699,29 @@ export function Tutor(props: TutorProps) {
     return false;
   }
 
-  async function send(relation?: RelationRef, overrideQuestion?: string, diagnostic?: Diagnosis, transfer?: "transfer" | "explain") {
-    const summary = diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
-    const step = diagnostic && practice && summary ? steps[diagnostic.level] : undefined;
-    const fromInput = !relation && !transfer && !diagnostic && overrideQuestion === undefined;
+  async function send(
+    relation?: RelationRef,
+    overrideQuestion?: string,
+    diagnostic?: Diagnosis,
+    transfer?: "transfer" | "explain",
+    selfTestReview?: string,
+  ) {
+    const isSelfTestReview = selfTestReview !== undefined;
+    const summary = isSelfTestReview
+      ? undefined
+      : diagnostic && includeTest ? formatTestSummary(diagnostic.result, diagnostic.item) : testSummary;
+    const step = !isSelfTestReview && diagnostic && practice && summary ? steps[diagnostic.level] : undefined;
+    const fromInput = !relation && !transfer && !diagnostic && !isSelfTestReview && overrideQuestion === undefined;
     const transferAnswer = fromInput && awaitingTransferAnswer;
-    const coachAction: CoachAction | undefined = transfer ?? (transferAnswer ? "transfer_answer" : step?.[0]);
+    const coachAction: CoachAction | undefined = isSelfTestReview
+      ? "self_test_review"
+      : (transfer ?? (transferAnswer ? "transfer_answer" : step?.[0]));
     if (transfer && (!practice || !validCheck?.passed || (transfer === "explain" && prediction !== validCheck))) return;
     const submittedDraft = prompt;
     const submittedScope = canonicalScope;
-    const outgoing = transfer === "transfer" ? "换个情境试试，先只出题。"
+    const outgoing = isSelfTestReview
+      ? selfTestReview.trim().slice(0, MAX_QUESTION_CHARS)
+      : transfer === "transfer" ? "换个情境试试，先只出题。"
       : transfer === "explain" ? "查看这道情境题的解释。"
       : step && diagnostic?.level ? step[1] : diagnostic
       ? summary ? `请帮我排查用例「${Array.from(diagnostic.item.name).slice(0, 150).join("")}」，先核对结果差异。`
@@ -714,7 +731,7 @@ export function Tutor(props: TutorProps) {
     const outgoingSelection = props.selection;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
     if (!isNode && !props.showingGraph && !relation && props.disk && (!props.disk.revision || (props.disk.dirty && tutorMode === "assist"))) return;
-    if (coachAction && !fromInput && actualMode === "real") {
+    if (coachAction && !fromInput && !isSelfTestReview && actualMode === "real") {
       const attached = textareaRef.current?.closest("form")?.querySelector("summary")?.title;
       if (!attached || !window.confirm(`将向 ${configuredProviderLabel} 发送「${outgoing}」\n本轮附带 · ${attached}\n是否发送？`)) return;
     }
@@ -747,7 +764,7 @@ export function Tutor(props: TutorProps) {
         !relation && !props.showingGraph && props.projectDigest && props.includeFullProjectDigest,
       );
       const outgoingPracticeState: components["schemas"]["PracticeState"] | undefined = (() => {
-        if (relation || isNode || props.showingGraph || props.disk || !validCheck || !includeTest) return undefined;
+        if (isSelfTestReview || relation || isNode || props.showingGraph || props.disk || !validCheck || !includeTest) return undefined;
         const attempts = Math.min(999, Math.max(0, props.practiceState?.attempts ?? 0));
         const helpCount = Math.min(999, Math.max(0, props.practiceState?.helpCount ?? 0));
         const rawStreak = Math.min(999, Math.max(0, props.practiceState?.streak ?? 0));
@@ -920,6 +937,10 @@ export function Tutor(props: TutorProps) {
     explain: (relation) => { void send(relation); },
     transfer: () => { void send(undefined, undefined, undefined, "transfer"); },
     ask: (result, item) => { void send(undefined, undefined, { result, item, level: 0 }); },
+    reviewSelfTest: (attempt) => {
+      const cleaned = attempt.trim();
+      if (cleaned) void send(undefined, undefined, undefined, undefined, cleaned);
+    },
     focusInput: () => { textareaRef.current?.focus(); },
     attachProjectFile,
   }));

@@ -1413,7 +1413,9 @@
                   "mapping": {
                     "chat": "#/components/schemas/AuthorChat",
                     "draft": "#/components/schemas/AuthorReview",
-                    "review": "#/components/schemas/AuthorReview"
+                    "review": "#/components/schemas/AuthorReview",
+                    "add_tests": "#/components/schemas/AuthorReview",
+                    "fix_code": "#/components/schemas/AuthorReview"
                   }
                 },
                 "title": "Body"
@@ -3441,6 +3443,11 @@
             "type": "string",
             "pattern": "^[0-9a-f]{32}$",
             "title": "Runid"
+          },
+          "testsOnly": {
+            "type": "boolean",
+            "title": "Testsonly",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3541,7 +3548,9 @@
             "type": "string",
             "enum": [
               "draft",
-              "review"
+              "review",
+              "add_tests",
+              "fix_code"
             ],
             "title": "Kind"
           },
@@ -3568,6 +3577,21 @@
             "type": "string",
             "maxLength": 500,
             "title": "Intent",
+            "default": ""
+          },
+          "exerciseKind": {
+            "type": "string",
+            "enum": [
+              "short_answer",
+              "python_code"
+            ],
+            "title": "Exercisekind",
+            "default": "short_answer"
+          },
+          "testError": {
+            "type": "string",
+            "maxLength": 1500,
+            "title": "Testerror",
             "default": ""
           }
         },
@@ -4932,6 +4956,18 @@
             "type": "string",
             "maxLength": 16000,
             "title": "Testcode",
+            "default": ""
+          },
+          "transferPrompt": {
+            "type": "string",
+            "maxLength": 600,
+            "title": "Transferprompt",
+            "default": ""
+          },
+          "transferPoints": {
+            "type": "string",
+            "maxLength": 1200,
+            "title": "Transferpoints",
             "default": ""
           }
         },
@@ -7058,9 +7094,20 @@
             "type": "string",
             "enum": [
               "draft",
-              "review"
+              "review",
+              "add_tests",
+              "fix_code"
             ],
             "title": "Kind"
+          },
+          "exerciseKind": {
+            "type": "string",
+            "enum": [
+              "short_answer",
+              "python_code"
+            ],
+            "title": "Exercisekind",
+            "default": "short_answer"
           },
           "title": {
             "type": "string",
@@ -7094,6 +7141,11 @@
           "intent": {
             "type": "string",
             "title": "Intent"
+          },
+          "testError": {
+            "type": "string",
+            "title": "Testerror",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -7217,6 +7269,18 @@
             "type": "string",
             "maxLength": 16000,
             "title": "Testcode",
+            "default": ""
+          },
+          "transferPrompt": {
+            "type": "string",
+            "maxLength": 600,
+            "title": "Transferprompt",
+            "default": ""
+          },
+          "transferPoints": {
+            "type": "string",
+            "maxLength": 1200,
+            "title": "Transferpoints",
             "default": ""
           }
         },
@@ -7519,7 +7583,8 @@
                   "suggest",
                   "transfer",
                   "transfer_answer",
-                  "explain"
+                  "explain",
+                  "self_test_review"
                 ]
               },
               {

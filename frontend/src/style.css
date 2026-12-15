@@ -523,6 +523,26 @@ hr {
   letter-spacing: -0.015em;
   line-height: 1.4;
 }
+.lesson-guide h4 {
+  margin: 16px 0 8px;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  line-height: 1.45;
+}
+.lesson-guide hr {
+  margin: 18px 0;
+  border-color: var(--line);
+}
+.lesson-guide del {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.lesson-guide .md-table-wrap {
+  margin: 14px 0;
+}
+.lesson-guide .md-table-wrap :is(th, td) {
+  padding: 8px 12px;
+}
 .lesson-guide ol,
 .lesson-guide ul {
   padding-inline-start: 1.5em;
@@ -1269,6 +1289,17 @@ summary { color: var(--muted); cursor: pointer; }
 .self-test { border-top: 1px solid var(--line); padding-block: 12px; }
 .self-test label { display: grid; gap: 4px; margin-block: 10px; }
 .self-test textarea { width: 100%; max-width: 100%; }
+.self-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.self-test-review-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .self-test-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .graph-canvas-top {
   position: absolute;
@@ -3134,7 +3165,28 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .tutor-response :is(ul, ol) { margin: 6px 0 8px; padding-inline-start: 1.35rem; }
 .tutor-response ul { list-style: disc; }
 .tutor-response ol { list-style: decimal; }
-.tutor-response h3, .tutor-response h4 { margin: 10px 0 6px; font-size: var(--fs-base); font-weight: var(--fw-semibold); }
+.tutor-response h3,
+.tutor-response h4,
+.tutor-response .md-heading-1,
+.tutor-response .md-heading-2 {
+  margin: 12px 0 6px;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  line-height: 1.42;
+  color: var(--text);
+}
+.tutor-response .md-heading-1 {
+  font-size: 15.5px;
+  font-weight: var(--fw-bold);
+}
+.tutor-response h4 {
+  font-size: var(--fs-sm);
+  color: var(--detail);
+}
+.tutor-response del {
+  text-decoration: line-through;
+  color: var(--muted);
+}
 .tutor-response blockquote {
   margin: 6px 0;
   padding-inline-start: 10px;
@@ -3165,7 +3217,59 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.tutor-response hr { margin: 12px 0; }
+.tutor-response hr {
+  margin: 12px 0;
+  border-color: var(--line);
+}
+.md-table-wrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 10px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.md-table-wrap > table {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  color: var(--text);
+}
+.md-table-wrap th,
+.md-table-wrap td {
+  padding: 7px 10px;
+  min-width: 72px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.md-table-wrap th:last-child,
+.md-table-wrap td:last-child {
+  border-right: 0;
+}
+.md-table-wrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+.md-table-wrap thead th {
+  background: var(--pane);
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.tutor-response .md-table-wrap {
+  margin: 8px 0;
+}
+.tutor-response .md-table-wrap :is(th, td) {
+  padding: 6px 8px;
+  min-width: 68px;
+}
 .tutor-reason { margin: 8px 0 4px; font-size: var(--fs-sm); color: var(--danger); }
 .tutor-empty { color: var(--detail); font-size: var(--fs-sm); margin: 4px 0; }
 .tutor-graph-prompts,

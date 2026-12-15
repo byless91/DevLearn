@@ -2111,3 +2111,139 @@ test("P25-B simulateProjectGuidance and dynamic system prompt cover static refer
   assert.ok(fullSys.includes("静默忽略"));
   assert.ok(fullSys.includes("<external_project_context>\n"));
 });
+
+test("P27-C: custom python_code 4-level coaching, transfer scaffold/fallback, and reading self_test_review", () => {
+  const customEx = {
+    kind: "python_code",
+    prompt: "实现 safe_sum(nums)，空列表返回 0。",
+    rationale: "优先处理空输入再求和。",
+    transferPrompt: "如果 nums 里有 None 会怎样？",
+    transferPoints: "会抛出 TypeError。",
+  };
+  const baseCustomCmd = {
+    v: 1,
+    type: "start",
+    runId: "p27c-1",
+    requestId: "req-p27c-1",
+    mode: "simulated",
+    exercise: false,
+    teachingStyle: "guided",
+    skillVersion: "1.1.0",
+    readOnlyCourse: true,
+    exerciseContext: customEx,
+    testSummary: "本步测试未通过（通过 1/2）；失败用例「test_empty」；详情：断言未通过",
+    context: {
+      project: "custom-course",
+      packVersion: "1.0.0",
+      workspace: "practice-a",
+      step: "safe-sum",
+      title: "安全求和",
+      objective: "处理空列表边界",
+      file: "reading.txt",
+      selection: "",
+      version: 1,
+    },
+    question: "帮我排查 test_empty",
+  };
+
+  // 1. 4-level progressive coaching produces distinct offline guidance & embeds <exercise_context> in dynamic prompt.
+  const levelOutputs = [];
+  for (const action of ["diagnose", "locate", "example", "suggest"]) {
+    const cmd = { ...baseCustomCmd, coachAction: action };
+    const sys = buildDynamicSystemPrompt(cmd);
+    assert.ok(sys.includes("<exercise_context>"));
+    assert.ok(sys.includes("禁止复述教材答案或给出可直接粘贴的完整解法"));
+    const out = simulateCourseGuidance(cmd).join("");
+    assert.ok(out.trim().length > 20);
+    levelOutputs.push(out);
+  }
+  assert.equal(new Set(levelOutputs).size, 4, "Each of the 4 coaching levels should produce distinct guidance");
+
+  // 2. Author-supplied transferPrompt / transferPoints & dynamic fallback when omitted.
+  const authoredTransferSys = buildDynamicSystemPrompt({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined });
+  assert.ok(authoredTransferSys.includes("如果 nums 里有 None 会怎样？"));
+  const authoredTransferOffline = simulateCourseGuidance({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined }).join("");
+  assert.ok(authoredTransferOffline.includes("如果 nums 里有 None 会怎样？"));
+
+  const fallbackCmd = {
+    ...baseCustomCmd,
+    coachAction: "transfer",
+    testSummary: undefined,
+    exerciseContext: { kind: "python_code", prompt: "实现 clamp(x, lo, hi)" },
+  };
+  const fallbackSys = buildDynamicSystemPrompt(fallbackCmd);
+  assert.ok(fallbackSys.includes("现场出 1 道单变量迁移情境预测题"));
+  const fallbackOffline = simulateCourseGuidance(fallbackCmd).join("");
+  assert.ok(fallbackOffline.includes("先预测一下"));
+
+  // 3. Reading self_test_review: dynamic prompt forbids verbatim answer reciting; offline never leaks answer.
+  const reviewCmd = {
+    ...baseCustomCmd,
+    coachAction: "self_test_review",
+    testSummary: undefined,
+    exerciseContext: {
+      kind: "short_answer",
+      prompt: "为什么需要 Non-Goals？",
+      answer: "INTERNAL_SECRET_REFERENCE_ANSWER_88",
+      rationale: "避免代理越界重构",
+    },
+    context: { ...baseCustomCmd.context, step: "spec-first", title: "规格先行" },
+    question: "可以防止 AI 顺手改别的模块",
+  };
+  const reviewSys = buildDynamicSystemPrompt(reviewCmd);
+  assert.ok(reviewSys.includes("<exercise_context>"));
+  assert.ok(reviewSys.includes("禁止直接照搬或背诵参考答案"));
+  assert.ok(reviewSys.includes("绝不宣称已自动标记章节完成"));
+  const reviewOffline = simulateCourseGuidance(reviewCmd).join("");
+  assert.ok(reviewOffline.includes("离线演示模式下不直接透露参考答案"));
+  assert.ok(!reviewOffline.includes("INTERNAL_SECRET_REFERENCE_ANSWER_88"));
+
+  // 4. Custom python_code chapter whose step ID collides with Mini Agent ("tools") MUST NOT hit Mini Agent clues/transfer.
+  const collisionCmd = {
+    ...baseCustomCmd,
+    context: {
+      ...baseCustomCmd.context,
+      project: "course-custom-collision",
+      step: "tools",
+      title: "自定义工具求和",
+    },
+    coachAction: "locate",
+  };
+  const collisionLocateSys = buildDynamicSystemPrompt(collisionCmd);
+  const collisionLocateOffline = simulateCourseGuidance(collisionCmd).join("");
+  assert.ok(!collisionLocateSys.includes("execute_tool"), "Custom course step 'tools' must not inherit Mini Agent execute_tool clues");
+  assert.ok(!collisionLocateOffline.includes("execute_tool"));
+  assert.ok(collisionLocateOffline.includes("对照题目说明与当前代码"));
+
+  const collisionTransferCmd = { ...collisionCmd, coachAction: "transfer", testSummary: undefined };
+  const collisionTransferSys = buildDynamicSystemPrompt(collisionTransferCmd);
+  const collisionTransferOffline = simulateCourseGuidance(collisionTransferCmd).join("");
+  assert.ok(collisionTransferSys.includes("如果 nums 里有 None 会怎样？"));
+  assert.ok(!collisionTransferSys.includes("to_int"), "Custom course step 'tools' must not inherit Mini Agent transfer question");
+  assert.ok(collisionTransferOffline.includes("如果 nums 里有 None 会怎样？"));
+  assert.ok(!collisionTransferOffline.includes("to_int"));
+});
+
+test("P27-B live fix: createProviderRuntime scales maxTokens to 8192 for 32K contextWindow", async () => {
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p27b-maxtokens-"));
+  try {
+    const { model } = await createProviderRuntime(root, {
+      runtimeKey: "p27b-local-maxtokens-token",
+      providerConfig: {
+        provider: "do-code",
+        baseUrl: "http://127.0.0.1:1/v1",
+        modelId: "deepseek-v4.1-flash",
+        contextWindow: 32768,
+        requiresApiKey: true,
+      },
+    });
+    assert.equal(model.maxTokens, 8192);
+    const written = JSON.parse(await readFile(join(root, "models.json"), "utf8"));
+    assert.equal(written.providers["do-code"].models[0].maxTokens, 8192);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

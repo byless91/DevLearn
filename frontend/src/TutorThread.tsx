@@ -1,13 +1,10 @@
 import { isValidElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import type { GraphMentorContext } from "./Graph";
+import { chatMarkdownComponents, chatMarkdownElements, markdownRemarkPlugins } from "./markdown";
 import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
-
-const tutorMarkdownElements = [
-  "p", "strong", "em", "code", "pre", "ul", "ol", "li", "blockquote", "h3", "h4", "br", "hr",
-];
 
 export type TutorReply = components["schemas"]["State"];
 export type TutorTurn = {
@@ -723,8 +720,9 @@ export function TutorThread({
               <Markdown
                 skipHtml
                 unwrapDisallowed
-                allowedElements={tutorMarkdownElements}
-                components={{ pre: TutorCodeBlock }}
+                remarkPlugins={markdownRemarkPlugins}
+                allowedElements={chatMarkdownElements}
+                components={{ ...chatMarkdownComponents, pre: TutorCodeBlock }}
               >
                 {visible.text}
               </Markdown>
