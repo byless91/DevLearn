@@ -139,3 +139,11 @@
 - **未验证项**：`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（按 Windows 8765 护栏跳过）；`.github/workflows/release.yml` 待推送 `v*` 标签或手动在 GitHub Actions 触发时做云端发版实测（其打包与零 PATH 冒烟脚本已在本地 Windows 环境实测通过）。
 - **独立复核验收建议**：**建议签核 P29**。
 - **用户签核**：2026-12-15 用户已签核 P29 并批准提交推送至 `origin/main`。
+
+---
+
+## 7. P29 追加修复记录（2026-12-16）：v1.0.0 发布冒烟的中文输出编码
+
+- **原因**：v1.0.0 标签触发的 `Release Portable Windows Bundle` #2（run 49582754901，2026-12-15T15:57:28Z）在前 11 步通过后，第 12 步 `Smoke-test unzipped portable bundle with zero system Python/Node PATH` 失败。英文 Windows runner 的管道 stdout 使用 cp1252，`backend/app/main.py:91` 的配对码 print 含中文，抛出 `UnicodeEncodeError: 'charmap' codec can't encode characters in position 9-15: character maps to <undefined>`，导致 app 启动失败；第 13-14 步（上传产物、创建 Release）因此被跳过，GitHub 上 0 个 Release。另两次手动运行 #1（49582072008）、#3（49587797202）也报同一错误。
+- **决定**：两层修复。`backend/app/main.py` 新增 `configure_redirected_stdio()`：仅对非 tty 的 `TextIOWrapper` 设置 `reconfigure(encoding="utf-8", errors=stream.errors)`，并在 `lifespan` 开头、配对码 print 前调用。`.github/workflows/release.yml` 的 `release-windows` job env 增加 `PYTHONUTF8: "1"`。`test/test_history.py` 新增 `test_app_lifespan_redirected_output_is_utf8`，以 `PYTHONIOENCODING=cp1252` 子进程进入 app lifespan 验证启动输出。
+- **复验**：聚焦测试 `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test/test_history.py -q -k "redirected_output_is_utf8"` → `2 passed, 11 deselected`；全量 `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q` → `139 passed, 2 skipped`（上一基线 138 passed, 2 skipped，净增 1 个测试）；workflow YAML 用 Node `yaml` 解析通过且 `release-windows.env.PYTHONUTF8 == "1"`。云端 v1.0.0 重跑复验见后续提交记录。

@@ -92,6 +92,38 @@ def test_maintenance_redirected_output_is_utf8(tmp_path, monkeypatch):
     assert "恢复须同时指定" in result.stderr.decode("utf-8")
 
 
+def test_app_lifespan_redirected_output_is_utf8(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = {
+        **os.environ,
+        "DEVLEARN_DATA_DIR": str(tmp_path / "profile"),
+        "DEVLEARN_NO_BROWSER": "1",
+        "PYTHONIOENCODING": "cp1252",
+    }
+    env.pop("PYTHONUTF8", None)
+    script = "\n".join([
+        "import asyncio",
+        "from backend.app.main import app",
+        "async def run():",
+        "    async with app.router.lifespan_context(app):",
+        "        print('APP_STARTED')",
+        "asyncio.run(run())",
+    ])
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert "一次性配对码" in result.stdout.decode("utf-8")
+
+
 def test_personal_backup_restore(tmp_path, monkeypatch):
     import subprocess
     import sys

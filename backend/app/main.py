@@ -1,12 +1,14 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from io import TextIOWrapper
 from pathlib import Path
 import hashlib
 import os
 import shutil
 import socket
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -43,6 +45,12 @@ from .zones import router as zone_router
 from .zone_bundles import router as zone_bundle_router
 from .project_sources import router as project_source_router
 from .knowledge_notes import resolve_node_study, router as knowledge_notes_router
+
+
+def configure_redirected_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
 
 
 def schedule_browser_open(
@@ -87,6 +95,7 @@ def schedule_browser_open(
 
 @asynccontextmanager
 async def lifespan(app):
+    configure_redirected_stdio()
     app.state.auth = Pairing()
     print(f"DevLearn 一次性配对码（5 分钟内有效） {app.state.auth.code}", flush=True)
     directory = Path(os.environ.get("DEVLEARN_DATA_DIR") or Path.home() / ".devlearn")
