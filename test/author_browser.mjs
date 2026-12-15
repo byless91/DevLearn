@@ -130,7 +130,9 @@ const visual = process.argv.includes("--visual");
 const workbenchBaseline = process.argv.includes("--workbench-baseline");
 const workbenchVisual = process.argv.includes("--workbench-visual");
 const data = await mkdtemp(join(tmpdir(), "devlearn-author-"));
-const screenshots = resolve(process.env.DEVLEARN_BROWSER_RESULT_DIR ?? "test-results/p8/author");
+const screenshots = resolve(
+  process.env.DEVLEARN_BROWSER_RESULT_DIR ?? (process.argv.includes("--p28") ? "test-results/p28-exec" : "test-results/p8/author"),
+);
 await mkdir(screenshots, { recursive: true });
 const browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--disable-background-networking"] });
 
@@ -469,6 +471,22 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p28")) {
+      await zoom.goto(service.base);
+      await button(zoom, "打开 loop.py").waitFor();
+      const railToggle = zoom.getByRole("button", { name: "收起目录栏", exact: true });
+      const rightToggle = zoom.getByRole("button", { name: "收起导师栏", exact: true });
+      await railToggle.waitFor();
+      await rightToggle.waitFor();
+      assert.deepEqual(
+        await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]),
+        [1.25, true],
+      );
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "p28-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      console.log("P28 Edge native 125% passed");
+      return;
+    }
     if (process.argv.includes("--p27")) {
       await zoom.goto(`${service.base}/#/zone/vibe-coding/course/vibe-coding-starter/spec-first`);
       await zoom.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true }).waitFor();
@@ -4295,10 +4313,185 @@ async function verifyP27(service) {
   }
 }
 
+async function verifyP28(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(10_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const shot = async (name) => {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflowed`);
+    await page.screenshot({ path: join(screenshots, `${name}.png`) });
+  };
+
+  // A1: Desktop 1440px collapse/expand, reload persistence, reset layout, 1280px shortcuts, unread dot.
+  await button(page, "打开 loop.py").waitFor();
+  const initialWidths = await page.evaluate(() => [
+    Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+    Math.round(document.querySelector(".mentor").getBoundingClientRect().width),
+  ]);
+  assert.ok(Math.abs(initialWidths[0] - 216) <= 2 && Math.abs(initialWidths[1] - 300) <= 2, JSON.stringify(initialWidths));
+  const collapseRailBtn = page.getByRole("button", { name: "收起目录栏", exact: true });
+  const collapseRightBtn = page.getByRole("button", { name: "收起导师栏", exact: true });
+  assert.equal(await collapseRailBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(await collapseRightBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(await button(page, "重置布局").count(), 0);
+
+  await collapseRailBtn.click();
+  await page.locator('.shell[data-rail-collapsed="true"]').waitFor();
+  assert.equal(await page.locator(".rail").isVisible(), false);
+  await page.getByRole("button", { name: "展开目录栏", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "展开目录栏", exact: true }).getAttribute("aria-pressed"), "false");
+
+  await collapseRightBtn.click();
+  await page.locator('.shell[data-rail-collapsed="true"][data-right-collapsed="true"]').waitFor();
+  assert.equal(await page.locator(".mentor").isVisible(), false);
+  await shot("p28-collapsed-focus-1440");
+
+  // Reload persistence: both panels remain collapsed after reload.
+  await page.reload();
+  await page.locator('.shell[data-rail-collapsed="true"][data-right-collapsed="true"]').waitFor();
+  assert.equal(await page.locator(".rail").isVisible(), false);
+  assert.equal(await page.locator(".mentor").isVisible(), false);
+
+  // Header reset button restores expanded panels and default widths.
+  await page.getByRole("button", { name: "重置布局", exact: true }).click();
+  await page.locator(".rail").waitFor({ state: "visible" });
+  await page.locator(".mentor").waitFor({ state: "visible" });
+  const resetWidths = await page.evaluate(() => [
+    Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+    Math.round(document.querySelector(".mentor").getBoundingClientRect().width),
+  ]);
+  assert.ok(Math.abs(resetWidths[0] - 216) <= 2 && Math.abs(resetWidths[1] - 300) <= 2, JSON.stringify(resetWidths));
+  assert.equal(await button(page, "重置布局").count(), 0);
+
+  // Desktop 1280px shortcuts: Alt+[, Alt+], Alt+/
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press("Alt+BracketLeft");
+  await page.locator('.shell[data-rail-collapsed="true"]').waitFor();
+  await page.keyboard.press("Alt+BracketLeft");
+  await page.locator(".rail").waitFor({ state: "visible" });
+  await page.keyboard.press("Alt+BracketRight");
+  await page.locator('.shell[data-right-collapsed="true"]').waitFor();
+  await shot("p28-right-collapsed-1280");
+
+  await page.keyboard.press("Alt+Slash");
+  await page.locator(".mentor").waitFor({ state: "visible" });
+  const composerEl = await page.getByLabel("导师问题").elementHandle();
+  await page.waitForFunction((el) => el === document.activeElement, composerEl);
+
+  // Collapsed right-tutor unread dot when a reply finishes in background.
+  await page.getByLabel("导师问题").fill("请简短总结这一步的核心目标");
+  await page.getByRole("button", { name: "发送提问", exact: true }).click();
+  await page.keyboard.press("Alt+BracketRight");
+  await page.locator('.shell[data-right-collapsed="true"]').waitFor();
+  await page.locator(".header-layout-unread").waitFor({ state: "visible", timeout: 15_000 });
+  await page.getByRole("button", { name: "展开导师栏", exact: true }).click();
+  await page.locator(".mentor").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".header-layout-unread").count(), 0);
+
+  // Verify right-tutor toggle is absent on Graph and Content views.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "课程与内容").click();
+  await page.getByRole("heading", { name: "课程与内容", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /目录栏/ }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: /导师栏/ }).count(), 0);
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /目录栏/ }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: /导师栏/ }).count(), 0);
+  await button(page, "返回课程").click();
+  await button(page, "打开 loop.py").waitFor();
+
+  // A2: Multi-file local project reading preview selective checkboxes.
+  const selectiveDir = join(data, "p28-selective-project");
+  await mkdir(join(selectiveDir, "src"), { recursive: true });
+  await writeFile(join(selectiveDir, "README.md"), "# Selective Project\nArchitecture overview.\n".padEnd(1100));
+  await writeFile(join(selectiveDir, "package.json"), '{"name":"selective-project","version":"1.0.0"}\n'.padEnd(900));
+  await writeFile(join(selectiveDir, "src", "main.py"), "def main():\n    return 'ok'\n".padEnd(1300));
+
+  const projectTrigger = page.getByRole("button", { name: /^项目读码/ });
+  await projectTrigger.click();
+  const digestPanel = page.getByRole("region", { name: "Agent 项目读码" });
+  await button(digestPanel, "本机目录").click();
+  await digestPanel.getByLabel("本机只读目录路径").fill(selectiveDir);
+  await button(digestPanel, "确认读取").click();
+  const candidate = digestPanel.locator(".candidate");
+  await candidate.getByRole("heading", { name: "项目预览" }).waitFor();
+  assert.match(await candidate.innerText(), /已选 3 \/ 3 个文件/);
+
+  const pkgCheck = candidate.getByLabel("选择文件 package.json");
+  const readmeCheck = candidate.getByLabel("选择文件 README.md");
+  const mainCheck = candidate.getByLabel("选择文件 src/main.py");
+  await pkgCheck.uncheck();
+  assert.match(await candidate.innerText(), /已选 2 \/ 3 个文件/);
+  await button(candidate, "全选").waitFor();
+  await shot("p28-selective-preview-1440");
+
+  // Uncheck remaining files -> 0 selected disables Apply and shows hint.
+  await readmeCheck.uncheck();
+  await mainCheck.uncheck();
+  assert.match(await candidate.innerText(), /已选 0 \/ 3 个文件/);
+  await candidate.getByText("请至少保留 1 个文件", { exact: true }).waitFor();
+  assert.equal(await button(candidate, "使用此项目").isDisabled(), true);
+
+  // Restore all, then uncheck package.json and apply subset.
+  await button(candidate, "全选").click();
+  assert.equal(await button(candidate, "使用此项目").isDisabled(), false);
+  await pkgCheck.uncheck();
+  await button(candidate, "使用此项目").click();
+  await digestPanel.getByText(/2 个文件/).waitFor();
+  const savedDigest = await page.evaluate(async () => (await fetch("/api/projects/mini-agent/digest")).json());
+  assert.deepEqual(savedDigest.files.map((item) => item.path), ["README.md", "src/main.py"]);
+  assert.equal(savedDigest.target, null);
+
+  // A3: Real learning evidence on Knowledge Node & Graph Detail.
+  await button(page, "标记完成").click();
+  await button(page, "已完成").waitFor();
+
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  const resultsDetails = page.locator(".graph-results");
+  await resultsDetails.locator("summary").click();
+  await resultsDetails.getByRole("button", { name: "Agent Loop", exact: true }).click();
+  const graphDrawer = page.getByRole("region", { name: "图谱详情" });
+  await graphDrawer.getByText("关联章节 1 / 3 已完成", { exact: true }).waitFor();
+  assert.equal(await graphDrawer.locator('.graph-lessons button[data-completed="true"]').count(), 1);
+  await shot("p28-graph-evidence-1440");
+
+  await button(graphDrawer, "打开知识点学习").click();
+  const nodeMain = page.getByRole("region", { name: "知识点学习：Agent Loop" });
+  await nodeMain.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  const evidenceStrip = nodeMain.locator(".node-evidence-strip");
+  await evidenceStrip.getByText("关联章节 1 / 3 已完成", { exact: true }).waitFor();
+  assert.equal(await evidenceStrip.getByText("已记个人笔记", { exact: true }).count(), 0);
+  const nodeRail = page.getByRole("region", { name: "知识点导航" });
+  await nodeRail.getByText("关联课程（1 / 3 已完成）", { exact: true }).waitFor();
+  assert.equal(await nodeRail.locator('.node-rail-lesson[data-completed="true"]').count(), 1);
+
+  // Save a personal note and verify real evidence updates immediately.
+  await nodeMain.getByRole("tab", { name: "我的笔记" }).click();
+  await button(nodeMain, "编辑笔记").click();
+  await nodeMain.getByLabel("笔记正文").fill("Agent Loop 核心：先追加消息，再循环判断工具调用直到结束。");
+  await button(nodeMain, "保存笔记").click();
+  await evidenceStrip.getByText("已记个人笔记", { exact: true }).waitFor();
+  await evidenceStrip.getByText("关联章节 1 / 3 已完成", { exact: true }).waitFor();
+  await shot("p28-node-evidence-1440");
+
+  // Unlinked node without notes or mastery must not render an empty evidence strip.
+  await page.goto(`${service.base}/#/zone/agent-development/node/agent-development/python`);
+  const pythonMain = page.getByRole("region", { name: "知识点学习：Python" });
+  await pythonMain.getByRole("heading", { name: "Python", exact: true, level: 1 }).waitFor();
+  assert.equal(await pythonMain.locator(".node-evidence-strip").count(), 0);
+
+  await verifyNativeZoom(page, service);
+  await page.context().close();
+  console.log("P28-A full browser E2E passed", service.base);
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p27")) await verifyP27(service);
+  if (process.argv.includes("--p28")) await verifyP28(service);
+  else if (process.argv.includes("--p27")) await verifyP27(service);
   else if (process.argv.includes("--p26")) await verifyP26Notes(service);
   else if (process.argv.includes("--p23")) await verifyProjectReading(service);
   else if (process.argv.includes("--p22")) await verifyCoaching(service);

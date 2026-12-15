@@ -3469,6 +3469,21 @@
           "token": {
             "type": "string",
             "title": "Token"
+          },
+          "selectedPaths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selectedpaths"
           }
         },
         "additionalProperties": false,
@@ -5687,6 +5702,11 @@
           "packVersion": {
             "type": "string",
             "title": "Packversion"
+          },
+          "completed": {
+            "type": "boolean",
+            "title": "Completed",
+            "default": false
           }
         },
         "type": "object",

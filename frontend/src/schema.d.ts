@@ -1176,6 +1176,8 @@ export interface components {
             readId: string;
             /** Token */
             token: string;
+            /** Selectedpaths */
+            selectedPaths?: string[] | null;
         };
         /** ApprovalRequest */
         ApprovalRequest: {
@@ -1980,6 +1982,11 @@ export interface components {
             projectTitle: string;
             /** Packversion */
             packVersion: string;
+            /**
+             * Completed
+             * @default false
+             */
+            completed: boolean;
         };
         /** Metrics */
         Metrics: {

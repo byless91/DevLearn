@@ -202,6 +202,7 @@ class LessonLink(BaseModel):
     project: str
     projectTitle: str
     packVersion: str
+    completed: bool = False
 
 
 class GraphView(BaseModel):
@@ -278,6 +279,7 @@ def graph_view(
     locked_edge_ids: list[str] | None = None,
 ) -> GraphView:
     links: dict[str, list[LessonLink]] = {node.id: [] for node in pack.nodes}
+    completed_set = completed or set()
     for course in courses:
         project = course.id
         bound_nodes = {node.id for node in pack.nodes if node.projectId == project}
@@ -288,6 +290,7 @@ def graph_view(
                 project=project,
                 projectTitle=course.title,
                 packVersion=course.version,
+                completed=(project, lesson.id) in completed_set,
             )
             local = course.knowledgePack == pack_id and course.knowledgeVersion == pack.version
             node_ids = set(lesson.knowledgeIds) if local else set()

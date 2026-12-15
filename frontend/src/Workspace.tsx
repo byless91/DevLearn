@@ -36,6 +36,7 @@ import type { components } from "./schema";
 const builtin = "mini-agent";
 const defaultZone = "agent-development";
 const zoneStorageKey = "devlearn.activeZone";
+const layoutStorageKey = "devlearn.layout";
 type WorkspaceId = string;
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
@@ -54,6 +55,50 @@ const CENTER_MIN = 380;
 const clampWidth = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
 const rightMaxFor = (viewportWidth: number, railWidth: number) =>
   Math.max(RIGHT_MIN, Math.min(RIGHT_MAX_CEIL, Math.floor(viewportWidth * 0.52), viewportWidth - railWidth - CENTER_MIN));
+
+interface StoredLayout {
+  rail: number;
+  right: number;
+  railCollapsed: boolean;
+  rightCollapsed: boolean;
+}
+
+const DEFAULT_LAYOUT: StoredLayout = {
+  rail: RAIL_DEFAULT,
+  right: RIGHT_DEFAULT,
+  railCollapsed: false,
+  rightCollapsed: false,
+};
+
+function readStoredLayout(viewportWidth: number): StoredLayout {
+  try {
+    const raw = localStorage.getItem(layoutStorageKey);
+    if (!raw) return DEFAULT_LAYOUT;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return DEFAULT_LAYOUT;
+    const data = parsed as Record<string, unknown>;
+    const railCollapsed = data.railCollapsed === true;
+    const rightCollapsed = data.rightCollapsed === true;
+    const rail = typeof data.rail === "number" && Number.isFinite(data.rail)
+      ? clampWidth(data.rail, RAIL_MIN, RAIL_MAX)
+      : RAIL_DEFAULT;
+    const maxRight = viewportWidth > 850 ? rightMaxFor(viewportWidth, railCollapsed ? 0 : rail) : RIGHT_MAX_CEIL;
+    const right = typeof data.right === "number" && Number.isFinite(data.right)
+      ? clampWidth(data.right, RIGHT_MIN, maxRight)
+      : RIGHT_DEFAULT;
+    return { rail, right, railCollapsed, rightCollapsed };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
+function writeStoredLayout(layout: StoredLayout) {
+  try {
+    localStorage.setItem(layoutStorageKey, JSON.stringify(layout));
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
 
 function readStoredZone(): string {
   try {
@@ -178,6 +223,7 @@ export function Workspace() {
   const tutor = useRef<TutorControls>(null);
   const [tutorBusy, setTutorBusy] = useState(false);
   const [tutorUnread, setTutorUnread] = useState(false);
+  const [tutorCollapsedUnread, setTutorCollapsedUnread] = useState(false);
   const [panel, setPanel] = useState("学习");
   const panelRef = useRef(panel);
   panelRef.current = panel;
@@ -198,10 +244,23 @@ export function Workspace() {
   const buffers = useRef(new Map<string, Draft>());
   const positions = useRef(new Map<string, { step: Step; workspace: WorkspaceId; tab: LessonTab }>());
   const previews = useRef(new Map<string, Draft>());
-  const [rail, setRail] = useState(RAIL_DEFAULT);
-  const [right, setRight] = useState(RIGHT_DEFAULT);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
-  const rightMax = viewportWidth > 850 ? rightMaxFor(viewportWidth, rail) : RIGHT_MAX_CEIL;
+  const [initialLayout] = useState(() => readStoredLayout(viewportWidth));
+  const [rail, setRail] = useState(initialLayout.rail);
+  const [right, setRight] = useState(initialLayout.right);
+  const [railCollapsed, setRailCollapsed] = useState(initialLayout.railCollapsed);
+  const [rightCollapsed, setRightCollapsed] = useState(initialLayout.rightCollapsed);
+  const tutorRailApplicable = !contentVisible && !graphVisible;
+  const railCollapsedRef = useRef(railCollapsed);
+  railCollapsedRef.current = railCollapsed;
+  const rightCollapsedRef = useRef(rightCollapsed);
+  rightCollapsedRef.current = rightCollapsed;
+  const viewportWidthRef = useRef(viewportWidth);
+  viewportWidthRef.current = viewportWidth;
+  const tutorRailApplicableRef = useRef(tutorRailApplicable);
+  tutorRailApplicableRef.current = tutorRailApplicable;
+  const rightMax = viewportWidth > 850 ? rightMaxFor(viewportWidth, railCollapsed ? 0 : rail) : RIGHT_MAX_CEIL;
+  const hasCustomLayout = rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT || railCollapsed || rightCollapsed;
   const [layoutResetNotice, setLayoutResetNotice] = useState("");
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
@@ -268,8 +327,16 @@ export function Workspace() {
     }
   }, [plainReading, tab, navigate]);
   useEffect(() => {
-    if (rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) setLayoutResetNotice("");
-  }, [rail, right]);
+    if (!rightCollapsed || !tutorRailApplicable || viewportWidth <= 850) {
+      setTutorCollapsedUnread(false);
+    }
+  }, [rightCollapsed, tutorRailApplicable, viewportWidth]);
+  useEffect(() => {
+    writeStoredLayout({ rail, right, railCollapsed, rightCollapsed });
+  }, [rail, right, railCollapsed, rightCollapsed]);
+  useEffect(() => {
+    if (hasCustomLayout) setLayoutResetNotice("");
+  }, [hasCustomLayout]);
   useEffect(() => {
     const onResize = () => {
       const nextWidth = window.innerWidth;
@@ -277,7 +344,8 @@ export function Workspace() {
       if (nextWidth <= 850) return;
       setRail((currentRail) => {
         const clampedRail = clampWidth(currentRail, RAIL_MIN, RAIL_MAX);
-        setRight((currentRight) => clampWidth(currentRight, RIGHT_MIN, rightMaxFor(nextWidth, clampedRail)));
+        const effectiveRail = railCollapsedRef.current ? 0 : clampedRail;
+        setRight((currentRight) => clampWidth(currentRight, RIGHT_MIN, rightMaxFor(nextWidth, effectiveRail)));
         return clampedRail;
       });
     };
@@ -293,6 +361,35 @@ export function Workspace() {
     const timer = window.setTimeout(() => setLayoutResetNotice(""), 3500);
     return () => window.clearTimeout(timer);
   }, [layoutResetNotice]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (author || route.kind === "author") return;
+      if (viewportWidthRef.current <= 850) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (settingsOpen || bindingForm || zoneDialogOpen || Boolean(exportZoneId) || confirming) return;
+      if (event.code === "BracketLeft") {
+        event.preventDefault();
+        setRailCollapsed((value) => !value);
+      } else if (event.code === "BracketRight" && tutorRailApplicableRef.current) {
+        event.preventDefault();
+        setRightCollapsed((value) => !value);
+      } else if (event.code === "Slash") {
+        if (tutorRailApplicableRef.current) {
+          event.preventDefault();
+          setRightCollapsed(false);
+          setPanel("导师");
+          requestAnimationFrame(() => tutor.current?.focusInput());
+        } else if (graphVisible && graphTutorOpen) {
+          event.preventDefault();
+          setPanel("导师");
+          requestAnimationFrame(() => tutor.current?.focusInput());
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [author, route.kind, settingsOpen, bindingForm, zoneDialogOpen, exportZoneId, confirming, graphVisible, graphTutorOpen]);
 
   async function refreshPacks() {
     const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
@@ -1584,6 +1681,15 @@ export function Workspace() {
     }
   }
 
+  function resetLayout() {
+    setRail(RAIL_DEFAULT);
+    setRight(RIGHT_DEFAULT);
+    setRailCollapsed(false);
+    setRightCollapsed(false);
+    writeStoredLayout(DEFAULT_LAYOUT);
+    setLayoutResetNotice("已恢复默认布局。");
+  }
+
   function quoteToTutor(snippet: string) {
     const trimmed = snippet.trim().slice(0, 1200);
     if (!trimmed) return;
@@ -1593,11 +1699,13 @@ export function Workspace() {
       version: buffers.current.get(scope)?.version ?? 1,
       source: "reading",
     });
+    if (tutorRailApplicable) setRightCollapsed(false);
     setPanel("导师");
     requestAnimationFrame(() => tutor.current?.focusInput());
   }
 
   function focusTutorInput() {
+    if (tutorRailApplicable) setRightCollapsed(false);
     setPanel("导师");
     tutor.current?.focusInput();
     requestAnimationFrame(() => tutor.current?.focusInput());
@@ -1605,7 +1713,10 @@ export function Workspace() {
 
   function referenceProjectFile(filePath: string): ProjectFileAttachResult {
     const result = tutor.current?.attachProjectFile(filePath) ?? "unavailable";
-    if (result !== "unavailable") setPanel("导师");
+    if (result !== "unavailable") {
+      if (tutorRailApplicable) setRightCollapsed(false);
+      setPanel("导师");
+    }
     return result;
   }
 
@@ -1640,13 +1751,66 @@ export function Workspace() {
     </div>
   ) : null;
 
+  const layoutControls = (
+    <div className="header-layout-controls" role="group" aria-label="工作台栏位控制">
+      <button
+        type="button"
+        className="header-layout-btn"
+        aria-label={railCollapsed ? "展开目录栏" : "收起目录栏"}
+        title={railCollapsed ? "展开目录栏 (Alt+[)" : "收起目录栏 (Alt+[)"}
+        aria-pressed={!railCollapsed}
+        onClick={() => setRailCollapsed((value) => !value)}
+      >
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+          {!railCollapsed && <rect x="3.2" y="4.2" width="4.3" height="11.6" rx="1.2" fill="currentColor" fillOpacity="0.18" stroke="none" />}
+          <path d="M7.5 3.5v13" />
+        </svg>
+      </button>
+      {tutorRailApplicable && (
+        <button
+          type="button"
+          className="header-layout-btn"
+          aria-label={rightCollapsed ? "展开导师栏" : "收起导师栏"}
+          title={rightCollapsed ? "展开导师栏 (Alt+])" : "收起导师栏 (Alt+])"}
+          aria-pressed={!rightCollapsed}
+          onClick={() => setRightCollapsed((value) => !value)}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+            {!rightCollapsed && <rect x="12.5" y="4.2" width="4.3" height="11.6" rx="1.2" fill="currentColor" fillOpacity="0.18" stroke="none" />}
+            <path d="M12.5 3.5v13" />
+          </svg>
+          {rightCollapsed && tutorCollapsedUnread && <span className="header-layout-unread" aria-hidden="true" />}
+        </button>
+      )}
+      {railCollapsed && (
+        <button
+          type="button"
+          className="header-layout-btn header-layout-reset"
+          aria-label="重置布局"
+          title="重置布局"
+          onClick={resetLayout}
+        >
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4.5 10a5.5 5.5 0 1 0 1.4-3.7L4 8" />
+            <path d="M4 4.2V8h3.8" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+
   return (<>
     <div className="shell" hidden={Boolean(author) || route.kind === "author"} data-view={shellView}
+      data-rail-collapsed={railCollapsed ? "true" : undefined}
+      data-right-collapsed={tutorRailApplicable && rightCollapsed ? "true" : undefined}
       data-resizing={resizing ? "true" : undefined}
       style={{ "--left": rail + "px", "--right": right + "px" } as React.CSSProperties}>
       <AppHeader
         zoneSlot={zoneSwitcher}
         contextLabel={headerContext}
+        rightSlot={layoutControls}
         actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
         actionRef={contentVisible ? contentBack : undefined}
         onAction={contentVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? () => requestLeave(returnToGraphFromNode) : undefined}
@@ -1759,17 +1923,13 @@ export function Workspace() {
             </svg>
             <span>导师设置</span>
           </button>
-          {(rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT || layoutResetNotice) && (
+          {((!railCollapsed && hasCustomLayout) || layoutResetNotice) && (
             <div className="rail-layout-footer">
-              {(rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT) && (
+              {!railCollapsed && hasCustomLayout && (
                 <button
                   type="button"
                   className="rail-reset-layout"
-                  onClick={() => {
-                    setRail(RAIL_DEFAULT);
-                    setRight(RIGHT_DEFAULT);
-                    setLayoutResetNotice("已恢复默认栏宽。");
-                  }}
+                  onClick={resetLayout}
                 >
                   重置布局
                 </button>
@@ -1961,14 +2121,17 @@ export function Workspace() {
             onShowGraph={(id, pack) => showGraph(id, pack)}
             onOpenNodeStudy={openNodeStudy}
             onTransfer={() => {
+              setRightCollapsed(false);
               setPanel("导师");
               tutor.current?.transfer();
             }}
             onReviewSelfTest={(attempt) => {
+              setRightCollapsed(false);
               setPanel("导师");
               tutor.current?.reviewSelfTest(attempt);
             }}
             onAskTutor={(result, item) => {
+              setRightCollapsed(false);
               setPanel("导师");
               tutor.current?.ask(result, item);
             }}
@@ -2056,7 +2219,12 @@ export function Workspace() {
             });
           }}
           onCompleted={(context) => updateProgress(context.project, context.workspace, context.step, context.packVersion, "learning")}
-          onReplyArrived={() => { if (panelRef.current !== "导师") setTutorUnread(true); }} />
+          onReplyArrived={() => {
+            if (panelRef.current !== "导师") setTutorUnread(true);
+            if (viewportWidthRef.current > 850 && tutorRailApplicableRef.current && rightCollapsedRef.current) {
+              setTutorCollapsedUnread(true);
+            }
+          }} />
       </div>
       </div>
       <BindingDialog

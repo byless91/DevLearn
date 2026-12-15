@@ -829,3 +829,96 @@ def test_doc_source_preview_apply_replace_cancel_and_tutor_reference(tmp_path, m
         reloaded = client.get(path).json()
         assert reloaded["sourceType"] == "doc"
         assert reloaded["files"][0]["path"] == "docs.python.org/3/library/asyncio.md"
+
+
+def test_preview_apply_selective_paths_validation_recovery_and_target_semantics(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    sample = tmp_path / "selective-repo"
+    (sample / "src").mkdir(parents=True)
+    (sample / "README.md").write_text("# Selective Repo\nOverview.\n", encoding="utf-8")
+    (sample / "package.json").write_text('{"name":"selective-repo"}\n', encoding="utf-8")
+    (sample / "src" / "main.py").write_text("def run():\n    return 42\n", encoding="utf-8")
+
+    path = "/api/projects/vibe-coding-starter/digest"
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        read_id = str(uuid.uuid4())
+        preview_resp = client.post(
+            path + "/preview",
+            json={"readId": read_id, "kind": "local", "target": str(sample), "expected": None},
+        )
+        assert preview_resp.status_code == 200, preview_resp.text
+        preview_data = preview_resp.json()
+        token = preview_data["token"]
+        assert [f["path"] for f in preview_data["files"]] == ["README.md", "package.json", "src/main.py"]
+
+        # 1. Empty selectedPaths returns 422 and preserves pending preview.
+        empty_resp = client.post(
+            path + "/apply",
+            json={"readId": read_id, "token": token, "selectedPaths": []},
+        )
+        assert empty_resp.status_code == 422
+        assert "请至少保留 1 个文件" in empty_resp.json()["detail"]
+
+        # 2. Unknown or traversal path returns 422 and preserves pending preview.
+        unknown_resp = client.post(
+            path + "/apply",
+            json={"readId": read_id, "token": token, "selectedPaths": ["README.md", "src/missing.py"]},
+        )
+        assert unknown_resp.status_code == 422
+        assert "不在当前预览清单中" in unknown_resp.json()["detail"]
+
+        bad_path_resp = client.post(
+            path + "/apply",
+            json={"readId": read_id, "token": token, "selectedPaths": ["../escape.txt"]},
+        )
+        assert bad_path_resp.status_code == 422
+
+        # 3. Retry with valid subset (with duplicate & out-of-order) succeeds using the same pending preview.
+        subset_resp = client.post(
+            path + "/apply",
+            json={"readId": read_id, "token": token, "selectedPaths": ["src/main.py", "README.md", "README.md"]},
+        )
+        assert subset_resp.status_code == 200, subset_resp.text
+        subset_digest = subset_resp.json()
+        assert [f["path"] for f in subset_digest["files"]] == ["README.md", "src/main.py"]
+        expected_bytes = sum(f["bytes"] for f in preview_data["files"] if f["path"] in {"README.md", "src/main.py"})
+        assert subset_digest["totalBytes"] == expected_bytes
+        assert subset_digest["target"] is None
+        assert client.get(path).json() == subset_digest
+
+        # 4. Selecting all previewed files keeps target for resync.
+        read_id_all = str(uuid.uuid4())
+        preview_all = client.post(
+            path + "/preview",
+            json={"readId": read_id_all, "kind": "local", "target": str(sample), "expected": subset_digest["fetchedAt"]},
+        )
+        assert preview_all.status_code == 200, preview_all.text
+        all_resp = client.post(
+            path + "/apply",
+            json={
+                "readId": read_id_all,
+                "token": preview_all.json()["token"],
+                "selectedPaths": ["README.md", "package.json", "src/main.py"],
+            },
+        )
+        assert all_resp.status_code == 200, all_resp.text
+        all_digest = all_resp.json()
+        assert [f["path"] for f in all_digest["files"]] == ["README.md", "package.json", "src/main.py"]
+        assert all_digest["target"] == str(sample)
+
+        # 5. Omitted selectedPaths remains 100% backward compatible.
+        read_id_compat = str(uuid.uuid4())
+        preview_compat = client.post(
+            path + "/preview",
+            json={"readId": read_id_compat, "kind": "local", "target": str(sample), "expected": all_digest["fetchedAt"]},
+        )
+        assert preview_compat.status_code == 200, preview_compat.text
+        compat_resp = client.post(
+            path + "/apply",
+            json={"readId": read_id_compat, "token": preview_compat.json()["token"]},
+        )
+        assert compat_resp.status_code == 200, compat_resp.text
+        compat_digest = compat_resp.json()
+        assert [f["path"] for f in compat_digest["files"]] == ["README.md", "package.json", "src/main.py"]
+        assert compat_digest["target"] == str(sample)

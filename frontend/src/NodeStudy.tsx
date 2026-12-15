@@ -86,25 +86,37 @@ export function NodeStudyRail({
             </div>
           )}
 
-          {node.lessons.length > 0 && (
-            <div className="node-rail-group">
-              <h3>关联课程（{node.lessons.length}）</h3>
-              <ul className="node-rail-list" aria-label="关联课程">
-                {node.lessons.map((lesson) => (
-                  <li key={`${lesson.project}/${lesson.id}`}>
-                    <button
-                      type="button"
-                      className="node-rail-lesson"
-                      onClick={() => onOpenLesson(lesson.id, lesson.project, lesson.packVersion)}
-                    >
-                      <span>{lesson.title}</span>
-                      <small>{lesson.projectTitle}</small>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {node.lessons.length > 0 && (() => {
+            const completedCount = node.lessons.filter((lesson) => lesson.completed).length;
+            return (
+              <div className="node-rail-group">
+                <h3>
+                  {completedCount > 0
+                    ? `关联课程（${completedCount} / ${node.lessons.length} 已完成）`
+                    : `关联课程（${node.lessons.length}）`}
+                </h3>
+                <ul className="node-rail-list" aria-label="关联课程">
+                  {node.lessons.map((lesson) => (
+                    <li key={`${lesson.project}/${lesson.id}`}>
+                      <button
+                        type="button"
+                        className={"node-rail-lesson" + (lesson.completed ? " is-completed" : "")}
+                        data-completed={lesson.completed ? "true" : undefined}
+                        aria-description={lesson.completed ? "已完成" : undefined}
+                        onClick={() => onOpenLesson(lesson.id, lesson.project, lesson.packVersion)}
+                      >
+                        <span className="node-rail-lesson-title">
+                          <span>{lesson.title}</span>
+                          {lesson.completed && <span className="node-lesson-done" aria-hidden="true">✓ 已完成</span>}
+                        </span>
+                        <small>{lesson.projectTitle}</small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
         </>
       ) : null}
     </section>
@@ -391,6 +403,9 @@ export function NodeStudyMain({
   );
 
   const hasPersonalNotes = Boolean(node.personal.markdown.trim() || node.personal.resources.length > 0);
+  const totalLessons = node.lessons.length;
+  const completedLessons = node.lessons.filter((lesson) => lesson.completed).length;
+  const showEvidence = totalLessons > 0 || hasPersonalNotes || node.mastered || node.courseMastered;
 
   return (
     <section className="node-study" aria-label={`知识点学习：${node.title}`}>
@@ -436,6 +451,32 @@ export function NodeStudyMain({
         </div>
         <h1>{node.title}</h1>
         <p className="chapter-objective"><strong>核心简介</strong>{node.summary}</p>
+        {showEvidence && (
+          <div className="node-evidence-strip" role="group" aria-label="学习记录">
+            {totalLessons > 0 && (
+              <span
+                className={"node-evidence-chip" + (completedLessons === totalLessons ? " is-complete" : "")}
+                data-evidence="lessons"
+              >
+                关联章节 {completedLessons} / {totalLessons} 已完成
+              </span>
+            )}
+            {hasPersonalNotes && (
+              <span className="node-evidence-chip is-noted" data-evidence="notes">
+                已记个人笔记
+              </span>
+            )}
+            {node.mastered ? (
+              <span className="node-evidence-chip is-mastered" data-evidence="mastery">
+                已标记已学
+              </span>
+            ) : node.courseMastered ? (
+              <span className="node-evidence-chip is-mastered" data-evidence="mastery">
+                关联课程已学完
+              </span>
+            ) : null}
+          </div>
+        )}
       </header>
 
       {confirmingReset && node.hasOverride && !editing && (

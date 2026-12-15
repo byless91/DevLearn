@@ -416,6 +416,8 @@ export function Graph({
   const selectedCourseMastered = Boolean(node && courseMasteredIds.has(node.id));
   const selectedMastered = selectedManualMastered || selectedCourseMastered;
   const selectedNoted = Boolean(node && notedIds.has(node.id));
+  const selectedLessons = node ? (data.lessons[node.id] ?? []) : [];
+  const completedSelectedLessons = selectedLessons.filter((lesson) => lesson.completed).length;
   const current = node && edges.find((edge) => edge.id === relation);
   const editorVisible = Boolean(data.editable && editing && !tagsOpen);
   const detailVisible = Boolean(editorVisible || (matches.length > 0 && !tagsOpen && detailOpen && node));
@@ -1217,8 +1219,16 @@ export function Graph({
             </button>
           </header>
           <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
-          {(selectedMastered || selectedNoted) && (
+          {(selectedMastered || selectedNoted || selectedLessons.length > 0) && (
             <div className="graph-detail-badges" role="group" aria-label="知识点学习状态">
+              {selectedLessons.length > 0 && (
+                <span
+                  className={"graph-status-badge is-lessons" + (completedSelectedLessons === selectedLessons.length ? " is-complete" : "")}
+                  data-lessons-progress={`${completedSelectedLessons}/${selectedLessons.length}`}
+                >
+                  关联章节 {completedSelectedLessons} / {selectedLessons.length} 已完成
+                </span>
+              )}
               {selectedMastered && (
                 <span className="graph-status-badge is-mastered" data-mastered="true">
                   {selectedManualMastered ? "✓ 已学" : "✓ 已学（课程达成）"}
@@ -1247,10 +1257,17 @@ export function Graph({
             <button onClick={() => setTagsRetry((value) => value + 1)}>重新加载标签</button>
           </div>}
           <div className="actions graph-lessons">
-            {data.lessons[node.id]?.map((lesson) =>
-              <button key={lesson.project + "/" + lesson.id}
-                onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}>
-                {lesson.projectTitle}／学习：{lesson.title}
+            {selectedLessons.map((lesson) =>
+              <button
+                key={lesson.project + "/" + lesson.id}
+                className={lesson.completed ? "is-completed" : undefined}
+                data-completed={lesson.completed ? "true" : undefined}
+                title={lesson.completed ? "已完成该章节" : undefined}
+                aria-description={lesson.completed ? "已完成" : undefined}
+                onClick={() => open(lesson.id, lesson.project, lesson.packVersion)}
+              >
+                {lesson.completed && <span className="graph-lesson-done" aria-hidden="true">✓</span>}
+                <span>{lesson.projectTitle}／学习：{lesson.title}</span>
               </button>)}
           </div>
           {(node.evidence?.length ?? 0) > 0 && (

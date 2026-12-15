@@ -206,3 +206,52 @@ def test_tags_migrate_v5_and_keep_same_node_ids_separate_after_restart(tmp_path,
     with sqlite3.connect(profile / "learning.db") as db:
         assert db.execute("PRAGMA user_version").fetchone() == (14,)
         assert db.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
+
+
+def test_lesson_link_completed_reflects_progress_in_graph_and_node_study(client):
+    graph_before = client.get("/api/knowledge/graph").json()
+    loop_before = graph_before["lessons"]["loop"]
+    assert [(item["id"], item["completed"]) for item in loop_before] == [
+        ("messages", False),
+        ("loop", False),
+        ("tools", False),
+    ]
+    node_before = client.get("/api/knowledge/nodes/agent-development/loop").json()
+    assert [(item["id"], item["completed"]) for item in node_before["lessons"]] == [
+        ("messages", False),
+        ("loop", False),
+        ("tools", False),
+    ]
+
+    assert client.post(
+        "/api/progress",
+        json={"workspace": "practice-a", "step": "messages", "packVersion": "1.0.0"},
+    ).status_code == 200
+
+    graph_partial = client.get("/api/knowledge/graph").json()
+    assert [(item["id"], item["completed"]) for item in graph_partial["lessons"]["loop"]] == [
+        ("messages", True),
+        ("loop", False),
+        ("tools", False),
+    ]
+    assert "loop" not in graph_partial["courseMasteredNodeIds"]
+    node_partial = client.get("/api/knowledge/nodes/agent-development/loop").json()
+    assert [(item["id"], item["completed"]) for item in node_partial["lessons"]] == [
+        ("messages", True),
+        ("loop", False),
+        ("tools", False),
+    ]
+    assert node_partial["courseMastered"] is False
+
+    for step_id in ("loop", "tools"):
+        assert client.post(
+            "/api/progress",
+            json={"workspace": "practice-a", "step": step_id, "packVersion": "1.0.0"},
+        ).status_code == 200
+
+    graph_done = client.get("/api/knowledge/graph").json()
+    assert all(item["completed"] is True for item in graph_done["lessons"]["loop"])
+    assert "loop" in graph_done["courseMasteredNodeIds"]
+    node_done = client.get("/api/knowledge/nodes/agent-development/loop").json()
+    assert all(item["completed"] is True for item in node_done["lessons"])
+    assert node_done["courseMastered"] is True

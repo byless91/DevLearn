@@ -129,6 +129,7 @@ class ReadKey(BaseModel):
 
 class ApplyRead(ReadKey):
     token: str
+    selectedPaths: list[str] | None = Field(default=None, max_length=MAX_FILES)
 
 
 class ClearDigest(BaseModel):
@@ -1081,13 +1082,33 @@ def apply_read(request: Request, scope: str, version: str, body: ApplyRead):
     if not entry.result or not secrets.compare_digest(entry.token.encode(), body.token.encode()):
         raise HTTPException(409, "请先预览当前项目")
     source, tree, files = entry.result
+    selected_files = files
+    partial_selection = False
+    if body.selectedPaths is not None:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw_path in body.selectedPaths:
+            rel = _normalize_rel_path(raw_path)
+            if not rel:
+                raise HTTPException(422, "所选文件不在当前预览清单中")
+            if rel not in seen:
+                seen.add(rel)
+                normalized.append(rel)
+        if not normalized:
+            raise HTTPException(422, "请至少保留 1 个文件")
+        files_by_path = {item["path"]: item for item in files}
+        if any(rel not in files_by_path for rel in normalized):
+            raise HTTPException(422, "所选文件不在当前预览清单中")
+        selected_set = set(normalized)
+        selected_files = [item for item in files if item["path"] in selected_set]
+        partial_selection = len(selected_files) < len(files)
     discard(manager.digest_reads, body.readId, entry)
     if entry.version != version:
         raise HTTPException(409, "课程或知识图谱已更新，请刷新后重试")
     spec = entry.request
-    # Never reconstruct a branch or silently drop exclusions on resync.
-    target = None if spec.excludePaths else spec.target
-    return save_project_digest(manager.history.db, scope, spec.kind, source, tree, files, target, spec.expected)
+    # Never reconstruct a branch or silently drop exclusions or deselected files on resync.
+    target = None if (spec.excludePaths or partial_selection) else spec.target
+    return save_project_digest(manager.history.db, scope, spec.kind, source, tree, selected_files, target, spec.expected)
 
 
 def clear_digest(request: Request, scope: str, body: ClearDigest):
