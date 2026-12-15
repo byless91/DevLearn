@@ -11,6 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 LIMIT = 262144
 
 
+def find_node(root: Path = ROOT, *, which=None) -> str | None:
+    bundled = root / "runtime" / "node" / "node.exe"
+    if bundled.is_file():
+        return str(bundled)
+    return (which or shutil.which)("node")
+
+
 class Worker:
     def __init__(self, on_event, on_exit, directory):
         self.on_event = on_event
@@ -45,7 +52,7 @@ class Worker:
         env["PI_OFFLINE"] = "1"
         env["PI_CODING_AGENT_DIR"] = str(self.directory.resolve())
         self.process = await asyncio.create_subprocess_exec(
-            shutil.which("node") or "node",
+            find_node(ROOT) or "node",
             str(ROOT / "agent/dist/index.js"),
             cwd=self.directory,
             env=env,

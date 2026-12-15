@@ -10,15 +10,21 @@ import sys
 
 import uvicorn
 
+from backend.app.bridge import find_node
+
 ROOT = Path(__file__).resolve().parents[1]
+_DEFAULT_WHICH = which
 
 
 def preflight(root: Path):
     for relative in ("frontend/dist/index.html", "agent/dist/index.js"):
         if not (root / relative).is_file():
             raise SystemExit(f"DevLearn 构建产物缺失（{relative}）。请在项目根目录运行 pnpm build。")
-    if not which("node"):
-        raise SystemExit("DevLearn 未找到 Node.js。请按 README 配置运行环境。")
+    node = find_node(root, which=which) if which is not _DEFAULT_WHICH else find_node(root)
+    if not node:
+        raise SystemExit(
+            "DevLearn 未找到 Node.js。请确认便携包 runtime/node/node.exe 完整，或按 README 安装 Node 24。"
+        )
 
 
 def should_open_browser(

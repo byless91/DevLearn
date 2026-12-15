@@ -1,13 +1,13 @@
 # DevLearn 架构现状
 
-> 本文档已更新至 **P28**（SQLite `v14`，`guided-hints 1.1.0`）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
+> 本文档已更新至 **P29**（SQLite `v14`，`guided-hints 1.1.0`，支持 Windows 绿色便携发行包）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 运行时进程拓扑
 
 DevLearn 是面向 Windows 优先的个人 Local Web 单仓库应用，采用“单 HTTP 入口 + 单常驻 Harness Worker”拓扑：
 
 ```text
-Microsoft Edge (React 19.3 + Vite 8.3，纯手写 CSS Token 体系，无 Tailwind 依赖)
+任意现代桌面浏览器（Chrome / Edge / Firefox 等，React 19.3 + Vite 8.3，纯手写 CSS Token 体系，无 Tailwind 依赖）
    │  HTTP + SSE (/api/*) + 原生 Hash URL 单源视图同步 (#/zone/..., #/author/...)
    │  开发模式: http://127.0.0.1:5173 (Vite 仅校验 Host 后代理 /api → 8765)
    │  生产模式: http://127.0.0.1:8765 (FastAPI 静态托管 frontend/dist)
@@ -25,7 +25,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
    │  • 动态上下文注入 (before_agent_start) + 学习向 6 段压缩摘要 (session_before_compact)
 ```
 
-- **正式启动入口**：[backend/serve.py](../backend/serve.py)（及 Windows 启动封装 [scripts/start.ps1](../scripts/start.ps1)，支持 `-CheckOnly` 运行环境体检与 `-Setup` 一键依赖同步及生产构建）先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 `node`，以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。交互终端启动或传入 `--open`（未传 `--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后自动打开 `http://127.0.0.1:8765/#pair=<16位配对码>`。
+- **正式启动与绿色便携分发**：[backend/serve.py](../backend/serve.py)（及双击入口 [DevLearn.cmd](../DevLearn.cmd)、PowerShell 封装 [scripts/start.ps1](../scripts/start.ps1) 支持 `-CheckOnly` 与 `-Setup`）先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 Node.js（[bridge.py](../backend/app/bridge.py) `find_node()` 优先命中包内 `runtime/node/node.exe`，缺失时回落系统 PATH），以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。交互终端启动或传入 `--open`（未传 `--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后自动在系统默认浏览器打开 `http://127.0.0.1:8765/#pair=<16位配对码>`。[scripts/package_portable.ps1](../scripts/package_portable.ps1) 与 [.github/workflows/release.yml](../.github/workflows/release.yml) 负责打包带独立 Python 3.13、单文件 `node.exe`、前端静态产物与自包含 `agent` 生产依赖的 `DevLearn-<version>-win-x64.zip` 及 `.sha256`。
 - **静态托管与 API 隔离**：[backend/app/main.py](../backend/app/main.py) 禁用 `/docs`、`/redoc`、`/openapi.json`；存在 `frontend/dist` 时在 `/` 挂载 `StaticFiles(..., html=True)`。
 - **契约与离线 CI**：由 [scripts/export_api.py](../scripts/export_api.py) 导出 `frontend/openapi.json`，由 `openapi-typescript` 校验/生成 [frontend/src/schema.d.ts](../frontend/src/schema.d.ts)；[.github/workflows/ci.yml](../.github/workflows/ci.yml) 在 `windows-latest` 执行纯离线全套契约、构建、Node 单测、离线教学评测与 `pytest` 回归。
 

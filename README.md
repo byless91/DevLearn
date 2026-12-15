@@ -37,9 +37,21 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 
 ## 快速上手（3 步开始）
 
-### 第 1 步：体检环境、一键准备并启动
+### 第 1 步：启动 DevLearn（两种方式二选一）
 
-环境要求：**Windows 10/11**、**Microsoft Edge**、**Node 24**、**Corepack**、**uv** 与 **Python 3.13**（仓库锁定 `pnpm@10.32.1`）。在项目根目录打开 PowerShell 运行：
+**浏览器支持**：日常使用支持**任意现代桌面浏览器（Chrome / Edge / Firefox / Brave 等）**，启动后自动调用系统默认浏览器打开并完成免复制配对。
+
+#### 方式一：Windows 绿色便携包（推荐，零环境配置）
+
+无需安装 Python、Node.js、uv、pnpm 或 Git：
+
+1. 前往本仓库 **GitHub Releases** 下载最新 `DevLearn-*-win-x64.zip`（可按同目录 `.sha256` 校验完整性）；
+2. 解压到任意本机 NTFS 目录（支持中文与空格路径，请保持整个 `DevLearn` 目录完整）；
+3. 直接**双击 `DevLearn.cmd`**，稍候会自动在系统默认浏览器打开并完成 `#pair=` 免复制配对；关闭命令行窗口或按 `Ctrl+C` 即优雅停止。
+
+#### 方式二：开发者从源码运行 / 自行打包便携版
+
+源码环境要求：**Windows 10/11**、**Node 24**、**Corepack**、**uv** 与 **Python 3.13**（仓库锁定 `pnpm@10.32.1`）。在项目根目录打开 PowerShell 运行：
 
 ```powershell
 # 1. 可选：先检查本机运行环境与构建产物状态
@@ -48,8 +60,14 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 # 2. 首次运行：自动同步 Python 3.13 虚拟环境、安装前后端依赖并完成生产构建
 .\scripts\start.ps1 -Setup
 
-# 3. 启动 DevLearn 并自动打开浏览器免复制配对
+# 3. 启动 DevLearn（也可直接双击根目录 DevLearn.cmd）
 .\scripts\start.ps1
+```
+
+如需在本地打包绿色便携 `.zip`（输出到 `dist/`，含 `.sha256`）：
+
+```powershell
+.\scripts\package_portable.ps1 -Version "v1.0.0"
 ```
 
 <details>
@@ -154,7 +172,7 @@ node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.
 .\backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q
 ```
 
-隔离端口 Edge 桌面端到端回归（**请逐条串行运行**，不干扰占用 8765 的日常实例）：
+隔离端口浏览器端到端回归（自动化脚本默认复用 Windows 自带的 Microsoft Edge 作为 Playwright 驱动，日常使用不限浏览器；**请逐条串行运行**，不干扰占用 8765 的日常实例）：
 
 ```powershell
 node test/author_browser.mjs frontend/dist --p22
@@ -175,5 +193,5 @@ node test/course_browser.mjs frontend/dist
 ## 文档导航与开源许可
 
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P28）](docs/PHASE_INDEX.md) · 最近阶段：[P27 Markdown 渲染修复、AI 辅助编题与跨专区教学泛化](docs/P27_TASKS.md) · [P28 工作台效率收敛、读码按需选文件与上手/备份发行体验](docs/P28_TASKS.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P29）](docs/PHASE_INDEX.md) · 最近阶段：[P28 工作台效率收敛、读码按需选文件与上手/备份发行体验](docs/P28_TASKS.md) · [P29 Windows 绿色便携发行包、双击启动与浏览器说明纠偏](docs/P29_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

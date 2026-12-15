@@ -750,3 +750,50 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
         assert course_view["progress"]["messages"] == "completed"
         node_view = restored_client.get("/api/knowledge/nodes/agent-development/loop").json()
         assert "Web 备份测试笔记" in node_view["personal"]["markdown"]
+
+
+def test_portable_find_node_and_preflight(tmp_path, monkeypatch):
+    import shutil
+    from backend import serve
+    from backend.app.bridge import find_node
+
+    # 1. Bundled runtime/node/node.exe takes precedence over system PATH (both missing and present).
+    bundled = tmp_path / "runtime" / "node" / "node.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"stub-node")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert find_node(tmp_path) == str(bundled)
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "C:/fake/system/node.exe")
+    assert find_node(tmp_path) == str(bundled)
+
+    # 2. Fallback to shutil.which("node") when bundled node.exe is absent.
+    bundled.unlink()
+    assert find_node(tmp_path) == "C:/fake/system/node.exe"
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert find_node(tmp_path) is None
+
+    # 3. backend.serve.preflight succeeds with bundled node even when PATH has no node,
+    #    and fails with clear Chinese hint when neither bundled nor system node exists.
+    for rel in ("frontend/dist/index.html", "agent/dist/index.js"):
+        asset = tmp_path / rel
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        asset.write_bytes(b"fixture")
+
+    with pytest.raises(SystemExit, match="Node.js"):
+        serve.preflight(tmp_path)
+
+    # Legacy monkeypatch style used by test_launcher.py (serve.which) must also work.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(shutil, "which", lambda _name: "C:/fake/system/node.exe")
+        scoped.setattr(serve, "which", lambda _name: None)
+        with pytest.raises(SystemExit, match="runtime/node/node.exe"):
+            serve.preflight(tmp_path)
+
+    bundled.write_bytes(b"stub-node")
+    serve.preflight(tmp_path)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(serve, "which", lambda _name: None)
+        serve.preflight(tmp_path)

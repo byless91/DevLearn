@@ -1,0 +1,218 @@
+name: Release Portable Windows Bundle
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (e.g. v1.0.0)"
+        required: false
+        default: "preview"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    env:
+      PI_OFFLINE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version label
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $ver = $env:GITHUB_REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.version }}")) {
+            $ver = "${{ inputs.version }}"
+          } else {
+            $ver = "preview"
+          }
+          if ($ver -match '[\\/:*?"<>|\s]' -or $ver.Contains("..")) {
+            throw "Invalid version label: $ver"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version: $ver"
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install uv and sync backend dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip uv
+          uv sync --project backend --locked --python 3.13
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Agent Worker and Frontend
+        shell: pwsh
+        run: pnpm build
+
+      - name: Verify OpenAPI contract, eval, Node tests, and offline pytest
+        shell: pwsh
+        run: |
+          backend/.venv/Scripts/python.exe scripts/export_api.py
+          git diff --exit-code frontend/openapi.json
+          pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
+          node test/eval/run_eval.mjs
+          node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+          backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q
+
+      - name: Package Windows portable ZIP and SHA-256
+        shell: pwsh
+        run: |
+          ./scripts/package_portable.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir "dist" -SkipBuild
+
+      - name: Smoke-test unzipped portable bundle with zero system Python/Node PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $zip = (Resolve-Path "dist/DevLearn-$ver-win-x64.zip").Path
+          $shaFile = "$zip.sha256"
+          $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(" ")[0]
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "SHA256 mismatch: $expected vs $actual" }
+
+          $extractBase = Join-Path $env:RUNNER_TEMP "DevLearn Portable 冒烟测试"
+          $dataDir = Join-Path $env:RUNNER_TEMP "DevLearn Portable Data"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extractBase)
+          $appRoot = Join-Path $extractBase "DevLearn"
+          $pyExe = Join-Path $appRoot "runtime\python\python.exe"
+
+          $smoke = @'
+          import http.client, json, os, shutil, socket, sys, threading, time, uuid
+          from pathlib import Path
+
+          app_root = Path(os.getcwd()).resolve()
+          assert shutil.which("node") is None
+          assert shutil.which("python") is None
+          assert Path(sys.executable).resolve().is_relative_to(app_root / "runtime" / "python")
+          assert Path(sys._base_executable).resolve().is_relative_to(app_root / "runtime" / "python")
+          sys.path.insert(0, str(app_root))
+          from backend import serve
+          from backend.app.bridge import find_node
+          from backend.app.main import app
+          import uvicorn
+
+          assert Path(find_node(app_root)).resolve() == (app_root / "runtime" / "node" / "node.exe").resolve()
+          serve.preflight(app_root)
+
+          sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+          sock.bind(("127.0.0.1", 0))
+          port = sock.getsockname()[1]
+          server = uvicorn.Server(uvicorn.Config(app, loop="asyncio", access_log=False, log_level="warning"))
+          t = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+          t.start()
+
+          def raw_req(method, path, body=None, extra_headers=None):
+              conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+              headers = {"Host": "127.0.0.1:8765"}
+              if extra_headers:
+                  headers.update(extra_headers)
+              payload = None
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  headers["Origin"] = "http://127.0.0.1:8765"
+                  payload = json.dumps(body).encode()
+              try:
+                  conn.request(method, path, body=payload, headers=headers)
+                  resp = conn.getresponse()
+                  return resp.status, dict(resp.getheaders()), resp.read()
+              finally:
+                  conn.close()
+
+          try:
+              for _ in range(100):
+                  try:
+                      st, _, data = raw_req("GET", "/")
+                      if st == 200 and b"DevLearn" in data:
+                          break
+                  except Exception:
+                      time.sleep(0.1)
+              else:
+                  raise RuntimeError("Server did not become ready")
+              st, hdrs, data = raw_req("POST", "/api/pair", {"code": app.state.auth.code})
+              assert st == 200
+              cookie = hdrs.get("Set-Cookie", hdrs.get("set-cookie", "")).split(";")[0]
+              csrf = json.loads(data)["csrf"]
+              auth = {"Cookie": cookie, "X-CSRF-Token": csrf}
+              st, _, data = raw_req("GET", "/api/health", extra_headers=auth)
+              assert st == 200 and json.loads(data)["status"] == "ready"
+              st, _, data = raw_req("POST", "/api/runs", {
+                  "mode": "simulated", "project": "mini-agent", "workspace": "practice-a",
+                  "step": "messages", "question": "这一步的目标是什么？", "key": str(uuid.uuid4()),
+              }, extra_headers=auth)
+              assert st == 200
+              run_id = json.loads(data)["runId"]
+              for _ in range(100):
+                  st, _, data = raw_req("GET", f"/api/runs/{run_id}", extra_headers=auth)
+                  state = json.loads(data)
+                  if state["status"] in ("completed", "failed", "cancelled"):
+                      break
+                  time.sleep(0.1)
+              assert state["status"] == "completed"
+              st, _, data = raw_req("POST", "/api/exercises/run", {
+                  "project": "mini-agent", "step": "messages",
+                  "code": "def build_messages(question, reply):\n    return [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': reply}]\n",
+              }, extra_headers=auth)
+              assert st == 200 and json.loads(data)["passed"] is True
+              print("CI_PORTABLE_SMOKE_PASS")
+          finally:
+              server.should_exit = True
+              t.join(timeout=5)
+              sock.close()
+          '@
+
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $env:DEVLEARN_DATA_DIR = $dataDir
+          $env:DEVLEARN_NO_BROWSER = "1"
+          Push-Location $appRoot
+          try {
+            $smoke | & $pyExe -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload portable workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DevLearn-${{ steps.meta.outputs.version }}-win-x64
+          path: |
+            dist/DevLearn-${{ steps.meta.outputs.version }}-win-x64.zip
+            dist/DevLearn-${{ steps.meta.outputs.version }}-win-x64.zip.sha256
+
+      - name: Publish GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.meta.outputs.version }}"
+          $zip = "dist/DevLearn-$tag-win-x64.zip"
+          $sha = "$zip.sha256"
+          gh release create $tag $zip $sha `
+            --title "DevLearn $tag (Windows 绿色便携版)" `
+            --generate-notes

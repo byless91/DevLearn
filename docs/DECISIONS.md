@@ -1,6 +1,6 @@
-# DevLearn 有效决策记录（P0–P28）
+# DevLearn 有效决策记录（P0–P29）
 
-> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P28），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
+> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P29），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
 
 ---
 
@@ -30,7 +30,7 @@
 
 ## D-04：Local Web 本地信任、`#pair=` 自动配对与会话恢复边界
 
-- **决定**：正式服务仅监听 `127.0.0.1:8765`（Windows 下启用 `SO_EXCLUSIVEADDRUSE`），强制校验 `Host` 与 `Origin` 白名单；每次启动生成 16 字符一次性配对码（5 分钟有效、最多 5 次尝试、兑换即失效），兑换后下发 `HttpOnly; SameSite=Strict; Path=/api` Cookie 并对所有写请求校验 `X-CSRF-Token`。交互终端启动 `python -m backend.serve` 或通过 `scripts/start.ps1` 启动且未显式禁用（`--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后打开 `http://127.0.0.1:8765/#pair=<code>` 完成免复制自动配对；`#pair=` 仅存于浏览器 URL fragment，前端发起任何请求前立即以 `history.replaceState` 擦除片段，未鉴权（`403`）时仅单次兑换，失败零重试回落至手动配对表单。会话失效时前端展示顶部 `.session-notice` 保稿条，不清空页面。
+- **决定**：正式服务仅监听 `127.0.0.1:8765`（Windows 下启用 `SO_EXCLUSIVEADDRUSE`），强制校验 `Host` 与 `Origin` 白名单；每次启动生成 16 字符一次性配对码（5 分钟有效、最多 5 次尝试、兑换即失效），兑换后下发 `HttpOnly; SameSite=Strict; Path=/api` Cookie 并对所有写请求校验 `X-CSRF-Token`。交互终端启动 `python -m backend.serve`、通过 `scripts/start.ps1` 或双击 `DevLearn.cmd` 启动且未显式禁用（`--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后自动在**系统默认浏览器**（Chrome / Edge / Firefox 等均可）打开 `http://127.0.0.1:8765/#pair=<code>` 完成免复制自动配对；`#pair=` 仅存于浏览器 URL fragment，前端发起任何请求前立即以 `history.replaceState` 擦除片段，未鉴权（`403`）时仅单次兑换，失败零重试回落至手动配对表单。会话失效时前端展示顶部 `.session-notice` 保稿条，不清空页面。面向普通 Windows 用户采用绿色便携 `.zip`（内置可重定位 standalone Python 3.13 + 单文件 `node.exe` + 预构建静态前端与自包含 `agent` 生产依赖，运行时 `find_node()` 优先命中 `runtime/node/node.exe`），不迁出 Local Web 架构至 Electron/Tauri。
 - **原因与权衡**：防止本机其他网页通过 DNS Rebinding 或跨站请求操作本地服务与磁盘文件；免复制自动配对在零放松既有 Cookie/CSRF 安全不变量的前提下显著降低日常启动摩擦。
 - **生效范围与限制**：仅服务单机单用户；非交互管道运行（如 `pytest` / CI）默认不打开浏览器；开发模式需显式开启 `DEVLEARN_DEV_PROXY=1` 才放行 `127.0.0.1:5173`，Vite 侧同样拦截非法 `Host`。
 - **重新评估条件**：若未来转向多用户部署或局域网共享，必须重新设计完整身份认证、传输加密与权限隔离方案。
