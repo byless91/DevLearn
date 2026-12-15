@@ -1,10 +1,13 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 import hashlib
 import os
+import shutil
 import socket
 import sqlite3
+import tempfile
 import threading
 import time
 from typing import Literal
@@ -12,9 +15,12 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
+from . import maintenance
 from .security import Pairing, guard
 from .runs import (
     Manager,
@@ -273,6 +279,39 @@ async def reset_session(body: SessionResetRequest, request: Request):
 @app.post("/api/sessions/clear", response_model=SessionClearResponse)
 async def clear_sessions(request: Request):
     return await request.app.state.manager.clear_sessions(request.cookies.get("devlearn"))
+
+
+@app.post(
+    "/api/maintenance/backup",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "独立个人 SQLite 学习库备份快照",
+            "content": {
+                "application/octet-stream": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
+async def export_personal_backup(request: Request):
+    manager = request.app.state.manager
+    temp_dir = tempfile.mkdtemp(prefix="devlearn-web-backup-")
+    stage_path = Path(temp_dir) / "snapshot.db"
+    try:
+        maintenance.snapshot(manager.history.db_path, stage_path)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(503, f"导出学习库备份失败：{exc}") from exc
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return FileResponse(
+        path=stage_path,
+        media_type="application/octet-stream",
+        filename=f"devlearn-backup-{stamp}.db",
+        headers={"Cache-Control": "no-store"},
+        background=BackgroundTask(shutil.rmtree, temp_dir, True),
+    )
 
 
 @app.get("/api/projects/{project}", response_model=CourseView)

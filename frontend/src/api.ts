@@ -113,7 +113,7 @@ function parseDownloadFilename(header: string | null): string {
 
 export async function apiBlob(
   path: string,
-  data: unknown,
+  data?: unknown,
   options?: ApiOptions,
 ): Promise<{ blob: Blob; filename: string }> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_BLOB_TIMEOUT_MS;
@@ -127,12 +127,17 @@ export async function apiBlob(
     : undefined;
   let response: Response;
   try {
-    response = await fetch("/api" + path, {
+    const headers: Record<string, string> = { "X-CSRF-Token": csrf };
+    const init: RequestInit = {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify(data),
+      headers,
       signal: controller.signal,
-    });
+    };
+    if (data !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(data);
+    }
+    response = await fetch("/api" + path, init);
     if (!response.ok) {
       const rawText = await response.text();
       let result: any;

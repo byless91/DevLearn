@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档已更新至 **P27**（SQLite `v14`，`guided-hints 1.1.0`）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
+> 本文档已更新至 **P28**（SQLite `v14`，`guided-hints 1.1.0`）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -25,7 +25,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
    │  • 动态上下文注入 (before_agent_start) + 学习向 6 段压缩摘要 (session_before_compact)
 ```
 
-- **正式启动入口**：[backend/serve.py](../backend/serve.py)（及 Windows 启动封装 [scripts/start.ps1](../scripts/start.ps1)）先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 `node`，以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。交互终端启动或传入 `--open`（未传 `--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后自动打开 `http://127.0.0.1:8765/#pair=<16位配对码>`。
+- **正式启动入口**：[backend/serve.py](../backend/serve.py)（及 Windows 启动封装 [scripts/start.ps1](../scripts/start.ps1)，支持 `-CheckOnly` 运行环境体检与 `-Setup` 一键依赖同步及生产构建）先检查 `frontend/dist/index.html`、`agent/dist/index.js` 和 `node`，以 `SO_EXCLUSIVEADDRUSE` 独占绑定 `127.0.0.1:8765` 后启动单进程 Uvicorn（`workers=1`，`timeout_graceful_shutdown=3`）。交互终端启动或传入 `--open`（未传 `--no-browser` / `DEVLEARN_NO_BROWSER=1`）时，端口就绪后自动打开 `http://127.0.0.1:8765/#pair=<16位配对码>`。
 - **静态托管与 API 隔离**：[backend/app/main.py](../backend/app/main.py) 禁用 `/docs`、`/redoc`、`/openapi.json`；存在 `frontend/dist` 时在 `/` 挂载 `StaticFiles(..., html=True)`。
 - **契约与离线 CI**：由 [scripts/export_api.py](../scripts/export_api.py) 导出 `frontend/openapi.json`，由 `openapi-typescript` 校验/生成 [frontend/src/schema.d.ts](../frontend/src/schema.d.ts)；[.github/workflows/ci.yml](../.github/workflows/ci.yml) 在 `windows-latest` 执行纯离线全套契约、构建、Node 单测、离线教学评测与 `pytest` 回归。
 
@@ -35,7 +35,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 | 模块 | 路由前缀 / 实际端点 | 职责 |
 |---|---|---|
-| [main.py](../backend/app/main.py) | `POST /api/pair`、`GET /api/health`、`GET /api/knowledge/graph`、`GET/POST /api/knowledge/tags`、`GET /api/history`、`POST /api/sessions/reset`、`POST /api/sessions/clear`、`GET /api/projects/{project}`、`POST /api/exercises/run`、`POST /api/workspaces/{workspace}/tests/preview`、`GET /api/workspaces/{workspace}/tests/{step}`、`POST /api/progress` | 配对鉴权与健康检查、图谱与标签、多场景会话历史/重置/清空、课程加载、页面 Python 检查（含 `page_passes` 更新）、磁盘测试预览与进度更新 |
+| [main.py](../backend/app/main.py) | `POST /api/pair`、`GET /api/health`、`GET /api/knowledge/graph`、`GET/POST /api/knowledge/tags`、`GET /api/history`、`POST /api/sessions/reset`、`POST /api/sessions/clear`、`POST /api/maintenance/backup`、`GET /api/projects/{project}`、`POST /api/exercises/run`、`POST /api/workspaces/{workspace}/tests/preview`、`GET /api/workspaces/{workspace}/tests/{step}`、`POST /api/progress` | 配对鉴权与健康检查、图谱与标签（含关联章节完成态）、多场景会话历史/重置/清空、独立个人 `.db` 备份导出、课程加载、页面 Python 检查（含 `page_passes` 更新）、磁盘测试预览与进度更新 |
 | [runs.py](../backend/app/runs.py) | `/api/runs`：`POST ""`、`GET /{run_id}`、`POST /{run_id}/cancel`、`POST /{run_id}/approval`、`GET /{run_id}/events` | 单任务槽调度（课程/知识点/图谱/检查/编课共享）、动态上下文预算与 `@` 引用解析、`learnerContext` 与受控 `exerciseContext` 只读组装、跨专区 `coachAction`（含自编 Python 题通过态核验与阅读课 `self_test_review`）、优雅超时取消、幂等提交键与 SSE 分发 |
 | [workspaces.py](../backend/app/workspaces.py) | `/api/workspaces`：`GET ""`、`POST /folder-picker`、`POST /preview`、`POST /confirm`、`GET /{workspace}/file`、`POST /{workspace}/unbind`、`POST /{workspace}/save/preview`、`POST /{workspace}/undo/preview`、`GET /{workspace}/changes/{change_id}`、`GET /{workspace}/recovery`、`POST /{workspace}/commit` | NTFS 目录校验与绑定、Windows 文件夹选择器、文件读写/哈希核对、保存/Assist/撤销预览、统一原子落盘与中断恢复 |
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel`、`POST /{pack_id}/remove` | 已安装包列表、本机目录导入预览/确认/取消与已安装只读包移除 |
@@ -75,7 +75,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 ### 3.2 独立凭据、个人备份、中断恢复与脱敏日志
 
-- **个人备份与恢复**：[maintenance.py](../backend/app/maintenance.py) 经 SQLite 在线备份接口生成独立快照（支持 `v13` / `v14`）；恢复拒绝 WAL/活动日志源文件，仅写入同机新空目录，原绑定降为只读并清除撤销记录。
+- **个人备份与恢复**：[maintenance.py](../backend/app/maintenance.py) 经 SQLite 在线备份接口生成独立快照（支持 `v13` / `v14`），同时支持 CLI `--backup` 与受 Cookie + CSRF 保护的 `POST /api/maintenance/backup` 页面一键导出（`Cache-Control: no-store`，响应后即清理临时暂存目录）；恢复仅限离线 CLI `--restore --into <空目录>`，拒绝 WAL/活动日志源文件，原绑定降为只读并清除撤销记录。
 - **独立密钥存储**：默认仅驻留服务端内存；用户选择持久化时以 Windows 当前账户 DPAPI 加密写入 `<DATA_DIR>/provider-credentials.json`（旧明文须逐项确认原地址后迁移或清除）。
 - **中断恢复**：启动初始化 `History` 时将遗留活跃任务置为 `failed`（`service_interrupted`）；读取绑定文件前 `Workspaces.reconcile()` 核对 `pending` 写记录与磁盘 SHA-256。
 - **脱敏运行日志**：终态记录追加写入 `runs.jsonl`（超 `1 MiB` 轮转 `runs.previous.jsonl`），仅记项目/步骤/模式/状态/服务商/模型/耗时/用量与白名单原因码（含 `compaction_extension_failed` / `compaction_aborted`），绝不写正文、源码、密钥或提问文本。
@@ -104,7 +104,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 - **核心模块**：
   - 入口与配对恢复：[main.tsx](../frontend/src/main.tsx)（`#pair=` 即时片段擦除自动配对、手动配对兜底、`.session-notice` 保稿条）。
-  - 单源路由与工作台：[hashRoute.ts](../frontend/src/hashRoute.ts)、[useHashRoute.ts](../frontend/src/useHashRoute.ts)、[Workspace.tsx](../frontend/src/Workspace.tsx)，协调 [AppHeader.tsx](../frontend/src/AppHeader.tsx)、[LessonPane.tsx](../frontend/src/LessonPane.tsx)、[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[NodeStudy.tsx](../frontend/src/NodeStudy.tsx)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)（两阶段读码预览卡 + 三步引导 + 一键「引用提问」）、[ActionMenu.tsx](../frontend/src/ActionMenu.tsx)、[ExercisePanel.tsx](../frontend/src/ExercisePanel.tsx)、[Editor.tsx](../frontend/src/Editor.tsx)、[BindingDialog.tsx](../frontend/src/BindingDialog.tsx)、[ZoneBundleExportDialog.tsx](../frontend/src/ZoneBundleExportDialog.tsx)、[ZoneBundleImportPanel.tsx](../frontend/src/ZoneBundleImportPanel.tsx)。
+  - 单源路由与工作台：[hashRoute.ts](../frontend/src/hashRoute.ts)、[useHashRoute.ts](../frontend/src/useHashRoute.ts)、[Workspace.tsx](../frontend/src/Workspace.tsx)（含左右栏一键折叠、`devlearn.layout` 持久化、`Alt+[` / `Alt+]` / `Alt+/` 快捷键与首次上手轻量引导条），协调 [AppHeader.tsx](../frontend/src/AppHeader.tsx)、[LessonPane.tsx](../frontend/src/LessonPane.tsx)、[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[NodeStudy.tsx](../frontend/src/NodeStudy.tsx)（含真实学习记录证据条）、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)（两阶段读码预览卡、多文件按需勾选 + 三步引导 + 一键「引用提问」）、[ActionMenu.tsx](../frontend/src/ActionMenu.tsx)、[ExercisePanel.tsx](../frontend/src/ExercisePanel.tsx)、[Editor.tsx](../frontend/src/Editor.tsx)、[BindingDialog.tsx](../frontend/src/BindingDialog.tsx)、[ZoneBundleExportDialog.tsx](../frontend/src/ZoneBundleExportDialog.tsx)、[ZoneBundleImportPanel.tsx](../frontend/src/ZoneBundleImportPanel.tsx)。
   - 连续会话导师与设置：[Tutor.tsx](../frontend/src/Tutor.tsx)、[TutorThread.tsx](../frontend/src/TutorThread.tsx)（含划词存摘记与一键查看笔记）、[TutorSettingsDialog.tsx](../frontend/src/TutorSettingsDialog.tsx)、[markdown.tsx](../frontend/src/markdown.tsx)（全站统一安全 Markdown 渲染、`remark-gfm` 表格横向滚动与 AST 级中文加粗边界修复）。
   - 多专区图谱与编课：[Graph.tsx](../frontend/src/Graph.tsx)、[GraphEditor.tsx](../frontend/src/GraphEditor.tsx)、[LocalContent.tsx](../frontend/src/LocalContent.tsx)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[AuthorPresentation.tsx](../frontend/src/AuthorPresentation.tsx)。
 - **视觉边界**：遵循 [D-06](DECISIONS.md#d-06全站统一浅色暖纸白与桌面端优先覆盖总指导书-91-深色默认)，全站纯手写 CSS Token（[style.css](../frontend/src/style.css)、[author.css](../frontend/src/author.css)），暖纸白浅色主题 + 深青绿主操作，**仅 Monaco 编辑/Diff 工具区保持深色**，支持 `prefers-reduced-motion`、键盘焦点与 125% 缩放。
@@ -125,4 +125,4 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | Node 单元与协议 | `node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | Markdown 渲染、路由、Pi 会话、学习向压缩、工具策略、授权、编课、代理与评测护栏 |
 | 离线教学质量契约评测 | `node test/eval/run_eval.mjs` | 16 条结构化场景（覆盖 Mini Agent 5 章、本机桩 4096 窗口 6 段压缩、跨专区自编 Python 题与阅读课自测点评）；真实模型评测须经用户授权并传 `--live --confirm-live` + `DEVLEARN_EVAL_LIVE=1` |
 | 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q` | 全部后端 API、SQLite 迁移、备份恢复、凭据 DPAPI、读码保护、专区包与教学状态 |
-| 隔离端口 Edge 回归（**严格串行**） | 依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p22`、`--p23`、`--p26`、`--p27`、`--workbench-visual`、`--p21-c --desktop`、`--p21-d`、`--assistant`、`--visual` 及 `node test/course_browser.mjs frontend/dist` | 桌面端 1280/1440 px、原生 125% 缩放、键盘焦点、视觉与端到端业务闭环 |
+| 隔离端口 Edge 回归（**严格串行**） | 依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p22`、`--p23`、`--p26`、`--p27`、`--p28`、`--workbench-visual`、`--p21-c --desktop`、`--p21-d`、`--assistant`、`--visual` 及 `node test/course_browser.mjs frontend/dist` | 桌面端 1280/1440 px、原生 125% 缩放、键盘焦点、视觉与端到端业务闭环 |

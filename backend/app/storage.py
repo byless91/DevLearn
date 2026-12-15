@@ -73,7 +73,8 @@ class History:
     def __init__(self, directory):
         Path(directory).mkdir(parents=True, exist_ok=True)
         self.log_path = Path(directory) / "runs.jsonl"
-        self.db = sqlite3.connect(Path(directory) / "learning.db", timeout=5)
+        self.db_path = Path(directory) / "learning.db"
+        self.db = sqlite3.connect(self.db_path, timeout=5)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]

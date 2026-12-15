@@ -659,3 +659,94 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         assert {f"scope-a-{i}" for i in range(2, 12)}.issubset(remaining)
     finally:
         store.db.close()
+
+
+def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monkeypatch):
+    from contextlib import closing
+    from pathlib import Path
+    import tempfile
+    from backend.app import maintenance
+    from test_workspaces import pair
+
+    profile = tmp_path / "profile"
+    stage_root = tmp_path / "stage-root"
+    stage_root.mkdir()
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    created_dirs: list[Path] = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def tracking_mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "devlearn-web-backup-":
+            kwargs["dir"] = str(stage_root)
+            created = real_mkdtemp(*args, **kwargs)
+            created_dirs.append(Path(created))
+            return created
+        return real_mkdtemp(*args, **kwargs)
+
+    monkeypatch.setattr("backend.app.main.tempfile.mkdtemp", tracking_mkdtemp)
+
+    with TestClient(app, base_url=BASE) as c:
+        # 1. Unpaired request rejected with 403.
+        assert c.post("/api/maintenance/backup", headers={"Origin": BASE}).status_code == 403
+
+        pair(c)
+        # 2. Invalid CSRF or Origin rejected with 403.
+        assert c.post("/api/maintenance/backup", headers={"X-CSRF-Token": "wrong"}).status_code == 403
+        assert c.post("/api/maintenance/backup", headers={"Origin": "http://evil.test"}).status_code == 403
+
+        # Seed real progress, personal note, and excluded credential marker.
+        assert c.post(
+            "/api/progress",
+            json={"workspace": "practice-a", "step": "messages", "packVersion": "1.0.0"},
+        ).status_code == 200
+        assert c.post(
+            "/api/knowledge/nodes/agent-development/loop/append",
+            json={"markdown": "Web 备份测试笔记"},
+        ).status_code == 200
+        (profile / "provider-credentials.json").write_text("secret-must-not-appear", encoding="utf-8")
+
+        # 3. Valid export returns standalone SQLite backup with security headers.
+        resp = c.post("/api/maintenance/backup")
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"] == "application/octet-stream"
+        assert resp.headers.get("cache-control") == "no-store"
+        disposition = resp.headers.get("content-disposition", "")
+        assert "devlearn-backup-" in disposition and ".db" in disposition
+        payload = resp.content
+        assert payload.startswith(b"SQLite format 3\x00")
+        assert b"secret-must-not-appear" not in payload
+
+        # Temp staging directory is cleaned up by BackgroundTask.
+        assert len(created_dirs) == 1
+        assert not created_dirs[0].exists()
+        assert list(stage_root.iterdir()) == []
+
+        # 4. Snapshot failure cleans up temp dir immediately and returns 503.
+        def boom(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(maintenance, "snapshot", boom)
+            failed = c.post("/api/maintenance/backup")
+            assert failed.status_code == 503
+            assert "导出学习库备份失败" in failed.json()["detail"]
+        assert len(created_dirs) == 2
+        assert not created_dirs[1].exists()
+        assert list(stage_root.iterdir()) == []
+
+    # 5. Downloaded bytes pass maintenance.validate() and restore cleanly into an empty dir.
+    downloaded = tmp_path / "downloaded-backup.db"
+    downloaded.write_bytes(payload)
+    with closing(sqlite3.connect(downloaded)) as db:
+        assert maintenance.validate(db) == 14
+    restored_dir = tmp_path / "restored-empty"
+    restored_dir.mkdir()
+    assert maintenance.snapshot(downloaded, restored_dir / "learning.db", restore=True) == 14
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(restored_dir))
+    with TestClient(app, base_url=BASE) as restored_client:
+        pair(restored_client)
+        course_view = restored_client.get("/api/projects/mini-agent?workspace=practice-a").json()
+        assert course_view["progress"]["messages"] == "completed"
+        node_view = restored_client.get("/api/knowledge/nodes/agent-development/loop").json()
+        assert "Web 备份测试笔记" in node_view["personal"]["markdown"]

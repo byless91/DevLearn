@@ -3176,6 +3176,25 @@
         }
       }
     },
+    "/api/maintenance/backup": {
+      "post": {
+        "summary": "Export Personal Backup",
+        "operationId": "export_personal_backup_api_maintenance_backup_post",
+        "responses": {
+          "200": {
+            "description": "独立个人 SQLite 学习库备份快照",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project}": {
       "get": {
         "summary": "Course",

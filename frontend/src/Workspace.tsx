@@ -37,6 +37,7 @@ const builtin = "mini-agent";
 const defaultZone = "agent-development";
 const zoneStorageKey = "devlearn.activeZone";
 const layoutStorageKey = "devlearn.layout";
+const onboardingStorageKey = "devlearn.onboardingDismissed";
 type WorkspaceId = string;
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
@@ -111,6 +112,22 @@ function readStoredZone(): string {
 function writeStoredZone(id: string) {
   try {
     localStorage.setItem(zoneStorageKey, id);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
+function readOnboardingDismissed(): boolean {
+  try {
+    return localStorage.getItem(onboardingStorageKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeOnboardingDismissed() {
+  try {
+    localStorage.setItem(onboardingStorageKey, "1");
   } catch {
     // Storage may be unavailable in restricted contexts.
   }
@@ -262,6 +279,8 @@ export function Workspace() {
   const rightMax = viewportWidth > 850 ? rightMaxFor(viewportWidth, railCollapsed ? 0 : rail) : RIGHT_MAX_CEIL;
   const hasCustomLayout = rail !== RAIL_DEFAULT || right !== RIGHT_DEFAULT || railCollapsed || rightCollapsed;
   const [layoutResetNotice, setLayoutResetNotice] = useState("");
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => readOnboardingDismissed());
+  const lessonMainRef = useRef<HTMLElement>(null);
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
   const viewKey = project + "/" + workspace;
@@ -1690,6 +1709,11 @@ export function Workspace() {
     setLayoutResetNotice("已恢复默认布局。");
   }
 
+  function dismissOnboarding() {
+    setOnboardingDismissed(true);
+    writeOnboardingDismissed();
+  }
+
   function quoteToTutor(snippet: string) {
     const trimmed = snippet.trim().slice(0, 1200);
     if (!trimmed) return;
@@ -1722,6 +1746,22 @@ export function Workspace() {
 
   const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
   const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
+  const hasCompletedLesson = Boolean(
+    course && Object.values(course.progress).some((state) => state === "completed"),
+  );
+  const showOnboarding = Boolean(
+    !onboardingDismissed
+    && !graphVisible
+    && !contentVisible
+    && !nodeStudyTarget
+    && !author
+    && route.kind !== "author"
+    && course
+    && packsLoaded
+    && !hasCompletedLesson
+    && !allProjectPacks.some((item) => !item.builtIn)
+    && !zones.some((item) => item.zoneKind === "custom"),
+  );
   const headerContext = contentVisible
     ? "课程与内容"
     : graphVisible
@@ -1949,7 +1989,7 @@ export function Workspace() {
         onPointerCancel={endResize}
         onDoubleClick={() => setRail(RAIL_DEFAULT)}
         onKeyDown={(event) => keyResize("left", event)} />
-      <main className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
+      <main ref={lessonMainRef} className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
@@ -2062,6 +2102,63 @@ export function Workspace() {
           />
         )}
         <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>
+        {showOnboarding && (
+          <aside className="onboarding-banner" aria-label="快速上手引导">
+            <p className="onboarding-banner-copy">
+              <strong>欢迎使用 DevLearn</strong> · 默认离线零费用体验，随时可按需接入自己的 AI 模型。
+            </p>
+            <div className="onboarding-banner-actions">
+              <button
+                type="button"
+                className="onboarding-banner-start"
+                onClick={() => {
+                  dismissOnboarding();
+                  const firstStep = course?.lessons[0]?.id;
+                  if (firstStep && step !== firstStep) {
+                    go(firstStep);
+                  } else if (tab !== "指导") {
+                    selectTab("指导");
+                  }
+                  requestAnimationFrame(() => {
+                    const target = lessonMainRef.current?.querySelector<HTMLElement>(
+                      ".workbench-chapter h1, .lesson-guide",
+                    );
+                    if (target) {
+                      if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+                      target.focus({ preventScroll: false });
+                    }
+                  });
+                }}
+              >
+                从第 1 章开始
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissOnboarding();
+                  requestLeave(() => showGraph());
+                }}
+              >
+                浏览知识图谱
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+              >
+                配置 AI 模型
+              </button>
+              <button
+                type="button"
+                className="btn-ghost onboarding-banner-dismiss"
+                aria-label="关闭新手引导"
+                title="不再提示"
+                onClick={dismissOnboarding}
+              >
+                不再提示
+              </button>
+            </div>
+          </aside>
+        )}
         {!project && (
           <section className="zone-empty-card" aria-label="当前专区暂无课程">
             <small>{activeZoneInfo?.title ?? activeZone}</small>

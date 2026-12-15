@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ActionMenu, useDesktop } from "./ActionMenu";
-import { api } from "./api";
+import { api, apiBlob, errorMessage } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
 import { ZoneBundleImportPanel } from "./ZoneBundleImportPanel";
@@ -10,6 +10,7 @@ export type ZoneSummary = components["schemas"]["ZoneSummary"];
 type Preview = components["schemas"]["PackPreview"];
 const traceCourse = "agent-trace";
 const defaultZone = "agent-development";
+const RESTORE_COMMAND = ".\\backend\\.venv\\Scripts\\python.exe -m backend.serve --restore <备份路径.db> --into <新空目录>";
 
 export function LocalContent({
   packs,
@@ -66,6 +67,16 @@ export function LocalContent({
   const [confirmZoneId, setConfirmZoneId] = useState<string>();
   const [zoneDeleteError, setZoneDeleteError] = useState("");
   const [scope, setScope] = useState<"zone" | "all">("zone");
+  const [backupConfirmOpen, setBackupConfirmOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [restoreCopied, setRestoreCopied] = useState(false);
+  const restoreCopyTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (restoreCopyTimer.current !== null) window.clearTimeout(restoreCopyTimer.current);
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -217,6 +228,57 @@ export function LocalContent({
     void act("preview");
   }
 
+  async function handleExportBackup() {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setBackupError("");
+    setBackupNotice("");
+    try {
+      const { blob, filename } = await apiBlob("/maintenance/backup");
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        anchor.style.display = "none";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      }
+      setBackupConfirmOpen(false);
+      setBackupNotice(`已导出学习库备份：${filename}`);
+    } catch (cause) {
+      setBackupError(errorMessage(cause, "导出学习库备份失败，请稍后重试。"));
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function copyRestoreCommand() {
+    setBackupError("");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(RESTORE_COMMAND);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = RESTORE_COMMAND;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
+      }
+      setRestoreCopied(true);
+      if (restoreCopyTimer.current !== null) window.clearTimeout(restoreCopyTimer.current);
+      restoreCopyTimer.current = window.setTimeout(() => setRestoreCopied(false), 2500);
+    } catch {
+      setBackupError("无法访问剪贴板，请手动选中上方恢复命令复制。");
+    }
+  }
+
   const allCourses = packs.filter((item) => item.kind === "project");
   const courses = scope === "all"
     ? allCourses
@@ -243,6 +305,9 @@ export function LocalContent({
           } else if (importOpen && !busy) {
             event.preventDefault();
             closeImport();
+          } else if (backupConfirmOpen && !backupBusy) {
+            event.preventDefault();
+            setBackupConfirmOpen(false);
           }
         }
       }}
@@ -658,6 +723,74 @@ export function LocalContent({
             );
           })}
         </ul>
+      </section>
+
+      <section className="content-group" aria-label="本机数据备份">
+        <div className="content-group-head">
+          <div className="content-group-title">
+            <h2>本机数据备份</h2>
+            <small>独立快照 · 仅离线恢复</small>
+          </div>
+        </div>
+        <div className="content-card content-backup-card">
+          <div className="content-backup-row">
+            <div className="content-card-main">
+              <strong>导出个人学习库备份（.db）</strong>
+              <small>打包本机进度、私人笔记、自编课程与自定义图谱为独立 SQLite 文件，便于换机或定期留档。</small>
+            </div>
+            <div className="course-row-actions">
+              <button
+                type="button"
+                disabled={backupBusy}
+                aria-expanded={backupConfirmOpen}
+                onClick={() => {
+                  setBackupError("");
+                  setBackupNotice("");
+                  setBackupConfirmOpen((value) => !value);
+                }}
+              >
+                导出学习库备份
+              </button>
+            </div>
+          </div>
+          {backupConfirmOpen && (
+            <div className="inline-confirm content-backup-confirm" role="group" aria-label="确认导出学习库备份">
+              <p>备份包含你的学习进度、私人笔记、自编课程与自定义图谱，不含 API 密钥；快照未加密，请妥善保管，切勿当作专区包分享。</p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={backupBusy}
+                  onClick={() => void handleExportBackup()}
+                >
+                  {backupBusy ? "正在生成备份…" : "确认导出备份"}
+                </button>
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => setBackupConfirmOpen(false)}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+          {backupNotice && <p className="content-backup-status" role="status">{backupNotice}</p>}
+          {backupError && <p role="alert">{backupError}</p>}
+          <details className="content-backup-restore">
+            <summary>如何恢复备份？</summary>
+            <div className="content-backup-restore-body">
+              <p>为防止覆盖运行中的学习库，恢复须先停止 DevLearn 服务，并在终端离线恢复到新的空目录：</p>
+              <div className="content-backup-cmd-row">
+                <code>{RESTORE_COMMAND}</code>
+                <button type="button" onClick={() => void copyRestoreCommand()}>
+                  {restoreCopied ? "已复制" : "复制恢复命令"}
+                </button>
+              </div>
+              <small>恢复完成后可用 DEVLEARN_DATA_DIR 指向该新目录试开；原练习目录绑定默认降为只读。</small>
+            </div>
+          </details>
+        </div>
       </section>
     </section>
   );

@@ -1,6 +1,6 @@
 # P28 计划与验收：工作台效率收敛、读码按需选文件与上手/备份发行体验
 
-- **状态**：`已批准实施`（P28-A 用户已签核；当前批次：P28-B）
+- **状态**：`用户已签核`（P28-A / P28-B 均已独立复验并获用户签核）
 - **起始提交**：`c2c5de2`（`main` / `origin/main`）
 - **前置参考**：[AGENTS.md](../AGENTS.md)、[DECISIONS.md](DECISIONS.md)（D-01–D-11）、[ARCHITECTURE.md](ARCHITECTURE.md)、[README.md](../README.md)
 - **设计技能**：`frontend-design`（`~/.gemini/config/skills/frontend-design/SKILL.md`，已通读），严格遵循 [D-06](DECISIONS.md#d-06全站统一浅色暖纸白与桌面端优先覆盖总指导书-91-深色默认) 暖纸白浅色桌面优先体系与 [D-08](DECISIONS.md#d-08个人可维护单仓库克制增量与渐进式抽离) 克制增量原则。
@@ -176,4 +176,41 @@
 
 - **未验证项（按 Windows 8765 护栏跳过）**：`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（避免干扰本机 `127.0.0.1:8765` 日常实例）。
 - **独立复核验收建议**：**建议签核 P28-A**（所有验收条件满足，符合 D-06 与 D-08 克制增量标准，无遗留缺陷）。
-- **用户签核**：2026-12-15 用户已签核 P28-A，批准提交推送至 `origin/main`，并批准启动 P28-B。
+- **用户签核**：2026-12-15 用户已签核 P28-A，批准提交推送至 `origin/main`（提交 `39d671d`），并批准启动 P28-B。
+
+---
+
+## 7. P28-B 交付与独立复验记录（2026-12-15）
+
+### 7.1 实际改动范围与 D-08 复核结论
+- **新增外部依赖 / 数据库迁移 / 新增代码文件**：均为 **0**（仅新增 4 张脱敏 1440px 实机截图 `docs/assets/*.png` 供 `README.md` 展示）。
+- **后端**：
+  - `backend/app/storage.py`：`History` 显式保存权威路径 `self.db_path`。
+  - `backend/app/main.py`：新增受现有 Session Cookie + `X-CSRF-Token` + `Host`/`Origin` 中间件保护的 `POST /api/maintenance/backup`，在临时目录调用 `maintenance.snapshot()` 生成经完整性和 schema 校验的独立 rollback-mode `.db` 快照并以 `FileResponse`（`application/octet-stream`、`Cache-Control: no-store`）返回下载，`BackgroundTask` 清理临时目录，异常即时清理并返 `503`；严守 D-09 红线不提供浏览器热覆盖恢复入口。
+- **契约**：`frontend/openapi.json`、`frontend/src/schema.d.ts` 已同步更新并通过 `--check`。
+- **前端**：
+  - `frontend/src/api.ts`：`apiBlob` 支持省略请求体发起带 `X-CSRF-Token` 的 `POST` 下载请求，兼容全部已有调用方。
+  - `frontend/src/LocalContent.tsx`、`frontend/src/style.css`：底部新增紧凑「本机数据备份」卡片，提供「导出学习库备份」→ 暖琥珀色隐私确认条 → 真实 `.db` 下载与状态反馈，并附折叠「如何恢复备份？」离线命令及一键复制。
+  - `frontend/src/Workspace.tsx`、`frontend/src/style.css`：在不扩左栏、不造重首页的前提下，仅在「未关闭（`localStorage["devlearn.onboardingDismissed"]`）且无已完成章节、无非内置课程、无自定义专区」的新手现场顶部展示紧凑上手引导条（从第 1 章开始 / 浏览知识图谱 / 配置 AI 模型 / 不再提示）。
+- **脚本与文档**：
+  - `scripts/start.ps1`：保留 UTF-8 BOM 兼容 Windows PowerShell 5.1，新增 `-CheckOnly`（6 项中文体检与单行修复指引）与 `-Setup`（先校验运行时、绝不静默下载未知安装器，再串行 `uv sync` + Corepack `pnpm install --frozen-lockfile` + `pnpm build`）。
+  - `docs/assets/*.png`（4 张 1440×900 脱敏实机图：`workbench-study.png`、`knowledge-graph.png`、`node-study-notes.png`、`author-ai-exercise.png`）已嵌入 `README.md`，并同步更新 `docs/ARCHITECTURE.md` 与 `docs/DECISIONS.md`（D-09 / D-10）。
+- **测试**：`test/test_history.py` 新增 Web 备份鉴权/下载/密钥排除/临时目录清理/完整还原测试；`test/author_browser.mjs --p28` 扩展覆盖新手引导显示/持久化/有进度自动隐藏、页面 `.db` 真实下载与 SQLite 头校验及 125% 缩放检查（另增 `--p28-assets` 隔离生成文档截图）。
+
+### 7.2 独立复验命令与结果（100% 离线）
+| 检查项 | 命令 | 结果 |
+|---|---|---|
+| 启动脚本体检 | `powershell -ExecutionPolicy Bypass -File scripts/start.ps1 -CheckOnly` | **通过**（Exit 0，6/6 `[OK]`） |
+| 生产构建 | `pnpm.cmd build` | **通过**（Exit 0） |
+| 契约校验 | `pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | **通过**（Exit 0） |
+| 离线教学评测 | `node test/eval/run_eval.mjs` | **通过**（16/16 PASS） |
+| Node 单测 | `node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | **通过**（54/54 PASS） |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q` | **通过**（137 passed, 2 skipped） |
+| Edge `--p28` | `node test/author_browser.mjs frontend/dist --p28` | **通过**（P28-A/B 全流程与原生 125% 缩放通过） |
+| Edge `--p23` | `node test/author_browser.mjs frontend/dist --p23` | **通过**（项目读码两阶段协议与 125% 缩放无回归） |
+| Edge `--workbench-visual` | `node test/author_browser.mjs frontend/dist --workbench-visual` | **通过**（全站视觉、深色 Diff、图谱与 `#pair=` 无回归） |
+| 文档链接、截图与隐私复核 | 194 处文档链接/锚点/图片路径校验 + 人工核看 4 张 `docs/assets/*.png` 与 3 张交互截图 + `git diff` 隐私扫描 | **通过**（链接 0 错误，截图无本机路径/用户名/错位，隐私扫描 0 命中） |
+
+- **未验证项（按 Windows 8765 护栏跳过）**：`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（保护本机 `127.0.0.1:8765` 日常实例）；`scripts/start.ps1 -Setup` 未在已有完整依赖目录上重复跑联网安装（已静态逐行核对 PowerShell 5.1 语法与退出码检查，并在本机实测 `-CheckOnly` 通过）。
+- **独立复核验收建议**：**建议签核 P28-B（全阶段 P28 收官）**。
+- **用户签核**：2026-12-15 用户已签核 P28-B 并批准提交推送至 `origin/main`，P28 全阶段正式收官。

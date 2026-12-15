@@ -1,6 +1,6 @@
-# DevLearn 有效决策记录（P0–P27）
+# DevLearn 有效决策记录（P0–P28）
 
-> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P27），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
+> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P28），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
 
 ---
 
@@ -69,13 +69,13 @@
 
 ## D-09：可分享教材与私人笔记双表隔离及个人备份边界（P19/P20）
 
-- **决定**：知识点微课严格分离两类数据——可编辑、复制与按需分享的教材存于 `knowledge_materials`，私人手写笔记、导师一键摘记、个人链接及旧库混合正文存于 `knowledge_notes`（旧库混合数据标记 `legacy` 且仅自己可见）。节点直接提问与 `@` 引用默认只读摘要与教材，不读取私人笔记；专区包导出默认不含微课正文，勾选后仅导出 `knowledge_materials`（且自动排除 `node_mastery` 已学标记与 `knowledge_notes`）。个人数据备份通过 `backend.serve --backup / --restore` 使用 SQLite 在线备份接口生成独立未加密快照，仅向同机新空目录恢复并将原绑定降为只读。
+- **决定**：知识点微课严格分离两类数据——可编辑、复制与按需分享的教材存于 `knowledge_materials`，私人手写笔记、导师一键摘记、个人链接及旧库混合正文存于 `knowledge_notes`（旧库混合数据标记 `legacy` 且仅自己可见）。节点直接提问与 `@` 引用默认只读摘要与教材，不读取私人笔记；专区包导出默认不含微课正文，勾选后仅导出 `knowledge_materials`（且自动排除 `node_mastery` 已学标记与 `knowledge_notes`）。个人数据备份支持 `backend.serve --backup` 及受 Cookie + CSRF 保护的页面内只导出接口 `POST /api/maintenance/backup`（均经 SQLite 在线备份接口生成独立未加密快照、不含 API 密钥），严禁提供浏览器内热覆盖恢复；恢复始终经离线 `--restore --into <新空目录>` 执行并将原绑定降为只读。
 - **原因与权衡**：确保学习者放心记录私人想法和外部摘记，在分享专区包或向模型提问时不会意外泄露私人内容。
 - **关联源码与任务书**：[knowledge_notes.py](../backend/app/knowledge_notes.py)、[zone_bundles.py](../backend/app/zone_bundles.py)、[maintenance.py](../backend/app/maintenance.py)、[P19 任务与签核](P19_TASKS.md)、[P20 任务与签核](P20_TASKS.md)
 
 ## D-10：项目读码两阶段预览保护与独立 `@` 引用协作（P23）
 
-- **决定**：课程与知识点微课共用的外部资料读取（公开 GitHub 仓库/文件、本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件；**P25 新增静态 HTTPS 参考文档直读**，强制 `https://` + 443 端口 + 全量 DNS 公网 IP 与逐跳重定向防 SSRF 校验 + 响应头白名单 + 512 KiB 原始上限 + Python 标准库 `html.parser` 提取 `<main>`/`<article>`/`<body>` 正文 ≤ 32 KiB，空壳 JS 页返 422 引导）统一走 `preview → cancel / apply` 两阶段保护协议：选源、填路径或在「参考资源」点击「读入」均不自动发起扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在预览卡展示真实清单与替换影响；只有点击「使用此项目 / 使用此文档」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读清单「引用提问」或单文档应用引导条「引用此文档提问」无缝衔接；正文/代码选区统一在导师输入框正上方以常驻引用预览条呈现并支持一键清除。
+- **决定**：课程与知识点微课共用的外部资料读取（公开 GitHub 仓库/文件、本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件；**P25 新增静态 HTTPS 参考文档直读**，强制 `https://` + 443 端口 + 全量 DNS 公网 IP 与逐跳重定向防 SSRF 校验 + 响应头白名单 + 512 KiB 原始上限 + Python 标准库 `html.parser` 提取 `<main>`/`<article>`/`<body>` 正文 ≤ 32 KiB，空壳 JS 页返 422 引导）统一走 `preview → cancel / apply` 两阶段保护协议：选源、填路径或在「参考资源」点击「读入」均不自动发起扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在预览卡展示真实清单与替换影响（**P28-A 支持多文件项目预览按需勾选子集 `selectedPaths`**，空选或越界路径返 422 且保留预览，裁剪子集时清 `target` 防重同步静默恢复）；只有点击「使用此项目 / 使用此文档」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读清单「引用提问」或单文档应用引导条「引用此文档提问」无缝衔接；正文/代码选区统一在导师输入框正上方以常驻引用预览条呈现并支持一键清除。
 - **关联源码与任务书**：[project_sources.py](../backend/app/project_sources.py)、[knowledge_notes.py](../backend/app/knowledge_notes.py)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[Tutor.tsx](../frontend/src/Tutor.tsx)、[P23 任务与签核](P23_TASKS.md)、[P25 任务与签核](P25_TASKS.md)
 
 ## D-11：轻量教学辅导、跨专区泛化与无画像评测边界（P22/P24/P27）

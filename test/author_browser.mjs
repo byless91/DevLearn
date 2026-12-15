@@ -484,6 +484,17 @@ async function verifyNativeZoom(page, service) {
       );
       const capture = await context.newCDPSession(zoom);
       await writeFile(join(screenshots, "p28-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      await button(zoom, "课程与内容").click();
+      const backupSection = zoom.getByRole("region", { name: "本机数据备份" });
+      await backupSection.waitFor();
+      await button(backupSection, "导出学习库备份").click();
+      await backupSection.getByRole("group", { name: "确认导出学习库备份" }).waitFor();
+      await backupSection.scrollIntoViewIfNeeded();
+      assert.deepEqual(
+        await zoom.evaluate(() => [devicePixelRatio, document.documentElement.scrollWidth <= innerWidth]),
+        [1.25, true],
+      );
+      await writeFile(join(screenshots, "p28-backup-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
       console.log("P28 Edge native 125% passed");
       return;
     }
@@ -4322,8 +4333,33 @@ async function verifyP28(service) {
     await page.screenshot({ path: join(screenshots, `${name}.png`) });
   };
 
-  // A1: Desktop 1440px collapse/expand, reload persistence, reset layout, 1280px shortcuts, unread dot.
+  // B2: Fresh profile shows compact onboarding banner with 3 actions + dismiss persistence.
   await button(page, "打开 loop.py").waitFor();
+  const onboarding = page.locator(".onboarding-banner");
+  await onboarding.waitFor({ state: "visible" });
+  await onboarding.getByText(/欢迎使用 DevLearn/).waitFor();
+  await button(onboarding, "从第 1 章开始").waitFor();
+  await button(onboarding, "浏览知识图谱").waitFor();
+  await button(onboarding, "配置 AI 模型").waitFor();
+  const dismissOnboardingBtn = onboarding.getByRole("button", { name: "关闭新手引导", exact: true });
+  assert.equal((await dismissOnboardingBtn.textContent())?.trim(), "不再提示");
+  await shot("p28-onboarding-1440");
+
+  await button(onboarding, "配置 AI 模型").click();
+  const onboardingSettings = page.getByRole("dialog", { name: "导师设置" });
+  await onboardingSettings.waitFor();
+  await page.keyboard.press("Escape");
+  await onboardingSettings.waitFor({ state: "hidden" });
+  await onboarding.waitFor({ state: "visible" });
+
+  await dismissOnboardingBtn.click();
+  await onboarding.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("devlearn.onboardingDismissed")), "1");
+  await page.reload();
+  await button(page, "打开 loop.py").waitFor();
+  assert.equal(await onboarding.count(), 0);
+
+  // A1: Desktop 1440px collapse/expand, reload persistence, reset layout, 1280px shortcuts, unread dot.
   const initialWidths = await page.evaluate(() => [
     Math.round(document.querySelector(".rail").getBoundingClientRect().width),
     Math.round(document.querySelector(".mentor").getBoundingClientRect().width),
@@ -4482,15 +4518,147 @@ async function verifyP28(service) {
   await pythonMain.getByRole("heading", { name: "Python", exact: true, level: 1 }).waitFor();
   assert.equal(await pythonMain.locator(".node-evidence-strip").count(), 0);
 
+  // B2: Once a lesson is completed, clearing onboardingDismissed still does not show onboarding banner.
+  await page.evaluate(() => localStorage.removeItem("devlearn.onboardingDismissed"));
+  await page.goto(service.base);
+  await button(page, "打开 loop.py").waitFor();
+  assert.equal(await page.locator(".onboarding-banner").count(), 0);
+
+  // B1: In-app one-click personal .db backup export with inline confirmation, SQLite verification & restore command.
+  await button(page, "课程与内容").click();
+  await page.getByRole("heading", { name: "课程与内容", exact: true }).waitFor();
+  const backupSection = page.getByRole("region", { name: "本机数据备份" });
+  await backupSection.waitFor();
+  await button(backupSection, "导出学习库备份").click();
+  const backupConfirm = backupSection.getByRole("group", { name: "确认导出学习库备份" });
+  await backupConfirm.waitFor();
+  await backupConfirm.getByText(/不含 API 密钥；快照未加密，请妥善保管，切勿当作专区包分享/).waitFor();
+  await backupSection.scrollIntoViewIfNeeded();
+  await shot("p28-backup-confirm-1440");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    button(backupConfirm, "确认导出备份").click(),
+  ]);
+  const backupFilename = download.suggestedFilename();
+  assert.match(backupFilename, /^devlearn-backup-\d{8}-\d{6}\.db$/, backupFilename);
+  const downloadedPath = await download.path();
+  assert.ok(downloadedPath, "Expected Playwright download path");
+  const downloadedBytes = await readFile(downloadedPath);
+  assert.equal(downloadedBytes.subarray(0, 16).toString("utf8"), "SQLite format 3\0");
+  await backupSection.getByRole("status").filter({ hasText: `已导出学习库备份：${backupFilename}` }).waitFor();
+
+  const restoreDetails = backupSection.locator(".content-backup-restore");
+  await restoreDetails.locator("summary").click();
+  await restoreDetails.locator("code").filter({ hasText: /--restore .* --into/ }).waitFor();
+  await button(restoreDetails, "复制恢复命令").click();
+
   await verifyNativeZoom(page, service);
   await page.context().close();
-  console.log("P28-A full browser E2E passed", service.base);
+  console.log("P28-A/B full browser E2E passed", service.base);
+}
+
+async function captureP28Assets(service) {
+  const assetsDir = resolve("docs/assets");
+  await mkdir(assetsDir, { recursive: true });
+  const page = await pair(service, false);
+  page.setDefaultTimeout(12_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 1. workbench-study.png: Clean 3-column workbench on Mini Agent Ch.1 with offline tutor reply.
+  await button(page, "打开 loop.py").waitFor();
+  const onboarding = page.locator(".onboarding-banner");
+  if (await onboarding.isVisible()) {
+    await onboarding.getByRole("button", { name: "关闭新手引导", exact: true }).click();
+    await onboarding.waitFor({ state: "hidden" });
+  }
+  await page.getByLabel("导师问题").fill("为什么每次调用模型都要把之前的 user 和 assistant 消息一起放进列表？");
+  await page.getByRole("button", { name: "发送提问", exact: true }).click();
+  await page.getByText("模拟 · 已完成", { exact: true }).waitFor({ timeout: 15_000 });
+  await page.locator(".lesson").evaluate((el) => { el.scrollTop = 0; });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(assetsDir, "workbench-study.png") });
+
+  // Mark Ch.1 completed so Graph & Node Study show authentic learning evidence.
+  await button(page, "标记完成").click();
+  await button(page, "已完成").waitFor();
+
+  // 2. knowledge-graph.png: Wide Knowledge Graph with Agent Loop selected & real learning evidence.
+  await button(page, "知识关系图谱").click();
+  await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+  const resultsDetails = page.locator(".graph-results");
+  await resultsDetails.locator("summary").click();
+  await resultsDetails.getByRole("button", { name: "Agent Loop", exact: true }).click();
+  const graphDrawer = page.getByRole("region", { name: "图谱详情" });
+  await graphDrawer.getByText("关联章节 1 / 3 已完成", { exact: true }).waitFor();
+  await sleep(300);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(assetsDir, "knowledge-graph.png") });
+
+  // 3. node-study-notes.png: Agent Loop Node Study with evidence chips, Material/My Notes tabs & clean study note.
+  await button(graphDrawer, "打开知识点学习").click();
+  const nodeMain = page.getByRole("region", { name: "知识点学习：Agent Loop" });
+  await nodeMain.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  await nodeMain.getByRole("tab", { name: "我的笔记" }).click();
+  await button(nodeMain, "编辑笔记").click();
+  await nodeMain.getByLabel("笔记正文").fill(
+    "### Agent Loop 排查清单\n\n- 每轮先把工具结果按对应 `call_id` 追加回消息历史，再决定是否继续调用。\n- 必须设置明确的轮次上限与错误兜底，防止异常工具触发死循环。",
+  );
+  await button(nodeMain, "保存笔记").click();
+  await nodeMain.locator(".node-evidence-strip").getByText("已记个人笔记", { exact: true }).waitFor();
+  const closeNotice = nodeMain.getByRole("button", { name: "关闭提示", exact: true });
+  if (await closeNotice.isVisible()) await closeNotice.click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(assetsDir, "node-study-notes.png") });
+
+  // 4. author-ai-exercise.png: Course Authoring with Python code exercise + AI exercise authoring controls.
+  await button(page, "课程与内容").click();
+  await button(page, "新建阅读课").click();
+  await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await button(page, "课程设置").click();
+  const courseSettings = page.getByRole("complementary", { name: "课程设置" });
+  await courseSettings.getByLabel("课程名称").fill("Agent 工具容错实战");
+  await button(courseSettings, "关闭设置").click();
+  await page.getByLabel("章节名称").fill("第 1 章：超时重试边界");
+  await page.getByLabel("本章目标").fill("实现带次数上限的安全调用包装函数，防止瞬时失败中断主循环");
+  await page.getByLabel("本章正文").fill(
+    "在 Agent 调用外部工具时，网络抖动会导致偶发失败。\n\n常见工程实践是限定最大重试次数：成功立即返回，超限时抛出明确异常，避免无限阻塞。",
+  );
+  const questionSection = page.getByRole("region", { name: "编辑本章自测" });
+  await button(questionSection, "添加 Python 代码题").click();
+  await questionSection.getByLabel(/题目说明/).fill("补全 `run_with_retry(fn, max_retries)`，最多重试 `max_retries` 次，全部失败后抛出最后一次异常。");
+  await questionSection.getByLabel(/初始代码/).fill(
+    "def run_with_retry(fn, max_retries=2):\n    # TODO: 最多执行 max_retries + 1 次\n    return fn()\n",
+  );
+  await questionSection.getByLabel(/测试脚本/).fill(
+    "def test_recovers_after_once():\n    calls = [0]\n    def flaky():\n        calls[0] += 1\n        if calls[0] == 1:\n            raise RuntimeError('temporary')\n        return 'ok'\n    assert run_with_retry(flaky, 2) == 'ok'\n\ndef test_exhausted_raises():\n    try:\n        run_with_retry(lambda: (_ for _ in ()).throw(RuntimeError('down')), 1)\n        assert False, 'expected RuntimeError'\n    except RuntimeError:\n        pass\n",
+  );
+  await questionSection.getByLabel(/参考实现/).fill(
+    "def run_with_retry(fn, max_retries=2):\n    last_err = None\n    for _ in range(max_retries + 1):\n        try:\n            return fn()\n        except Exception as err:\n            last_err = err\n    raise last_err\n",
+  );
+  await page.keyboard.press("Control+s");
+  await waitDraftSaved(page);
+  await button(questionSection, "双向试跑校验").click();
+  const trustBanner = questionSection.getByRole("region", { name: "确认试跑 Python 测试" });
+  await trustBanner.waitFor();
+  await button(trustBanner, "确认并试跑").click();
+  await questionSection.locator(".author-dual-pill.is-ok").getByText(/校验通过/).waitFor({ timeout: 15_000 });
+  await questionSection.locator(".author-dual-check").evaluate((el) => {
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  await sleep(150);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(assetsDir, "author-ai-exercise.png") });
+
+  await page.context().close();
+  console.log("P28 sanitized 1440px docs/assets screenshots captured:", assetsDir);
 }
 
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p28")) await verifyP28(service);
+  if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
+  else if (process.argv.includes("--p28")) await verifyP28(service);
   else if (process.argv.includes("--p27")) await verifyP27(service);
   else if (process.argv.includes("--p26")) await verifyP26Notes(service);
   else if (process.argv.includes("--p23")) await verifyProjectReading(service);

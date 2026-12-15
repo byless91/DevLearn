@@ -10,24 +10,50 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 
 ---
 
+## 界面实拍
+
+| 课程学习、代码练习与连续会话导师 | 宽屏知识关系图谱与学习记录 |
+|---|---|
+| ![课程学习与导师工作台](docs/assets/workbench-study.png) | ![知识关系图谱与学习证据](docs/assets/knowledge-graph.png) |
+
+| 知识点微课「教材 / 我的笔记」直达视图 | 自编课 AI 辅助编题与双向试跑校验 |
+|---|---|
+| ![知识点微课与私人笔记](docs/assets/node-study-notes.png) | ![自编课 AI 编题与双向试跑校验](docs/assets/author-ai-exercise.png) |
+
+---
+
 ## 核心功能一览
 
 | 能力 | 你能做什么 |
 |---|---|
-| **多专区知识图谱与微课** | 在宽屏交互式图谱中切换/自建学习专区、拖拽整理布局、打个人标签；点开任意节点通过顶部「教材 / 我的笔记」直达视图学习微课或记录私密笔记，并手动标记「已学」点亮图谱徽章。 |
-| **阅读课与页面代码练习** | 学习内置 `Mini Agent` 编程课、`Vibe Coding 实战入门` 或任意自编课程；内置与自编 Python 题均支持页面测试、失败用例四级递进排查与通过后「换个情境试试」追问纠偏；阅读课支持「本章自测 → 请导师点评」反问核验。 |
-| **安全可控的项目与文档读码** | 在课程或知识点页展开「项目读码」，按「选源看点 → 预览清单与影响 → 确认再替换」读取公开 GitHub 仓库、本机只读目录（≤12 文件 / 64 KiB，自动过滤敏感文件）或静态 HTTPS 参考文档（严格防 SSRF），读取后可一键「引用提问」直挂导师 `@` 引用。 |
+| **多专区知识图谱与微课** | 在宽屏交互式图谱中切换/自建学习专区、拖拽整理布局、打个人标签；点开任意节点通过顶部「教材 / 我的笔记」直达视图学习微课或记录私密笔记，实时查看关联章节完成度与笔记记录，并手动标记「已学」点亮图谱徽章。 |
+| **专注工作台与代码练习** | 支持左右分栏拖拽、一键收起/展开目录与导师栏（持久化布局，`Alt+[` / `Alt+]` / `Alt+/` 快捷切换）；内置 `Mini Agent`、`Vibe Coding 实战入门` 与任意自编 Python 题均支持页面测试、四级递进排查与通过后「换个情境试试」追问纠偏；阅读课支持「本章自测 → 请导师点评」。 |
+| **安全可控的项目与文档读码** | 在课程或知识点页展开「项目读码」，按「选源看点 → 预览清单按需勾选文件 → 确认再替换」读取公开 GitHub 仓库、本机只读目录（≤12 文件 / 64 KiB，自动过滤敏感文件）或静态 HTTPS 参考文档（严格防 SSRF），读取后可一键「引用提问」直挂导师 `@` 引用。 |
 | **懂进度的连续会话 AI 导师** | 按课程 / 知识点 / 图谱保持连续对话并自动按学习要点做 6 段压缩；感知已学进度与卡点，支持正文/代码划选常驻引用预览条、`@` 点读资料、GFM 表格与中文加粗清晰渲染，并可在导师回答中划选片段「存选中片段」或一键「查看笔记」直达。 |
 | **AI 辅助自编课与开放专区包** | 在应用内编写 Markdown 课程与简答/Python 代码自测题，支持 AI 生成 Python 5 件套、审题优化、补边界测试、一键「双向试跑校验」（参考实现全过 + 初始代码未通过）与报错一键回传 AI 修复；支持原地发布更新与 `.zip` / GitHub URL 开放专区包导出导入。 |
-| **本机 NTFS 练习区与备份** | 可选绑定本机空 NTFS 目录做真实磁盘练习、Diff 预览落盘与单步撤销；支持命令行一键在线备份/恢复 SQLite 学习库。 |
+| **本机 NTFS 练习区与一键备份** | 可选绑定本机空 NTFS 目录做真实磁盘练习、Diff 预览落盘与单步撤销；支持在「课程与内容」页面内一键导出独立 `.db` 学习库备份，或通过命令行在线备份与离线安全恢复。 |
 
 ---
 
 ## 快速上手（3 步开始）
 
-### 第 1 步：准备环境、构建并启动
+### 第 1 步：体检环境、一键准备并启动
 
 环境要求：**Windows 10/11**、**Microsoft Edge**、**Node 24**、**Corepack**、**uv** 与 **Python 3.13**（仓库锁定 `pnpm@10.32.1`）。在项目根目录打开 PowerShell 运行：
+
+```powershell
+# 1. 可选：先检查本机运行环境与构建产物状态
+.\scripts\start.ps1 -CheckOnly
+
+# 2. 首次运行：自动同步 Python 3.13 虚拟环境、安装前后端依赖并完成生产构建
+.\scripts\start.ps1 -Setup
+
+# 3. 启动 DevLearn 并自动打开浏览器免复制配对
+.\scripts\start.ps1
+```
+
+<details>
+<summary>查看手动分步安装命令</summary>
 
 ```powershell
 $devLearnBin = Join-Path ([IO.Path]::GetTempPath()) ("devlearn-pnpm-" + [guid]::NewGuid())
@@ -39,6 +65,8 @@ uv sync --project backend --locked --python 3.13
 pnpm.cmd build
 .\scripts\start.ps1
 ```
+
+</details>
 
 启动后会自动打开浏览器，通过一次性 URL 片段 `#pair=<16位配对码>` 完成**免复制自动配对**（页面加载后立即擦除地址栏片段，绝不发往服务端或写入日志）。
 
@@ -73,7 +101,8 @@ pnpm.cmd build
 
 ### 本机个人备份与恢复
 
-在仓库根目录运行（服务运行中也可在线备份当前 `DEVLEARN_DATA_DIR`，未设置时默认 `%USERPROFILE%\.devlearn`）。请在数据目录外选择一个已有本机 NTFS 目录与未使用文件名：
+- **页面内一键导出**：打开左栏「课程与内容」，滚动到底部「本机数据备份」点击「导出学习库备份」，确认隐私提示后即可直接下载独立 `.db` 快照文件（含进度、私人笔记、自编课程与自定义图谱，**不含 API 密钥**）。
+- **命令行备份与恢复**：在仓库根目录运行（服务运行中也可在线备份当前 `DEVLEARN_DATA_DIR`，未设置时默认 `%USERPROFILE%\.devlearn`）。请在数据目录外选择一个已有本机 NTFS 目录与未使用文件名；恢复须始终离线向新空目录执行：
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -m backend.serve --backup "D:\DevLearnBackups\学习快照.db"
@@ -132,6 +161,7 @@ node test/author_browser.mjs frontend/dist --p22
 node test/author_browser.mjs frontend/dist --p23
 node test/author_browser.mjs frontend/dist --p26
 node test/author_browser.mjs frontend/dist --p27
+node test/author_browser.mjs frontend/dist --p28
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --p21-c --desktop
 node test/author_browser.mjs frontend/dist --p21-d
@@ -145,5 +175,5 @@ node test/course_browser.mjs frontend/dist
 ## 文档导航与开源许可
 
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P27）](docs/PHASE_INDEX.md) · 最近阶段：[P26 导师回复划词存摘记与笔记直达视图](docs/P26_TASKS.md) · [P27 Markdown 渲染修复、AI 辅助编题与跨专区教学泛化](docs/P27_TASKS.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P28）](docs/PHASE_INDEX.md) · 最近阶段：[P27 Markdown 渲染修复、AI 辅助编题与跨专区教学泛化](docs/P27_TASKS.md) · [P28 工作台效率收敛、读码按需选文件与上手/备份发行体验](docs/P28_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。
