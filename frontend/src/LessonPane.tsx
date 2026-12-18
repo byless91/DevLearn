@@ -653,7 +653,7 @@ export function LessonPane({
           ))}
         </select>
       )}
-      <button type="button" onClick={onOpenBindingDialog}>绑定本机目录</button>
+      <button type="button" onClick={onOpenBindingDialog}>进阶：本机目录练习</button>
     </div>
   ) : null;
 

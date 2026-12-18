@@ -490,10 +490,10 @@ export function Graph({
     const ink = color("--text");
     const accent = color("--accent");
     const emphasis = color("--accent-strong");
-    const selectionBg = color("--selection");
     const hoverLine = color("--control-hover-line");
     const detailColor = color("--detail");
     const edgeColor = color("--graph-edge");
+    const edgeLabel = color("--graph-edge-label");
     const masteredColor = color("--graph-mastered") || accent;
     const notedColor = color("--graph-noted") || emphasis;
     setHasPositions(saved.size > 0);
@@ -579,21 +579,19 @@ export function Graph({
           "line-color": accent, "target-arrow-color": accent,
           width: 2.2, "z-index": 5,
         } },
-        { selector: "edge.hovered", style: {
-          label: "data(label)", "line-color": accent, "target-arrow-color": accent,
-          width: 2.5, color: emphasis, "font-family": theme.fontFamily, "font-size": 13,
-          "text-background-color": selectionBg, "text-background-opacity": 0.96,
-          "text-background-shape": "roundrectangle", "text-background-padding": "3px",
+        { selector: "edge.hovered, edge.chosen", style: {
+          label: "data(label)", color: edgeLabel, "font-family": theme.fontFamily, "font-size": 14,
+          "text-background-color": paper, "text-background-opacity": 0.97,
+          "text-background-shape": "roundrectangle", "text-background-padding": "4px",
           "text-border-width": 1, "text-border-color": hoverLine, "text-border-opacity": 0.85,
-          "z-index": 8,
+        } },
+        { selector: "edge.hovered", style: {
+          "line-color": accent, "target-arrow-color": accent,
+          width: 2.5, "z-index": 8,
         } },
         { selector: "edge.chosen", style: {
-          label: "data(label)", width: 3.2, "line-color": emphasis, "target-arrow-color": emphasis,
-          color: emphasis, "font-family": theme.fontFamily, "font-size": 13, "font-weight": 700,
-          "text-background-color": selectionBg, "text-background-opacity": 0.98,
-          "text-background-shape": "roundrectangle", "text-background-padding": "3px",
-          "text-border-width": 1, "text-border-color": emphasis, "text-border-opacity": 0.9,
-          "z-index": 10,
+          "line-color": emphasis, "target-arrow-color": emphasis,
+          width: 3.2, "font-weight": 700, "text-border-color": emphasis, "z-index": 10,
         } },
         { selector: "node.dim, node.hover-dim", style: {
           "background-opacity": 0.45,
@@ -621,10 +619,26 @@ export function Graph({
     let userViewport = false;
     let autoFitting = false;
     let lastWidth = 0;
-    const autoFit = (elements?: cytoscape.CollectionReturnValue) => {
+    const autoFit = (elements = cy.elements(":visible")) => {
+      if (elements.empty()) return;
+      const canvas = element.getBoundingClientRect();
+      const drawer = stageRef.current?.querySelector(".graph-detail-overlay:not([hidden])")
+        ?.getBoundingClientRect();
+      const width = drawer && drawer.left > canvas.left && drawer.top < canvas.bottom
+        ? Math.min(canvas.width, drawer.left - canvas.left) : canvas.width;
+      const padding = width < 620 ? 26 : 46;
+      const box = elements.boundingBox();
+      const zoom = Math.max(cy.minZoom(), Math.min(cy.maxZoom(),
+        (width - 2 * padding) / box.w, (canvas.height - 2 * padding) / box.h));
       autoFitting = true;
       try {
-        cy.fit(elements, element.clientWidth < 620 ? 22 : 34);
+        cy.viewport({
+          zoom,
+          pan: {
+            x: width / 2 - zoom * (box.x1 + box.w / 2),
+            y: canvas.height / 2 - zoom * (box.y1 + box.h / 2),
+          },
+        });
       } finally {
         autoFitting = false;
       }

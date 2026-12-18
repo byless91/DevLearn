@@ -9,11 +9,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
-async function startOpenAIStubServer(expectedKey) {
+async function startOpenAIStubServer(expectedKey, responsePlan) {
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       const auth = req.headers.authorization;
       if (expectedKey && auth !== `Bearer ${expectedKey}`) {
         res.writeHead(401, { "Content-Type": "application/json" });
@@ -85,6 +85,14 @@ async function startOpenAIStubServer(expectedKey) {
         } else if (messagesText.includes("编课写作助手")) {
           replyText = "真实桩模型回答：已结合编课上下文提供改写建议。";
         }
+        const plan = responsePlan?.(userText);
+        if (plan?.beforeFirst) await plan.beforeFirst.promise;
+        if (res.destroyed) return;
+        if (plan?.fail) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "本机桩故意拒绝此次请求" } }));
+          return;
+        }
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache",
@@ -106,6 +114,8 @@ async function startOpenAIStubServer(expectedKey) {
           usage: { prompt_tokens: 30, completion_tokens: 15, total_tokens: 45 },
         };
         res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+        if (plan?.beforeFinish) await plan.beforeFinish.promise;
+        if (res.destroyed) return;
         res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
         res.write("data: [DONE]\n\n");
         res.end();
@@ -471,6 +481,16 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p30")) {
+      await zoom.goto(service.base + "/#/zone/agent-development/course/mini-agent/messages");
+      await zoom.getByLabel("调用方式").waitFor();
+      await verifyTutorHeader(zoom);
+      assert.equal(await zoom.evaluate(() => devicePixelRatio), 1.25);
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      return;
+    }
     if (process.argv.includes("--p28")) {
       await zoom.goto(service.base);
       await button(zoom, "打开 loop.py").waitFor();
@@ -1057,9 +1077,9 @@ async function verifyWorkbench(service) {
   await page.locator('.lesson-task-card[data-collapsed="false"]').waitFor();
   await page.locator(".editor .monaco-editor").first().waitFor();
   assert.equal(await page.getByLabel("当前练习目录").count(), 0);
-  assert.ok(await button(page, "绑定本机目录").isVisible());
-  await button(page, "绑定本机目录").click();
-  const bindingDialog = page.getByRole("dialog", { name: "本机练习目录" });
+  assert.ok(await button(page, "进阶：本机目录练习").isVisible());
+  await button(page, "进阶：本机目录练习").click();
+  const bindingDialog = page.getByRole("dialog", { name: "进阶：本机目录练习" });
   await bindingDialog.waitFor();
   // P13-B: bind a temporary local folder, verify transparent local-file notice in Guided (simulated & real) vs Assist, then unbind cleanly.
   const localPracticeDir = await mkdtemp(join(tmpdir(), "devlearn-p13b-local-"));
@@ -1104,7 +1124,7 @@ async function verifyWorkbench(service) {
   await diskPanel.getByText("检查未通过", {exact:true}).waitFor();
   await page.screenshot({path:join(screenshots,"disk-failure.png")});
   await button(diskPanel, "返回编辑").press("Enter");
-  await button(page, "绑定本机目录").click();
+  await button(page, "进阶：本机目录练习").click();
   await bindingDialog.waitFor();
   await button(bindingDialog, "解除绑定").click();
   await bindingDialog.waitFor({ state: "hidden" });
@@ -1115,7 +1135,8 @@ async function verifyWorkbench(service) {
   const statusPill = tutorPaneInit.locator(".tutor-status-pill");
   await statusPill.waitFor();
   assert.equal(await statusPill.getAttribute("data-live"), "false");
-  assert.match((await statusPill.textContent()) ?? "", /离线演示/);
+  assert.equal(await statusPill.innerText(), "设置");
+  assert.equal(await tutorPaneInit.getByLabel("调用方式").inputValue(), "simulated");
   await statusPill.click();
   const tutorSettingsFromPill = page.getByRole("dialog", { name: "导师设置" });
   await tutorSettingsFromPill.waitFor();
@@ -1257,9 +1278,9 @@ async function verifyWorkbench(service) {
   assert.ok(Boolean(await tutorPrompt.getAttribute("placeholder")));
   await page.getByLabel("调用方式").selectOption("real");
   assert.equal(await tutorPrompt.evaluate((node) => /** @type {HTMLTextAreaElement} */ (node).readOnly), false);
-  await page.locator('.tutor-status-pill[data-live="true"]').getByText("真实 · DeepSeek Flash", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "导师状态：真实 · DeepSeek Flash，打开导师设置", exact: true }).waitFor();
   await page.getByLabel("调用方式").selectOption("simulated");
-  await page.locator('.tutor-status-pill[data-live="false"]').getByText("离线演示", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "导师状态：离线演示，打开导师设置" }).waitFor();
   const tutor = page.locator(".tutor");
   // P14-A: floating text-selection 问导师 inside lesson reading prose (Esc dismiss + click quotes & focuses input).
   const selectReadingText = async (containerSelector) => {
@@ -1323,7 +1344,7 @@ async function verifyWorkbench(service) {
   assert.equal(ch1NoLessonPayload.codeContext, undefined);
   await inspectAttachments();
   assert.equal(ch1NoLessonPayload.includeLessonContext, false);
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   // P17-A: offline yellow banner hides once >= 1 turn exists; Skill version lives inside collapsed 调用详情.
   assert.equal(await tutor.locator(".tutor-offline-banner").count(), 0);
   assert.equal(await tutor.locator(".tutor-meta-line").filter({ hasText: /Skill/ }).count(), 0);
@@ -1338,7 +1359,7 @@ async function verifyWorkbench(service) {
   await tutorPrompt.press("Control+Enter");
   assert.equal((await ch1WithLessonReq).postDataJSON().includeLessonContext, true);
   await tutor.locator(".tutor-user-bubble").getByText("帮我拆解这一步的检查思路", { exact: true }).waitFor();
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutorPrompt.inputValue(), "");
   assert.equal(await tutor.locator(".tutor-turn").count(), 2);
   assert.equal(await tutor.locator(".tutor-earlier-toggle").count(), 0);
@@ -1395,7 +1416,7 @@ async function verifyWorkbench(service) {
   assert.equal(ch2Payload.codeContextPath, "loop.py");
   assert.ok(ch2Payload.codeContext && ch2Payload.codeContext.length > 0 && ch2Payload.codeContext.length <= 2048);
   await tutor.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText("第 2 章循环什么时候该停止？", { exact: true }).waitFor();
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutor.locator(".tutor-turn").count(), 3);
   await tutor.locator(".tutor-chapter-divider").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
   await tutor.locator('.tutor-turn[data-latest="true"] .tutor-step-badge').getByText("第 2 章", { exact: true }).waitFor();
@@ -1518,14 +1539,14 @@ async function verifyWorkbench(service) {
   assert.equal(await tutor.locator(".tutor-composer").count(), 1);
   const graphModeSelect = tutor.getByLabel("调用方式");
   await graphModeSelect.selectOption("real");
-  await tutor.locator('.tutor-status-pill[data-live="true"]').getByText("真实 · DeepSeek Flash", { exact: true }).waitFor();
+  await tutor.getByRole("button", { name: "导师状态：真实 · DeepSeek Flash，打开导师设置", exact: true }).waitFor();
   await graphModeSelect.selectOption("simulated");
   const graphPromptInput = tutor.getByLabel("导师问题");
   await graphPromptInput.fill("Agent 和工具调用的核心职责边界是什么？");
   await graphPromptInput.press("Control+Enter");
   await tutor.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble')
     .getByText("Agent 和工具调用的核心职责边界是什么？", { exact: true }).waitFor();
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const narrowCanvasBox = await graph.boundingBox();
   assert.ok(
     narrowCanvasBox && wideCanvasBox && narrowCanvasBox.width < wideCanvasBox.width - 150,
@@ -1654,7 +1675,8 @@ async function verifyWorkbench(service) {
     return Boolean(crumb && back && (back.left >= crumb.right - 1 || back.top >= crumb.bottom - 1));
   });
   assert.ok(crumbNoOverlap);
-  await button(catalog, "导入本机目录").press("Enter");
+  await button(catalog, "导入内容").press("Enter");
+  await button(catalog, "本机目录").press("Enter");
   await catalog.getByLabel("内容包绝对路径").waitFor();
   await page.keyboard.press("Escape");
   await catalog.getByLabel("内容包绝对路径").waitFor({ state: "hidden" });
@@ -2003,7 +2025,7 @@ async function verifyWorkbench(service) {
   const p14bIndexPayload = (await p14bIndexReq).postDataJSON();
   assert.deepEqual(p14bIndexPayload.references, [{ kind: "project_file", id: "src/main.py" }]);
   assert.equal(Boolean(p14bIndexPayload.includeFullProjectDigest), false);
-  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const latestDigestReply = (await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-response').textContent()) ?? "";
   assert.match(latestDigestReply, /\/p10b-sample-repo/);
   assert.equal(latestDigestReply.includes(sampleProject), false);
@@ -2021,7 +2043,7 @@ async function verifyWorkbench(service) {
   await digestPrompt.fill("按全量源码摘要对比入口");
   await digestPrompt.press("Control+Enter");
   assert.equal((await p14bFullReq).postDataJSON().includeFullProjectDigest, true);
-  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await button(tutorPane, "改为仅附带项目索引").click();
   assert.equal(await fullDigestCheck.isChecked(), false);
   await tutorPane.locator(".tutor-context-chip.is-project").getByText("已索引 2 个项目文件", { exact: true }).waitFor();
@@ -2147,12 +2169,14 @@ async function verifyWorkbench(service) {
   await nodeStudyPane.getByRole("tab", { name: "教材", selected: true }).waitFor();
   await nodeStudyPane.getByRole("tab", { name: "我的笔记" }).click();
   await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await nodeStudyPane.getByLabel("教材更多操作").press("Enter");
   await button(nodeStudyPane, "恢复默认").click();
   const resetConfirm = nodeStudyPane.getByRole("group", { name: "确认恢复默认内容" });
   await resetConfirm.waitFor();
   await button(resetConfirm, "取消").click();
   assert.equal(await resetConfirm.count(), 0);
   await nodeStudyPane.locator(".node-study-personal").getByRole("heading", { name: /导师要点/ }).waitFor();
+  await nodeStudyPane.getByLabel("教材更多操作").press("Enter");
   await button(nodeStudyPane, "恢复默认").click();
   await resetConfirm.waitFor();
   await button(resetConfirm, "确认恢复默认").click();
@@ -2186,13 +2210,11 @@ async function verifyWorkbench(service) {
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
   const topMasteryBtn = nodeStudyPane.locator(".node-study-actions .node-mastery-btn");
-  const bottomMasteryBtn = nodeStudyPane.locator(".node-study-footer .node-mastery-btn");
   await topMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
-  await bottomMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
+  assert.equal(await nodeStudyPane.getByRole("button", { name: "标记为已学", exact: true }).count(), 1);
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
   await topMasteryBtn.click();
   await topMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
-  await bottomMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "true");
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -2226,8 +2248,8 @@ async function verifyWorkbench(service) {
   await page.locator(".graph-results").getByRole("button", { name: "工具调用", exact: true }).click();
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
-  await bottomMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
-  await bottomMasteryBtn.click();
+  await topMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  await topMasteryBtn.click();
   await topMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
@@ -2298,10 +2320,10 @@ async function verifyWorkbench(service) {
     assert.equal(cancelled.request().method(), "POST");
     assert.equal(cancelled.status(), 200);
     assert.ok(["cancelling", "cancelled"].includes((await cancelled.json()).status));
-    await unconfTutor.getByText(/模拟 · 已取消/).waitFor();
+    await unconfTutor.getByText(/离线示例 · 已取消/).waitFor();
     await unconfTutor.getByLabel("导师问题").fill("取消后再次提问");
     await unconfTutor.getByLabel("导师问题").press("Control+Enter");
-    await unconfTutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+    await unconfTutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
     console.log("P21-C offline approval fixture: POST cancel 200, cancelled, next ordinary question completed");
     assert.equal(await unconfTutor.locator(".tutor-offline-banner").count(), 0);
     const offlineCount = ((await unconfTutor.textContent()) ?? "").match(/离线演示/g)?.length ?? 0;
@@ -2351,7 +2373,7 @@ async function verifyWorkbench(service) {
   assert.match(troubleshootPayload.codeContext, /^def build_messages/);
   assert.equal(troubleshootPayload.codeContextPath, "loop.py");
   await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText(/保持角色与顺序/).waitFor();
-  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p12b-inline-test-fail.png") });
   await page.setViewportSize({ width: 360, height: 800 });
@@ -2404,7 +2426,7 @@ async function verifyWorkbench(service) {
       if (expectSummary) assert.match(payload.testSummary ?? "", expectSummary);
       else assert.equal("testSummary" in payload, false);
       const turn = tutorPane.locator('.tutor-turn[data-latest="true"]').filter({ hasText: "检查当前代码 " + name });
-      await turn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+      await turn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
     }
     await replaceMonacoCode(editor, wrong);
     await stale.waitFor({timeout: 3500});
@@ -2674,7 +2696,7 @@ async function verifyWorkbench(service) {
   await vibeNodeStudy.getByText("教材已保存。", { exact: true }).waitFor();
 
   await button(page, "课程与内容").click();
-  await button(catalog, "导入专区包").click();
+  await button(catalog, "导入内容").click();
   const importPanel = catalog.getByRole("region", { name: "导入专区包" });
   await importPanel.waitFor();
   // Verify GitHub mode tab renders cleanly before switching back to ZIP upload.
@@ -3272,7 +3294,7 @@ async function verifyProjectReading(service) {
       return [Math.round(r.y + r.height / 2), r.width, el.scrollWidth <= el.clientWidth];
     }));
   console.log("1440 tutor controls [centerY, width, fits]", controls);
-  assert.ok(controls.length === 3 && controls.every(([y,,fits]) => fits && Math.abs(y-controls[0][0]) <= 4));
+  assert.ok(controls.length === 2 && controls.every(([y,,fits]) => fits && Math.abs(y-controls[0][0]) <= 4));
   await shot("first");
   await page.setViewportSize({width:1280,height:860});
   await page.emulateMedia({reducedMotion:"reduce"});
@@ -3353,6 +3375,7 @@ async function verifyProjectReading(service) {
   await click("使用此项目");
   const guide = panel.locator(".digest-applied-guide");
   await guide.getByText(/已接入 mini-agent.*目录与文件索引/).waitFor();
+  await panel.locator(".project-digest-details > summary").click();
   await panel.locator(".project-digest-optin-hint").getByText(/省上下文默认仅传索引/).waitFor();
   await button(guide, "去向导师提问").click();
   assert.ok(await draft.evaluate(el => el === document.activeElement));
@@ -3380,7 +3403,7 @@ async function verifyProjectReading(service) {
   const resend = other.waitForResponse(r => r.url().endsWith("/api/runs"));
   await staleDraft.press("Control+Enter");
   assert.ok((await resend).ok());
-  await other.getByText("模拟 · 已完成",{exact:true}).waitFor();
+  await other.getByText("离线示例 · 已完成",{exact:true}).waitFor();
   assert.equal(otherRequests,2);
   await other.close();
   assert.match(await attached.innerText(),/全量源码、1 项引用/);
@@ -3391,7 +3414,8 @@ async function verifyProjectReading(service) {
   await page.keyboard.press("Escape");
   assert.ok(await menu.evaluate(e => e === document.activeElement));
   await click("重新同步");
-  assert.ok((await panel.innerText()).includes(dirs[0]));
+  assert.equal(await panel.locator(".digest-target-code").getAttribute("title"), dirs[0]);
+  assert.ok(!(await panel.innerText()).includes(dirs[0]));
   await click("取消");
   assert.equal(writes.length,2);
   await click("切换来源");
@@ -3449,7 +3473,10 @@ async function verifyProjectReading(service) {
   await path.fill(dirs[2]);
   await click("确认读取");
   await verifyCandidate(page);
-  assert.ok((await panel.innerText()).includes(dirs[2]));
+  const longPreviewPath = panel.locator(".candidate-source small");
+  assert.equal(await longPreviewPath.innerText(), "保留原始路径与目录分隔符/乙项目");
+  assert.equal(await longPreviewPath.getAttribute("title"), dirs[2]);
+  assert.ok(!(await panel.innerText()).includes(dirs[2]));
   await shot("preview-long-1280");
   await click("放弃预览");
   await page.setViewportSize({width:1440,height:960});
@@ -3480,7 +3507,7 @@ async function verifyProjectReading(service) {
   await draft.press("Control+Enter");
   const payload = (await sent).postDataJSON();
   assert.ok(!payload.includeFullProjectDigest && !payload.references && payload.projectDigestVersion===updated.fetchedAt);
-  await page.getByText("模拟 · 已完成",{exact:true}).waitFor();
+  await page.getByText("离线示例 · 已完成",{exact:true}).waitFor();
   await panel.locator(".project-digest-details > summary").click();
   const refBtn = panel.getByRole("button", { name: "引用 loop.py 向导师提问" });
   await refBtn.click();
@@ -3546,7 +3573,7 @@ async function verifyCoaching(service) {
     const { key, ...body } = res.request().postDataJSON();
     await page.waitForFunction(id => sessionStorage.getItem("devlearn.last") === id, (await res.json()).runId);
     const latest = tutor.locator('.tutor-turn[data-latest="true"]');
-    await latest.getByText("模拟 · 已完成", { exact: true }).waitFor();
+    await latest.getByText("离线示例 · 已完成", { exact: true }).waitFor();
     const answer = await latest.locator(".tutor-response").innerText();
     turns.push({ name, body, answer });
     await writeFile(join(screenshots, "turns.json"), JSON.stringify(turns, null, 2));
@@ -3587,7 +3614,7 @@ async function verifyCoaching(service) {
   await button(tutor, "再给一点提示").click();
   await tutor.getByText("允许读取本步练习反馈？", {exact:true}).waitFor();
   await button(tutor, "取消执行").press("Enter");
-  await tutor.getByText("模拟 · 已取消").waitFor();
+  await tutor.getByText("离线示例 · 已取消").waitFor();
   await button(tutor, "再给一点提示").waitFor();
   assert.match(await recap.innerText(), /已获导师帮助 1 次/);
   // Terminal snapshots from a stub: neither timeout nor empty success consumes a step.
@@ -3860,7 +3887,7 @@ async function verifyP26Notes(service) {
   const prompt = tutor.getByLabel("导师问题");
   await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
 
-  const selectInside = async (selector, maxChars = 18) => page.evaluate(({ sel, limit }) => {
+  const selectInside = async (selector, maxChars = 18) => page.evaluate(async ({ sel, limit }) => {
     const root = document.querySelector(sel);
     if (!root) throw new Error("Missing container: " + sel);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -3874,6 +3901,14 @@ async function verifyP26Notes(service) {
         const range = new Range();
         range.setStart(node, start);
         range.setEnd(node, end);
+        // Put the text in view before selection, as a learner would. Scrolling after
+        // selection closes the popover by design.
+        const history = root.closest(".history");
+        const textRect = range.getBoundingClientRect();
+        if (history && textRect.top < history.getBoundingClientRect().top + 44) {
+          history.scrollTop += textRect.top - history.getBoundingClientRect().top - 48;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }
         const selection = window.getSelection();
         selection?.removeAllRanges();
         selection?.addRange(range);
@@ -3889,7 +3924,7 @@ async function verifyP26Notes(service) {
   await prompt.fill("请说明消息结构和对话历史的关系");
   await prompt.press("Control+Enter");
   const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
-  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const fullReplyText = ((await latestTurn.locator(".tutor-response").textContent()) ?? "").trim();
   assert.ok(fullReplyText.length > 24);
 
@@ -4013,7 +4048,7 @@ async function verifyP26Notes(service) {
   await prompt.fill("用一句话总结工具调用的职责");
   await prompt.press("Control+Enter");
   const nodeTurn = tutor.locator('.tutor-turn[data-latest="true"]');
-  await nodeTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await nodeTurn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const nodeExcerpt = await selectInside('.tutor-turn[data-latest="true"] .tutor-response[data-saveable-reply]', 12);
   await popover.waitFor();
   const singleSaveBtn = popover.getByRole("button", { name: "存选中片段", exact: true });
@@ -4558,6 +4593,282 @@ async function verifyP28(service) {
   console.log("P28-A/B full browser E2E passed", service.base);
 }
 
+async function verifyTutorHeader(page) {
+  const header = page.locator(".tutor-header-actions");
+  await header.getByLabel("调用方式").waitFor();
+  const controls = await header.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    return [...el.children].map(child => {
+      const box = child.getBoundingClientRect();
+      return { x: box.x, y: box.y + box.height / 2, fits: box.right <= bounds.right + 1 };
+    });
+  });
+  assert.ok(controls.every(item => item.fits && Math.abs(item.y - controls[0].y) <= 3), JSON.stringify(controls));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function verifyP30(service) {
+  const page = await pair(service, false);
+  page.setDefaultTimeout(10000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const tutor = page.locator(".tutor");
+  const latest = tutor.locator(".tutor-turn[data-latest=true]");
+  const mode = tutor.getByLabel("调用方式");
+  const prompt = tutor.getByLabel("导师问题");
+  const seconds = tutor.locator(".tutor-wait-seconds");
+  const shoot = name => page.screenshot({ path: join(screenshots, name + ".png") });
+  const plans = new Map();
+  const fixtureKey = "P30_LOOPBACK_FIXTURE";
+  const stub = await startOpenAIStubServer(fixtureKey, (text) =>
+    [...plans].find(([question]) => text.includes(question))?.[1]);
+  const planFor = (question, options = {}) => {
+    const plan = { beforeFirst: Promise.withResolvers(), ...options };
+    plans.set(question, plan);
+    return plan;
+  };
+  const send = async (question, real = false) => {
+    await prompt.fill(question);
+    if (real) page.once("dialog", dialog => dialog.accept());
+    const run = page.waitForResponse(r => r.url().endsWith("/api/runs") && r.request().method() === "POST");
+    await button(tutor, "发送提问").press("Enter");
+    const response = await run;
+    assert.ok(response.ok());
+    return response.json();
+  };
+  try {
+    await page.locator(".onboarding-banner").getByText(/默认离线演示体验.*Ollama.*API Key/).waitFor();
+    await verifyTutorHeader(page);
+    assert.deepEqual(await tutor.locator(".tutor-composer-foot :is(button, select)").count(), 2);
+    await send("请解释消息列表。");
+    await latest.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+    await latest.getByText("存为笔记时将保存离线示例内容。", { exact: true }).waitFor();
+    const saveReply = latest.getByRole("button", { name: /^存为笔记/ });
+    await saveReply.click();
+    const noteMenu = latest.getByRole("menu", { name: "选择目标知识点" });
+    if (await noteMenu.isVisible()) await noteMenu.getByRole("menuitem").first().click();
+    await latest.getByText("已保存（离线示例内容）", { exact: true }).waitFor();
+    await shoot("offline-reply-saved");
+
+    await tutor.locator(".tutor-status-pill").click();
+    const settings = page.getByRole("dialog", { name: "导师设置" });
+    await settings.getByLabel("模型服务商").selectOption("custom");
+    await settings.getByLabel("Base URL").fill(stub.baseUrl);
+    await settings.getByLabel("模型名称").fill("stub-local-1");
+    await settings.getByLabel("API Key").fill(fixtureKey);
+    await button(settings, "测试连接").click();
+    await settings.locator(".settings-test-result.is-ok").waitFor();
+    await button(settings, "保存导师设置").click();
+    await settings.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "hidden" });
+    await mode.selectOption("real");
+    await verifyTutorHeader(page);
+    await shoot("desktop-1440");
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await verifyTutorHeader(page);
+    await shoot("desktop-1280");
+    const streamed = planFor("验证首段", { beforeFinish: Promise.withResolvers() });
+    assert.equal((await send("验证首段", true)).mode, "real");
+    await seconds.waitFor();
+    await shoot("waiting");
+    streamed.beforeFirst.resolve();
+    await latest.locator(".tutor-response").getByText("本地桩模型实时回答。").waitFor();
+    await seconds.waitFor({ state: "hidden" });
+    streamed.beforeFinish.resolve();
+    await latest.locator(".tutor-status-meta").getByText(/已完成/).waitFor();
+    assert.equal(await latest.locator(".tutor-offline-label").count(), 0);
+    assert.equal(await tutor.locator(".tutor-offline-label").count(), 1);
+
+    const cancelled = planFor("验证取消");
+    await send("验证取消", true);
+    await seconds.waitFor();
+    const cancel = page.waitForResponse(r => /\/api\/runs\/.*\/cancel$/.test(r.url()));
+    await button(tutor, "取消执行").press("Enter");
+    await seconds.waitFor({ state: "hidden" });
+    assert.ok((await cancel).ok());
+    await latest.locator(".tutor-status-meta").getByText(/已取消/).waitFor();
+    cancelled.beforeFirst.resolve();
+    const failed = planFor("验证失败", { fail: true });
+    await send("验证失败", true);
+    await seconds.waitFor();
+    failed.beforeFirst.resolve();
+    await latest.locator(".tutor-status-meta").getByText(/失败/).waitFor();
+    await seconds.waitFor({ state: "hidden" });
+    const switched = planFor("验证切章");
+    await send("验证切章", true);
+    await seconds.waitFor();
+    await button(page, "02　Agent Loop").press("Enter");
+    await seconds.waitFor({ state: "hidden" });
+    switched.beforeFirst.resolve();
+    await latest.locator(".tutor-status-meta").getByText(/已完成/).waitFor();
+    await page.goto(service.base);
+    await page.getByRole("heading", { name: "Agent Loop", level: 1 }).waitFor();
+    await page.goto(service.base + "/#/zone/agent-development/course/mini-agent/tools");
+    await page.getByRole("heading", { name: "实现工具调用", level: 1 }).waitFor();
+    await page.evaluate(() => localStorage.setItem("devlearn.lastPosition",
+      JSON.stringify({ zoneId: "agent-development", project: "missing-course", step: "tools" })));
+    await page.goto(service.base);
+    await page.getByRole("heading", { name: "消息与单次调用", level: 1 }).waitFor();
+    await page.evaluate(() => localStorage.setItem("devlearn.lastPosition",
+      JSON.stringify({ zoneId: "agent-development", project: "mini-agent", step: "missing-step" })));
+    await page.goto(service.base);
+    await page.getByRole("heading", { name: "消息与单次调用", level: 1 }).waitFor();
+    await page.evaluate(() => localStorage.setItem("devlearn.lastPosition", "{broken"));
+    await page.goto(service.base);
+    await page.getByRole("heading", { name: "消息与单次调用", level: 1 }).waitFor();
+    await verifyNativeZoom(page, service);
+    await mode.selectOption("simulated");
+    await send("取消和失败后继续问。");
+    await latest.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+
+    await button(page, "打开 loop.py").click();
+    const editor = page.locator(".monaco-editor").first();
+    await editor.waitFor();
+    await editor.locator(".view-lines").click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.insertText("# P30 local fixture\n");
+    await page.keyboard.press("Control+End");
+    assert.equal(await editor.locator(".sticky-widget:visible").count(), 0);
+    await button(page, "修改对比").click();
+    await page.locator(".monaco-diff-editor").waitFor();
+    assert.equal(await page.locator(".monaco-diff-editor .sticky-widget:visible").count(), 0);
+    await button(page, "进阶：本机目录练习").click();
+    const binding = page.getByRole("dialog", { name: "进阶：本机目录练习" });
+    await binding.getByText(/默认使用页面内练习即可/).waitFor();
+    await page.keyboard.press("Escape");
+
+    await button(page, "指导").click();
+    const project = page.getByRole("button", { name: /^项目读码/ });
+    await project.click();
+    const panel = page.getByRole("region", { name: "Agent 项目读码" });
+    const source = join(data, "P30 短路径验证", "读码项目");
+    await mkdir(source, { recursive: true });
+    await writeFile(join(source, "main.py"), "print('local fixture')\n");
+    await button(panel, "本机目录").click();
+    await panel.getByLabel("本机只读目录路径").fill(source);
+    const shortPath = "P30 短路径验证/读码项目";
+    const heldRead = Promise.withResolvers();
+    await page.route("**/digest/preview", async route => {
+      const response = await route.fetch();
+      await heldRead.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await button(panel, "确认读取").click();
+    const readingPath = panel.locator(".project-digest-reading code");
+    await readingPath.waitFor();
+    assert.equal(await readingPath.innerText(), shortPath);
+    assert.equal(await readingPath.getAttribute("title"), source);
+    heldRead.resolve();
+    const previewPath = panel.locator(".candidate-source small");
+    await previewPath.waitFor();
+    assert.equal(await previewPath.innerText(), shortPath);
+    assert.equal(await previewPath.getAttribute("title"), source);
+    await shoot("short-path-preview");
+    await button(panel, "使用此项目").press("Enter");
+    const hint = panel.locator(".digest-applied-guide");
+    const hintClose = button(hint, "关闭提示");
+    await hintClose.focus();
+    await sleep(5200);
+    assert.ok(await hint.isVisible(), "focused guide did not expire");
+    await hint.hover();
+    await project.focus();
+    await sleep(5200);
+    assert.ok(await hint.isVisible(), "hovered guide did not expire");
+    await page.mouse.move(1, 1);
+    await hint.waitFor({ state: "hidden" });
+    const details = panel.locator(".project-digest-details");
+    const full = panel.getByLabel("每轮附带全部核心源码摘要");
+    assert.equal(await full.isVisible(), false);
+    await details.locator(":scope > summary").press("Enter");
+    const cachedPath = details.locator("p > span[title]");
+    assert.equal(await cachedPath.innerText(), shortPath);
+    assert.equal(await cachedPath.getAttribute("title"), source);
+    await full.check();
+    await details.locator(":scope > summary").press("Enter");
+    await panel.getByText(/仅索引/).waitFor({ state: "hidden" });
+    await panel.getByText(/附带源码/).waitFor();
+    await project.click();
+    assert.match(await project.innerText(), /附带源码/);
+    await project.click();
+    await panel.getByLabel("项目操作").press("Enter");
+    await button(panel, "重新同步").press("Enter");
+    const syncPath = panel.locator(".digest-target-code");
+    assert.equal(await syncPath.innerText(), shortPath);
+    assert.equal(await syncPath.getAttribute("title"), source);
+    await button(panel, "取消").click();
+    await shoot("digest-collapsed");
+
+    await button(page, "知识关系图谱").click();
+    await button(page, "适应视图").click();
+    await button(page, "我的标签").click();
+    await page.getByRole("complementary", { name: "我的标签" }).waitFor();
+    await button(page, "关闭标签").click();
+    await page.getByLabel("搜索知识").fill("工具调用");
+    await button(page, "工具调用").click();
+    const graphProof = await page.locator(".graph").evaluate(el => {
+      const cy = el._cyreg.cy;
+      const edge = cy.edges(".near").first();
+      edge.emit("mouseover");
+      return { color: edge.style("color"), padding: edge.style("text-background-padding") };
+    });
+    assert.notEqual(graphProof.color, "");
+    assert.equal(graphProof.padding, "4px");
+    await shoot("graph-edge");
+    await button(page, "打开知识点学习").click();
+    const node = page.getByRole("region", { name: "知识点学习：工具调用" });
+    await button(node, "标记为已学").waitFor();
+    assert.equal(await button(node, "标记为已学").count(), 1);
+    await button(node, "编辑教材").click();
+    await node.getByLabel("知识点正文").fill("### P30 临时教材\n离线界面回归。");
+    await button(node, "保存教材").click();
+    const notice = node.locator(".node-study-notice");
+    await notice.getByText("教材已保存。", { exact: true }).waitFor();
+    await notice.waitFor({ state: "hidden", timeout: 5000 });
+    assert.equal(await button(node, "恢复默认").isVisible(), false);
+    await node.getByLabel("教材更多操作").press("Enter");
+    await button(node, "恢复默认").press("Enter");
+    const reset = node.getByRole("group", { name: "确认恢复默认内容" });
+    await reset.waitFor();
+    assert.ok(await button(reset, "取消").evaluate(el => el === document.activeElement));
+    await shoot("reset-confirm");
+    await button(reset, "确认恢复默认").press("Enter");
+    await notice.getByText("已恢复内置默认教材。").waitFor();
+    assert.ok(await button(node, "编辑教材").evaluate(el => el === document.activeElement));
+
+    await button(page, "课程与内容").click();
+    const content = page.getByRole("region", { name: "课程与内容" });
+    assert.equal(await content.locator(".content-head-actions button").count(), 2);
+    await button(content, "导入内容").press("Enter");
+    await content.getByRole("region", { name: "导入专区包" }).waitFor();
+    await button(content, "本机目录").press("Enter");
+    const packPath = content.getByLabel("内容包绝对路径");
+    await packPath.fill(join(data, "不存在"));
+    await button(content, "预览导入").click();
+    await content.getByRole("alert").waitFor();
+    await packPath.fill(resolve("test/fixtures/p4-course"));
+    await button(content, "预览导入").click();
+    await button(content, "确认导入").waitFor();
+    const discard = page.waitForResponse(r => r.url().endsWith("/api/packs/cancel"));
+    await button(content, "专区包（ZIP / GitHub）").press("Enter");
+    assert.ok((await discard).ok());
+    assert.equal(await button(content, "确认导入").count(), 0);
+    await shoot("import-content");
+    await button(content, "本机目录").press("Enter");
+    await button(content, "预览导入").click();
+    await button(content, "确认导入").click();
+    await content.getByText(/已安装 响应轨迹练习/).waitFor();
+    console.log("P30 2.1–2.9 production Edge, loopback first token/cancel/failure/switch, 1440/1280 and native 125% passed");
+  } finally {
+    for (const plan of plans.values()) {
+      plan.beforeFirst.resolve();
+      plan.beforeFinish?.resolve();
+    }
+    await page.context().close();
+    await stub.close();
+  }
+}
+
 async function captureP28Assets(service) {
   const assetsDir = resolve("docs/assets");
   await mkdir(assetsDir, { recursive: true });
@@ -4574,7 +4885,7 @@ async function captureP28Assets(service) {
   }
   await page.getByLabel("导师问题").fill("为什么每次调用模型都要把之前的 user 和 assistant 消息一起放进列表？");
   await page.getByRole("button", { name: "发送提问", exact: true }).click();
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByText("离线示例 · 已完成", { exact: true }).waitFor({ timeout: 15_000 });
   await page.locator(".lesson").evaluate((el) => { el.scrollTop = 0; });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(assetsDir, "workbench-study.png") });
@@ -4657,7 +4968,8 @@ async function captureP28Assets(service) {
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
+  if (process.argv.includes("--p30")) await verifyP30(service);
+  else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
   else if (process.argv.includes("--p28")) await verifyP28(service);
   else if (process.argv.includes("--p27")) await verifyP27(service);
   else if (process.argv.includes("--p26")) await verifyP26Notes(service);

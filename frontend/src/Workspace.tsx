@@ -38,6 +38,22 @@ const defaultZone = "agent-development";
 const zoneStorageKey = "devlearn.activeZone";
 const layoutStorageKey = "devlearn.layout";
 const onboardingStorageKey = "devlearn.onboardingDismissed";
+const lastPositionKey = "devlearn.lastPosition";
+type LastPosition = Pick<Extract<HashRoute, { kind: "course" }>, "zoneId" | "project" | "step">;
+
+function readLastPosition(): LastPosition | undefined {
+  if (window.location.pathname !== "/" || window.location.hash) return;
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(lastPositionKey) ?? "null");
+    if (!parsed || typeof parsed !== "object") return;
+    const { zoneId, project, step } = parsed as Partial<LastPosition>;
+    const isId = (value: unknown): value is string =>
+      typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+    if (isId(zoneId) && isId(project) && isId(step)) return { zoneId, project, step };
+  } catch {
+    // A missing, malformed or unavailable preference uses the normal course fallback.
+  }
+}
 type WorkspaceId = string;
 type Preview = components["schemas"]["Preview"];
 type FolderSelection = components["schemas"]["FolderSelection"];
@@ -135,15 +151,17 @@ function writeOnboardingDismissed() {
 
 export function Workspace() {
   const [initialZone] = useState(() => readStoredZone());
+  const [initialPosition] = useState(readLastPosition);
   const initialFallback = useMemo<HashRoute>(
     () => ({
       kind: "course",
       zoneId: initialZone,
       project: initialZone === defaultZone ? builtin : "",
       step: "messages",
+      ...initialPosition,
       tab: "指导",
     }),
-    [initialZone],
+    [initialZone, initialPosition],
   );
   const { route, navigate, guard, requestLeave, confirming, saving, failure, decide } = useHashRoute(initialFallback);
   const routeRef = useRef<HashRoute>(route);
@@ -321,6 +339,22 @@ export function Workspace() {
     (item) => (item.knowledgePack ?? defaultZone) === activeZone,
   );
   const activeZoneInfo = zones.find((item) => item.id === activeZone);
+  const restoringPosition = Boolean(initialPosition && route === initialFallback);
+  const storedCourseAvailable = Boolean(
+    restoringPosition && activeZoneInfo && availableCourses.some((item) => item.id === initialPosition?.project),
+  );
+  const waitForStoredCourse = restoringPosition && !storedCourseAvailable;
+
+  useEffect(() => {
+    if (route.kind !== "course" || route.zoneId !== activeZone || route.project !== course?.id
+      || route.step !== chapter?.id || !activeZoneInfo || !availableCourses.some((item) => item.id === route.project)) return;
+    try {
+      const position: LastPosition = { zoneId: route.zoneId, project: route.project, step: route.step };
+      localStorage.setItem(lastPositionKey, JSON.stringify(position));
+    } catch {
+      // The chapter remains usable with browser storage disabled.
+    }
+  }, [route, course?.id, chapter?.id, activeZone, activeZoneInfo, packs]);
   const domain = zones.find((item) => item.id === (course?.knowledgePack ?? activeZone))?.title
     ?? packs.find((item) => item.kind === "knowledge" && item.id === (course?.knowledgePack ?? activeZone))?.title
     ?? (knowledge?.packId === (course?.knowledgePack ?? activeZone) ? knowledge?.title : course?.knowledgePack ?? activeZone);
@@ -617,7 +651,7 @@ export function Workspace() {
     }
 
     // route.kind === "course"
-    const matchedCourse = route.project
+    const matchedCourse = route.project && (!restoringPosition || storedCourseAvailable)
       ? packs.find((item) => item.kind === "project" && item.id === route.project)
       : undefined;
     if (matchedCourse) {
@@ -643,9 +677,9 @@ export function Workspace() {
       return;
     }
 
-    const z = resolveZone(route.zoneId);
+    const z = resolveZone(restoringPosition && !zones.some((item) => item.id === route.zoneId) ? initialZone : route.zoneId);
     const fallbackProject = firstCourseInZone(z);
-    const nextStep = fallbackProject ? (route.step || "messages") : "";
+    const nextStep = fallbackProject ? (restoringPosition ? "messages" : route.step || "messages") : "";
     setActiveZone(z);
     setGraphPack(z);
     writeStoredZone(z);
@@ -662,7 +696,7 @@ export function Workspace() {
     if (!sameHashRoute(route, normalized) || !liveHashRoute) {
       navigate(normalized, { replace: true });
     }
-  }, [route, packsLoaded, packs, zones, navigate]);
+  }, [route, packsLoaded, packs, zones, navigate, restoringPosition, storedCourseAvailable, initialZone]);
 
   const handleGraphContextChange = useCallback((ctx?: GraphMentorContext) => {
     setGraphContext(ctx);
@@ -1236,7 +1270,7 @@ export function Workspace() {
   }
 
   useEffect(() => {
-    if (!project) {
+    if (!project || waitForStoredCourse) {
       setProjectDigest(null);
       return;
     }
@@ -1250,10 +1284,10 @@ export function Workspace() {
         if (active) setProjectDigest(null);
       });
     return () => { active = false; };
-  }, [project]);
+  }, [project, waitForStoredCourse]);
 
   useEffect(() => {
-    if (!project) {
+    if (!project || waitForStoredCourse) {
       setLoadError("");
       return;
     }
@@ -1291,7 +1325,7 @@ export function Workspace() {
         if (current) setLoadError(error.message);
       });
     return () => { current = false; };
-  }, [project, workspace, viewKey, linkVersion, retry, navigate]);
+  }, [project, workspace, viewKey, linkVersion, retry, navigate, waitForStoredCourse]);
 
   function handleRemovedProject(removedId: string) {
     positions.current.delete(removedId);
@@ -2105,7 +2139,7 @@ export function Workspace() {
         {showOnboarding && (
           <aside className="onboarding-banner" aria-label="快速上手引导">
             <p className="onboarding-banner-copy">
-              <strong>欢迎使用 DevLearn</strong> · 默认离线零费用体验，随时可按需接入自己的 AI 模型。
+              <strong>欢迎使用 DevLearn</strong> · 默认离线演示体验，约 1 分钟可接入已运行的 Ollama 或自己的 API Key。
             </p>
             <div className="onboarding-banner-actions">
               <button

@@ -130,6 +130,7 @@ export function Editor({
       occurrencesHighlight: "off",
       unicodeHighlight: { ambiguousCharacters: false },
       minimap: { enabled: false },
+      stickyScroll: { enabled: false },
       fontSize: 14,
       fontFamily: '"JetBrains Mono", Consolas, monospace',
       scrollBeyondLastLine: false,

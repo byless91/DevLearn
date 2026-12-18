@@ -119,11 +119,11 @@ try {
   page.on("request", record);
   await ask("请说明当前步骤的关键点");
   await page.getByText(/明白模型本身不记事，把 user 和 assistant 两条消息按顺序记进列表/).waitFor();
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await loop.click();
   await ask("请说明当前步骤的关键点");
   await page.getByText(/把一问一答变成循环，分清最终回答、响应耗尽和轮次上限三种结束方式/).waitFor();
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   page.off("request", record);
   assert.deepEqual(submissions.map((request) => request.step), ["messages", "loop"]);
   assert.equal(submissions[0].question, submissions[1].question);
@@ -140,7 +140,7 @@ try {
   await complete.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
   await ask("完成后的追问");
-  await page.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await loop.click();
   await lesson.getByRole("button", { name: "已完成" }).waitFor();
@@ -340,7 +340,7 @@ try {
   assert.deepEqual(explainData.relation, { id: "mini.teaches.tools", graphVersion: "1.0.0" });
   assert.ok(!("selection" in explainData) && !("exercise" in explainData) && !("question" in explainData));
   await explanation.waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await tutor.getByText(/第三章练习等待已登记工具并回填结果/).waitFor();
   await tutor.getByRole("link", { name: /第 3 章/ }).waitFor();
   await page.screenshot({ path: join(dir, "p2-relation.png") });
@@ -379,7 +379,7 @@ try {
   await graphButton.click();
   assert.equal(await page.locator(".shell").getAttribute("data-view"), "graph-wide");
   await page.getByRole("button", { name: "打开图谱导师" }).click();
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await tutor.getByText(/Agent Loop · 使用 → 工具调用。/).waitFor();
   function viewport() {
     return canvas.evaluate((element) => {
@@ -408,7 +408,7 @@ try {
   );
   await ask("请解释选中的工具调用代码");
   assert.match((await posted).postDataJSON().selection, /execute_tool/);
-  await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await editor.click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("# 内存练习\n");
@@ -448,7 +448,7 @@ try {
   assert.equal(submittedNormal.request().postDataJSON().exercise, false);
   assert.equal(submittedNormal.status(), 200, await submittedNormal.text());
   const latestTurn = page.locator('.tutor-turn[data-latest="true"]');
-  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const beforeReload = await page.evaluate(() => sessionStorage.getItem("devlearn.last"));
   let resubmitted = 0;
   const countSubmissions = (r) => {
@@ -463,7 +463,7 @@ try {
 
   process.kill(workerPid);
   await ask("测试重新执行");
-  await latestTurn.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "tool-recovered.png") });
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.locator(".monaco-editor").first().waitFor();
@@ -491,7 +491,7 @@ try {
   await mkdir(readOnly);
   await writeFile(join(readOnly, "loop.py"), "# 已有只读练习\n", "utf8");
   const diskPicker = page.getByLabel("当前练习目录");
-  const bindButton = page.getByRole("button", { name: "绑定本机目录", exact: true });
+  const bindButton = page.getByRole("button", { name: "进阶：本机目录练习", exact: true });
   const confirmBinding = page.getByRole("button", { name: "确认绑定", exact: true });
   await bindButton.click();
   await page.getByLabel("本机绝对路径").fill(readOnly);
@@ -771,7 +771,8 @@ try {
   await page.route("https://example.invalid/**", (route) => { externalAssets++; return route.abort(); });
   await contentButton.click();
   await page.screenshot({ path: join(dir, "p6-content.png") });
-  await localContent.getByRole("button", { name: "导入本机目录", exact: true }).press("Enter");
+  await localContent.getByRole("button", { name: "导入内容", exact: true }).press("Enter");
+  await localContent.getByRole("button", { name: "本机目录", exact: true }).press("Enter");
   await packPath.fill(join(dataDir, "未找到的内容"));
   await page.getByRole("button", { name: "预览导入", exact: true }).click();
   await localContent.getByRole("alert").waitFor();
@@ -803,14 +804,14 @@ try {
   await page.getByRole("heading", { name: "工具轨迹阅读" }).waitFor();
   await ask("如何定位工具调用？");
   await tutor.getByText(/先找 tool_request/).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await complete.click();
   await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "p4-imported-course.png") });
   await page.getByRole("button", { name: /初读响应轨迹/ }).click();
   await ask("这一步先看哪条记录？");
   await tutor.getByText(/先标出第一条 user 记录/).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await graphButton.click();
   await page.getByRole("button", { name: "学习：实现工具调用" }).click();
   await page.getByRole("heading", { name: "实现工具调用", exact: true }).waitFor();
@@ -926,7 +927,7 @@ try {
   await settingsPanel.waitFor({ state: "hidden" });
   await ask("启用分级提示后的问题");
   await tutor.locator('.tutor-turn[data-latest="true"]').getByText(/先验证一个可观察结果/).waitFor();
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await settingsButton.click();
   assert.equal(await modelSetting.inputValue(), "glm-5.3-flashx");
@@ -942,7 +943,7 @@ try {
     response.request().method() === "GET" && /\/api\/runs\/[0-9a-f]{32}$/.test(response.url()));
   await ask("关闭分级提示后的问题");
   assert.equal((await finished).status(), 200);
-  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutor.locator('.tutor-turn[data-latest="true"]').getByText(/先验证一个可观察结果/).count(), 0);
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(
     "P4_BROWSER_SECRET_MARKER",

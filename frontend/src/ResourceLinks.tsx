@@ -263,6 +263,9 @@ export function ProjectResourcesPanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [appliedGuide, setAppliedGuide] = useState("");
+  const [guideHovered, setGuideHovered] = useState(false);
+  const [guideFocused, setGuideFocused] = useState(false);
+  const guideRemaining = useRef(5000);
   const read = useRef<{ id: string; controller: AbortController } | undefined>(undefined);
   const returnToMenu = useRef(false);
   const focusSubmitNext = useRef(false);
@@ -325,6 +328,27 @@ export function ProjectResourcesPanel({
     field?.closest("form, .project-digest-bar")?.scrollIntoView({block:"nearest"});
     field?.closest("footer")?.scrollIntoView({block:"nearest"});
   }, [stage, open]);
+
+  useEffect(() => {
+    guideRemaining.current = 5000;
+  }, [appliedGuide]);
+
+  useEffect(() => {
+    if (!appliedGuide || !open) {
+      setGuideHovered(false);
+      setGuideFocused(false);
+    }
+  }, [appliedGuide, open]);
+
+  useEffect(() => {
+    if (!appliedGuide || !open || stage !== "idle" || guideHovered || guideFocused) return;
+    const started = performance.now();
+    const timer = window.setTimeout(() => setAppliedGuide(""), guideRemaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      guideRemaining.current = Math.max(0, guideRemaining.current - (performance.now() - started));
+    };
+  }, [appliedGuide, open, stage, guideHovered, guideFocused]);
 
   function select(next: typeof source) {
     setSource(next);
@@ -542,7 +566,7 @@ export function ProjectResourcesPanel({
         else setOpen(!open);
       }}>
       {folder}
-      项目读码{!open && digest && stage === "idle" && <span aria-label="已使用项目"> ✓</span>}{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
+      项目读码{!open && digest && stage === "idle" && <span className="digest-collapsed-mode"> · {includeFullDigest ? (isDocDigest ? "附带正文" : "附带源码") : "仅索引"}</span>}{!open && stage === "reading" ? " · 读取中" : !open && stage === "preview" ? " · 待确认" : ""}
     </button>
     {!open && stage === "reading" && stop}
   </>;
@@ -617,8 +641,14 @@ export function ProjectResourcesPanel({
             </ActionMenu>}
           </div>}
           {appliedGuide && stage === "idle" && (
-            <div className="digest-applied-guide" role="status" aria-live="polite">
-              <p>
+            <div className="digest-applied-guide"
+              onMouseEnter={() => setGuideHovered(true)}
+              onMouseLeave={() => setGuideHovered(false)}
+              onFocus={() => setGuideFocused(true)}
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setGuideFocused(false);
+              }}>
+              <p role="status">
                 {isDocDigest ? (
                   <>已接入参考文档 <strong>{appliedGuide}</strong>（默认仅向导师提供索引）。可一键引用正文提问，或在右侧输入 <code>@</code> 点读。</>
                 ) : (
@@ -694,7 +724,7 @@ export function ProjectResourcesPanel({
                 {source === "local" && <button type="button" disabled={picking} onClick={pickLocalFolder}>{picking ? "正在打开…" : "选择文件夹"}</button>}
               </div>}
             </>}
-            {target && stage === "resync" && <code className="digest-target-code">{target}</code>}
+            {target && stage === "resync" && <code className="digest-target-code" title={target}>{formatDisplaySourceRef(kind, target)}</code>}
             {digest ? (
               <p className="digest-impact">
                 {kind === "local"
@@ -723,7 +753,7 @@ export function ProjectResourcesPanel({
               <span className="project-digest-spinner" aria-hidden="true"/>
               <div className="project-digest-reading-copy">
                 <strong>{kind === "doc" ? "正在提取参考文档正文…" : "正在读取项目核心文件…"}</strong>
-                <code title={target}>{target}</code>
+                <code title={target}>{formatDisplaySourceRef(kind, target)}</code>
               </div>
             </div>
             <div className="actions project-digest-reading-actions">
@@ -738,7 +768,7 @@ export function ProjectResourcesPanel({
             </header>
             <div className="candidate-source">
               <strong>{selectedPreset?.title || projectName(previewKind, target)}</strong>
-              <small>{target.trim()}</small>
+              <small title={target.trim()}>{formatDisplaySourceRef(previewKind, target)}</small>
             </div>
             <div className="candidate-count">
               <strong>{previewKind === "doc" ? "已提取的文档" : "已读取的文件"}</strong>
@@ -795,23 +825,24 @@ export function ProjectResourcesPanel({
               <button type="button" className="danger-ghost" onClick={commit}>确认清除</button></div>
           </div>}
           {stage === "saving" && <span role="status">正在更新缓存…</span>}
-          {digest && stage === "idle" && <>
+          {digest && stage === "idle" && (
             <details className="project-digest-details">
               <summary>{isDocDigest ? "查看已提取文档" : "查看已读文件清单"}</summary>
-              <p>{digest.target || digest.sourceRef} · {digest.fetchedAt}</p>{files(digest)}
+              <p><span title={digest.target || digest.sourceRef}>{selectedName}</span> · {digest.fetchedAt}</p>
+              {files(digest)}
+              {onIncludeFullDigestChange && <div className="project-digest-optin-group">
+                <label className="project-digest-optin">
+                  <input type="checkbox" checked={includeFullDigest} onChange={e => onIncludeFullDigestChange(e.target.checked)}/>
+                  {isDocDigest ? "每轮附带文档正文" : "每轮附带全部核心源码摘要"}
+                </label>
+                <small className="project-digest-optin-hint">
+                  {isDocDigest
+                    ? "省上下文默认仅传索引；平时建议点击「引用提问」或用 @ 点读文档，需要每轮通读时再勾选。"
+                    : "省上下文默认仅传索引；平时建议在右侧用 @ 点读具体文件，需要通读多文件时再勾选。"}
+                </small>
+              </div>}
             </details>
-            {onIncludeFullDigestChange && <div className="project-digest-optin-group">
-              <label className="project-digest-optin">
-                <input type="checkbox" checked={includeFullDigest} onChange={e => onIncludeFullDigestChange(e.target.checked)}/>
-                {isDocDigest ? "每轮附带文档正文" : "每轮附带全部核心源码摘要"}
-              </label>
-              <small className="project-digest-optin-hint">
-                {isDocDigest
-                  ? "省上下文默认仅传索引；平时建议点击「引用提问」或用 @ 点读文档，需要每轮通读时再勾选。"
-                  : "省上下文默认仅传索引；平时建议在右侧用 @ 点读具体文件，需要通读多文件时再勾选。"}
-              </small>
-            </div>}
-          </>}
+          )}
         </div>
       )}
       </div>

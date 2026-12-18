@@ -44,17 +44,17 @@ export function LocalContent({
   onExportZone: (zoneId: string, trigger: HTMLElement) => void;
 }) {
   const desktop = useDesktop();
-  const [bundleImportOpen, setBundleImportOpen] = useState(false);
+  const [importSource, setImportSource] = useState<"bundle" | "directory">();
   const [bundleImportBusy, setBundleImportBusy] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const importOpen = importSource === "directory";
   const [root, setRoot] = useState("");
   const [kind, setKind] = useState<Pack["kind"]>("project");
   const [preview, setPreview] = useState<Preview>();
   const previewPanel = useRef<HTMLDivElement>(null);
-  const bundleImportTrigger = useRef<HTMLButtonElement>(null);
   const importTrigger = useRef<HTMLButtonElement>(null);
   const importPathInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const importBusy = busy || bundleImportBusy;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -94,14 +94,19 @@ export function LocalContent({
     if (importOpen) requestAnimationFrame(() => importPathInput.current?.focus());
   }, [importOpen]);
 
-  function closeImport() {
-    setImportOpen(false);
-    importTrigger.current?.focus({ preventScroll: true });
+  function showImport(next?: typeof importSource) {
+    if (importBusy || next === importSource) return;
+    if (importOpen && preview) {
+      void api("/packs/cancel", { token: preview.token }).catch(() => {});
+      setPreview(undefined);
+    }
+    setError("");
+    setImportSource(next);
+    if (!next) importTrigger.current?.focus({ preventScroll: true });
   }
 
-  function closeBundleImport() {
-    setBundleImportOpen(false);
-    bundleImportTrigger.current?.focus({ preventScroll: true });
+  function closeImport() {
+    showImport();
   }
 
   async function editDraft(id?: string, copy = false) {
@@ -299,10 +304,7 @@ export function LocalContent({
       aria-label="课程与内容"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          if (bundleImportOpen && !bundleImportBusy) {
-            event.preventDefault();
-            closeBundleImport();
-          } else if (importOpen && !busy) {
+          if (importSource && !importBusy) {
             event.preventDefault();
             closeImport();
           } else if (backupConfirmOpen && !backupBusy) {
@@ -328,44 +330,30 @@ export function LocalContent({
           </button>
           <button
             type="button"
-            ref={bundleImportTrigger}
-            aria-expanded={bundleImportOpen}
-            disabled={bundleImportBusy}
-            onClick={() => {
-              if (bundleImportOpen) {
-                closeBundleImport();
-              } else {
-                setImportOpen(false);
-                setBundleImportOpen(true);
-              }
-            }}
-          >
-            导入专区包
-          </button>
-          <button
-            type="button"
             ref={importTrigger}
-            aria-expanded={importOpen}
-            disabled={busy}
-            onClick={() => {
-              if (importOpen) {
-                closeImport();
-              } else {
-                if (!bundleImportBusy) setBundleImportOpen(false);
-                setImportOpen(true);
-              }
-            }}
+            aria-expanded={Boolean(importSource)}
+            disabled={importBusy}
+            onClick={() => showImport(importSource ? undefined : "bundle")}
           >
-            导入本机目录
+            导入内容
           </button>
         </div>
       </header>
 
-      {bundleImportOpen && (
+      {importSource && (
+        <div className="content-import-sources" role="group" aria-label="导入来源">
+          <button type="button" aria-pressed={importSource === "bundle"} disabled={importBusy}
+            onClick={() => showImport("bundle")}>专区包（ZIP / GitHub）</button>
+          <button type="button" aria-pressed={importOpen} disabled={importBusy}
+            onClick={() => showImport("directory")}>本机目录</button>
+        </div>
+      )}
+
+      {importSource === "bundle" && (
         <ZoneBundleImportPanel
           update={update}
           openGraph={openGraph}
-          onClose={closeBundleImport}
+          onClose={closeImport}
           onBusyChange={setBundleImportBusy}
         />
       )}

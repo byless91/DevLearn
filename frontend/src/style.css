@@ -1246,6 +1246,7 @@ summary { color: var(--muted); cursor: pointer; }
   --graph-tool: #475569;
   --graph-project: #c2410c;
   --graph-edge: #94a3b8;
+  --graph-edge-label: #244842;
   --graph-mastered: #059669;
   --graph-noted: #d97706;
 }
@@ -2189,6 +2190,15 @@ summary { color: var(--muted); cursor: pointer; }
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.content-import-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.content-import-sources + .content-import-panel {
+  margin-top: 8px;
 }
 .content-import-panel {
   margin: 16px 0;
@@ -4011,6 +4021,30 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   border-color: var(--line);
   box-shadow: none;
 }
+.tutor .tutor-call-mode {
+  flex: 0 1 auto;
+  width: 85px;
+  padding: 2px 5px;
+}
+.tutor .tutor-call-mode[data-live="true"] {
+  color: var(--success);
+  background: var(--success-surface);
+}
+.tutor-offline-label {
+  padding: 1px 4px;
+  border-radius: var(--radius-control);
+  background: var(--pane);
+  color: var(--detail);
+}
+.tutor-offline-save {
+  color: var(--detail);
+  font-size: var(--fs-xs);
+  flex-basis: 100%;
+}
+.tutor-wait-seconds {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .tutor-tool-check {
   display: inline-flex;
   align-items: center;
@@ -4856,6 +4890,7 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 .project-digest-optin-group {
   display: grid;
   gap: 2px;
+  margin-top: 10px;
 }
 .project-digest-optin {
   display: inline-flex;
@@ -5257,18 +5292,6 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
-}
-.node-study-footer-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.node-study-reset-btn {
-  opacity: 0.82;
-}
-.node-study-reset-btn:hover:not(:disabled),
-.node-study-reset-btn[aria-expanded="true"] {
-  opacity: 1;
 }
 .node-study-notice {
   display: flex;
@@ -6652,8 +6675,6 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   .tutor .tutor-ref-trigger, .tutor .tutor-reset-btn { display: inline-flex; align-items: center; gap: 5px; }
   .tutor .tutor-ref-trigger { border: 0; padding-inline: 1px; }
   .tutor .ref-plus { display: none; }
-  .tutor .tutor-mode-select[data-live=false] { flex: 1 0 114px; width: auto; padding-inline: 0; border-color: transparent; }
-  .tutor .tutor-mode-select[data-live=true] { color: #88400b; background: #fff5df; border-color: #d2a255; }
   .tutor .tutor-send { padding-inline: 9px; }
   .history .tutor-quick-prompts { padding: 4px 13px; }
   .tutor-quick-prompts .tutor-graph-actions { gap: 0; }

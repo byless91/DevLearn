@@ -183,6 +183,7 @@ function isInsideIgnoredReplySelection(node: Node | null): boolean {
 
 function TutorReplyActions({
   text,
+  offlineExample,
   saveTargets,
   onSaveToNote,
   onOpenNoteTarget,
@@ -190,6 +191,7 @@ function TutorReplyActions({
   onClearExcerptFeedback,
 }: {
   text: string;
+  offlineExample: boolean;
   saveTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
   onOpenNoteTarget?: (target: SaveNoteTarget) => void;
@@ -329,6 +331,11 @@ function TutorReplyActions({
           {targets.length === 1 ? "✓ 已存摘记" : `✓ 已存摘记至「${excerptFeedback.target.title}」`}
         </span>
       )}
+      {canSave && offlineExample && (
+        <small className="tutor-offline-save" role={lastWholeSaved ? "status" : undefined}>
+          {activeJumpTarget ? "已保存（离线示例内容）" : "存为笔记时将保存离线示例内容。"}
+        </small>
+      )}
       {onOpenNoteTarget && activeJumpTarget && (
         <button
           type="button"
@@ -347,6 +354,7 @@ function TutorReplyActions({
 export interface TutorThreadProps {
   threadKey: string;
   turns: TutorTurn[];
+  cancellingRunId?: string;
   compactionState?: "compacting" | "compacted" | null;
   showingGraph: boolean;
   graphContext?: GraphMentorContext;
@@ -435,6 +443,7 @@ const isTerminal = (status: TutorReply["status"]) =>
 export function TutorThread({
   threadKey,
   turns,
+  cancellingRunId,
   compactionState,
   showingGraph,
   graphContext,
@@ -466,6 +475,20 @@ export function TutorThread({
   const logRef = useRef<HTMLElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const latest = turns[turns.length - 1];
+  const waitingRunId = latest?.reply.status === "running" && !latest.reply.text
+    && latest.runId !== cancellingRunId && (!currentStep || latest.reply.context.step === currentStep)
+    ? latest.runId : undefined;
+  const [wait, setWait] = useState<{ runId: string; seconds: number }>();
+  useEffect(() => {
+    setWait(undefined);
+    if (!waitingRunId) return;
+    const started = performance.now();
+    const interval = window.setInterval(() => {
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      if (seconds >= 3) setWait({ runId: waitingRunId, seconds });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [waitingRunId, threadKey]);
   const saveTargets = saveNoteTargets ?? [];
   const canSaveExcerpt = Boolean(onSaveToNote && saveTargets.length > 0);
 
@@ -706,9 +729,10 @@ export function TutorThread({
               {stepMeta && !questionText && <span className="tutor-step-badge">{stepMeta.badge}</span>}
             </span>
             <small className="tutor-status-meta">
-              {visible.mode === "real"
-                ? (PROVIDER_DISPLAY_LABELS[visible.execution?.provider ?? ""] ?? "真实模型")
-                : "模拟"} · {labels[visible.status]}
+              {visible.mode === "simulated"
+                ? <span className="tutor-offline-label">离线示例</span>
+                : (PROVIDER_DISPLAY_LABELS[visible.execution?.provider ?? ""] ?? "真实模型")}
+              {" · "}{labels[visible.status]}
             </small>
           </div>
           {relation && <h3>{relation.source.title} · {relation.label} → {relation.target.title}</h3>}
@@ -735,7 +759,9 @@ export function TutorThread({
                 <i className="tutor-streaming-dot" />
                 <i className="tutor-streaming-dot" />
               </span>
-              <span>正在生成…</span>
+              {waitingRunId === turn.runId && wait?.runId === turn.runId
+                ? <span>正在思考与组织回复（已等待 <span className="tutor-wait-seconds" aria-hidden="true">{wait.seconds}s</span>），可随时取消…</span>
+                : <span>正在生成…</span>}
             </div>
           )}
           {visible.execution?.model && <small className="tutor-meta-line">本次模型 {visible.execution.model}</small>}
@@ -790,6 +816,7 @@ export function TutorThread({
           {visible.status === "completed" && visible.text.trim() && (
             <TutorReplyActions
               text={visible.text}
+              offlineExample={visible.mode === "simulated"}
               saveTargets={saveNoteTargets}
               onSaveToNote={onSaveToNote}
               onOpenNoteTarget={onOpenNoteTarget}

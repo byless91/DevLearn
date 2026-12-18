@@ -129,13 +129,13 @@ try {
       resume();
     }
     await button(page, "取消执行").waitFor({ state: "hidden" });
-    assert.equal(await tutor.getByText("模拟 · 已完成", { exact: true }).count(), 0);
+    assert.equal(await tutor.getByText("离线示例 · 已完成", { exact: true }).count(), 0);
   }
 
   await button(page, "打开 trace.txt").press("Enter");
   await page.getByText("只读原稿", { exact: true }).waitFor();
   await page.locator(".view-lines").getByText(/run.start/).first().waitFor();
-  for (const label of ["测试", "编辑", "修改对比", "绑定本机目录", "查看修改提案"]) {
+  for (const label of ["测试", "编辑", "修改对比", "进阶：本机目录练习", "查看修改提案"]) {
     assert.equal(await button(page, label).count(), 0, label);
   }
   assert.equal(await page.getByLabel("教学模式").count(), 0);
@@ -147,7 +147,7 @@ try {
   await prompt.fill("为什么第二个请求的结果先返回？");
   await button(page, "发送提问").press("Enter");
   await tutor.locator(".tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   assert.equal(await tutor.locator(".tutor-offline-banner").count(), 0);
   assert.equal(await prompt.inputValue(), "");
   await button(page, "标记完成").press("Enter");
@@ -192,7 +192,8 @@ try {
   await cp(resolve("test/fixtures/p4-knowledge"), tagGraph, { recursive: true });
   await button(page, "课程与内容").press("Enter");
   const content = page.getByRole("region", { name: "课程与内容" });
-  await button(content, "导入本机目录").press("Enter");
+  await button(content, "导入内容").press("Enter");
+  await button(content, "本机目录").press("Enter");
   await page.getByLabel("内容类型").selectOption("knowledge");
   await page.getByLabel("内容包绝对路径").fill(tagGraph);
   await button(page, "预览导入").press("Enter");

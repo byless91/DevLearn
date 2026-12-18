@@ -145,7 +145,7 @@ async function prepareDiskExercise(page) {
   const practice = join(data, "Mini Agent 练习");
   const path = join(practice, "loop.py");
   await mkdir(practice);
-  await button(page, "绑定本机目录").click();
+  await button(page, "进阶：本机目录练习").click();
   await page.getByLabel("本机绝对路径").fill(practice);
   await page.getByLabel("绑定方式").selectOption("initialize");
   await button(page, "预览绑定").click();
@@ -187,7 +187,7 @@ async function learnTools(page, workspace, path, original) {
   assert.equal(request.disk.tutorMode, "guided");
   assert.match(request.selection, /NotImplementedError/);
   await tutor.getByText(/await 拿到结果/).waitFor();
-  await tutor.getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await screenshot(page, "guided");
 
   await page.getByLabel("教学模式").selectOption("assist");
@@ -233,7 +233,7 @@ async function recoverDiskExercise(page, workspace, path, original, saved) {
   await page.getByLabel("当前练习目录").selectOption(workspace);
   await button(page, "03　实现工具调用").click();
   await button(page, "已完成").waitFor();
-  await page.locator(".tutor").getByText("模拟 · 已完成", { exact: true }).waitFor();
+  await page.locator(".tutor").getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const history = await getHistory(page, "mini-agent", workspace);
   assert.equal(history.progress, "completed");
   assert.equal(history.last.runId, saved.last.runId);
@@ -306,7 +306,8 @@ async function runImportedProject(browser) {
     const firstPid = service.pid;
     const page = await open(browser, service.code);
     await page.getByRole("button", { name: "课程与内容" }).click();
-    await button(page, "导入本机目录").click();
+    await button(page, "导入内容").click();
+    await button(page, "本机目录").click();
     await page.getByLabel("内容包绝对路径").fill(pack);
     await page.getByRole("button", { name: "预览导入" }).click();
     await page.getByRole("button", { name: "确认导入" }).click();
@@ -322,7 +323,7 @@ async function runImportedProject(browser) {
     await page.getByRole("button", { name: "指导", exact: true }).click();
     await page.getByRole("button", { name: "发送提问" }).click();
     await page.getByText(/先找 tool_request/).waitFor();
-    await page.getByText("模拟 · 已完成", { exact: true }).waitFor();
+    await page.getByText("离线示例 · 已完成", { exact: true }).waitFor();
     await page.getByRole("button", { name: "标记完成" }).click();
     await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
     const before = await getHistory(page, "trace-basics");

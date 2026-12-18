@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useUnsavedEdits, type EditGuard } from "./useHashRoute";
 import { api, ApiError } from "./api";
+import { ActionMenu } from "./ActionMenu";
 import { LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import {
   ProjectResourcesPanel,
@@ -169,6 +170,10 @@ export function NodeStudyMain({
   const [confirmingReset, setConfirmingReset] = useState<string>();
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeHovered, setNoticeHovered] = useState(false);
+  const [noticeFocused, setNoticeFocused] = useState(false);
+  const editMaterial = useRef<HTMLButtonElement>(null);
+  const resetCancel = useRef<HTMLButtonElement>(null);
   const dirty = Boolean(base && (draftMarkdown !== base.markdown
     || JSON.stringify(draftResources) !== JSON.stringify(base.resources)));
   const chars = [...draftMarkdown].length;
@@ -245,17 +250,24 @@ export function NodeStudyMain({
   }, [node?.packId, node?.nodeId, loading, focusNotesRequest, editing, dirty, onConsumeFocusNotes]);
 
   useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 5000);
+    if (!notice) {
+      setNoticeHovered(false);
+      setNoticeFocused(false);
+      return;
+    }
+    if (noticeHovered || noticeFocused) return;
+    const timer = window.setTimeout(() => setNotice(""), 3500);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, noticeHovered, noticeFocused]);
 
   useEffect(() => {
-    if (!confirmingReset) return;
+    if (!confirmingReset || busy) return;
+    resetCancel.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) {
         event.preventDefault();
         setConfirmingReset(undefined);
+        editMaterial.current?.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -279,6 +291,7 @@ export function NodeStudyMain({
   const nodePath = `/knowledge/nodes/${node.packId}/${node.nodeId}`;
 
   function beginEdit(isPersonal: boolean) {
+    setNotice("");
     if (!node) return;
     const source = isPersonal ? node.personal : node;
     setPersonal(isPersonal);
@@ -350,6 +363,7 @@ export function NodeStudyMain({
       setSaveError(cause instanceof Error ? cause.message : "恢复默认内容失败，请重试");
     } finally {
       setBusy(false);
+      requestAnimationFrame(() => editMaterial.current?.focus());
     }
   }
 
@@ -428,22 +442,24 @@ export function NodeStudyMain({
             ) : (
               <>
                 {masteryControl}
-                <button type="button" disabled={busy || masteryBusy} onClick={() => beginEdit(false)}>
+                <button type="button" ref={editMaterial} disabled={busy || masteryBusy} onClick={() => beginEdit(false)}>
                   编辑教材
                 </button>
                 {node.hasOverride && (
-                  <button
-                    type="button"
-                    className="danger-ghost node-study-reset-btn"
-                    disabled={busy || masteryBusy}
-                    aria-expanded={Boolean(confirmingReset)}
-                    onClick={() => {
-                      setSaveError("");
-                      setConfirmingReset((value) => value ? undefined : node.revision);
-                    }}
-                  >
-                    恢复默认
-                  </button>
+                  <ActionMenu label="教材更多操作">
+                    <button
+                      type="button"
+                      className="danger-ghost"
+                      disabled={busy || masteryBusy}
+                      aria-expanded={Boolean(confirmingReset)}
+                      onClick={() => {
+                        setSaveError("");
+                        setConfirmingReset((value) => value ? undefined : node.revision);
+                      }}
+                    >
+                      恢复默认
+                    </button>
+                  </ActionMenu>
                 )}
               </>
             )}
@@ -493,8 +509,12 @@ export function NodeStudyMain({
             </button>
             <button
               type="button"
+              ref={resetCancel}
               disabled={busy}
-              onClick={() => setConfirmingReset(undefined)}
+              onClick={() => {
+                setConfirmingReset(undefined);
+                editMaterial.current?.focus();
+              }}
             >
               取消
             </button>
@@ -503,7 +523,13 @@ export function NodeStudyMain({
       )}
 
       {notice && (
-        <div className="node-study-notice" role="status" aria-live="polite">
+        <div className="node-study-notice" role="status" aria-live="polite"
+          onMouseEnter={() => setNoticeHovered(true)}
+          onMouseLeave={() => setNoticeHovered(false)}
+          onFocus={() => setNoticeFocused(true)}
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setNoticeFocused(false);
+          }}>
           <span>{notice}</span>
           <button
             type="button"
@@ -691,7 +717,6 @@ export function NodeStudyMain({
                   ? "内置知识点教材 · 可随时点击「编辑教材」自定义"
                   : "由图谱摘要生成 · 可随时点击「编辑教材」补充教材"}
             </span>
-            <div className="node-study-footer-actions">{masteryControl}</div>
           </footer>
         </>
       )}

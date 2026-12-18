@@ -177,6 +177,7 @@ export function Tutor(props: TutorProps) {
   const [includeLessonContext, setIncludeLessonContext] = useState(true);
   const [failure, setFailure] = useState<{ scope: string; message: string }>();
   const [busy, setBusy] = useState(false);
+  const [cancellingRunId, setCancellingRunId] = useState<string>();
   const [resetting, setResetting] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -957,6 +958,7 @@ export function Tutor(props: TutorProps) {
     compactionByScope[canonicalScope]
     ?? (turns.length > 0 && turns[turns.length - 1].reply.compacted ? "compacted" : null);
   const liveModelActive = actualMode === "real" && realAllowed;
+  const showModelMode = realAllowed && !diskAssist;
   const providerSummary = configuredModel
     ? `${configuredProviderLabel} · ${configuredModel}`
     : configuredProviderLabel;
@@ -990,6 +992,23 @@ export function Tutor(props: TutorProps) {
           </div>
         </div>
         <div className="tutor-header-actions">
+          {showModelMode && (
+            <select
+              className="tutor-mode-select tutor-call-mode"
+              data-live={liveModelActive}
+              aria-label="调用方式"
+              title={liveModelActive ? providerSummary : "离线演示使用本地模板"}
+              value={actualMode}
+              onChange={(event) => {
+                const next = event.target.value === "real" ? "real" : "simulated";
+                setMode(next);
+                writeStoredTutorMode(next);
+              }}
+            >
+              <option value="simulated">离线演示</option>
+              <option value="real">真实模型</option>
+            </select>
+          )}
           {props.onOpenSettings ? (
             <button
               type="button"
@@ -1000,7 +1019,7 @@ export function Tutor(props: TutorProps) {
               onClick={props.onOpenSettings}
             >
               <span className="tutor-status-dot" aria-hidden="true" />
-              <span>{statusPillLabel}</span>
+              <span>{showModelMode ? "设置" : statusPillLabel}</span>
             </button>
           ) : (
             <span
@@ -1046,6 +1065,7 @@ export function Tutor(props: TutorProps) {
       <TutorThread
         threadKey={canonicalScope}
         turns={turns}
+        cancellingRunId={cancellingRunId}
         compactionState={compactionBannerState}
         showingGraph={props.showingGraph}
         graphContext={props.graphContext}
@@ -1309,57 +1329,16 @@ export function Tutor(props: TutorProps) {
                   <span className="ref-plus">+ </span>引用{activeRefs.length > 0 ? ` (${activeRefs.length}/3)` : ""}
                 </button>
               )}
-              {boundLocal ? (
-                <>
-                  <select
-                    className="tutor-mode-select"
-                    aria-label="教学模式"
-                    value={tutorMode}
-                    onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
-                  >
-                    <option value="guided">Guided · 分级提示</option>
-                    <option value="assist" disabled={!props.disk?.writable}>Assist · 修改提案</option>
-                  </select>
-                  {tutorMode === "guided" && realAllowed && (
-                    <select
-                      className="tutor-mode-select"
-                      data-live={actualMode === "real"}
-                      aria-label="调用方式"
-                      value={actualMode}
-                      onChange={(e) => {
-                        const next = e.target.value === "real" ? "real" : "simulated";
-                        setMode(next);
-                        writeStoredTutorMode(next);
-                      }}
-                    >
-                      <option value="simulated">离线演示（模板）</option>
-                      <option value="real">
-                        {`真实模型（${providerSummary}）`}
-                      </option>
-                    </select>
-                  )}
-                </>
-              ) : (
-                <>
-                  {realAllowed && (
-                    <select
-                      className="tutor-mode-select"
-                      data-live={actualMode === "real"}
-                      aria-label="调用方式"
-                      value={actualMode}
-                      onChange={(e) => {
-                        const next = e.target.value === "real" ? "real" : "simulated";
-                        setMode(next);
-                        writeStoredTutorMode(next);
-                      }}
-                    >
-                      <option value="simulated">离线演示（模板）</option>
-                      <option value="real">
-                        {`真实模型（${providerSummary}）`}
-                      </option>
-                    </select>
-                  )}
-                </>
+              {boundLocal && (
+                <select
+                  className="tutor-mode-select"
+                  aria-label="教学模式"
+                  value={tutorMode}
+                  onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
+                >
+                  <option value="guided">Guided · 分级提示</option>
+                  <option value="assist" disabled={!props.disk?.writable}>Assist · 修改提案</option>
+                </select>
               )}
             </div>
             <button className="tutor-send" disabled={busy || !canSend || selectionTooLong || !prompt.trim()}>
@@ -1378,9 +1357,13 @@ export function Tutor(props: TutorProps) {
         {busy && reply && (
           <button
             type="button"
-            onClick={() =>
-              void api("/runs/" + reply.runId + "/cancel", {}).catch((e) => fail(errorMessage(e)))
-            }
+            onClick={() => {
+              setCancellingRunId(reply.runId);
+              void api("/runs/" + reply.runId + "/cancel", {}).catch((error) => {
+                setCancellingRunId(undefined);
+                fail(errorMessage(error));
+              });
+            }}
           >
             取消执行
           </button>

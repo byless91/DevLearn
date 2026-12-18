@@ -66,11 +66,12 @@ export function BindingDialog({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <div className="app-dialog" role="dialog" aria-modal="true" aria-label="本机练习目录">
+      <div className="app-dialog" role="dialog" aria-modal="true" aria-labelledby="binding-dialog-title">
         <header className="app-dialog-header">
-          <h2 ref={headingRef} tabIndex={-1}>本机练习目录</h2>
+          <h2 id="binding-dialog-title" ref={headingRef} tabIndex={-1}>进阶：本机目录练习</h2>
           <button type="button" disabled={busy} onClick={onClose}>关闭</button>
         </header>
+        <p>默认使用页面内练习即可。需要操作本机文件时再绑定练习目录。</p>
 
         {binding && (
           <div className="binding-current-card">

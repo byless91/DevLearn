@@ -25,6 +25,7 @@
 - **决定**：通过显式本机绝对路径或 Windows 系统文件夹选择器绑定目录；仅接受本机固定磁盘的普通 NTFS 目录（拒绝重解析点、保留名和硬链接）。已有目录默认**只读接入**；写入、撤销与受控 Python 检查仅对用户显式确认在**空目录初始化**的练习副本开放。
 - **原因与权衡**：最大程度避免误改或破坏学习者已有代码仓库，同时让练习副本能够落盘并用真实 Python（Windows Job Object、5 s 超时、4 KiB 输出上限）运行内置检查器。
 - **生效范围与限制**：面向 Windows NTFS；不支持网络盘、FAT/exFAT 或非空目录直接开启可写；练习检查以当前 Windows 用户权限在临时目录运行副本，须由用户确认仅运行受信代码。
+- **产品定位**：页面内编辑与自测是默认学习路径。本机 NTFS 绑定定位为「进阶：本机目录练习」，冻结新功能迭代，继续维护现有安全链路与回归。
 - **重新评估条件**：需要跨平台支持（macOS/Linux）或引入需要读取用户现有工程的可写模式时，另行设计平台路径锁定与权限模型。
 - **关联源码与任务书**：[workspaces.py](../backend/app/workspaces.py)、[folder_picker.py](../backend/app/folder_picker.py)、[exercise_runner.py](../backend/app/exercise_runner.py)、[P3 任务与签核](P3_TASKS.md)、[P5 任务与签核](P5_TASKS.md)
 
