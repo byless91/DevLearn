@@ -1,6 +1,6 @@
 # P30 计划与验收：体验减法、界面收口与产品边界固化
 
-- **状态**：`已批准实施`
+- **状态**：`已复验待用户签核`
 - **起始提交**：`46ffef6`（P29 代码基线 `4c13418`，已补入 P32 体检记录）
 - **前置参考**：[AGENTS.md](../AGENTS.md)、[DECISIONS.md](DECISIONS.md)（D-01–D-11）、[ARCHITECTURE.md](ARCHITECTURE.md)、[README.md](../README.md)
 - **设计技能**：`frontend-design`（`~/.gemini/config/skills/frontend-design/SKILL.md`，已通读），严格遵循 [D-06](DECISIONS.md#d-06全站统一浅色暖纸白与桌面端优先覆盖总指导书-91-深色默认) 暖纸白浅色桌面优先体系与 [D-08](DECISIONS.md#d-08个人可维护单仓库克制增量与渐进式抽离) 克制增量原则。
@@ -121,3 +121,22 @@
 用户已确认收尾顺序，当前执行第 2 节九项工作。规划复验使用 `frontend-design`（`~/.codex/skills/frontend-design/SKILL.md`）。复用现有知识点提示定时器，离线标记取每条消息自身模式，根路径续接不得覆盖显式深链。项目读码只调整显示和操作，收起后仍可辨认本轮附带范围。模型侧数据过滤按 [P32](P32_TASKS.md) 另验。
 
 全程离线，使用临时数据和隔离端口。执行者交付后由规划者独立复验，再请用户签核。P31、P32 实施及正式发布仍需后续确认。
+
+## 7. 交付与独立复验
+
+批准登记 `13416d1`。执行者交付 `a3fbf73` 并推送至 `origin/main`，进入「已交付待复验」。规划者在该提交上独立重建、复跑并核对截图后，建议签核 P30。尚未收到用户签核。
+
+| 验收范围 | 独立复验结果 |
+|---|---|
+| 导师与等待反馈 | 调用方式位于顶栏，离线标记取每条回复的模式，存笔记后显示来源。本机桩延迟首段时出现计时，收到首段、取消、失败及切章均清除。 |
+| 读码与知识点 | 核对读取、预览、重同步和清单的短路径与悬停原路径，折叠仍显示附带状态。接入提示支持悬停和焦点暂停。已学操作仅保留一处。恢复教材须再次确认，焦点先落在取消，成功后返回编辑入口。 |
+| 课程、编辑器和图谱 | 统一入口可切换来源并废弃旧目录预览。进阶绑定入口可用，编辑与 Diff 均无吸顶条。核对图谱标签、详情栏、适应视图及个人标签重启留存。 |
+| 续学 | Workspace 校验 LastPosition 后交给 useHashRoute，明确章节链接优先。根地址恢复第 2 章，课程缺失、章节失效及损坏记录均可回落。 |
+
+### 验证记录
+
+- 执行者运行 `pnpm.cmd build`。独立复验用本地 `tsc -p agent --outDir test-results/p30-verify/worker`，在 frontend 下运行 `tsc --noEmit`、`vite build --outDir ../test-results/p30-verify/web` 和 `openapi-typescript openapi.json -o src/schema.d.ts --check`。内存比对 OpenAPI 导出相符，三个 Worker 产物及前端构建文件与正式目录哈希一致，入口为 `index-BAkuoh58.js`。
+- 按 [架构现状第六节](ARCHITECTURE.md) 运行 8 套 Node 测试，54/54 通过。`node test/eval/run_eval.mjs --offline` 通过 16/16。`pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs --tb=short` 在短临时目录下通过 139 项，跳过 2 项真实调用。
+- `node test/author_browser.mjs test-results/p30-verify/web` 依次带 `--p30`、`--p23`、`--p26`、`--workbench-visual`、`--p22`、`--p27`、`--p28`、`--p21-d`，随后运行 `node test/course_browser.mjs test-results/p30-verify/web`。九组独立回归均一次通过。覆盖 Edge 1440、1280、原生 125%、键盘、异常与恢复。日志及截图仅存本机 `test-results/p30-verify/`。
+- 交付无新增业务文件、依赖或表。前端净增 125 行，超过原先持平预估，主要用于位置校验、计时清理和画布可用区域计算。测试净增 315 行，含本机桩控制与九项验收。复用现有组件和测试入口。另同步两套启动测试的旧界面选择器，未运行占用日常端口的三套启动测试。提交差异检查与隐私扫描通过。
+- 执行者自测曾遇到临时目录权限、选择器和连接关闭日志问题，复跑通过。独立复验仍有 Vite 大包提示与 Starlette 测试客户端弃用警告。未调用外部模型，未验证移动端专项或发布新包。短路径仅改变界面显示，模型侧路径和未选文件名的过滤仍待 P32 验证。
