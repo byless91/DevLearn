@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 
 from .contracts import CheckResult, State
 from .course import BUILTIN_GRAPH, ContentId, CourseResource, Manifest, SelfTest, StepId
-from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check
+from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check, inspect_sources
 from .knowledge import knowledge_pack_for
 from .packs import Candidate, MAX_FILE, MAX_TOTAL, PackInfo
 
@@ -203,10 +203,68 @@ class Adoption(DraftRevision):
     testsOnly: bool = False
 
 
-class DraftPythonTest(AuthorModel):
-    code: str = Field(min_length=1, max_length=16_000)
-    testCode: str = Field(min_length=1, max_length=16_000)
-    trustedCustomTest: bool = False
+TrialCode = Annotated[str, Field(min_length=1, max_length=16_000)]
+TrialRole = Literal["starter", "reference"]
+
+
+class DraftPythonInput(AuthorModel):
+    chapterId: StepId
+    action: Literal["single", "dual", "suggestion"]
+    candidateId: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    role: TrialRole
+    code: TrialCode
+    testCode: TrialCode
+
+
+class DraftPythonInspection(DraftPythonInput):
+    scope: Literal["author"]
+    draftId: ContentId
+    starterCode: TrialCode | None = None
+
+
+class DraftPythonTest(DraftPythonInput):
+    confirmation: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+def validate_python_input(draft_id: str, body: DraftPythonInput, request: Request):
+    # A new chapter can be trialed before the editor saves it.
+    read_draft(request.app.state.manager.history.db, draft_id)
+    if (body.action == "suggestion") != (body.candidateId is not None):
+        raise HTTPException(422, "试跑动作与候选题不匹配")
+    validate_trial_code(body.code, body.testCode)
+
+
+def validate_trial_code(*sources: str):
+    if any("\0" in text for text in sources):
+        raise HTTPException(422, "代码和测试脚本不能包含空字符")
+    if any(not text.strip() for text in sources):
+        raise HTTPException(422, "请填写代码和测试脚本后再试跑")
+
+
+def trial_confirmation(draft_id: str, body: DraftPythonInput, role: TrialRole, code: str, request: Request):
+    snapshot = json.dumps([
+        draft_id, body.chapterId, body.action, body.candidateId, role,
+        hashlib.sha256(code.encode("utf-8")).hexdigest(),
+        hashlib.sha256(body.testCode.encode("utf-8")).hexdigest(),
+    ]).encode("ascii")
+    return hmac.new(request.cookies["devlearn"].encode("ascii"), snapshot, "sha256").hexdigest()
+
+
+async def inspect_draft_python(body: DraftPythonInspection, request: Request):
+    validate_python_input(body.draftId, body, request)
+    dual = body.action == "dual"
+    if dual != (body.starterCode is not None) or (dual and body.role != "reference"):
+        raise HTTPException(422, "双向校验必须包含参考实现和初始代码")
+    codes: list[tuple[TrialRole, str]] = [(body.role, body.code)]
+    if body.starterCode is not None:
+        validate_trial_code(body.starterCode)
+        codes.append(("starter", body.starterCode))
+    report = await inspect_sources([*codes, ("tests", body.testCode)])
+    if not report.syntaxErrors:
+        report.confirmations = [
+            trial_confirmation(body.draftId, body, role, code, request) for role, code in codes
+        ]
+    return report
 
 
 def read_draft(db, draft_id):
@@ -643,13 +701,10 @@ async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
 @router.post("/{draft_id}/test-python", response_model=CheckResult)
 async def test_draft_python(draft_id: ContentId, body: DraftPythonTest, request: Request):
     manager = request.app.state.manager
-    read_draft(manager.history.db, draft_id)
-    if not body.trustedCustomTest:
-        raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")
-    if "\0" in body.code or "\0" in body.testCode:
-        raise HTTPException(422, "代码和测试脚本不能包含空字符")
-    if not body.code.strip() or not body.testCode.strip():
-        raise HTTPException(422, "请填写代码和测试脚本后再试跑")
+    validate_python_input(draft_id, body, request)
+    expected = trial_confirmation(draft_id, body, body.role, body.code, request)
+    if not body.confirmation or not hmac.compare_digest(body.confirmation, expected):
+        raise HTTPException(409, "试跑内容已变化或缺少确认，请重新预检。")
     try:
         async with manager.page_check_semaphore:
             return await execute_custom_check(body.code.encode("utf-8"), body.testCode.encode("utf-8"))

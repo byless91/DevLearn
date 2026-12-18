@@ -6033,8 +6033,10 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   color: var(--text);
 }
 .python-trust-banner details { margin-bottom: 8px; }
-.code-test-drawer .python-trust-banner summary { cursor: pointer; color: #fef3c7; }
-.python-trust-banner pre { max-height: 32vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.python-trust-banner summary { cursor: pointer; color: inherit; font-weight: var(--fw-semibold); }
+.code-test-drawer .python-trust-banner :is(summary, ul, pre) { color: #fef3c7; }
+.python-trust-banner ul { margin: 4px 0; padding-inline-start: 1.5em; font-size: var(--fs-sm); }
+.python-trust-banner pre { max-height: 24vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .python-trust-banner .actions {
   margin: 0;
 }

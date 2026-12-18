@@ -13,6 +13,16 @@ from test_workspaces import pair
 DRAFTS = "/api/author/drafts"
 
 
+def author_trial(client, path, chapter_id, code, test_code, **options):
+    body = {"chapterId": chapter_id, "action": "single", "role": "reference",
+            "code": code, "testCode": test_code, **options}
+    report = client.post("/api/exercises/inspect", json={
+        "scope": "author", "draftId": path.rsplit("/", 1)[-1], **body,
+    })
+    assert report.status_code == 200, report.text
+    return {**body, "confirmation": report.json()["confirmations"][0]}
+
+
 def test_page_exercise_mini_agent_run_pass_fail_syntax_timeout_and_csrf(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
     starter = (PACK_DIR / "starter" / "loop.py").read_text(encoding="utf-8")
@@ -174,20 +184,20 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         assert saved.status_code == 200, saved.text
         assert saved.json()["document"]["chapters"][0]["exercise"]["kind"] == "python_code"
 
-        # Author test-python rejects untrustedCustomTest=False and null bytes.
+        # The former boolean no longer authorizes author trials.
         assert client.post(
             path + "/test-python",
             json={"code": solution_code, "testCode": named_test_code, "trustedCustomTest": False},
         ).status_code == 422
         assert client.post(
             path + "/test-python",
-            json={"code": "x='\0'", "testCode": named_test_code, "trustedCustomTest": True},
+            json={"chapterId": chapter["id"], "role": "reference", "action": "single", "code": "x='\0'", "testCode": named_test_code},
         ).status_code == 422
 
         # Author test-python runs both sync and async def test_*() in definition order.
         named_res = client.post(
             path + "/test-python",
-            json={"code": solution_code, "testCode": named_test_code, "trustedCustomTest": True},
+            json=author_trial(client, path, chapter["id"], solution_code, named_test_code),
         )
         assert named_res.status_code == 200, named_res.text
         named_body = named_res.json()
@@ -198,7 +208,7 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         # Top-level assert style: passing and failing with line number & bounded detail.
         assert_pass = client.post(
             path + "/test-python",
-            json={"code": solution_code, "testCode": top_level_assert_code, "trustedCustomTest": True},
+            json=author_trial(client, path, chapter["id"], solution_code, top_level_assert_code),
         )
         assert assert_pass.status_code == 200, assert_pass.text
         assert assert_pass.json()["passed"] is True
@@ -212,7 +222,7 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
 
         assert_fail = client.post(
             path + "/test-python",
-            json={"code": "def add(a, b):\n    return a - b\n", "testCode": top_level_assert_code, "trustedCustomTest": True},
+            json=author_trial(client, path, chapter["id"], "def add(a, b):\n    return a - b\n", top_level_assert_code),
         )
         assert assert_fail.status_code == 200, assert_fail.text
         fail_case = assert_fail.json()["cases"][0]
@@ -245,7 +255,12 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         assert rejected.status_code == 422
         assert "来源可信" in rejected.json()["detail"]
 
-        consent = {"packVersion": view["version"], "testDigest": hashlib.sha256(named_test_code.encode()).hexdigest()}
+        report = client.post("/api/exercises/inspect", json={
+            "scope": "lesson", "project": draft_id, "step": chapter["id"], "packVersion": view["version"],
+        })
+        assert report.status_code == 200 and report.json()["findings"] == []
+        assert report.json()["testDigest"] == hashlib.sha256(named_test_code.encode()).hexdigest()
+        consent = {"packVersion": view["version"], "testDigest": report.json()["testDigest"]}
         request = {"project": draft_id, "step": chapter["id"], "code": solution_code, "trustedCustomTest": True}
         with patch("backend.app.main.execute_custom_check") as executor:
             for stale in [{}, {**consent, "testDigest": "0" * 64}, {**consent, "packVersion": "0.1.0"}]:
@@ -272,7 +287,7 @@ def test_custom_python_exercise_draft_test_publish_and_run(tmp_path, monkeypatch
         monkeypatch.setattr(exercise_runner, "TIMEOUT", 1.0)
         hang_run = client.post(
             path + "/test-python",
-            json={"code": "def add(a, b):\n    while True:\n        pass\n", "testCode": named_test_code, "trustedCustomTest": True},
+            json=author_trial(client, path, chapter["id"], "def add(a, b):\n    while True:\n        pass\n", named_test_code),
         )
         assert hang_run.status_code == 422
         assert "超时" in hang_run.json()["detail"]

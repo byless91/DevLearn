@@ -45,6 +45,26 @@ class CheckResult(CheckContext):
     cases: list[CheckCase] = Field(min_length=1, max_length=8)
 
 
+PythonSource = Literal["starter", "reference", "tests"]
+
+
+class PythonLocation(BaseModel):
+    source: PythonSource
+    line: int = Field(ge=1)
+
+
+class PythonFinding(PythonLocation):
+    category: Literal["file", "command", "network", "dynamic", "native"]
+
+
+class PythonInspection(BaseModel):
+    findings: list[PythonFinding] = Field(max_length=12)
+    syntaxErrors: list[PythonLocation] = Field(max_length=3)
+    omitted: int = Field(ge=0)
+    testDigest: str | None = None
+    confirmations: list[str] = Field(default_factory=list, max_length=2)
+
+
 class CheckBrief(BaseModel):
     checkId: str
     checkerVersion: str

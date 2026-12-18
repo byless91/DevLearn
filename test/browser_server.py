@@ -16,7 +16,9 @@ from backend.app import security
 
 async def serve():
     server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=8765, log_level="warning")
+        uvicorn.Config(
+            app, host="127.0.0.1", port=8765, log_level="warning", timeout_graceful_shutdown=3,
+        )
     )
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

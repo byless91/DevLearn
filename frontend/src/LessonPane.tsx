@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useDesktop } from "./ActionMenu";
-import { api } from "./api";
-import { CheckResultCard, ExercisePanel, type CheckCase, type CheckResult } from "./ExercisePanel";
+import { api, ApiError } from "./api";
+import { CheckResultCard, ExercisePanel, PythonTrustPanel, usePythonInspection, type CheckCase, type CheckResult } from "./ExercisePanel";
 import { extractProgressiveHints, LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import type { NodeStudyData } from "./NodeStudy";
 import { ProjectResourcesPanel, type CourseResource, type ProjectDigest } from "./ResourceLinks";
@@ -343,7 +343,6 @@ export function LessonPane({
   const visit = useRef(0);
   useLayoutEffect(() => () => { visit.current++; }, [lessonKey]);
   const [testDrawerOpenByLesson, setTestDrawerOpenByLesson] = useState<Record<string, boolean>>({});
-  const [customConfirmOpen, setCustomConfirmOpen] = useState(false);
   const [customResetTick, setCustomResetTick] = useState(0);
   const [revealedHintsByLesson, setRevealedHintsByLesson] = useState<Record<string, number>>({});
   const [quickConcept, setQuickConcept] = useState<{
@@ -374,7 +373,6 @@ export function LessonPane({
 
   useEffect(() => {
     setTaskExpanded(false);
-    setCustomConfirmOpen(false);
     setQuickConcept(null);
   }, [lessonKey, tab]);
 
@@ -456,6 +454,12 @@ export function LessonPane({
   const isCustomPython = Boolean(!course.builtIn && chapter.exercise?.kind === "python_code");
   const customPythonKey = `custom-py/${course.id}/${course.version}/${chapter.id}`;
   const customStarter = chapter.exercise?.starterCode ?? "";
+  const customTests = chapter.exercise?.testCode ?? "";
+  const inspection = usePythonInspection<components["schemas"]["LessonPythonInspection"]>(
+    JSON.stringify([customPythonKey, tab, customStarter, customTests]),
+  );
+  const pendingInspection = inspection.state;
+  const customConfirmOpen = Boolean(pendingInspection);
   const customDraft = isCustomPython
     ? ensureScratchBuffer(buffers, customPythonKey, customStarter)
     : undefined;
@@ -509,8 +513,8 @@ export function LessonPane({
       });
   }
 
-  async function runPageTest(trusted = false) {
-    if (currentPageCheck?.running) return;
+  async function runPageTest(confirmedDigest?: string) {
+    if (currentPageCheck?.running || (!confirmedDigest && pendingInspection)) return;
     const scrollDrawerIntoView = () => {
       requestAnimationFrame(() => {
         testDrawerRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
@@ -518,17 +522,22 @@ export function LessonPane({
     };
     const targetLessonKey = lessonKey;
     const started = visit.current;
-    const testDigest = isCustomPython ? await sha256(chapter.exercise!.testCode ?? "") : undefined;
+    const testDigest = isCustomPython ? await sha256(customTests) : undefined;
     if (started !== visit.current) return;
-    if (testDigest && !trusted && trustedTests.get(customPythonKey) !== testDigest) {
-      setCustomConfirmOpen(true);
+    if (confirmedDigest && testDigest !== confirmedDigest) {
+      inspection.clear();
+      onPageCheckChange({ running: false, error: "测试脚本已变化，请重新预检。" });
+      return;
+    }
+    if (testDigest && !confirmedDigest && trustedTests.get(customPythonKey) !== testDigest) {
+      void inspection.start({ scope: "lesson", project: course.id, step: chapter.id, packVersion: course.version });
       setTestDrawerOpenByLesson((prev) => ({ ...prev, [targetLessonKey]: true }));
       scrollDrawerIntoView();
       return;
     }
-    if (testDigest && trusted) {
-      trustedTests.set(customPythonKey, testDigest);
-      setCustomConfirmOpen(false);
+    if (confirmedDigest) {
+      trustedTests.set(customPythonKey, confirmedDigest);
+      inspection.clear();
     }
     const buffer = canRunBuiltinPageTest
       ? ensureScratchBuffer(buffers, bufferKey, course.starter)
@@ -553,6 +562,7 @@ export function LessonPane({
       if (result.revision !== revision) throw new Error("测试版本与提交的代码不一致，请重新测试。");
       onPageCheckChange({ running: false, result, snapshot: { buffer, version, left: visit.current !== started } });
     } catch (cause) {
+      if (testDigest && cause instanceof ApiError && cause.status === 409) trustedTests.delete(customPythonKey);
       onPageCheckChange({ running: false, error: cause instanceof Error ? cause.message : "测试运行失败，请重试。" });
     }
     if (visit.current === started) scrollDrawerIntoView();
@@ -588,7 +598,7 @@ export function LessonPane({
   );
   const runButton = (
     <button type="button" className={!guideAction && !drawerVisible ? "primary" : undefined}
-      disabled={currentPageCheck?.running || customConfirmOpen} onClick={() => void runPageTest(false)}>
+      disabled={currentPageCheck?.running || customConfirmOpen} onClick={() => void runPageTest()}>
       {currentPageCheck?.running ? "运行中…" : "运行测试"}
     </button>
   );
@@ -718,7 +728,7 @@ export function LessonPane({
                 type="button"
                 disabled={running}
                 title="快捷键 Ctrl+Enter"
-                onClick={() => void runPageTest(false)}
+                onClick={() => void runPageTest()}
               >
                 重新运行
               </button>
@@ -729,7 +739,7 @@ export function LessonPane({
               aria-expanded={expanded}
               onClick={() => {
                 if (showTrust) {
-                  setCustomConfirmOpen(false);
+                  inspection.clear();
                 } else {
                   setTestDrawerOpenByLesson((prev) => ({ ...prev, [lessonKey]: !testDrawerOpen }));
                 }
@@ -747,22 +757,22 @@ export function LessonPane({
             </p>}
             {progress === "completed" && (!result?.passed || staleCheck) && <small>本章曾标记完成，当前测试单独记录。</small>}
             {completionError && <p role="alert">{completionError}</p>}
-            {showTrust ? (
-              <div className="python-trust-banner" role="region" aria-label="确认运行自编 Python 测试">
-                <p>{course.title} v{course.version} · 第 {chapterNumber + 1} 章　{chapter.title}</p>
-                <p>答案和测试脚本将以当前 Windows 用户权限运行。临时目录和 5 秒限时不能隔离文件或网络访问。只运行可信内容。</p>
-                <details>
-                  <summary>查看完整测试脚本</summary>
-                  <pre>{chapter.exercise?.testCode}</pre>
-                </details>
-                <p>本页记住本题脚本的确认，刷新后需重新确认。</p>
-                <div className="actions">
-                  <button type="button" className="primary" onClick={() => void runPageTest(true)}>
-                    确认并运行
-                  </button>
-                  <button type="button" onClick={() => setCustomConfirmOpen(false)}>取消</button>
-                </div>
-              </div>
+            {showTrust && pendingInspection ? (
+              <PythonTrustPanel
+                label="确认运行自编 Python 测试" confirmLabel="确认并运行"
+                inspection={pendingInspection}
+                description={<p>第 {chapterNumber + 1} 章 · {chapter.title}。预检查看课程提供的初始代码和测试脚本，运行时使用你的当前答案和测试脚本。刷新后需重新确认。</p>}
+                sources={[{ source: "starter", code: customStarter }, { source: "tests", code: customTests }]}
+                onConfirm={() => {
+                  const digest = pendingInspection.report?.testDigest;
+                  if (digest) void runPageTest(digest);
+                }}
+                onCancel={() => {
+                  inspection.clear();
+                  requestAnimationFrame(() => focusEditor.current?.());
+                }}
+                onRetry={() => void inspection.start(pendingInspection.body)}
+              />
             ) : (
               <CheckResultCard
                 variant="drawer"
@@ -831,7 +841,7 @@ export function LessonPane({
             if (persistBuiltinScratch) writeScratch(bufferKey, text, course.starter);
             onCodeChange?.();
           }}
-          onRunShortcut={canRunBuiltinPageTest && !pending && !editorDiff ? () => void runPageTest(false) : undefined}
+          onRunShortcut={canRunBuiltinPageTest && !pending && !editorDiff ? () => void runPageTest() : undefined}
           onSelection={(selection, version) => {
             if (!pending) onSelection(selection, version);
           }}
@@ -1062,7 +1072,7 @@ export function LessonPane({
                 writeScratch(customPythonKey, text, customStarter);
                 onCodeChange?.();
               }}
-              onRunShortcut={() => void runPageTest(false)}
+              onRunShortcut={() => void runPageTest()}
               onSelection={onSelection}
             />
           </Suspense>

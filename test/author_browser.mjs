@@ -481,6 +481,32 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p31")) {
+      await zoom.goto(page.url());
+      await button(zoom, "运行测试").press("Enter");
+      const preflight = zoom.getByRole("region", { name: "确认运行自编 Python 测试" });
+      await preflight.getByText("发现需要核对的操作").waitFor();
+      await preflight.scrollIntoViewIfNeeded();
+      assert.deepEqual(await zoom.evaluate(() => [
+        devicePixelRatio, document.documentElement.scrollWidth <= innerWidth,
+      ]), [1.25, true]);
+      assert.ok(await preflight.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "p31-native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      const cancel = button(preflight, "取消");
+      await cancel.scrollIntoViewIfNeeded();
+      assert.ok(await cancel.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }));
+      await writeFile(join(screenshots, "p31-native-125-actions.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      await cancel.press("Enter");
+      await preflight.waitFor({ state: "hidden" });
+      console.log("P31 Edge native 125% and keyboard cancel passed");
+      return;
+    }
     if (process.argv.includes("--p30")) {
       await zoom.goto(service.base + "/#/zone/agent-development/course/mini-agent/messages");
       await zoom.getByLabel("调用方式").waitFor();
@@ -2562,8 +2588,9 @@ async function verifyWorkbench(service) {
   const learnerTrust = customPySection.getByRole("region", { name: "确认运行自编 Python 测试" });
   await learnerTrust.waitFor();
   await learnerTrust.getByText(/当前 Windows 用户权限/).waitFor();
-  await learnerTrust.locator("summary").press("Enter");
-  assert.match(await learnerTrust.locator("pre").innerText(), /def test_negative/);
+  const testDisclosure = learnerTrust.locator("details").filter({ hasText: "查看完整测试脚本" });
+  await testDisclosure.locator("summary").press("Enter");
+  assert.match(await testDisclosure.locator("pre").innerText(), /def test_negative/);
   await learnerTrust.scrollIntoViewIfNeeded();
   await learnerTrust.screenshot({path:join(screenshots,"p20-trust.png")});
   await page.setViewportSize({width:390,height:844});
@@ -4294,24 +4321,99 @@ async function verifyP27(service) {
     const suggestedPreview = sugRegion.locator(".author-exercise-preview").filter({ hasText: "建议题" });
     await suggestedPreview.waitFor();
     await suggestedPreview.getByText("迁移情境思考题").waitFor();
+    const p31 = process.argv.includes("--p31");
+    const trialRequests = [];
+    const inspectRequests = [];
+    page.on("request", req => {
+      if (req.url().endsWith("/test-python")) trialRequests.push(req.postDataJSON());
+      if (req.url().endsWith("/exercises/inspect")) inspectRequests.push(req.postDataJSON());
+    });
+    const beforeInspect = performance.now();
     await button(sugRegion, "试跑建议题").click();
     const trustBanner = sugRegion.getByRole("region", { name: "确认试跑 Python 测试" });
-    await trustBanner.waitFor();
+    await button(trustBanner, "确认并试跑").waitFor();
+    const firstInspectMs = Math.round(performance.now() - beforeInspect);
+    assert.equal(trialRequests.length, 0);
     await button(trustBanner, "确认并试跑").click();
     await sugRegion.getByText("全部通过 · 3 / 3", { exact: true }).waitFor();
     await button(sugRegion, "替换本章原题").click();
     await page.getByText("已替换本章原题，并保存草稿。").waitFor();
     await questionSection.locator(".author-transfer-filled").getByText("已填", { exact: true }).waitFor();
 
-    // Dual check (already trusted in this page session): answer passes + starter fails -> ✓ 校验通过（非白给题）.
-    await button(questionSection, "双向试跑校验").click();
+    const dualTrust = questionSection.getByRole("region", { name: "确认试跑 Python 测试" });
+    const single = button(questionSection, "试跑测试");
+    const dual = button(questionSection, "双向试跑校验");
+    const script = questionSection.getByLabel("测试脚本");
     const dualRegion = questionSection.getByRole("region", { name: "双向试跑校验结果" });
+    if (p31) {
+      const original = await script.inputValue();
+      await script.fill(original + "\nif False:\n    open('local-fixture')\n");
+      let releaseRead;
+      const held = new Promise(resolve => { releaseRead = resolve; });
+      await page.route("**/exercises/inspect", async route => {
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response }).catch(() => {});
+      }, { times: 1 });
+      await single.press("Enter");
+      await dualTrust.getByText("正在本机预检…").waitFor();
+      assert.ok(await single.isDisabled());
+      await button(dualTrust, "取消").press("Enter");
+      releaseRead();
+      await dualTrust.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => document.activeElement?.textContent === "试跑测试");
+      assert.equal(trialRequests.length, 1);
+
+      await page.route("**/exercises/inspect", route => route.fulfill({
+        status: 503, json: { detail: "本机预检暂不可用，请重试。" },
+      }), { times: 1 });
+      await single.press("Enter");
+      await dualTrust.getByRole("alert").waitFor();
+      assert.equal(await button(dualTrust, "确认并试跑").count(), 0);
+      await button(dualTrust, "重新预检").press("Enter");
+      await dualTrust.getByText("发现需要核对的操作").waitFor();
+      assert.ok(await dualTrust.locator("details").filter({ hasText: "查看完整测试脚本" }).evaluate(el => el.open));
+      await dualTrust.screenshot({ path: join(screenshots, "p31-author-findings.png") });
+      await script.fill(original + "\ndef invalid(:\n");
+      await dualTrust.waitFor({ state: "hidden" });
+      await single.press("Enter");
+      await dualTrust.getByText(/测试脚本第 .* 行有语法错误/).waitFor();
+      assert.equal(await button(dualTrust, "确认并试跑").count(), 0);
+      await script.fill(original + "\nif False:\n    open('local-fixture')\n");
+      assert.equal(trialRequests.length, 1);
+    }
+
+    const beforeDual = trialRequests.length;
+    await dual.click();
+    await button(dualTrust, "确认并试跑").waitFor();
+    assert.equal(trialRequests.length, beforeDual);
+    const dualInspectCount = inspectRequests.length;
+    await button(dualTrust, "确认并试跑").click();
     await dualRegion.getByText("✓ 校验通过（非白给题）", { exact: true }).waitFor();
     assert.equal(await dualRegion.getAttribute("data-passed"), "true");
+    assert.deepEqual(trialRequests.slice(beforeDual).map(req => req.role), ["reference", "starter"]);
+    if (p31) {
+      await page.route("**/test-python", route => route.request().postDataJSON().role === "starter"
+        ? route.fulfill({ status: 503, json: { detail: "测试进程暂不可用" } })
+        : route.continue());
+      await dual.click();
+      await dualRegion.getByText(/测试进程暂不可用/).waitFor();
+      assert.notEqual(await dualRegion.getAttribute("data-passed"), "true");
+      await page.unroute("**/test-python");
+      await dual.click();
+      await dualRegion.getByText("✓ 校验通过（非白给题）", { exact: true }).waitFor();
+      assert.equal(inspectRequests.length, dualInspectCount);
+      assert.equal(trialRequests.length - beforeDual, 6);
+      console.log("P31 author first preflight ms", firstInspectMs, "dual runs per attempt 2, repeat inspections 0");
+    }
     assert.ok(await viewportFits(), "P27-B 1440px viewport overflow");
     await page.screenshot({ path: join(screenshots, "p27b-author-dual-check.png") });
 
     // Publish and open the non-mini-agent custom Python course.
+    if (p31) {
+      await page.keyboard.press("Control+s");
+      await waitDraftSaved(page);
+    }
     await button(page, "发布到本机").click();
     await page.locator('.author-publish-card[data-state="ready"]').waitFor();
     await button(page, "确认发布").click();
@@ -4326,6 +4428,15 @@ async function verifyP27(service) {
     await button(page, "运行测试").click();
     const runTrust = page.getByRole("region", { name: "确认运行自编 Python 测试" });
     await runTrust.waitFor();
+    if (p31) {
+      await runTrust.getByText("发现需要核对的操作").waitFor();
+      await runTrust.screenshot({ path: join(screenshots, "p31-learning-1440.png") });
+      await page.setViewportSize({ width: 1280, height: 860 });
+      assert.ok(await viewportFits());
+      await runTrust.screenshot({ path: join(screenshots, "p31-learning-1280.png") });
+      await page.setViewportSize({ width: 1440, height: 960 });
+    }
+    const learningInspectCount = inspectRequests.length;
     await button(runTrust, "确认并运行").click();
     await page.getByText(/未通过 · 0 \/ 3/).waitFor();
 
@@ -4339,6 +4450,7 @@ async function verifyP27(service) {
     await pasteCode(page, customEditor, "def safe_sum(nums):\n    return sum(nums) if nums else 0\n");
     await button(page, "运行测试").click();
     await page.getByText("全部通过 · 3 / 3", { exact: true }).waitFor();
+    assert.equal(inspectRequests.length, learningInspectCount);
     await button(page, "换个情境试试").waitFor();
     await button(page, "换个情境试试").click();
     await tutor.locator(".tutor-turn[data-latest] .tutor-response").getByText(/如果 nums 里混入了 None/).waitFor();
@@ -4971,7 +5083,7 @@ try {
   if (process.argv.includes("--p30")) await verifyP30(service);
   else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
   else if (process.argv.includes("--p28")) await verifyP28(service);
-  else if (process.argv.includes("--p27")) await verifyP27(service);
+  else if (process.argv.includes("--p27") || process.argv.includes("--p31")) await verifyP27(service);
   else if (process.argv.includes("--p26")) await verifyP26Notes(service);
   else if (process.argv.includes("--p23")) await verifyProjectReading(service);
   else if (process.argv.includes("--p22")) await verifyCoaching(service);

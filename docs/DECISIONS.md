@@ -57,7 +57,7 @@
 ## D-07：自编排阅读课的草稿修订锁与只读快照发布
 
 - **决定**：自编排阅读课采用本地 `course_drafts` 表保存单层有序章节列表、稳定章节 ID、知识包节点关联与可选自测题（`SelfTest` / `DraftQuestion` 零迁移支持可选迁移情境题支架 `transferPrompt` / `transferPoints`，空值省略兼容旧包），使用递增 `revision` 乐观锁防多标签页覆盖；发布核心必填仅为**课程名称、每章名称、每章正文**（主动添加自测题时再校验该题核心项），确认后在单事务内生成只读课程快照写入 `installed_packs`。已发布草稿支持原地编辑再发布（自动递增补丁版本并平滑迁移既有章节进度）与“另存为新课”；编课自由问答与拟题/审题使用独立空工具集作者会话（支持 `short_answer` 与 `python_code` 的 `draft` / `review` / `add_tests` / `fix_code` 及 `testsOnly` 局部采纳，候选须经原文引用校验并由作者显式采纳；与导师栏共享 `devlearn.tutorMode` 偏好并守住全新会话默认离线边界；单跑、双向试跑校验与建议题试跑均走显式信任确认）。
-- **生效范围与限制**：章节上限 12 章、每章最多一道自测题（简答或受控 Python 代码题）；自编 Python 题在当前页面按课程、版本、章节与测试脚本 SHA-256 记住确认，刷新后重认。
+- **生效范围与限制**：章节上限 12 章、每章最多一道自测题（简答或受控 Python 代码题）；自编 Python 题首次运行前本机预检。学习页按课程、版本、章节与测试脚本 SHA-256 记住本页确认。作者试跑按草稿、章节、动作、候选及本次代码与脚本摘要绑定确认。刷新后重认。
 - **重新评估条件**：出现明确的多前置分支课程或多人协作编课需求时，再评估是否引入版本迁移或画布编排。
 - **关联源码与任务书**：[author.py](../backend/app/author.py)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[P8 任务与签核](P8_TASKS.md)、[P11 任务与签核](P11_TASKS.md)、[P27 任务与签核](P27_TASKS.md)
 

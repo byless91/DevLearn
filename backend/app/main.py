@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -36,11 +36,14 @@ from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, kn
 from .workspaces import router as workspace_router
 from .workspaces import FileVersion, file_errors
 from .folder_picker import FolderPicker
-from .contracts import CheckContext, CheckResult, HistoryView, State
-from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check, execute_page_check
+from .contracts import CheckContext, CheckResult, HistoryView, PythonInspection, State
+from .exercise_runner import (
+    CheckFailure, check_failure_http, execute_custom_check, execute_page_check,
+    inspect_sources, inspection_failure_http,
+)
 from .packs import router as pack_router
 from .tutor_settings import router as settings_router
-from .author import router as author_router
+from .author import DraftPythonInspection, inspect_draft_python, router as author_router
 from .zones import router as zone_router
 from .zone_bundles import router as zone_bundle_router
 from .project_sources import router as project_source_router
@@ -351,6 +354,39 @@ class CheckInput(FileVersion):
 class CheckPreview(BaseModel):
     token: str
     check: CheckContext
+
+
+class LessonPythonInspection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["lesson"]
+    project: ContentId
+    step: StepId
+    packVersion: str = Field(max_length=32)
+
+
+@app.post("/api/exercises/inspect", response_model=PythonInspection)
+async def inspect_exercise(
+    body: Annotated[LessonPythonInspection | DraftPythonInspection, Field(discriminator="scope")],
+    request: Request,
+):
+    manager = request.app.state.manager
+    try:
+        async with manager.page_check_semaphore:
+            if isinstance(body, DraftPythonInspection):
+                return await inspect_draft_python(body, request)
+            course = manager.packs.course(body.project)
+            if body.packVersion != course.manifest.version:
+                raise HTTPException(409, "课程版本已更新，请重新加载课程")
+            spec = course.steps.get(body.step)
+            exercise = spec.exercise if spec else None
+            if course.built_in or not exercise or exercise.kind != "python_code":
+                raise HTTPException(422, "当前章节没有需要确认的 Python 代码题")
+            report = await inspect_sources([("starter", exercise.starterCode), ("tests", exercise.testCode)])
+            report.testDigest = hashlib.sha256(exercise.testCode.encode("utf-8")).hexdigest()
+            return report
+    except CheckFailure as exc:
+        raise inspection_failure_http(exc) from exc
 
 
 class PageExerciseRun(BaseModel):

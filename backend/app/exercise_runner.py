@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ import uuid
 from fastapi import HTTPException
 from pydantic import TypeAdapter
 
-from .contracts import CheckCase, CheckContext, CheckResult
+from .contracts import CheckCase, CheckContext, CheckResult, PythonInspection
 from .workspaces import Workspaces, read_checked, same_version
 
 CHECKER = Path(__file__).with_name("exercise_checks.py").resolve()
@@ -163,11 +164,7 @@ def check_failure_http(exc: CheckFailure) -> HTTPException:
     return HTTPException(503, "本地 Python 测试暂不可用，请重试。")
 
 
-async def _run_checker(
-    check: CheckContext,
-    snapshots: list[tuple[str, bytes]],
-    build_args,
-) -> CheckResult:
+async def _run_child(snapshots: list[tuple[str, bytes]], build_args, payload: bytes = b"") -> bytes:
     process = None
     try:
         with TemporaryDirectory(prefix="devlearn-check-") as directory, Job() as job:
@@ -189,10 +186,13 @@ async def _run_checker(
                 )
                 # The trusted entry waits for this byte before loading the exercise.
                 job.assign(process.pid)
-                process.stdin.write(b"1")
-                await process.stdin.drain()
-                process.stdin.close()
-                output = await asyncio.wait_for(bounded_output(process), TIMEOUT)
+                async def exchange():
+                    process.stdin.write(b"1" + payload)
+                    await process.stdin.drain()
+                    process.stdin.close()
+                    return await bounded_output(process)
+
+                return await asyncio.wait_for(exchange(), TIMEOUT)
             finally:
                 job.close()
                 if process and process.returncode is None:
@@ -206,6 +206,10 @@ async def _run_checker(
         raise CheckFailure("check_timeout") from exc
     except OSError as exc:
         raise CheckFailure("check_unavailable") from exc
+
+
+async def _run_checker(check: CheckContext, snapshots: list[tuple[str, bytes]], build_args) -> CheckResult:
+    output = await _run_child(snapshots, build_args)
     try:
         cases = CASE_LIST.validate_json(output)
         if not 1 <= len(cases) <= 8:
@@ -238,3 +242,18 @@ async def execute_custom_check(solution_raw: bytes, test_raw: bytes) -> CheckRes
         [("solution.py", solution_raw), ("test_exercise.py", test_raw)],
         lambda paths: [check.checkId, str(paths[0]), solution_sha, str(paths[1]), test_sha],
     )
+
+
+async def inspect_sources(sources: list[tuple[str, str]]) -> PythonInspection:
+    payload = json.dumps(sources, ensure_ascii=False).encode("utf-8")
+    output = await _run_child([], lambda _: ["inspect-python"], payload)
+    try:
+        return PythonInspection.model_validate_json(output)
+    except ValueError as exc:
+        raise CheckFailure("check_bad_result") from exc
+
+
+def inspection_failure_http(exc: CheckFailure) -> HTTPException:
+    if str(exc) == "check_timeout":
+        return HTTPException(422, "预检超时。请精简代码或重新预检。")
+    return HTTPException(503, "本机预检暂不可用，请重试。")

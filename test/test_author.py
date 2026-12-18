@@ -577,15 +577,22 @@ def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_
         assert saved_ex["transferPrompt"] == py_exercise["transferPrompt"]
         assert saved_ex["transferPoints"] == py_exercise["transferPoints"]
 
-        # 4. Dual trial run works on the adopted python_code exercise (answer passes, starter fails).
+        # 4. One inspection binds both runs to the same test script.
+        body = {"chapterId": ch_id, "action": "dual", "role": "reference",
+                "code": saved_ex["answer"], "testCode": saved_ex["testCode"]}
+        inspect = client.post("/api/exercises/inspect", json={
+            **body, "scope": "author", "draftId": path.rsplit("/", 1)[-1], "starterCode": saved_ex["starterCode"],
+        })
+        assert inspect.status_code == 200, inspect.text
+        reference_confirmation, starter_confirmation = inspect.json()["confirmations"]
         ans_check = client.post(
             f"{path}/test-python",
-            json={"code": saved_ex["answer"], "testCode": saved_ex["testCode"], "trustedCustomTest": True},
+            json={**body, "confirmation": reference_confirmation},
         )
         assert ans_check.status_code == 200 and ans_check.json()["passed"] is True
         starter_check = client.post(
             f"{path}/test-python",
-            json={"code": saved_ex["starterCode"], "testCode": saved_ex["testCode"], "trustedCustomTest": True},
+            json={**body, "code": saved_ex["starterCode"], "role": "starter", "confirmation": starter_confirmation},
         )
         assert starter_check.status_code == 200 and starter_check.json()["passed"] is False
 
@@ -708,3 +715,74 @@ def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_
         checked_review(json.dumps({**valid_payload, "quote": "不存在的编造引文"}, ensure_ascii=False), review_data)
 
 
+
+
+
+def test_python_inspection_is_read_only_and_binds_unsaved_trial(tmp_path, monkeypatch):
+    from backend.app import author
+    from unittest.mock import patch
+    from backend.app.exercise_runner import CheckFailure
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        endpoint = "/api/exercises/inspect"
+        assert client.post(endpoint, json={}, headers={"Origin": BASE}).status_code == 403
+        pair(client)
+        draft = client.post(DRAFTS, json={}).json()
+        other = client.post(DRAFTS, json={}).json()
+        path = f"{DRAFTS}/{draft['id']}/test-python"
+        marker = tmp_path / "inspection-side-effect"
+        body = {
+            "chapterId": "unsaved-chapter", "action": "suggestion", "candidateId": "a" * 32,
+            "role": "reference",
+            "code": "# open('comment')\nexample = 'eval(42)'\nfrom pathlib import Path\n"
+                    f"Path({str(marker)!r}).write_text('test')\nraise RuntimeError('not executed')\n",
+            "testCode": "import shutil, os, urllib.request, ctypes\nshutil.rmtree('sample')\n"
+                        "os.system('sample')\nurllib.request.urlopen('sample')\nctypes.CDLL('sample')\n"
+                        "eval('sample')\n",
+        }
+        req = {**body, "scope": "author", "draftId": draft["id"]}
+        for headers in ({"Origin": "http://example.invalid"}, {"X-CSRF-Token": "invalid"}, {"Host": "example.invalid"}):
+            assert client.post(endpoint, json=req, headers=headers).status_code == 403
+        report = client.post(endpoint, json=req)
+        assert report.status_code == 200, report.text
+        assert [(hit["source"], hit["category"], hit["line"]) for hit in report.json()["findings"]] == [
+            ("reference", "file", 4), ("tests", "file", 2), ("tests", "command", 3),
+            ("tests", "network", 4), ("tests", "native", 5), ("tests", "dynamic", 6),
+        ]
+        assert "not executed" not in report.text
+        assert not marker.exists()
+        assert client.get(f"{DRAFTS}/{draft['id']}").json() == draft
+        assert not app.state.manager.page_passes
+
+        def changed(**changes):
+            return {**body, "confirmation": report.json()["confirmations"][0], **changes}
+
+        calls = []
+        execute = author.execute_custom_check
+
+        async def spy(*args):
+            calls.append(args)
+            return await execute(*args)
+
+        monkeypatch.setattr(author, "execute_custom_check", spy)
+        for invalid in [body, changed(code="pass"), changed(testCode="pass"), changed(role="starter"),
+                        changed(chapterId="other"), changed(candidateId="b" * 32),
+                        changed(action="single", candidateId=None)]:
+            assert client.post(path, json=invalid).status_code == 409
+        assert client.post(f"{DRAFTS}/{other['id']}/test-python", json=changed()).status_code == 409
+        assert calls == []
+
+        broken = client.post(endpoint, json={**req, "code": "pass\ndef broken(:\n"})
+        assert broken.json()["syntaxErrors"] == [{"source": "reference", "line": 2}]
+        assert broken.json()["confirmations"] == []
+        many = client.post(endpoint, json={**req, "code": "open('sample')\n" * 14, "testCode": "pass"})
+        assert len(many.json()["findings"]) == 12 and many.json()["omitted"] == 2
+        valid = {**req, "code": "def f(): return 7", "testCode": "assert f() == 7"}
+        with patch("backend.app.author.inspect_sources", side_effect=CheckFailure("check_timeout")):
+            timeout = client.post(endpoint, json=valid)
+            assert timeout.status_code == 422 and "预检超时" in timeout.json()["detail"]
+        confirmation = client.post(endpoint, json=valid).json()["confirmations"][0]
+        accepted = client.post(path, json=changed(code=valid["code"], testCode=valid["testCode"], confirmation=confirmation))
+        assert accepted.status_code == 200 and accepted.json()["passed"]
+        assert len(calls) == 1

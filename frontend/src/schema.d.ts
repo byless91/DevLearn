@@ -1101,6 +1101,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exercises/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect Exercise */
+        post: operations["inspect_exercise_api_exercises_inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/exercises/run": {
         parameters: {
             query?: never;
@@ -1698,17 +1715,58 @@ export interface components {
             /** Resources */
             resources?: components["schemas"]["CourseResource"][];
         };
-        /** DraftPythonTest */
-        DraftPythonTest: {
+        /** DraftPythonInspection */
+        DraftPythonInspection: {
+            /** Chapterid */
+            chapterId: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "single" | "dual" | "suggestion";
+            /** Candidateid */
+            candidateId?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "starter" | "reference";
             /** Code */
             code: string;
             /** Testcode */
             testCode: string;
             /**
-             * Trustedcustomtest
-             * @default false
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
-            trustedCustomTest: boolean;
+            scope: "author";
+            /** Draftid */
+            draftId: string;
+            /** Startercode */
+            starterCode?: string | null;
+        };
+        /** DraftPythonTest */
+        DraftPythonTest: {
+            /** Chapterid */
+            chapterId: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "single" | "dual" | "suggestion";
+            /** Candidateid */
+            candidateId?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "starter" | "reference";
+            /** Code */
+            code: string;
+            /** Testcode */
+            testCode: string;
+            /** Confirmation */
+            confirmation?: string | null;
         };
         /** DraftQuestion */
         DraftQuestion: {
@@ -2004,6 +2062,20 @@ export interface components {
              * @default false
              */
             completed: boolean;
+        };
+        /** LessonPythonInspection */
+        LessonPythonInspection: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            scope: "lesson";
+            /** Project */
+            project: string;
+            /** Step */
+            step: string;
+            /** Packversion */
+            packVersion: string;
         };
         /** Metrics */
         Metrics: {
@@ -2480,6 +2552,44 @@ export interface components {
             /** Token */
             token?: string | null;
             pack?: components["schemas"]["PackInfo"] | null;
+        };
+        /** PythonFinding */
+        PythonFinding: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "starter" | "reference" | "tests";
+            /** Line */
+            line: number;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "file" | "command" | "network" | "dynamic" | "native";
+        };
+        /** PythonInspection */
+        PythonInspection: {
+            /** Findings */
+            findings: components["schemas"]["PythonFinding"][];
+            /** Syntaxerrors */
+            syntaxErrors: components["schemas"]["PythonLocation"][];
+            /** Omitted */
+            omitted: number;
+            /** Testdigest */
+            testDigest?: string | null;
+            /** Confirmations */
+            confirmations?: string[];
+        };
+        /** PythonLocation */
+        PythonLocation: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "starter" | "reference" | "tests";
+            /** Line */
+            line: number;
         };
         /** ReadKey */
         ReadKey: {
@@ -5693,6 +5803,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_exercise_api_exercises_inspect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LessonPythonInspection"] | components["schemas"]["DraftPythonInspection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PythonInspection"];
                 };
             };
             /** @description Validation Error */

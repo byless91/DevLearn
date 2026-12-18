@@ -3261,6 +3261,59 @@
         }
       }
     },
+    "/api/exercises/inspect": {
+      "post": {
+        "summary": "Inspect Exercise",
+        "operationId": "inspect_exercise_api_exercises_inspect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LessonPythonInspection"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DraftPythonInspection"
+                  }
+                ],
+                "title": "Body",
+                "discriminator": {
+                  "propertyName": "scope",
+                  "mapping": {
+                    "lesson": "#/components/schemas/LessonPythonInspection",
+                    "author": "#/components/schemas/DraftPythonInspection"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PythonInspection"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/exercises/run": {
       "post": {
         "summary": "Run Page Exercise",
@@ -4923,8 +4976,42 @@
         ],
         "title": "DraftDocument"
       },
-      "DraftPythonTest": {
+      "DraftPythonInspection": {
         "properties": {
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "single",
+              "dual",
+              "suggestion"
+            ],
+            "title": "Action"
+          },
+          "candidateId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidateid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "starter",
+              "reference"
+            ],
+            "title": "Role"
+          },
           "code": {
             "type": "string",
             "maxLength": 16000,
@@ -4937,15 +5024,110 @@
             "minLength": 1,
             "title": "Testcode"
           },
-          "trustedCustomTest": {
-            "type": "boolean",
-            "title": "Trustedcustomtest",
-            "default": false
+          "scope": {
+            "type": "string",
+            "const": "author",
+            "title": "Scope"
+          },
+          "draftId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Draftid"
+          },
+          "starterCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 16000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startercode"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "chapterId",
+          "action",
+          "role",
+          "code",
+          "testCode",
+          "scope",
+          "draftId"
+        ],
+        "title": "DraftPythonInspection"
+      },
+      "DraftPythonTest": {
+        "properties": {
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "single",
+              "dual",
+              "suggestion"
+            ],
+            "title": "Action"
+          },
+          "candidateId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidateid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "starter",
+              "reference"
+            ],
+            "title": "Role"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "testCode": {
+            "type": "string",
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Testcode"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chapterId",
+          "action",
+          "role",
           "code",
           "testCode"
         ],
@@ -5737,6 +5919,39 @@
           "packVersion"
         ],
         "title": "LessonLink"
+      },
+      "LessonPythonInspection": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "lesson",
+            "title": "Scope"
+          },
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Project"
+          },
+          "step": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Step"
+          },
+          "packVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Packversion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope",
+          "project",
+          "step",
+          "packVersion"
+        ],
+        "title": "LessonPythonInspection"
       },
       "Metrics": {
         "properties": {
@@ -6976,6 +7191,117 @@
           "issues"
         ],
         "title": "PublicationPreview"
+      },
+      "PythonFinding": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "starter",
+              "reference",
+              "tests"
+            ],
+            "title": "Source"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Line"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "file",
+              "command",
+              "network",
+              "dynamic",
+              "native"
+            ],
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "line",
+          "category"
+        ],
+        "title": "PythonFinding"
+      },
+      "PythonInspection": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/PythonFinding"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Findings"
+          },
+          "syntaxErrors": {
+            "items": {
+              "$ref": "#/components/schemas/PythonLocation"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Syntaxerrors"
+          },
+          "omitted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Omitted"
+          },
+          "testDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Testdigest"
+          },
+          "confirmations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Confirmations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "findings",
+          "syntaxErrors",
+          "omitted"
+        ],
+        "title": "PythonInspection"
+      },
+      "PythonLocation": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "starter",
+              "reference",
+              "tests"
+            ],
+            "title": "Source"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Line"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "line"
+        ],
+        "title": "PythonLocation"
       },
       "ReadKey": {
         "properties": {

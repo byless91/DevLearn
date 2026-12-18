@@ -1,3 +1,4 @@
+import asyncio
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -8,6 +9,7 @@ import sys
 import time
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import exercise_runner
@@ -257,3 +259,31 @@ asyncio.run(exercise_runner.execute_check(check, raw))
         if parent.poll() is None:
             parent.kill()
         parent.communicate(timeout=5)
+
+
+
+def test_child_minimal_environment_output_bound_and_recovery(monkeypatch):
+    names = ("DOCODE_API_KEY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "HOME", "USERPROFILE", "DEVLEARN_DATA_DIR")
+    for name in names:
+        monkeypatch.setenv(name, "P31_ENV_NOT_IN_CHILD")
+    code = f"""
+import os
+from pathlib import Path
+
+assert all(name not in os.environ for name in {names!r})
+assert Path.cwd() == Path(os.environ["TEMP"]) == Path(os.environ["TMP"])
+assert not list(Path.cwd().iterdir())
+def solution():
+    return 1
+"""
+    tests = b"assert solution() == 1"
+
+    def run(source=code):
+        return asyncio.run(exercise_runner.execute_custom_check(source.encode(), tests))
+
+    assert run().passed
+    with pytest.raises(exercise_runner.CheckFailure, match="check_output_limit"):
+        run("import os\nos.write(1, b'x' * 5000)\n")
+    with pytest.raises(exercise_runner.CheckFailure, match="check_process_failed"):
+        run("raise SystemExit(7)")
+    assert run().passed

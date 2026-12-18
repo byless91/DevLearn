@@ -1,11 +1,11 @@
 import { useUnsavedEdits, type EditGuard } from "./useHashRoute";
-import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, ApiError } from "./api";
 import type { Knowledge } from "./Graph";
 import type { Pack } from "./LocalContent";
 import type { components } from "./schema";
 import { LessonReading } from "./LessonReading";
-import { CheckResultCard, type CheckResult } from "./ExercisePanel";
+import { CheckResultCard, PythonTrustPanel, usePythonInspection, type CheckResult } from "./ExercisePanel";
 import { ResourceLinksEditor, resourceKindLabels } from "./ResourceLinks";
 import {
   AuthorChatPanel, AuthorModeControl, formatAuthorMetrics, taskError, useAuthorTask,
@@ -29,10 +29,7 @@ type DualCheckState = {
   error: string;
   summaryForFix: string;
 };
-type PendingPythonAction =
-  | { kind: "single" }
-  | { kind: "dual" }
-  | { kind: "suggestion"; chapterId: string; runId: string; code: string; testCode: string };
+type Trial = components["schemas"]["DraftPythonInspection"];
 
 const draftsPath = "/author/drafts";
 const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
@@ -315,8 +312,10 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const [pythonTests, setPythonTests] = useState<Record<string, PythonTestState>>({});
   const [dualChecks, setDualChecks] = useState<Record<string, DualCheckState>>({});
   const [suggestionTests, setSuggestionTests] = useState<Record<string, PythonTestState>>({});
-  const [pythonTestTrusted, setPythonTestTrusted] = useState(false);
-  const [pendingPythonAction, setPendingPythonAction] = useState<PendingPythonAction | null>(null);
+  const trialRunning = useRef(false);
+  const trialTriggerElement = useRef<HTMLElement | null>(null);
+  const trialVisit = useRef(0);
+  const approvedTrial = useRef<{ key: string; confirmations: string[] } | null>(null);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
   const askButton = useRef<HTMLButtonElement>(null);
@@ -352,6 +351,16 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
   const chapter = document.chapters[index];
   const review = reviews[active];
+  const inspectionScope = JSON.stringify([
+    saved.id, active, trial, chapter.exercise?.kind, chapter.exercise?.starterCode,
+    chapter.exercise?.answer, chapter.exercise?.testCode, review?.reply?.runId,
+  ]);
+  const inspection = usePythonInspection<Trial>(inspectionScope);
+  const pendingTrial = inspection.state;
+  useLayoutEffect(() => {
+    approvedTrial.current = null;
+    return () => { trialVisit.current++; };
+  }, [inspectionScope]);
   const name = (entry: Chapter, position: number) => entry.title || `第 ${position + 1} 章`;
 
   function chooseAssistantMode(next: AssistantMode) {
@@ -481,7 +490,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     setPicking(undefined);
     setSelectionLen(0);
     setConfirmDeleteChapter(false);
-    setPendingPythonAction(null);
+    inspection.clear();
     setShowOutline(false);
     if (showOutline) outlineButton.current?.focus();
   }
@@ -784,153 +793,102 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       chapter.exercise.answer.trim(),
   );
 
-  async function runDraftPythonTest(trusted = false) {
-    const exercise = chapter.exercise;
-    if (!exercise || questionKind(exercise) !== "python_code" || currentPythonTest?.running) return;
-    const code = exercise.answer.trim() ? exercise.answer : (exercise.starterCode ?? "");
+  function requestTrial(action: Trial["action"], exercise: Question | undefined | null, candidateId?: string) {
+    if (!exercise || questionKind(exercise) !== "python_code" || trialRunning.current || pendingTrial?.loading) return;
     const testCode = exercise.testCode ?? "";
-    const chapterId = active;
-    if (!code.trim() || !testCode.trim()) {
-      setPythonTests((prev) => ({
-        ...prev,
-        [chapterId]: { running: false, result: undefined, error: "请先填写初始代码（或参考实现）与测试脚本后再试跑。" },
-      }));
-      return;
-    }
-    if (!trusted && !pythonTestTrusted) {
-      setPendingPythonAction({ kind: "single" });
-      return;
-    }
-    if (trusted) {
-      setPythonTestTrusted(true);
-      setPendingPythonAction(null);
-    }
-    setPythonTests((prev) => ({ ...prev, [chapterId]: { running: true, result: undefined, error: "" } }));
-    try {
-      const result: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
-        code,
-        testCode,
-        trustedCustomTest: true,
-      });
-      setPythonTests((prev) => ({ ...prev, [chapterId]: { running: false, result, error: "" } }));
-    } catch (cause) {
-      setPythonTests((prev) => ({
-        ...prev,
-        [chapterId]: { running: false, result: undefined, error: issueText(cause) },
-      }));
-    }
-  }
-
-  async function runDualPythonCheck(trusted = false) {
-    const exercise = chapter.exercise;
-    if (!exercise || questionKind(exercise) !== "python_code" || currentDualCheck?.running) return;
     const starterCode = exercise.starterCode ?? "";
-    const testCode = exercise.testCode ?? "";
-    const answerCode = exercise.answer ?? "";
-    const chapterId = active;
-    if (!starterCode.trim() || !testCode.trim() || !answerCode.trim()) {
-      setDualChecks((prev) => ({
-        ...prev,
-        [chapterId]: {
-          running: false,
-          error: "请先填齐初始代码、测试脚本与参考实现后再执行双向校验。",
-          summaryForFix: "",
-        },
-      }));
+    const role = exercise.answer.trim() ? "reference" : "starter";
+    const code = role === "reference" ? exercise.answer : starterCode;
+    const key = candidateId ? active + ":" + candidateId : active;
+    if (!code.trim() || !testCode.trim() || (action === "dual" && (!starterCode.trim() || role !== "reference"))) {
+      const error = "请先填写本次要试跑的代码和测试脚本。";
+      if (action === "dual") setDualChecks(prev => ({ ...prev, [key]: { running: false, error, summaryForFix: "" } }));
+      else (action === "suggestion" ? setSuggestionTests : setPythonTests)(
+        prev => ({ ...prev, [key]: { running: false, error } }),
+      );
       return;
     }
-    if (!trusted && !pythonTestTrusted) {
-      setPendingPythonAction({ kind: "dual" });
-      return;
+    const body: Trial = {
+      scope: "author", draftId: saved.id, chapterId: active, action, candidateId, role, code, testCode,
+      ...(action === "dual" ? { starterCode } : {}),
+    };
+    if (approvedTrial.current?.key === JSON.stringify(body)) {
+      void executeTrial(body, approvedTrial.current.confirmations);
+    } else {
+      approvedTrial.current = null;
+      const trigger = window.document.activeElement;
+      trialTriggerElement.current = trigger instanceof HTMLElement ? trigger : null;
+      void inspection.start(body);
     }
-    if (trusted) {
-      setPythonTestTrusted(true);
-      setPendingPythonAction(null);
-    }
-    setDualChecks((prev) => ({
-      ...prev,
-      [chapterId]: { running: true, error: "", summaryForFix: "" },
-    }));
+  }
+
+  async function executeTrial(body: Trial, confirmations: string[]) {
+    const dual = body.action === "dual";
+    if (trialRunning.current || confirmations.length !== (dual ? 2 : 1)) return;
+    trialRunning.current = true;
+    const visit = trialVisit.current;
+    approvedTrial.current = { key: JSON.stringify(body), confirmations };
+    inspection.clear();
+    const key = body.candidateId ? body.chapterId + ":" + body.candidateId : body.chapterId;
+    const setResult = body.action === "suggestion" ? setSuggestionTests : setPythonTests;
+    const submit = (role: Trial["role"], code: string, confirmation: string): Promise<CheckResult> =>
+      api(draftsPath + "/" + body.draftId + "/test-python", {
+        code, role, confirmation, testCode: body.testCode, action: body.action,
+        chapterId: body.chapterId, candidateId: body.candidateId,
+      });
+    if (dual) setDualChecks(prev => ({ ...prev, [key]: { running: true, error: "", summaryForFix: "" } }));
+    else setResult(prev => ({ ...prev, [key]: { running: true, error: "" } }));
     try {
-      const answerResult: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
-        code: answerCode,
-        testCode,
-        trustedCustomTest: true,
-      });
-      const starterResult: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
-        code: starterCode,
-        testCode,
-        trustedCustomTest: true,
-      });
+      const result = await submit(body.role, body.code, confirmations[0]);
+      if (!dual) {
+        setResult(prev => ({ ...prev, [key]: { running: false, result, error: "" } }));
+        return;
+      }
+      if (trialVisit.current !== visit) throw new Error("章节或试跑内容已变化，初始代码未运行。请重新预检。");
+      const starterResult = await submit("starter", body.starterCode!, confirmations[1]);
       const issues: string[] = [];
-      if (!answerResult.passed) {
-        issues.push(formatCheckFailureForAi("参考实现", answerResult));
-      }
+      if (!result.passed) issues.push(formatCheckFailureForAi("参考实现", result));
       if (starterResult.passed) {
-        issues.push(`初始代码意外通过了全部 ${starterResult.cases.length} 项测试（属于白给题），请保留核心 TODO 留白或增强测试断言。`);
+        issues.push("初始代码意外通过了全部 " + starterResult.cases.length + " 项测试，请保留核心 TODO 留白或增强测试断言。");
       }
-      setDualChecks((prev) => ({
+      setDualChecks(prev => ({
         ...prev,
-        [chapterId]: {
-          running: false,
-          answerResult,
-          starterResult,
-          error: "",
-          summaryForFix: issues.join("\n").slice(0, 1450),
-        },
+        [key]: { running: false, answerResult: result, starterResult, error: "", summaryForFix: issues.join("\n").slice(0, 1450) },
       }));
     } catch (cause) {
-      const msg = issueText(cause);
-      setDualChecks((prev) => ({
-        ...prev,
-        [chapterId]: {
-          running: false,
-          error: msg,
-          summaryForFix: `双向试跑校验异常：${msg}`.slice(0, 1450),
-        },
+      if (cause instanceof ApiError && cause.status === 409) approvedTrial.current = null;
+      const error = issueText(cause);
+      if (dual) setDualChecks(prev => ({
+        ...prev, [key]: { running: false, error, summaryForFix: ("双向试跑校验异常：" + error).slice(0, 1450) },
       }));
+      else setResult(prev => ({ ...prev, [key]: { running: false, error } }));
+    } finally {
+      trialRunning.current = false;
     }
   }
 
-  async function runSuggestionPythonTest(
-    chapterId: string,
-    runId: string,
-    code: string,
-    testCode: string,
-    trusted = false,
-  ) {
-    const key = `${chapterId}:${runId}`;
-    if (!code.trim() || !testCode.trim()) return;
-    if (!trusted && !pythonTestTrusted) {
-      setPendingPythonAction({ kind: "suggestion", chapterId, runId, code, testCode });
-      return;
-    }
-    if (trusted) {
-      setPythonTestTrusted(true);
-      setPendingPythonAction(null);
-    }
-    setSuggestionTests((prev) => ({ ...prev, [key]: { running: true, result: undefined, error: "" } }));
-    try {
-      const result: CheckResult = await api(`${draftsPath}/${saved.id}/test-python`, {
-        code,
-        testCode,
-        trustedCustomTest: true,
-      });
-      setSuggestionTests((prev) => ({ ...prev, [key]: { running: false, result, error: "" } }));
-    } catch (cause) {
-      setSuggestionTests((prev) => ({
-        ...prev,
-        [key]: { running: false, result: undefined, error: issueText(cause) },
-      }));
-    }
-  }
-
-  function confirmPendingPythonTest() {
-    const action = pendingPythonAction;
-    if (!action) return;
-    if (action.kind === "single") void runDraftPythonTest(true);
-    else if (action.kind === "dual") void runDualPythonCheck(true);
-    else void runSuggestionPythonTest(action.chapterId, action.runId, action.code, action.testCode, true);
+  function trialPanel() {
+    if (!pendingTrial) return null;
+    const { body } = pendingTrial;
+    return <PythonTrustPanel
+      label="确认试跑 Python 测试" confirmLabel="确认并试跑"
+      inspection={pendingTrial}
+      description={body.action === "dual" ? <p>将依次试跑参考实现和初始代码，两次使用同一份测试脚本。</p> : undefined}
+      sources={[
+        { source: body.role, code: body.code },
+        ...(body.starterCode ? [{ source: "starter" as const, code: body.starterCode }] : []),
+        { source: "tests", code: body.testCode },
+      ]}
+      onConfirm={() => {
+        const confirmations = pendingTrial.report?.confirmations;
+        if (confirmations) void executeTrial(body, confirmations);
+      }}
+      onCancel={() => {
+        inspection.clear();
+        requestAnimationFrame(() => trialTriggerElement.current?.focus());
+      }}
+      onRetry={() => void inspection.start(body)}
+    />;
   }
 
   function switchTrial(next: boolean) {
@@ -1263,7 +1221,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                     type="button"
                     aria-pressed={activeExerciseKind === "short_answer"}
                     onClick={() => {
-                      setPendingPythonAction(null);
+                      inspection.clear();
                       patchExercise({ kind: "short_answer" });
                     }}
                   >
@@ -1397,16 +1355,16 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                     <button
                       type="button"
                       className="primary"
-                      disabled={Boolean(currentPythonTest?.running || currentDualCheck?.running)}
-                      onClick={() => void runDraftPythonTest(false)}
+                      disabled={Boolean(currentPythonTest?.running || currentDualCheck?.running || pendingTrial?.loading)}
+                      onClick={() => requestTrial("single", chapter.exercise)}
                     >
                       {currentPythonTest?.running ? "试跑中…" : "试跑测试"}
                     </button>
                     <button
                       type="button"
-                      disabled={!canDualCheck || Boolean(currentPythonTest?.running || currentDualCheck?.running)}
+                      disabled={!canDualCheck || Boolean(currentPythonTest?.running || currentDualCheck?.running || pendingTrial?.loading)}
                       title={canDualCheck ? "依次校验：参考实现全部通过 + 初始代码至少 1 项未通过" : "填齐初始代码、测试脚本与参考实现后可用"}
-                      onClick={() => void runDualPythonCheck(false)}
+                      onClick={() => requestTrial("dual", chapter.exercise)}
                     >
                       {currentDualCheck?.running ? "双向校验中…" : "双向试跑校验"}
                     </button>
@@ -1414,7 +1372,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                       type="button"
                       onClick={() => {
                         if (!hasExerciseInput(chapter.exercise) || window.confirm("移除本章自测题？")) {
-                          setPendingPythonAction(null);
+                          inspection.clear();
                           edit({ exercise: null });
                         }
                       }}
@@ -1422,21 +1380,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                       移除自测题
                     </button>
                   </div>
-                  {pendingPythonAction && pendingPythonAction.kind !== "suggestion" && !pythonTestTrusted && (
-                    <div className="python-trust-banner" role="region" aria-label="确认试跑 Python 测试">
-                      <p>
-                        {pendingPythonAction.kind === "dual"
-                          ? "将使用本机 Python 在 5 秒限时临时目录依次试跑参考实现（应全过）与初始代码（应未通过），请确认脚本来源可信。"
-                          : "将使用本机 Python 在 5 秒限时临时目录试跑测试脚本（优先运行参考实现，留空时运行初始代码），请确认脚本来源可信。"}
-                      </p>
-                      <div className="actions">
-                        <button type="button" className="primary" onClick={confirmPendingPythonTest}>
-                          确认并试跑
-                        </button>
-                        <button type="button" onClick={() => setPendingPythonAction(null)}>取消</button>
-                      </div>
-                    </div>
-                  )}
+                  {pendingTrial && pendingTrial.body.action !== "suggestion" && trialPanel()}
                   <CheckResultCard
                     result={currentPythonTest?.result}
                     running={Boolean(currentPythonTest?.running)}
@@ -1704,33 +1648,13 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                         <div className="actions">
                           <button
                             type="button"
-                            disabled={Boolean(suggestionTest?.running)}
-                            onClick={() =>
-                              void runSuggestionPythonTest(
-                                active,
-                                reply.runId,
-                                suggested.answer?.trim() ? suggested.answer : (suggested.starterCode ?? ""),
-                                suggested.testCode ?? "",
-                                false,
-                              )
-                            }
+                            disabled={Boolean(suggestionTest?.running || pendingTrial?.loading)}
+                            onClick={() => requestTrial("suggestion", suggested, reply.runId)}
                           >
                             {suggestionTest?.running ? "试跑建议题中…" : "试跑建议题"}
                           </button>
                         </div>
-                        {pendingPythonAction?.kind === "suggestion" &&
-                          pendingPythonAction.runId === reply.runId &&
-                          !pythonTestTrusted && (
-                            <div className="python-trust-banner" role="region" aria-label="确认试跑 Python 测试">
-                              <p>将使用本机 Python 在 5 秒限时临时目录试跑这份 AI 建议题的代码与测试脚本，请先检查代码并确认来源可信。</p>
-                              <div className="actions">
-                                <button type="button" className="primary" onClick={confirmPendingPythonTest}>
-                                  确认并试跑
-                                </button>
-                                <button type="button" onClick={() => setPendingPythonAction(null)}>取消</button>
-                              </div>
-                            </div>
-                          )}
+                        {pendingTrial?.body.candidateId === reply.runId && trialPanel()}
                         <CheckResultCard
                           result={suggestionTest?.result}
                           running={Boolean(suggestionTest?.running)}

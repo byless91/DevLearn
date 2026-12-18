@@ -1,4 +1,5 @@
 """Versioned bundled checks. This process waits for its parent to grant execution."""
+import ast
 import asyncio
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
@@ -234,11 +235,64 @@ def _read_verified(filename: str, expected: str) -> bytes | None:
     return raw
 
 
+def _call_name(node):
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _call_category(name):
+    if name in {"eval", "exec", "compile", "__import__", "importlib.import_module"}:
+        return "dynamic"
+    if name == "os.system" or name == "os.popen" or name.startswith(("os.exec", "os.spawn", "subprocess.")):
+        return "command"
+    if name.startswith(("socket.", "urllib.", "http.client.", "requests.", "httpx.")):
+        return "network"
+    if name.startswith("ctypes."):
+        return "native"
+    if name in {
+        "open", "io.open", "shutil.rmtree", "shutil.copy", "shutil.copy2", "shutil.move",
+        "os.open", "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.makedirs",
+        "os.rename", "os.replace", "os.listdir", "os.scandir", "os.chmod",
+    } or name.rsplit(".", 1)[-1] in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink"}:
+        return "file"
+    return None
+
+
+def inspect_python(sources):
+    findings = []
+    syntax_errors = []
+    omitted = 0
+    for source, code in sources:
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as error:
+            syntax_errors.append({"source": source, "line": error.lineno or 1})
+            continue
+        matches = {
+            (node.lineno, category)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and (category := _call_category(_call_name(node.func)))
+        }
+        for line, category in sorted(matches):
+            if len(findings) < 12:
+                findings.append({"source": source, "category": category, "line": line})
+            else:
+                omitted += 1
+    return {"findings": findings, "syntaxErrors": syntax_errors, "omitted": omitted}
+
+
 def main():
     if sys.stdin.buffer.read(1) != b"1":
         return 3
     args = sys.argv[1:]
-    if len(args) == 5 and args[0] == "custom-python":
+    if args == ["inspect-python"]:
+        results = inspect_python(json.loads(sys.stdin.buffer.read()))
+    elif len(args) == 5 and args[0] == "custom-python":
         _, sol_file, sol_expected, test_file, test_expected = args
         sol_raw = _read_verified(sol_file, sol_expected)
         test_raw = _read_verified(test_file, test_expected)

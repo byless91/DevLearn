@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档已更新至 **P29**（SQLite `v14`，`guided-hints 1.1.0`，支持 Windows 绿色便携发行包）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
+> 本文档已更新至 **P31**（SQLite `v14`，`guided-hints 1.1.0`，支持 Windows 绿色便携发行包）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -35,7 +35,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 | 模块 | 路由前缀 / 实际端点 | 职责 |
 |---|---|---|
-| [main.py](../backend/app/main.py) | `POST /api/pair`、`GET /api/health`、`GET /api/knowledge/graph`、`GET/POST /api/knowledge/tags`、`GET /api/history`、`POST /api/sessions/reset`、`POST /api/sessions/clear`、`POST /api/maintenance/backup`、`GET /api/projects/{project}`、`POST /api/exercises/run`、`POST /api/workspaces/{workspace}/tests/preview`、`GET /api/workspaces/{workspace}/tests/{step}`、`POST /api/progress` | 配对鉴权与健康检查、图谱与标签（含关联章节完成态）、多场景会话历史/重置/清空、独立个人 `.db` 备份导出、课程加载、页面 Python 检查（含 `page_passes` 更新）、磁盘测试预览与进度更新 |
+| [main.py](../backend/app/main.py) | `POST /api/pair`、`GET /api/health`、`GET /api/knowledge/graph`、`GET/POST /api/knowledge/tags`、`GET /api/history`、`POST /api/sessions/reset`、`POST /api/sessions/clear`、`POST /api/maintenance/backup`、`GET /api/projects/{project}`、`POST /api/exercises/inspect`、`POST /api/exercises/run`、`POST /api/workspaces/{workspace}/tests/preview`、`GET /api/workspaces/{workspace}/tests/{step}`、`POST /api/progress` | 配对鉴权与健康检查、图谱与标签（含关联章节完成态）、多场景会话历史/重置/清空、独立个人 `.db` 备份导出、课程加载、页面 Python 预检及检查（执行可更新 `page_passes`）、磁盘测试预览与进度更新 |
 | [runs.py](../backend/app/runs.py) | `/api/runs`：`POST ""`、`GET /{run_id}`、`POST /{run_id}/cancel`、`POST /{run_id}/approval`、`GET /{run_id}/events` | 单任务槽调度（课程/知识点/图谱/检查/编课共享）、动态上下文预算与 `@` 引用解析、`learnerContext` 与受控 `exerciseContext` 只读组装、跨专区 `coachAction`（含自编 Python 题通过态核验与阅读课 `self_test_review`）、优雅超时取消、幂等提交键与 SSE 分发 |
 | [workspaces.py](../backend/app/workspaces.py) | `/api/workspaces`：`GET ""`、`POST /folder-picker`、`POST /preview`、`POST /confirm`、`GET /{workspace}/file`、`POST /{workspace}/unbind`、`POST /{workspace}/save/preview`、`POST /{workspace}/undo/preview`、`GET /{workspace}/changes/{change_id}`、`GET /{workspace}/recovery`、`POST /{workspace}/commit` | NTFS 目录校验与绑定、Windows 文件夹选择器、文件读写/哈希核对、保存/Assist/撤销预览、统一原子落盘与中断恢复 |
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel`、`POST /{pack_id}/remove` | 已安装包列表、本机目录导入预览/确认/取消与已安装只读包移除 |
@@ -96,7 +96,8 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 - **工具收敛与安全执行**（[agent/src/tools.ts](../agent/src/tools.ts)、[workspaces.py](../backend/app/workspaces.py)、[exercise_runner.py](../backend/app/exercise_runner.py)）：
   - `DefaultResourceLoader` 禁用所有环境扩展、Skills、上下文文件与模板；`ModelRuntime` 始终 `allowModelNetwork: false`。
   - 冗余 `current_lesson` 已移除（`contracts.py` 保留历史反序列化兼容）；非磁盘内置练习保留 `exercise_feedback` 授权往返，磁盘/编课/图谱会话工具集为空，真实模式零自动写盘。
-  - 页面检查与磁盘测试均写入临时目录并在 Windows Job Object（5 s 超时、4 KiB 输出上限）下执行。
+  - 页面检查与磁盘测试在临时目录及 Windows Job Object 下执行，限时 5 秒、输出上限 4 KiB。预检复用受限子进程，通过管道传入最多三份源码，仅用 `ast.parse` 和语法树遍历生成限量结果，不创建源码快照文件。预检与页面检查共享并发限制。
+  - 学习页预检读取已安装题目的初始代码与测试脚本，运行时保留课程版本和脚本 SHA-256 校验。作者预检核对本次实际代码与测试，生成会话绑定的内容凭据。试跑后端重算草稿、章节、动作、候选、代码角色和源码摘要。双跑在同一次预检生成两份凭据。预检命中提示和 Windows Job 无法隔绝文件与网络访问。
 
 ---
 
