@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -20,7 +21,6 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
 
 from . import maintenance
 from .security import Pairing, guard
@@ -293,6 +293,14 @@ async def clear_sessions(request: Request):
     return await request.app.state.manager.clear_sessions(request.cookies.get("devlearn"))
 
 
+class BackupResponse(FileResponse):
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            shutil.rmtree(Path(self.path).parent, ignore_errors=True)
+
+
 @app.post(
     "/api/maintenance/backup",
     response_class=FileResponse,
@@ -308,21 +316,37 @@ async def clear_sessions(request: Request):
     },
 )
 async def export_personal_backup(request: Request):
-    manager = request.app.state.manager
+    state = request.app.state
+    if getattr(state, "backup_pending", False):
+        raise HTTPException(409, "正在生成学习库备份，请稍候再试。")
     temp_dir = tempfile.mkdtemp(prefix="devlearn-web-backup-")
     stage_path = Path(temp_dir) / "snapshot.db"
-    try:
-        maintenance.snapshot(manager.history.db_path, stage_path)
-    except (OSError, ValueError, sqlite3.Error) as exc:
+    state.backup_pending = True
+    copying = asyncio.create_task(asyncio.to_thread(maintenance.snapshot, state.manager.history.db_path, stage_path))
+
+    def discard_after_copy(task):
+        state.backup_pending = False
+        if not task.cancelled():
+            task.exception()
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise HTTPException(503, f"导出学习库备份失败：{exc}") from exc
+
+    try:
+        await asyncio.shield(copying)
+    except asyncio.CancelledError:
+        copying.add_done_callback(discard_after_copy)
+        raise
+    except Exception as exc:
+        discard_after_copy(copying)
+        if not isinstance(exc, (OSError, ValueError, sqlite3.Error)):
+            raise
+        raise HTTPException(503, "导出学习库备份失败，请检查可用空间和数据目录权限后重试。") from exc
+    state.backup_pending = False
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return FileResponse(
+    return BackupResponse(
         path=stage_path,
         media_type="application/octet-stream",
         filename=f"devlearn-backup-{stamp}.db",
         headers={"Cache-Control": "no-store"},
-        background=BackgroundTask(shutil.rmtree, temp_dir, True),
     )
 
 

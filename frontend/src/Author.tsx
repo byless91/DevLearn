@@ -312,9 +312,11 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const [pythonTests, setPythonTests] = useState<Record<string, PythonTestState>>({});
   const [dualChecks, setDualChecks] = useState<Record<string, DualCheckState>>({});
   const [suggestionTests, setSuggestionTests] = useState<Record<string, PythonTestState>>({});
+  const [trialBusy, setTrialBusy] = useState(false);
   const trialRunning = useRef(false);
   const trialTriggerElement = useRef<HTMLElement | null>(null);
   const trialVisit = useRef(0);
+  const trialInputsVisit = useRef(0);
   const approvedTrial = useRef<{ key: string; confirmations: string[] } | null>(null);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
@@ -351,13 +353,23 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
   const chapter = document.chapters[index];
   const review = reviews[active];
-  const inspectionScope = JSON.stringify([
+  const trialInputs = JSON.stringify([
     saved.id, active, trial, chapter.exercise?.kind, chapter.exercise?.starterCode,
-    chapter.exercise?.answer, chapter.exercise?.testCode, review?.reply?.runId,
+    chapter.exercise?.answer, chapter.exercise?.testCode,
   ]);
+  const inspectionScope = JSON.stringify([trialInputs, review?.reply?.runId]);
   const inspection = usePythonInspection<Trial>(inspectionScope);
   const pendingTrial = inspection.state;
   useLayoutEffect(() => {
+    setPythonTests({});
+    setDualChecks({});
+    setReviews((current) => Object.values(current).some((entry) => entry.request?.kind === "fix_code")
+      ? Object.fromEntries(Object.entries(current).filter(([, entry]) => entry.request?.kind !== "fix_code"))
+      : current);
+    return () => { trialInputsVisit.current++; };
+  }, [trialInputs]);
+  useLayoutEffect(() => {
+    setSuggestionTests({});
     approvedTrial.current = null;
     return () => { trialVisit.current++; };
   }, [inspectionScope]);
@@ -647,6 +659,8 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
 
   async function prepareReview(kind: ReviewRequest["kind"], testError = "") {
     const id = active;
+    const visit = trialInputsVisit.current;
+    const isCurrent = () => kind !== "fix_code" || trialInputsVisit.current === visit;
     if (dirty) {
       reviewState(id, { ...reviews[id], error: "请先保存草稿，再发送本章材料。" });
       return;
@@ -667,23 +681,30 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       exerciseKind: activeExerciseKind,
       testError: kind === "fix_code" ? testError.trim().slice(0, 1500) : "",
     };
+    if (kind === "fix_code") reviewState(id, { request });
     try {
       const materials: ReviewInput = await api(`${draftsPath}/${saved.id}/prepare-review`, request);
-      reviewState(id, { request, materials });
-    } catch (cause) { reviewState(id, { ...reviews[id], error: issueText(cause) }); }
+      if (isCurrent()) reviewState(id, { request, materials });
+    } catch (cause) {
+      if (isCurrent()) reviewState(id, { ...reviews[id], error: issueText(cause) });
+    }
   }
 
   async function requestReview(state: ReviewState) {
     if (!state.request || assistant.pending || realBlocked) return;
     const id = state.request.chapterId;
     const outgoing: ReviewRequest = { ...state.request, mode: assistantMode };
+    const visit = trialInputsVisit.current;
+    const isCurrent = () => outgoing.kind !== "fix_code" || trialInputsVisit.current === visit;
     setReviewPending(id);
     reviewState(id, { ...state, request: outgoing, reply: undefined, error: undefined });
     try {
       const reply = await assistant.run(outgoing);
       if (reply.status !== "completed" || !reply.result) throw new Error(taskError(reply));
-      reviewState(id, { ...state, request: outgoing, reply });
-    } catch (cause) { reviewState(id, { ...state, request: outgoing, error: issueText(cause) }); }
+      if (isCurrent()) reviewState(id, { ...state, request: outgoing, reply });
+    } catch (cause) {
+      if (isCurrent()) reviewState(id, { ...state, request: outgoing, error: issueText(cause) });
+    }
     finally { setReviewPending(undefined); }
   }
 
@@ -826,7 +847,16 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     const dual = body.action === "dual";
     if (trialRunning.current || confirmations.length !== (dual ? 2 : 1)) return;
     trialRunning.current = true;
-    const visit = trialVisit.current;
+    setTrialBusy(true);
+    const visitRef = body.action === "suggestion" ? trialVisit : trialInputsVisit;
+    if (body.action !== "suggestion") {
+      trialInputsVisit.current++;
+      setReviews(current => current[body.chapterId]?.request?.kind === "fix_code"
+        ? { ...current, [body.chapterId]: {} }
+        : current);
+    }
+    const visit = visitRef.current;
+    const isCurrent = () => visitRef.current === visit;
     approvedTrial.current = { key: JSON.stringify(body), confirmations };
     inspection.clear();
     const key = body.candidateId ? body.chapterId + ":" + body.candidateId : body.chapterId;
@@ -840,12 +870,13 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     else setResult(prev => ({ ...prev, [key]: { running: true, error: "" } }));
     try {
       const result = await submit(body.role, body.code, confirmations[0]);
+      if (!isCurrent()) return;
       if (!dual) {
         setResult(prev => ({ ...prev, [key]: { running: false, result, error: "" } }));
         return;
       }
-      if (trialVisit.current !== visit) throw new Error("章节或试跑内容已变化，初始代码未运行。请重新预检。");
       const starterResult = await submit("starter", body.starterCode!, confirmations[1]);
+      if (!isCurrent()) return;
       const issues: string[] = [];
       if (!result.passed) issues.push(formatCheckFailureForAi("参考实现", result));
       if (starterResult.passed) {
@@ -856,6 +887,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
         [key]: { running: false, answerResult: result, starterResult, error: "", summaryForFix: issues.join("\n").slice(0, 1450) },
       }));
     } catch (cause) {
+      if (!isCurrent()) return;
       if (cause instanceof ApiError && cause.status === 409) approvedTrial.current = null;
       const error = issueText(cause);
       if (dual) setDualChecks(prev => ({
@@ -864,6 +896,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       else setResult(prev => ({ ...prev, [key]: { running: false, error } }));
     } finally {
       trialRunning.current = false;
+      setTrialBusy(false);
     }
   }
 
@@ -1355,14 +1388,14 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                     <button
                       type="button"
                       className="primary"
-                      disabled={Boolean(currentPythonTest?.running || currentDualCheck?.running || pendingTrial?.loading)}
+                      disabled={trialBusy || Boolean(pendingTrial?.loading)}
                       onClick={() => requestTrial("single", chapter.exercise)}
                     >
                       {currentPythonTest?.running ? "试跑中…" : "试跑测试"}
                     </button>
                     <button
                       type="button"
-                      disabled={!canDualCheck || Boolean(currentPythonTest?.running || currentDualCheck?.running || pendingTrial?.loading)}
+                      disabled={!canDualCheck || trialBusy || Boolean(pendingTrial?.loading)}
                       title={canDualCheck ? "依次校验：参考实现全部通过 + 初始代码至少 1 项未通过" : "填齐初始代码、测试脚本与参考实现后可用"}
                       onClick={() => requestTrial("dual", chapter.exercise)}
                     >
@@ -1648,7 +1681,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                         <div className="actions">
                           <button
                             type="button"
-                            disabled={Boolean(suggestionTest?.running || pendingTrial?.loading)}
+                            disabled={trialBusy || Boolean(pendingTrial?.loading)}
                             onClick={() => requestTrial("suggestion", suggested, reply.runId)}
                           >
                             {suggestionTest?.running ? "试跑建议题中…" : "试跑建议题"}

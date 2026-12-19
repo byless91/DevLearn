@@ -722,7 +722,7 @@ export function buildDynamicSystemPrompt(
       + "回复简洁（通常不超过 150 字）。若回答有误或不完整，先肯定正确部分，再指出一个最关键误解前提并只提 1 个最小反问引导其自行修正，绝不直接报出正确答案；若回答正确，简要确认依据并补充一条边界条件（核心结论与依据已正确时直接明确肯定，不要为了反问而否定或质疑已答对的结论）；不自动判分。";
   } else if (cmd.coachAction === "transfer_answer" && customPy) {
     effectivePolicy +=
-      "\n\n学习者正在回答本步迁移预测题。若 <exercise_context> 有题目（transferPrompt）和要点（transferPoints），用于内部核对。缺少时参考上一轮的问题及当前章节目标，禁止直接照搬要点或报出完整答案。"
+      "\n\n学习者正在回答本步迁移预测题。若 <exercise_context> 有题目（transferPrompt），以它为准。内部核对要点（禁止直接全文照搬给答错的学习者）使用 transferPoints。缺少时参考上一轮的问题及当前章节目标，禁止直接报出完整答案。"
       + "回复简洁（通常不超过 150 字）。若回答有误或不完整，先肯定正确部分，再指出一个最关键误解前提并只提 1 个最小反问引导其自行修正，绝不直接报出正确答案；若回答正确，简要确认依据并补充一条边界条件（核心结论与依据已正确时直接明确肯定，不要为了反问而否定或质疑已答对的结论）；不自动判分。";
   } else if (cmd.coachAction === "explain" && builtinTransfer) {
     effectivePolicy += "\n\n解释上一道情境题的依据，不判分。核对要点：" + builtinTransfer[1];

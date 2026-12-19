@@ -2398,6 +2398,7 @@ summary { color: var(--muted); cursor: pointer; }
   border-radius: var(--radius-control);
   font-size: var(--fs-xs);
   color: var(--text);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .content-backup-cmd-row button {

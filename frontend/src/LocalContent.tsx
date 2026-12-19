@@ -10,7 +10,12 @@ export type ZoneSummary = components["schemas"]["ZoneSummary"];
 type Preview = components["schemas"]["PackPreview"];
 const traceCourse = "agent-trace";
 const defaultZone = "agent-development";
-const RESTORE_COMMAND = ".\\backend\\.venv\\Scripts\\python.exe -m backend.serve --restore <备份路径.db> --into <新空目录>";
+const RESTORE_COMMAND = String.raw`$python = if (Test-Path '.\runtime\python\python.exe') {
+  '.\runtime\python\python.exe'
+} else {
+  '.\backend\.venv\Scripts\python.exe'
+}
+& $python -m backend.serve --restore '.\学习快照.db' --into '.\恢复副本'`;
 
 export function LocalContent({
   packs,
@@ -743,7 +748,7 @@ export function LocalContent({
           </div>
           {backupConfirmOpen && (
             <div className="inline-confirm content-backup-confirm" role="group" aria-label="确认导出学习库备份">
-              <p>备份包含你的学习进度、私人笔记、自编课程与自定义图谱，不含 API 密钥；快照未加密，请妥善保管，切勿当作专区包分享。</p>
+              <p>备份包含学习进度、私人笔记与自编内容，可能含读码缓存和历史代码。快照未加密，不含 API 密钥，请妥善保管，切勿当作专区包分享。</p>
               <div className="actions">
                 <button
                   type="button"
@@ -768,14 +773,14 @@ export function LocalContent({
           <details className="content-backup-restore">
             <summary>如何恢复备份？</summary>
             <div className="content-backup-restore-body">
-              <p>为防止覆盖运行中的学习库，恢复须先停止 DevLearn 服务，并在终端离线恢复到新的空目录：</p>
+              <p>先导出备份并停止 DevLearn。在 DevLearn 所在目录打开 PowerShell，将下方的「学习快照.db」和「恢复副本」换成备份文件和新的空目录，再执行命令。</p>
               <div className="content-backup-cmd-row">
                 <code>{RESTORE_COMMAND}</code>
                 <button type="button" onClick={() => void copyRestoreCommand()}>
                   {restoreCopied ? "已复制" : "复制恢复命令"}
                 </button>
               </div>
-              <small>恢复完成后可用 DEVLEARN_DATA_DIR 指向该新目录试开；原练习目录绑定默认降为只读。</small>
+              <small>恢复完成后，在另开的 PowerShell 中把 DEVLEARN_DATA_DIR 指向恢复目录，再从该窗口运行 .\DevLearn.cmd。练习目录绑定会降为只读。退出服务并关闭试开窗口后，按原方式启动即可回到原库。</small>
             </div>
           </details>
         </div>

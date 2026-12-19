@@ -75,7 +75,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 ### 3.2 独立凭据、个人备份、中断恢复与脱敏日志
 
-- **个人备份与恢复**：[maintenance.py](../backend/app/maintenance.py) 经 SQLite 在线备份接口生成独立快照（支持 `v13` / `v14`），同时支持 CLI `--backup` 与受 Cookie + CSRF 保护的 `POST /api/maintenance/backup` 页面一键导出（`Cache-Control: no-store`，响应后即清理临时暂存目录）；恢复仅限离线 CLI `--restore --into <空目录>`，拒绝 WAL/活动日志源文件，原绑定降为只读并清除撤销记录。
+- **个人备份与恢复**：[maintenance.py](../backend/app/maintenance.py) 用 SQLite 生成独立快照（支持 `v13` / `v14`）。受 Cookie + CSRF 保护的 `POST /api/maintenance/backup` 在线程内用独立连接生成快照，期间允许健康检查和 SSE 继续，重复请求返回 409。下载完成、失败或取消后清理暂存（`Cache-Control: no-store`）。CLI `--backup` 可在线执行，`--restore --into <空目录>` 仅用于离线恢复，拒绝活动日志源文件，原绑定降为只读并清除撤销记录。
 - **独立密钥存储**：默认仅驻留服务端内存；用户选择持久化时以 Windows 当前账户 DPAPI 加密写入 `<DATA_DIR>/provider-credentials.json`（旧明文须逐项确认原地址后迁移或清除）。
 - **中断恢复**：启动初始化 `History` 时将遗留活跃任务置为 `failed`（`service_interrupted`）；读取绑定文件前 `Workspaces.reconcile()` 核对 `pending` 写记录与磁盘 SHA-256。
 - **脱敏运行日志**：终态记录追加写入 `runs.jsonl`（超 `1 MiB` 轮转 `runs.previous.jsonl`），仅记项目/步骤/模式/状态/服务商/模型/耗时/用量与白名单原因码（含 `compaction_extension_failed` / `compaction_aborted`），绝不写正文、源码、密钥或提问文本。
@@ -88,16 +88,20 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 - **单任务槽与协议护栏**（[bridge.py](../backend/app/bridge.py)、[runs.py](../backend/app/runs.py)、[agent/src/index.ts](../agent/src/index.ts)）：
   - 启动仅传递最小系统环境变量白名单、`PI_OFFLINE=1`、`PI_CODING_AGENT_DIR`；密钥仅随单次 JSONL `runtimeKey` 传入。
   - 强校验 `{"v": 1, "type": "ready", "sdk": "1.6.0"}`（15 s 超时）；单帧上限 `262144` 字节；任务总超时 150 s（先发 `cancel` 宽限 5 s 保持 Worker 常驻）；单次回答上限 512 KiB、SSE 缓冲上限 256 条 / 1 MiB。
+  - 版本握手从包元数据读取。离线导师与确认反馈无需加载 Pi SDK；导师、编课与评测使用模型时按需加载 SDK。
 - **动态伴读上下文、学习向压缩与教学策略**（[agent/src/session.ts](../agent/src/session.ts)、[SKILL.md](../content/skills/guided-hints/SKILL.md)）：
   - 通过 Pi `before_agent_start` 动态投影每轮系统提示（不污染跨轮 `.jsonl` 历史），总预算 ≤ 8000 字符，按优先级 `referenced → learner → code → test → exercise → lesson / node / graph / project` 裁剪。
+  - 课程和知识点共用项目上下文投影，从已确认文件重建索引，模型侧使用「本机项目」。完整路径仅随 API 视图显示给本机用户。默认索引不含正文，显式全文和单项引用按用户确认范围构造；作者的迁移题与解析仅在受预算约束的练习数据块内出现。
   - `learnerContext`（≤ 400 字）汇总只读 `progress`、`node_mastery` 与前端附带的非过期 `PracticeState`，不泄露 `<learner_state>` 原文；取消测试附带时自动排除 `practiceState`，不同失败用例不串用 `failedLabel`/`streak`。
   - 教学会话（`createTeachingSession`，不含 `createAuthorSession`）注册 Pi 1.6.0 `session_before_compact`，在 75% 窗口阈值通过 6 段学习模板（已理解概念 / 误解与卡点 / 提示进度 / 学习者思路 / 引用资料 / 下一步待验证）生成摘要，异常安全回退并记白名单原因码。
   - `guided-hints` Skill 升级至 `1.1.0`（≤ 4096 字节），覆盖通用、排错、读代码（含静默忽略注入注释）、概念关系与迁移题追问；配合 `coachAction`（`diagnose` / `locate` / `example` / `suggest` / `transfer` / `transfer_answer` / `explain` / `self_test_review`）跨内置与自编课程驱动逐级辅导、迁移题纠偏与阅读课自测点评。
 - **工具收敛与安全执行**（[agent/src/tools.ts](../agent/src/tools.ts)、[workspaces.py](../backend/app/workspaces.py)、[exercise_runner.py](../backend/app/exercise_runner.py)）：
   - `DefaultResourceLoader` 禁用所有环境扩展、Skills、上下文文件与模板；`ModelRuntime` 始终 `allowModelNetwork: false`。
+  - 模型探测和实际请求均直连经过校验的地址，保留原 Host 和 TLS 主机校验，拒绝重定向与混合地址结果。Worker 复用固定 SDK 随带的 HTTP 客户端，为单次 Runtime 安装独立传输。参考文档的每一跳独立校验并锁定地址。
   - 冗余 `current_lesson` 已移除（`contracts.py` 保留历史反序列化兼容）；非磁盘内置练习保留 `exercise_feedback` 授权往返，磁盘/编课/图谱会话工具集为空，真实模式零自动写盘。
   - 页面检查与磁盘测试在临时目录及 Windows Job Object 下执行，限时 5 秒、输出上限 4 KiB。预检复用受限子进程，通过管道传入最多三份源码，仅用 `ast.parse` 和语法树遍历生成限量结果，不创建源码快照文件。预检与页面检查共享并发限制。
   - 学习页预检读取已安装题目的初始代码与测试脚本，运行时保留课程版本和脚本 SHA-256 校验。作者预检核对本次实际代码与测试，生成会话绑定的内容凭据。试跑后端重算草稿、章节、动作、候选、代码角色和源码摘要。双跑在同一次预检生成两份凭据。预检命中提示和 Windows Job 无法隔绝文件与网络访问。
+  - 编课试跑按章节、代码、测试和候选核对结果归属。修改输入、切章或启动同输入的复跑后，上一轮过期结果和待发送的 AI 修复摘要失效。
 
 ---
 

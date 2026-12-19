@@ -749,7 +749,7 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
         assert payload.startswith(b"SQLite format 3\x00")
         assert b"secret-must-not-appear" not in payload
 
-        # Temp staging directory is cleaned up by BackgroundTask.
+        # Temp staging is removed when the response completes.
         assert len(created_dirs) == 1
         assert not created_dirs[0].exists()
         assert list(stage_root.iterdir()) == []
@@ -765,6 +765,42 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
             assert "导出学习库备份失败" in failed.json()["detail"]
         assert len(created_dirs) == 2
         assert not created_dirs[1].exists()
+        assert list(stage_root.iterdir()) == []
+
+        # A pending copy leaves the event loop responsive, and cancellation keeps
+        # the slot occupied until the copy is finished and its staging can be removed.
+        import asyncio
+        import threading
+        from fastapi import Request
+        from backend.app.main import export_personal_backup
+
+        entered, resume = threading.Event(), threading.Event()
+        snapshot = maintenance.snapshot
+
+        def slow_copy(source, destination):
+            entered.set()
+            assert resume.wait(5)
+            return snapshot(source, destination)
+
+        async def wait_for_cleanup():
+            async with asyncio.timeout(5):
+                while created_dirs[2].exists():
+                    await asyncio.sleep(0.01)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(maintenance, "snapshot", slow_copy)
+            task = c.portal.start_task_soon(export_personal_backup, Request({"type": "http", "app": app}))
+            try:
+                assert entered.wait(5)
+                assert c.get("/api/health").status_code == 200
+                assert c.post("/api/maintenance/backup").status_code == 409
+                task.cancel()
+                assert c.post("/api/maintenance/backup").status_code == 409
+            finally:
+                resume.set()
+            c.portal.call(wait_for_cleanup)
+        assert list(stage_root.iterdir()) == []
+        assert c.post("/api/maintenance/backup").status_code == 200
         assert list(stage_root.iterdir()) == []
 
     # 5. Downloaded bytes pass maintenance.validate() and restore cleanly into an empty dir.

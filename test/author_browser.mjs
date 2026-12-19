@@ -481,7 +481,8 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
-    if (process.argv.includes("--p31")) {
+    if (process.argv.includes("--p31") || process.argv.includes("--p32")) {
+      const phase = process.argv.includes("--p32") ? "p32" : "p31";
       await zoom.goto(page.url());
       await button(zoom, "运行测试").press("Enter");
       const preflight = zoom.getByRole("region", { name: "确认运行自编 Python 测试" });
@@ -492,7 +493,7 @@ async function verifyNativeZoom(page, service) {
       ]), [1.25, true]);
       assert.ok(await preflight.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       const capture = await context.newCDPSession(zoom);
-      await writeFile(join(screenshots, "p31-native-125.png"),
+      await writeFile(join(screenshots, `${phase}-native-125.png`),
         Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
       const cancel = button(preflight, "取消");
       await cancel.scrollIntoViewIfNeeded();
@@ -500,11 +501,11 @@ async function verifyNativeZoom(page, service) {
         const box = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       }));
-      await writeFile(join(screenshots, "p31-native-125-actions.png"),
+      await writeFile(join(screenshots, `${phase}-native-125-actions.png`),
         Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
       await cancel.press("Enter");
       await preflight.waitFor({ state: "hidden" });
-      console.log("P31 Edge native 125% and keyboard cancel passed");
+      console.log(`${phase} Edge native 125% and keyboard cancel passed`);
       return;
     }
     if (process.argv.includes("--p30")) {
@@ -2053,7 +2054,8 @@ async function verifyWorkbench(service) {
   assert.equal(Boolean(p14bIndexPayload.includeFullProjectDigest), false);
   await tutorPane.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const latestDigestReply = (await tutorPane.locator('.tutor-turn[data-latest="true"] .tutor-response').textContent()) ?? "";
-  assert.match(latestDigestReply, /\/p10b-sample-repo/);
+  assert.match(latestDigestReply, /本机项目/);
+  assert.doesNotMatch(latestDigestReply, /p10b-sample-repo/);
   assert.equal(latestDigestReply.includes(sampleProject), false);
   assert.equal(latestDigestReply.includes(":\\Users\\"), false);
   await tutorPane.getByText(/文件：src\/main\.py/).first().waitFor();
@@ -4109,6 +4111,8 @@ async function verifyP26Notes(service) {
 
 async function verifyP27(service) {
   const page = await pair(service);
+  const p32 = process.argv.includes("--p32");
+  const repairInputs = [];
   const p27StubKey = "p27-e2e-local-stub-token";
   const p27Quote = "空列表输入时返回 0，否则返回元素求和。";
   const p27MarkdownReply = [
@@ -4152,6 +4156,7 @@ async function verifyP27(service) {
         const reviewPrefix = "请按系统要求评审以下章节数据并仅输出单个 JSON 对象：\n";
         if (userText.startsWith(reviewPrefix)) {
           const prompt = JSON.parse(userText.slice(reviewPrefix.length));
+          if (p32 && prompt.kind === "fix_code") repairInputs.push(prompt.testError);
           if (prompt.exerciseKind === "python_code") {
             replyText = JSON.stringify({
               kind: "suggestion",
@@ -4189,9 +4194,30 @@ async function verifyP27(service) {
           choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
           usage: { prompt_tokens: 30, completion_tokens: 45, total_tokens: 75 },
         };
-        res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
-        res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
-        res.end("data: [DONE]\n\n");
+        const write = chunk => res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+        const finish = () => {
+          write(chunk2);
+          res.end("data: [DONE]\n\n");
+        };
+        const sample = p32 && userText.match(/"question":"P32 回复对照 (普通|长篇)"/u);
+        if (sample) {
+          const label = "P32 流式样本";
+          const line = "**结果**保留消息与工具的顺序。";
+          const amount = sample[1] === "长篇" ? 35 : 1;
+          let sequence = 0;
+          const timer = setInterval(() => {
+            if (++sequence <= 48) {
+              write({ ...chunk1, choices: [{ index: 0, delta: {
+                ...(sequence === 1 ? { role: "assistant" } : {}),
+                content: `${label} ${sequence}。 ${line.repeat(amount)}\n\n`,
+              }, finish_reason: null }] });
+            }
+          }, 40);
+          res.on("close", () => clearInterval(timer));
+        } else {
+          write(chunk1);
+          finish();
+        }
         return;
       }
       res.writeHead(404);
@@ -4258,6 +4284,58 @@ async function verifyP27(service) {
     await page.screenshot({ path: join(screenshots, "p27a-markdown-1280.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    if (p32) {
+      const comparison = [];
+      for (const sample of ["普通", "长篇", "普通", "长篇"]) {
+        const input = tutor.getByLabel("导师问题");
+        await input.fill(`P32 回复对照 ${sample}`);
+        await button(tutor, "发送提问").click();
+        const latest = tutor.locator(".tutor-turn[data-latest] .tutor-response");
+        await latest.getByText(/P32 流式样本 4。/).waitFor();
+        const stability = page.evaluate(async () => {
+          const longTasks = [];
+          const frameGaps = [];
+          const observer = new PerformanceObserver(list =>
+            longTasks.push(...list.getEntries().map(entry => Math.round(entry.duration))));
+          observer.observe({ type: "longtask" });
+          await new Promise(resolve => requestAnimationFrame(start => {
+            let previous = start;
+            function frame(now) {
+              frameGaps.push(now - previous);
+              previous = now;
+              if (now - start < 500) requestAnimationFrame(frame);
+              else resolve();
+            }
+            requestAnimationFrame(frame);
+          }));
+          observer.disconnect();
+          return { longTasks, maxFrameGapMs: Math.round(Math.max(...frameGaps)) };
+        });
+        const startTyping = performance.now();
+        await input.press("End");
+        await page.keyboard.type("流式期间输入");
+        assert.equal(await input.inputValue(), "流式期间输入");
+        const typingMs = Math.round(performance.now() - startTyping);
+        const history = tutor.locator(".history");
+        await history.hover();
+        await page.mouse.wheel(0, -680);
+        const sampleStats = await stability;
+        const scroll = await history.evaluate(el => el.scrollTop);
+        const renderedChars = (await latest.textContent()).length;
+        const cancelStarted = performance.now();
+        const [cancel] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith("/cancel")),
+          button(tutor, "取消执行").click(),
+        ]);
+        assert.equal(cancel.status(), 200);
+        assert.ok(["cancelling", "cancelled"].includes((await cancel.json()).status));
+        await tutor.locator(".tutor-turn[data-latest] .tutor-status-meta").getByText(/已取消/).waitFor();
+        comparison.push({ sample, typingMs, scroll, renderedChars, cancelMs: Math.round(performance.now()-cancelStarted), ...sampleStats });
+      }
+      await writeFile(join(screenshots, "p32-stream-comparison.json"), JSON.stringify(comparison, null, 2));
+      console.log("P32 stream comparison", JSON.stringify(comparison));
+    }
+
     // 2. P27-C2: Reading-course self-test 「请导师点评」 in offline mode (non-leaking, preserves input & progress).
     await tutor.getByLabel("调用方式").selectOption("simulated");
     const selfTestSection = page.getByRole("region", { name: "本章自测" });
@@ -4321,7 +4399,7 @@ async function verifyP27(service) {
     const suggestedPreview = sugRegion.locator(".author-exercise-preview").filter({ hasText: "建议题" });
     await suggestedPreview.waitFor();
     await suggestedPreview.getByText("迁移情境思考题").waitFor();
-    const p31 = process.argv.includes("--p31");
+    const p31 = p32 || process.argv.includes("--p31");
     const trialRequests = [];
     const inspectRequests = [];
     page.on("request", req => {
@@ -4345,7 +4423,109 @@ async function verifyP27(service) {
     const dual = button(questionSection, "双向试跑校验");
     const script = questionSection.getByLabel("测试脚本");
     const dualRegion = questionSection.getByRole("region", { name: "双向试跑校验结果" });
+    if (p32) {
+      const reference = questionSection.getByLabel(/参考实现（可选/);
+      const originalCode = await reference.inputValue();
+      const originalTests = await script.inputValue();
+      const passed = questionSection.getByText("全部通过 · 3 / 3", { exact: true });
+      const fix = button(questionSection, "把报错发给 AI 修复");
+      const runSingle = async () => {
+        await single.click();
+        await button(dualTrust, "确认并试跑").press("Enter");
+      };
+      const delayTrial = async (status) => {
+        let arrive, release;
+        const arrived = new Promise(resolve => { arrive = resolve; });
+        const held = new Promise(resolve => { release = resolve; });
+        await page.route("**/test-python", async route => {
+          const response = status ? undefined : await route.fetch();
+          arrive();
+          await held;
+          await route.fulfill(status ? { status, json: { detail: "P32 延迟试跑失败" } } : { response });
+        }, { times: 1 });
+        return { arrived, release };
+      };
+
+      const success = await delayTrial();
+      await runSingle();
+      await success.arrived;
+      await script.fill(originalTests + "\n# P32 修改测试");
+      success.release();
+      await questionSection.getByRole("button", { name: "试跑测试", exact: true }).waitFor();
+      assert.equal(await passed.count(), 0, "迟到成功不能用于新测试脚本");
+      await runSingle();
+      await passed.waitFor();
+      await reference.fill(originalCode + "\n# P32 修改参考实现");
+      await passed.waitFor({ state: "hidden" });
+
+      // A new chapter exists locally only. Leaving and returning to the old one also
+      // invalidates a pending trial, even when its code is byte-for-byte unchanged.
+      await button(page, "添加章节").press("Enter");
+      const secondChapter = page.locator(".author-outline button[data-chapter-active]").nth(1);
+      const firstChapter = page.locator(".author-outline button[data-chapter-active]").first();
+      await firstChapter.press("Enter");
+      const failure = await delayTrial(503);
+      await runSingle();
+      await failure.arrived;
+      await secondChapter.press("Enter");
+      await firstChapter.press("Enter");
+      failure.release();
+      await questionSection.getByRole("button", { name: "试跑测试", exact: true }).waitFor();
+      assert.equal(await questionSection.getByText(/P32 延迟试跑失败/).count(), 0);
+      await secondChapter.press("Enter");
+      await button(page, "删除本章").press("Enter");
+
+      const broken = "def safe_sum(nums):\n    return 99\n";
+      await reference.fill(broken);
+      await script.fill(originalTests.replace("test_basic", "test_p32_first_failure"));
+      await page.keyboard.press("Control+s");
+      await waitDraftSaved(page);
+      await runSingle();
+      await fix.click();
+      const materials = page.getByRole("region", { name: "本次发送的材料" });
+      const failureSummary = materials.locator(".author-preview-block")
+        .filter({ hasText: "附带的试跑报错摘要" }).locator("code");
+      await failureSummary.filter({ hasText: /test_p32_first_failure/ }).waitFor();
+      await script.fill(originalTests.replace("test_basic", "test_p32_current_failure"));
+      await materials.waitFor({ state: "hidden" });
+      assert.equal(await fix.count(), 0);
+      await page.keyboard.press("Control+s");
+      await waitDraftSaved(page);
+      await runSingle();
+      const pendingRepair = page.waitForRequest(req => req.url().endsWith("/prepare-review"));
+      await fix.click();
+      const repair = (await pendingRepair).postDataJSON();
+      assert.match(repair.testError, /test_p32_current_failure/);
+      assert.doesNotMatch(repair.testError, /test_p32_first_failure/);
+      await failureSummary.filter({ hasText: /test_p32_current_failure/ }).waitFor();
+      await page.setViewportSize({ width: 1280, height: 860 });
+      assert.ok(await viewportFits());
+      await materials.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(screenshots, "p32-current-failure-1280.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await button(page, "确认发送本章材料").click();
+      await sugRegion.waitFor();
+      assert.equal(repairInputs.length, 1);
+      assert.match(repairInputs[0], /test_p32_current_failure/);
+      assert.doesNotMatch(repairInputs[0], /test_p32_first_failure/);
+      await fix.click();
+      await failureSummary.filter({ hasText: /test_p32_current_failure/ }).waitFor();
+      // Same input can successfully retry after a transient run failure. A prepared
+      // repair from the previous execution cannot survive the retry either.
+      await runSingle();
+      await materials.waitFor({ state: "hidden" });
+      await fix.waitFor();
+      await reference.fill(originalCode);
+      await script.fill(originalTests);
+      await page.keyboard.press("Control+s");
+      await waitDraftSaved(page);
+      await runSingle();
+      await passed.waitFor();
+      await questionSection.screenshot({ path: join(screenshots, "p32-retry-1440.png") });
+      console.log("P32 obsolete successes/failures, chapter return, current AI repair payload and retry passed");
+    }
     if (p31) {
+      const beforeInspection = trialRequests.length;
       const original = await script.inputValue();
       await script.fill(original + "\nif False:\n    open('local-fixture')\n");
       let releaseRead;
@@ -4362,7 +4542,7 @@ async function verifyP27(service) {
       releaseRead();
       await dualTrust.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.textContent === "试跑测试");
-      assert.equal(trialRequests.length, 1);
+      assert.equal(trialRequests.length, beforeInspection);
 
       await page.route("**/exercises/inspect", route => route.fulfill({
         status: 503, json: { detail: "本机预检暂不可用，请重试。" },
@@ -4380,7 +4560,7 @@ async function verifyP27(service) {
       await dualTrust.getByText(/测试脚本第 .* 行有语法错误/).waitFor();
       assert.equal(await button(dualTrust, "确认并试跑").count(), 0);
       await script.fill(original + "\nif False:\n    open('local-fixture')\n");
-      assert.equal(trialRequests.length, 1);
+      assert.equal(trialRequests.length, beforeInspection);
     }
 
     const beforeDual = trialRequests.length;
@@ -4679,7 +4859,7 @@ async function verifyP28(service) {
   await button(backupSection, "导出学习库备份").click();
   const backupConfirm = backupSection.getByRole("group", { name: "确认导出学习库备份" });
   await backupConfirm.waitFor();
-  await backupConfirm.getByText(/不含 API 密钥；快照未加密，请妥善保管，切勿当作专区包分享/).waitFor();
+  await backupConfirm.getByText(/可能含读码缓存和历史代码.*快照未加密，不含 API 密钥.*切勿当作专区包分享/).waitFor();
   await backupSection.scrollIntoViewIfNeeded();
   await shot("p28-backup-confirm-1440");
 
@@ -4698,7 +4878,14 @@ async function verifyP28(service) {
   const restoreDetails = backupSection.locator(".content-backup-restore");
   await restoreDetails.locator("summary").click();
   await restoreDetails.locator("code").filter({ hasText: /--restore .* --into/ }).waitFor();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: service.base });
   await button(restoreDetails, "复制恢复命令").click();
+  await button(restoreDetails, "已复制").waitFor();
+  const restoreCommand = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(restoreCommand.replaceAll("\r\n", "\n"), await restoreDetails.locator("code").textContent());
+  assert.match(restoreCommand, /runtime.*python\.exe[\s\S]+backend.*python\.exe/);
+  await writeFile(join(screenshots, "restore-command.ps1"), restoreCommand);
+  await shot("p32-restore-command");
 
   await verifyNativeZoom(page, service);
   await page.context().close();
@@ -5085,7 +5272,7 @@ try {
   if (process.argv.includes("--p30")) await verifyP30(service);
   else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
   else if (process.argv.includes("--p28")) await verifyP28(service);
-  else if (process.argv.includes("--p27") || process.argv.includes("--p31")) await verifyP27(service);
+  else if (process.argv.includes("--p27") || process.argv.includes("--p31") || process.argv.includes("--p32")) await verifyP27(service);
   else if (process.argv.includes("--p26")) await verifyP26Notes(service);
   else if (process.argv.includes("--p23")) await verifyProjectReading(service);
   else if (process.argv.includes("--p22")) await verifyCoaching(service);

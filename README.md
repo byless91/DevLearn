@@ -129,22 +129,28 @@ pnpm.cmd build
 ### 本机个人备份与恢复
 
 - **页面内一键导出**：打开左栏「课程与内容」，滚动到底部「本机数据备份」点击「导出学习库备份」，确认隐私提示后即可直接下载独立 `.db` 快照文件（含进度、私人笔记、自编课程与自定义图谱，**不含 API 密钥**）。
-- **命令行备份与恢复**：在仓库根目录运行（服务运行中也可在线备份当前 `DEVLEARN_DATA_DIR`，未设置时默认 `%USERPROFILE%\.devlearn`）。请在数据目录外选择一个已有本机 NTFS 目录与未使用文件名；恢复须始终离线向新空目录执行：
+- **命令行备份与恢复**：在源码根目录或便携版解压目录打开 PowerShell。备份可在服务运行时执行，读取当前 `DEVLEARN_DATA_DIR`（未设置时为 `%USERPROFILE%\.devlearn`）。把示例路径替换成实际路径，备份请选数据目录外已存在的本机 NTFS 目录和未使用的文件名。先退出 DevLearn，再向新建或已存在的空目录恢复。
 
 ```powershell
-.\backend\.venv\Scripts\python.exe -m backend.serve --backup "D:\DevLearnBackups\学习快照.db"
-.\backend\.venv\Scripts\python.exe -m backend.serve --restore "D:\DevLearnBackups\学习快照.db" --into "D:\DevLearn恢复"
+$python = if (Test-Path '.\runtime\python\python.exe') {
+  '.\runtime\python\python.exe'
+} else {
+  '.\backend\.venv\Scripts\python.exe'
+}
+& $python -m backend.serve --backup '.\学习快照.db'
+# 在服务退出后执行下一行
+& $python -m backend.serve --restore '.\学习快照.db' --into '.\恢复副本'
 ```
 
-试开恢复副本前先退出原服务，再在新终端运行：
+在另开的 PowerShell 中指定恢复目录，用同一窗口启动 DevLearn。退出服务并关闭试开窗口后，按原方式启动即可回到原库。
 
 ```powershell
-$env:DEVLEARN_DATA_DIR = "D:\DevLearn恢复"
-.\backend\.venv\Scripts\python.exe -m backend.serve
+$env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
+.\DevLearn.cmd
 ```
 
 - 仅恢复本命令生成的独立快照（支持 `v13` / `v14`）到同机新空目录，不要直接覆盖正在运行且含 WAL 日志的原 `learning.db`。恢复后原磁盘绑定自动降为只读。
-- **备份快照未加密，请勿当作分享包**：快照可能包含私人笔记与历史代码，不含独立密钥文件、运行日志、Pi 会话目录与磁盘练习原文件。
+- **备份快照未加密，请勿当作分享包**：快照可能包含私人笔记、项目读码缓存与历史代码，不含独立密钥文件、运行日志、Pi 会话目录与磁盘练习原文件。
 
 ---
 
