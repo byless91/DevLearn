@@ -287,8 +287,8 @@ try {
         Where-Object { $_.Extension -in @(".pyc", ".pyo", ".pdb") } |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 
-    # Smoke check portable Python runtime imports before proceeding
-    & $PortablePyExe -I -c "import sqlite3, ssl, ctypes, html.parser, webbrowser, fastapi, uvicorn, pydantic"
+    # Keep the import check from recreating build-path bytecode after cleanup.
+    & $PortablePyExe -I -B -c "import sqlite3, ssl, ctypes, html.parser, webbrowser, fastapi, uvicorn, pydantic"
     if ($LASTEXITCODE -ne 0) {
         throw "便携 Python 运行时核心模块自检失败（退出码 $LASTEXITCODE）。"
     }
@@ -329,7 +329,7 @@ try {
     $AgentPackagingDirs = @(".agent-deploy-*", ".deploy-*")
     Copy-TreeClean -SourceDir $AgentDeployFull -DestDir $StageAgent `
         -ExcludeDirPatterns (@(".pnpm") + $AgentPackagingDirs) `
-        -ExcludeFilePatterns @("*.tsbuildinfo", "*.pdb", ".DS_Store", "Thumbs.db")
+        -ExcludeFilePatterns @(".modules.yaml", "*.tsbuildinfo", "*.pdb", ".DS_Store", "Thumbs.db")
 
     # Ensure compiled agent/dist/index.js is present (in case deploy ignored gitignored dist)
     if (-not (Test-Path -LiteralPath (Join-Path $StageAgent "dist\index.js") -PathType Leaf)) {
@@ -381,6 +381,12 @@ try {
     $allItems = Get-ChildItem -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($entry in $allItems) {
         $name = $entry.Name
+        if ($name -eq ".modules.yaml") {
+            throw "打包校验失败：发现 pnpm 本机构建元数据：$($entry.FullName)"
+        }
+        if ($name -eq "__pycache__" -or (-not $entry.PSIsContainer -and $entry.Extension -in @(".pyc", ".pyo"))) {
+            throw "打包校验失败：发现 Python 字节码缓存：$($entry.FullName)"
+        }
         if (($name -match '^\.env($|\.)' -and $name -ne ".env.example") -or
             ($name -in @("provider-credentials.json", ".devlearn", "test-results", ".venv"))) {
             throw "打包校验失败：发现禁止打入的文件或目录：$($entry.FullName)"
