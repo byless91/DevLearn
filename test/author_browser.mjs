@@ -4946,7 +4946,9 @@ async function verifyP30(service) {
     await shoot("reset-confirm");
     await button(reset, "确认恢复默认").press("Enter");
     await notice.getByText("已恢复内置默认教材。").waitFor();
-    assert.ok(await button(node, "编辑教材").evaluate(el => el === document.activeElement));
+    const editMaterial = button(node, "编辑教材");
+    await editMaterial.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+    assert.ok(await editMaterial.evaluate(el => el === document.activeElement));
 
     await button(page, "课程与内容").click();
     const content = page.getByRole("region", { name: "课程与内容" });

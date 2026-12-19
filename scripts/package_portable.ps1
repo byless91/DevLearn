@@ -56,7 +56,7 @@ function Copy-TreeClean {
     param(
         [string]$SourceDir,
         [string]$DestDir,
-        [string[]]$ExcludeDirNames = @("__pycache__", ".venv", ".pytest_cache"),
+        [string[]]$ExcludeDirPatterns = @("__pycache__", ".venv", ".pytest_cache"),
         [string[]]$ExcludeFilePatterns = @("*.pyc", "*.pyo", "*.pdb", ".DS_Store", "Thumbs.db")
     )
     $srcRoot = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\', '/')
@@ -69,7 +69,7 @@ function Copy-TreeClean {
 
         $skip = $false
         foreach ($part in $parts) {
-            if ($ExcludeDirNames -contains $part) {
+            if ($ExcludeDirPatterns.Where({ $part -like $_ }, "First").Count -gt 0) {
                 $skip = $true
                 break
             }
@@ -189,8 +189,10 @@ try {
         "2. 浏览器兼容：支持任意现代桌面浏览器（Chrome / Edge / Firefox 等），无需安装特定浏览器。"
         "3. 目录完整：请保持整个 DevLearn 文件夹完整，不要将 DevLearn.cmd 单独移出（可右键创建快捷方式）。"
         "4. 离线与模型：默认以本机离线演示模式启动；可在右上角「导师设置」中接入 OpenAI / DeepSeek / Ollama 等兼容模型。"
-        "5. 数据位置：学习进度、个人笔记与自建课程保存在 %USERPROFILE%\.devlearn，与程序目录分离，升级覆盖不丢数据。"
-        "6. 数据备份：可在应用内「课程与内容」页面一键导出个人学习库备份（不含 API 密钥）。"
+        "5. 数据位置：学习进度、个人笔记和自建课程默认保存在 %USERPROFILE%\.devlearn，可由 DEVLEARN_DATA_DIR 覆盖。"
+        "6. 更新和试用：先在「课程与内容」导出学习库备份（不含 API 密钥），再将新包解压到新目录。"
+        '   如需用独立数据试用，先在 PowerShell 设置 $env:DEVLEARN_DATA_DIR = (Join-Path $env:TEMP "DevLearn-候选测试")，并换用新的空目录名。'
+        "   从同一个 PowerShell 运行 .\DevLearn.cmd，让启动器继承设置。"
         "7. 停止服务：直接关闭 DevLearn 命令行窗口，或在窗口内按 Ctrl+C 即可优雅退出。"
     ) -join "`r`n"
     [System.IO.File]::WriteAllText(
@@ -232,7 +234,7 @@ try {
     }
 
     Copy-TreeClean -SourceDir $SourcePyDir -DestDir $PortablePyDir `
-        -ExcludeDirNames @("__pycache__", ".venv") `
+        -ExcludeDirPatterns @("__pycache__", ".venv") `
         -ExcludeFilePatterns @("*.pyc", "*.pyo", "*.pdb")
 
     $PortablePyExe = Join-Path $PortablePyDir "python.exe"
@@ -307,7 +309,7 @@ try {
         Copy-Item -LiteralPath $BackendInit -Destination (Join-Path $StageBackend "__init__.py") -Force
     }
     Copy-TreeClean -SourceDir (Join-Path $RepoRoot "backend\app") -DestDir (Join-Path $StageBackend "app") `
-        -ExcludeDirNames @("__pycache__", ".venv", ".pytest_cache") `
+        -ExcludeDirPatterns @("__pycache__", ".venv", ".pytest_cache") `
         -ExcludeFilePatterns @("*.pyc", "*.pyo", "*.pdb", "test_*.py", "*_test.py")
 
     Copy-TreeClean -SourceDir $FrontendDist -DestDir (Join-Path $StageDir "frontend\dist")
@@ -324,13 +326,15 @@ try {
     }
 
     $StageAgent = Join-Path $StageDir "agent"
+    $AgentPackagingDirs = @(".agent-deploy-*", ".deploy-*")
     Copy-TreeClean -SourceDir $AgentDeployFull -DestDir $StageAgent `
-        -ExcludeDirNames @(".pnpm") `
+        -ExcludeDirPatterns (@(".pnpm") + $AgentPackagingDirs) `
         -ExcludeFilePatterns @("*.tsbuildinfo", "*.pdb", ".DS_Store", "Thumbs.db")
 
     # Ensure compiled agent/dist/index.js is present (in case deploy ignored gitignored dist)
     if (-not (Test-Path -LiteralPath (Join-Path $StageAgent "dist\index.js") -PathType Leaf)) {
         Copy-TreeClean -SourceDir $AgentDist -DestDir (Join-Path $StageAgent "dist") `
+            -ExcludeDirPatterns $AgentPackagingDirs `
             -ExcludeFilePatterns @("*.tsbuildinfo", "*.map")
     }
     foreach ($agentCleanup in @("src", "tsconfig.json")) {

@@ -49,6 +49,11 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 2. 解压到任意本机 NTFS 目录（支持中文与空格路径，请保持整个 `DevLearn` 目录完整）；
 3. 直接**双击 `DevLearn.cmd`**，稍候会自动在系统默认浏览器打开并完成 `#pair=` 免复制配对；关闭命令行窗口或按 `Ctrl+C` 即优雅停止。
 
+更新便携版前，先在「课程与内容」导出学习库备份，再把新包解压到新目录。学习数据默认在
+`%USERPROFILE%\.devlearn`。如需试用候选包，请先在 PowerShell 设置
+`$env:DEVLEARN_DATA_DIR = (Join-Path $env:TEMP 'DevLearn-候选测试')`，再从新目录启动
+`.\DevLearn.cmd`。请给每次独立试用选用一个新的空目录名。
+
 #### 方式二：开发者从源码运行 / 自行打包便携版
 
 源码环境要求：**Windows 10/11**、**Node 24**、**Corepack**、**uv** 与 **Python 3.13**（仓库锁定 `pnpm@10.32.1`）。在项目根目录打开 PowerShell 运行：
