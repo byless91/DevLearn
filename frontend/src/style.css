@@ -385,6 +385,7 @@ a { color: var(--accent-strong); text-underline-offset: .17em; }
   color: var(--accent-strong);
 }
 .shell-body {
+  --reading-width: 760px;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -426,6 +427,12 @@ a { color: var(--accent-strong); text-underline-offset: .17em; }
   .shell[data-view="graph-wide"] > .shell-body {
     --col-right: 0px;
     --col-right-sep: 0px;
+  }
+  .shell:is([data-rail-collapsed="true"], [data-right-collapsed="true"]) > .shell-body {
+    --reading-width: 920px;
+  }
+  .shell[data-rail-collapsed="true"][data-right-collapsed="true"] > .shell-body {
+    --reading-width: 1080px;
   }
   .shell[data-right-collapsed="true"] > .shell-body > .mentor,
   .shell[data-right-collapsed="true"] > .shell-body > .pane-splitter-right,
@@ -5219,9 +5226,15 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  width: 100%;
+  max-width: var(--reading-width);
+  margin-inline: auto;
 }
 .node-study-head {
   margin-top: 4px;
+}
+.node-study-head .chapter-objective {
+  max-width: 65ic;
 }
 .node-study-head-top {
   display: flex;
@@ -5361,12 +5374,28 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   line-height: 1.7;
   resize: vertical;
 }
+.node-study-reader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.node-study-reader > .project-resources-area {
+  display: contents;
+}
+.node-study-reader .lesson-meta-triggers {
+  margin-inline-start: 0;
+}
+.node-study-reader :is(.resource-strip, .project-digest-bar, .node-study-tabpanel) {
+  flex: 0 0 100%;
+  min-width: 0;
+}
 .node-study-tabs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 20px;
-  max-width: min(42em, 100%);
   margin: 2px 0 4px;
   border-bottom: 1px solid var(--line);
 }
@@ -5415,7 +5444,9 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
 }
 .node-study-reading {
   margin-top: 2px;
+  max-width: none;
 }
+.node-study-reading :where(p, li) { max-width: 65ic; }
 .node-study-reading.is-notes-view {
   margin-top: 4px;
 }
@@ -6569,6 +6600,8 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   .rail-link svg { color: var(--muted); }
   .rail-link[aria-pressed=true] svg { color: var(--accent); }
   .workbench-chapter[data-tab="指导"] {
+    max-width: var(--reading-width);
+    margin-inline: auto;
     & .lesson-task-bar:empty { display: none; }
     & .lesson-guide { font-size: 15px; line-height: 1.86; max-width: none; }
     & .lesson-guide h2 { margin: 24px 0 14px; font-size: 20px; }

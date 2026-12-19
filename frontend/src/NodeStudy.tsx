@@ -139,6 +139,8 @@ export interface NodeStudyMainProps {
   onQuoteToTutor?: (snippet: string) => void;
   focusNotesRequest?: FocusNotesRequest | null;
   onConsumeFocusNotes?: (tick: number) => void;
+  restoreNotes?: boolean;
+  onNotesTabChange?: (isNotes: boolean) => void;
 }
 
 export function NodeStudyMain({
@@ -156,8 +158,14 @@ export function NodeStudyMain({
   onQuoteToTutor,
   focusNotesRequest,
   onConsumeFocusNotes,
+  restoreNotes,
+  onNotesTabChange,
 }: NodeStudyMainProps) {
-  const [activeTab, setActiveTab] = useState<"material" | "notes">("material");
+  const [activeTab, chooseTab] = useState<"material" | "notes">(restoreNotes ? "notes" : "material");
+  function setActiveTab(tab: "material" | "notes") {
+    chooseTab(tab);
+    onNotesTabChange?.(tab === "notes");
+  }
   const [notesHighlighted, setNotesHighlighted] = useState(false);
   const [base, setBase] = useState<Pick<NodeStudyData, "markdown" | "resources" | "revision">>();
   const [personal, setPersonal] = useState(false);
@@ -215,7 +223,7 @@ export function NodeStudyMain({
       && pendingFocus.tick > consumedFocusTickRef.current,
     );
     if (!matchesPendingFocus) {
-      setActiveTab("material");
+      setActiveTab(restoreNotes ? "notes" : "material");
     }
   }, [node?.packId, node?.nodeId]);
 
@@ -570,6 +578,7 @@ export function NodeStudyMain({
         </div>
       ) : (
         <>
+          <div className="node-study-reader">
           <div
             className="node-study-tabs"
             role="tablist"
@@ -622,13 +631,7 @@ export function NodeStudyMain({
               {hasPersonalNotes && <span className="node-study-tab-dot" aria-hidden="true" />}
             </button>
           </div>
-          {activeTab === "material" ? (
-            <div
-              id="node-panel-material"
-              role="tabpanel"
-              aria-labelledby="node-tab-material"
-              className="node-study-tabpanel"
-            >
+          {activeTab === "material" && (
               <ProjectResourcesPanel
                 key={`${node.packId}/${node.nodeId}`}
                 projectId={node.nodeId}
@@ -641,6 +644,14 @@ export function NodeStudyMain({
                 onFocusTutor={onFocusTutor}
                 onReferenceProjectFile={onReferenceProjectFile}
               />
+          )}
+          {activeTab === "material" ? (
+            <div
+              id="node-panel-material"
+              role="tabpanel"
+              aria-labelledby="node-tab-material"
+              className="node-study-tabpanel"
+            >
               <article className="lesson-guide node-study-reading" ref={readingRef}>
                 <ReadingSelectionPopover
                   popover={readingAsk.popover}
@@ -709,6 +720,7 @@ export function NodeStudyMain({
               </article>
             </div>
           )}
+          </div>
           <footer className="lesson-footer-meta node-study-footer">
             <span>
               {node.hasOverride && node.updatedAt
