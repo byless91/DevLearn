@@ -1,6 +1,6 @@
 # P32 读码隐私、试跑结果、便携恢复与首问性能
 
-**已批准实施**。起始提交 `1e662d3`（main，[P31 用户已签核](P31_TASKS.md#8-用户签核)）。调研基线为 P29 的 `4c13418`。P31 已交付本地候选包，已解决的确认问题仅做回归。正式发布仍需另行确认。
+**已交付待复验**。起始提交 `1e662d3`（main，[P31 用户已签核](P31_TASKS.md#8-用户签核)）。调研基线为 P29 的 `4c13418`。P31 已交付本地候选包，已解决的确认问题仅做回归。正式发布仍需另行确认。
 
 目标是让实际发送、执行和恢复的内容与用户看到的一致，缩短便携包首次离线回答的等待。保持桌面工作台、默认离线、单一 HTTP 入口和现有学习路径。依据 [有效决策](DECISIONS.md) D-03、D-05、D-07 至 D-11 和 [架构现状](ARCHITECTURE.md)。
 
@@ -58,3 +58,54 @@
 ## 四、实施批准（2026-12-19）
 
 用户明确回复“批准 P32 实施”。按 `fd665ba` 版方案执行 A、B、C，导出与长回复仅在复现阻塞后优化。保留 P31 包，交付本地 `v1.1.0-rc.2` 供独立复验。真实模型评测、新增依赖、变更有效决策及正式发布仍需另行确认。
+
+## 五、执行者验证
+
+产品提交 `c982580` 和 `f1015d2` 已推送至 `origin/main`。未新增运行依赖、业务入口或数据库表。桌面在现有排版和交互中调整，使用 `~/.codex/skills/frontend-design/SKILL.md`，对照指导书的工作台和图谱参考与 D-06。
+
+| 组别 | 实际覆盖 | 本机证据 |
+|---|---|---|
+| A 读码与提示词 | 课程和知识点各用三选二验证正常读取及旧缓存。逐项核对 Worker 消息与 Pi 发到本机桩的请求。默认索引无正文，显式全文仅含确认的两份文件，单项引用仅含指定正文。旧目录树中被取消的文件名及本机根路径均未出现在外发字段。覆盖项目清除、过期、取消、换源、空选纠正、折叠状态。迁移题及解析在预算内各出现一次，预算不足时按现有指引回退。 | `pytest.log`、`node-final.log`、`browser-p23.log`、`browser-workbench-visual-final.log` |
+| B 编课试跑 | 实际运行双向校验及建议题。通过延迟响应检查编辑后迟到成功、切章后返回时迟到失败、已完成后再编辑、同内容重跑和失败恢复。本机桩只收到当前测试报错，未收到上一轮失败标记。P31 预检、内容凭据、取消及学习页入口已回归。 | `browser-p32-final.log`、`browser-p32/p32-current-failure-1280.png`、`browser-p32/p32-retry-1440.png`、`browser-p32/p32-native-125.png` |
+| B 连接边界 | Python / Node 校验公网、混合与无法解析的地址。探测用标准 HTTPS 保留原 Host 和证书主机校验，Pi 实际流式调用与评测复用 SDK 已锁定的 HTTP 客户端。模型重定向在本机桩中被拒绝，改回有效地址后恢复。文档逐跳校验。 | `pytest.log`、`node-final.log`、`eval-final.log` |
+| C 备份与恢复 | 将 SQLite 快照移出事件循环，用独立连接复制。快照期间重复请求 409；失败、等待时取消和下载完成后清理暂存并可重试。实际 Edge 拿到与页面一致的 PowerShell 剪贴板指令，同一指令选择便携或源码解释器。 | `backup-after.log`、`pytest.log`、`browser-p28/restore-command.ps1`、`browser-p28/p32-restore-command.png`、`browser-p28/p28-backup-native-125.png` |
+
+类型和主要调用链为 `ProjectDigestView` → `build_project_context` → Worker `Start.projectContext` → `before_agent_start`；编课 `Trial` → 相应章节、输入和候选的预检及 `CheckResult` → 当前界面或 `ReviewRequest.testError`。模型 `ProviderConfig` → Pi `ModelRuntime.streamSimple` → 该 Runtime 的定向 fetch；离线 Worker 只从包元数据读 SDK 版本，只有模型路径加载 SDK。恢复命令进入 `backend.serve --restore`，校验快照后写入另一个空目录。
+
+所有下列证据均在本机 `test-results/p32/`。执行回归用短的 `TEMP` / `TMP` 和临时库，Edge 按套件串行，避让日常 8765。
+
+- `pnpm.cmd build`、`scripts/export_api.py` 与 `openapi-typescript --check` 通过。初次 Corepack 未命中缓存，显式选用已安装的 Corepack 缓存并关闭 Corepack 下载后构建成功。Vite 保留现有大体积警告。
+- `node --test` 运行 Markdown、教学评测、Hash 路由、Session、导师设置、批准、作者会话和 Vite 代理 8 份回归，55 项通过。`node test/eval/run_eval.mjs --offline` 16 项通过。
+- `backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs` 142 通过，2 项显式真实模型跳过。短临时目录和 NTFS 硬链接权限解决了初轮的 Windows 环境限制。
+- 对正式 `frontend/dist` 使用 `node test/author_browser.mjs frontend/dist` 串行执行 `--p23`、`--p27`、`--p28`、`--p31`、`--p32` 和 `--workbench-visual`，另运行 `node test/course_browser.mjs frontend/dist`。覆盖桌面 1280/1440、原生 125% 和键盘取消。未运行会占用日常端口的 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`。
+
+### C 并发和长回复测量
+
+在真实 FastAPI 随机回环端口，用 `test-results/p32/backup_probe.py` 的临时 SQLite 库和模拟导师测量。导出耗时从发出请求到收完 .db，健康请求在快照开始后并行发送。首轮测量结束后测试脚本持有种子连接，Windows 拒绝清理。复测显式关闭种子连接，退出及清理通过。
+
+| 导出场景 | 导出前后耗时 | 健康请求前后等待 | 修复后 SSE 正文增量到达 |
+|---|---:|---:|---|
+| 139,264 字节 | 30.2 → 45.3 ms | 26.4 → 4.4 ms | 53.8、99.3、147.4 ms |
+| 67,342,336 字节 | 481.1 → 655.5 ms | 176.4 → 4.4 ms | 39.4、83.4、127.4 ms，均早于快照完成 |
+| 约 64 MiB，额外暂停快照 400 ms | 867.3 → 857.2 ms | 584.6 → 12.4 ms | 40.9、85.5、134.6 ms，均早于快照完成 |
+
+Edge 在两轮普通与两轮长回复间交替，使用本机桩每 40 ms 发一个 Markdown 增量。按 500 ms 的动画帧及浏览器长任务记录比对。普通样本已渲染 422–476 字符，取消 66–68 ms；长样本已渲染 7,494–8,432 字符，取消 72–112 ms。四轮均可输入并滚动，最大帧间隔 7–36 ms，未观察到超过 50 ms 的长任务。保持原有渲染、复制与划词行为。样本只代表本次合成负载。原始值见 `browser-p32/p32-stream-comparison.json`。
+
+### C 最终便携候选
+
+本机候选 `test-results/p32/final-candidate/DevLearn-v1.1.0-rc.2-win-x64.zip`，88,047,667 字节，SHA-256 `1b90a7c203de5cd64458be9dc34387b35f130256181f38f23fc8fc511f1dc59d`。对应产品版本 `f1015d28cbd1c65c8a94143f7dc7c97232904a71`。逐项扫描 17,302 个条目，无构建机路径、凭据内容匹配、Python 字节码、pnpm 本机元数据和临时部署目录。20 个后端模块、12 个前端产物及 3 个 Worker 产物与工作树逐字节一致。保留 P31 的 ZIP，重新计算的 SHA-256 为 `eb542b3a525be5e7042aecb3d7bf166c9dade8e47269693f0dbad68c9a43f283`。
+
+使用本机缓存、已有 Python 3.13.14 便携运行时和 Node 24.14.0。先生产构建，再执行 `scripts/package_portable.ps1 -Version v1.1.0-rc.2 -OutputDir test-results/p32/final-candidate -PythonDir <便携Python目录> -SkipBuild`。最后执行 `backend/.venv/Scripts/python.exe test-results/p32/portable_probe.py test-results/p32/final-candidate/DevLearn-v1.1.0-rc.2-win-x64.zip`。原始记录见 `package-final.log` 和 `portable-final.log`。
+
+| 条件 | 进程到已配对的健康接口 / 其中服务线程启动后 | 离线首问首段 / 完成 | 连续追问首段 / 完成 | 取消后重试首段 / 完成 |
+|---|---:|---:|---:|---:|
+| 中文空格目录 1 首次解压 | 12,035 / 2,609 ms | 120 / 206 ms | 90 / 179 ms | 76 / 156 ms |
+| 目录 1 换空库热重启 | 1,592 / 350 ms | 120 / 193 ms | 73 / 180 ms | 59 / 162 ms |
+| 中文空格目录 2 首次解压 | 10,599 / 2,535 ms | 162 / 244 ms | 60 / 160 ms | 74 / 165 ms |
+| 目录 2 换空库热重启 | 1,748 / 354 ms | 78 / 170 ms | 59 / 133 ms | 59 / 151 ms |
+
+首段使用约 14 ms 的轮询间隔，计时从发送请求前开始。两个新目录的首问都在 10 秒窗口内完成。P31 同机旧证据中的服务线程冷启动是 2,510 ms，旧首问有约 21.5 和 34.6 秒两次记录。本次完整冷启动包含 Python 及应用导入，且同机可能有独立复验负载。未清理系统文件缓存。目录 1 首次加载 Pi 走本机桩的协议链路通过，包括连通性探测、分级提示和流式完成，耗时 33,864 ms。Pi 的首次加载仍可能慢，外部模型延迟与公网直连未测。
+
+两个解压目录的 PATH 都无系统 Python 或 Node。通过真实页面复制的 PowerShell 命令恢复到新建和预先存在的空目录。损坏快照与非空目标拒绝，原库和快照哈希保持一致。恢复副本中的笔记、课程进度和草稿一致，绑定只读且原文件可读；重新打开原库时绑定仍可写。FastAPI 临时实例和对应 Worker 正常退出。
+
+交付留待独立复验与用户签核。只交付本机候选，无发布、标签、外部模型调用或日常数据操作。固定 8765 双击启动和移动端专项沿用本阶段的避让约定；实际验证用正式静态产物、内置便携运行时和随机本机端口。受控样本之外的极长流式回复和代理网络环境未测。
