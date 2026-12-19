@@ -12,6 +12,7 @@ import {
   formatDisplaySourceRef,
   LEARNING_COMPACTION_INSTRUCTIONS,
   MAX_DYNAMIC_CONTEXT_CHARS,
+  resolveProviderAddresses,
   MAX_LEARNER_CONTEXT_CHARS,
   runPrompt,
   simulateCourseGuidance,
@@ -26,6 +27,24 @@ const command = {
   context: { step: "tools" },
   question: "说明当前步骤",
 };
+
+test("P32 pins validated model destinations and rejects unresolved or mixed sets", async () => {
+  const remote = new URL("https://models.example.org/v1");
+  const trusted = [{ address: "93.184.216.34", family: 4 }, { address: "2606:4700::1111", family: 6 }];
+  assert.deepEqual(await resolveProviderAddresses(remote, async host => {
+    assert.equal(host, remote.hostname);
+    return trusted;
+  }), trusted);
+  for (const records of [[], [...trusted, { address: "10.0.0.8", family: 4 }],
+                        [{ address: "::ffff:127.0.0.1", family: 6 }]]) {
+    await assert.rejects(resolveProviderAddresses(remote, async () => records), /provider_network/);
+  }
+  await assert.rejects(resolveProviderAddresses(remote, async () => { throw new Error("DNS unavailable"); }),
+    /DNS unavailable/);
+  assert.equal((await resolveProviderAddresses(new URL("http://localhost:8081"), async () => {
+    assert.fail("A local provider needs no DNS resolution");
+  }))[0].address, "127.0.0.1");
+});
 function fixture(sequence, names = []) {
   let listener;
   return {
@@ -2162,6 +2181,16 @@ test("P27-C: custom python_code 4-level coaching, transfer scaffold/fallback, an
   // 2. Author-supplied transferPrompt / transferPoints & dynamic fallback when omitted.
   const authoredTransferSys = buildDynamicSystemPrompt({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined });
   assert.ok(authoredTransferSys.includes("如果 nums 里有 None 会怎样？"));
+  for (const coachAction of ["transfer", "transfer_answer", "explain"]) {
+    const cmd = { ...baseCustomCmd, coachAction, testSummary: undefined };
+    const system = buildDynamicSystemPrompt(cmd);
+    const exerciseData = system.split("<exercise_context>\n").at(-1).split("\n</exercise_context>")[0];
+    for (const value of Object.values(customEx).slice(1)) {
+      assert.ok(exerciseData.includes(value));
+      assert.equal(system.split(value).length - 1, 1);
+      assert.ok(!buildDynamicSystemPrompt(cmd, undefined, 10).includes(value));
+    }
+  }
   const authoredTransferOffline = simulateCourseGuidance({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined }).join("");
   assert.ok(authoredTransferOffline.includes("如果 nums 里有 None 会怎样？"));
 

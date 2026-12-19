@@ -882,6 +882,7 @@ def test_preview_apply_selective_paths_validation_recovery_and_target_semantics(
         assert subset_resp.status_code == 200, subset_resp.text
         subset_digest = subset_resp.json()
         assert [f["path"] for f in subset_digest["files"]] == ["README.md", "src/main.py"]
+        assert subset_digest["tree"].splitlines() == ["README.md", "src/main.py"]
         expected_bytes = sum(f["bytes"] for f in preview_data["files"] if f["path"] in {"README.md", "src/main.py"})
         assert subset_digest["totalBytes"] == expected_bytes
         assert subset_digest["target"] is None

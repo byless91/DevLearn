@@ -533,6 +533,7 @@ async function verifyOfflineCompaction(evalCase, workRoot, sessionMod) {
   await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}/v1`;
+  let closeTransport;
 
   try {
     process.env.PI_OFFLINE = "1";
@@ -543,11 +544,12 @@ async function verifyOfflineCompaction(evalCase, workRoot, sessionMod) {
       contextWindow: 4096,
       requiresApiKey: false,
     };
-    const { runtime, model } = await sessionMod.createProviderRuntime(compactRoot, {
+    const { runtime, model, closeTransport: close } = await sessionMod.createProviderRuntime(compactRoot, {
       modelId: "eval-compact-stub",
       providerConfig,
       runtimeKey: "sk-eval-local-stub",
     });
+    closeTransport = close;
 
     const scope = `eval-compact:${evalCase.id}`;
     const seedTurns = Array.isArray(evalCase.compactionSeedTurns) && evalCase.compactionSeedTurns.length >= 2
@@ -639,6 +641,7 @@ async function verifyOfflineCompaction(evalCase, workRoot, sessionMod) {
   } finally {
     if (prevOffline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = prevOffline;
+    await closeTransport?.();
     server.closeAllConnections?.();
     await new Promise((resolveClose) => server.close(resolveClose));
   }
@@ -913,6 +916,7 @@ async function runLiveEvaluation(dataset, liveCfg, sessionMod) {
   let totalKnownUsageTurns = 0;
   let totalMissingUsageTurns = 0;
   let totalElapsedMs = 0;
+  let closeTransport;
 
   try {
     const providerConfig = {
@@ -923,11 +927,12 @@ async function runLiveEvaluation(dataset, liveCfg, sessionMod) {
       requiresApiKey: liveCfg.requiresApiKey,
     };
 
-    const { runtime, model } = await sessionMod.createProviderRuntime(workRoot, {
+    const { runtime, model, closeTransport: close } = await sessionMod.createProviderRuntime(workRoot, {
       modelId: liveCfg.modelId,
       providerConfig,
       runtimeKey: liveCfg.apiKey || undefined,
     });
+    closeTransport = close;
 
     for (const evalCase of dataset.cases) {
       const t0 = Date.now();
@@ -1053,6 +1058,7 @@ async function runLiveEvaluation(dataset, liveCfg, sessionMod) {
       );
     }
   } finally {
+    await closeTransport?.();
     await rm(workRoot, { recursive: true, force: true });
   }
 

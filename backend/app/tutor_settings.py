@@ -12,10 +12,12 @@ import time
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request as UrlRequest, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as UrlRequest, build_opener
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .project_sources import PinnedHTTPHandler, is_public_ip, resolve_host_ips
 
 router = APIRouter(prefix="/api/settings/tutor")
 
@@ -124,14 +126,7 @@ def _is_disallowed_remote_ip(host: str) -> bool:
         ip = ipaddress.ip_address(stripped)
     except ValueError:
         return False
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    return not is_public_ip(ip)
 
 
 def validate_provider_base_url(url: str) -> tuple[str, bool]:
@@ -488,7 +483,21 @@ class _SafeProviderRedirectHandler(HTTPRedirectHandler):
         raise ProviderSSRFError("模型连接测试不允许重定向，请直接填写最终地址。")
 
 
-def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | None) -> TutorConnectionTestResult:
+def _provider_addresses(url: str) -> list[str]:
+    normalized, local = validate_provider_base_url(url)
+    if local:
+        return ["127.0.0.1", "::1"] if urlsplit(normalized).hostname == "localhost" else ["127.0.0.1"]
+    host = urlsplit(normalized).hostname
+    try:
+        resolved = resolve_host_ips(host)
+    except (OSError, ValueError) as exc:
+        raise ProviderSSRFError("无法解析模型端点，请核对 Base URL。") from exc
+    if not resolved or any(not is_public_ip(ip) for ip in resolved):
+        raise ProviderSSRFError("远端模型端点必须全部解析为公网地址。")
+    return [str(ip) for ip in resolved]
+
+
+def _probe_models_sync(base_url: str, api_key: str | None) -> TutorConnectionTestResult:
     probe_url = f"{base_url}/models"
     headers = {
         "Accept": "application/json",
@@ -497,14 +506,10 @@ def _probe_models_sync(base_url: str, is_local_loopback: bool, api_key: str | No
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = UrlRequest(probe_url, headers=headers, method="GET")
-    opener = build_opener(_SafeProviderRedirectHandler())
+    opener = build_opener(ProxyHandler({}), PinnedHTTPHandler(_provider_addresses), _SafeProviderRedirectHandler())
     started = time.monotonic()
     try:
         with opener.open(req, timeout=TEST_TIMEOUT_SECONDS) as response:
-            final_url = response.geturl()
-            _, final_is_local = validate_provider_base_url(final_url)
-            if not is_local_loopback and final_is_local:
-                raise ProviderSSRFError("拒绝从远端模型接口重定向到本机回环地址")
             status = getattr(response, "status", 200)
             raw = response.read(TEST_MAX_RESPONSE_BYTES + 1)
     except ProviderSSRFError:
@@ -676,7 +681,7 @@ async def test_connection(body: TutorConnectionTestRequest, request: Request):
         )
 
     try:
-        return await asyncio.to_thread(_probe_models_sync, normalized_url, is_local_loopback, key)
+        return await asyncio.to_thread(_probe_models_sync, normalized_url, key)
     except ProviderSSRFError as exc:
         raise HTTPException(422, str(exc)) from exc
 

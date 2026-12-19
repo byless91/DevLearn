@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.client import HTTPConnection, HTTPSConnection
 from html.parser import HTMLParser
 import ipaddress
 import json
@@ -16,7 +17,7 @@ from threading import Event
 from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request as UrlRequest, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request as UrlRequest, build_opener
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -271,7 +272,7 @@ def fetch_github_bytes(url: str, *, accept: str = "application/vnd.github+json",
 github_fetch = fetch_github_bytes
 
 
-def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     effective = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
     return bool(
         effective.is_global
@@ -284,7 +285,7 @@ def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-def _resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+def resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     seen: set[str] = set()
     ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
@@ -298,10 +299,10 @@ def _resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6A
 
 
 # Injectable DNS resolution hook for deterministic offline unit tests.
-doc_resolve_ips = _resolve_host_ips
+doc_resolve_ips = resolve_host_ips
 
 
-def parse_doc_target(url: str) -> str:
+def _doc_destination(url: str) -> tuple[str, list[str]]:
     try:
         validate_https_url(url, "请输入合法的公开 HTTPS 参考文档链接")
     except ValueError as exc:
@@ -333,43 +334,86 @@ def parse_doc_target(url: str) -> str:
         resolved = doc_resolve_ips(host)
     except (OSError, ValueError) as exc:
         raise HTTPException(422, "无法解析该文档域名，请检查链接是否正确") from exc
-    if not resolved or any(not _is_public_ip(ip) for ip in resolved):
+    if not resolved or any(not is_public_ip(ip) for ip in resolved):
         raise HTTPException(422, "出于安全限制，仅允许读取解析为公网地址的公开 HTTPS 文档")
-    return url.split("#", 1)[0]
+    return url.split("#", 1)[0], [str(ip) for ip in resolved]
+
+
+def parse_doc_target(url: str) -> str:
+    return _doc_destination(url)[0]
+
+
+class PinnedHTTPHandler(HTTPHandler, HTTPSHandler):
+    """Connect directly to validated addresses while keeping the original Host and TLS name."""
+
+    def __init__(self, resolve: Callable[[str], list[str]]):
+        super().__init__()
+        self.resolve = resolve
+
+    def _open_pinned(self, request, connection):
+        addresses = self.resolve(request.full_url)
+
+        def connect(destination, timeout, source_address):
+            failure = OSError("No validated destination")
+            for address in addresses:
+                try:
+                    return socket.create_connection((address, destination[1]), timeout, source_address)
+                except OSError as exc:
+                    failure = exc
+            raise failure
+
+        def factory(host, **options):
+            client = connection(host, **options)
+            client._create_connection = connect
+            return client
+
+        return self.do_open(factory, request)
+
+    def http_open(self, request):
+        return self._open_pinned(request, HTTPConnection)
+
+    def https_open(self, request):
+        return self._open_pinned(request, HTTPSConnection)
 
 
 class _SafeDocRedirectHandler(HTTPRedirectHandler):
-    def __init__(self, max_redirects: int = MAX_DOC_REDIRECTS):
+    def __init__(self, max_redirects: int = MAX_DOC_REDIRECTS, *, destinations: dict[str, list[str]] | None = None):
         super().__init__()
         self._max_redirects = max_redirects
         self._redirects = 0
+        self.destinations = destinations if destinations is not None else {}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if self._redirects >= self._max_redirects:
             raise SSRFRedirectError(f"参考文档重定向次数过多（上限 {self._max_redirects} 次）")
         self._redirects += 1
         try:
-            parse_doc_target(newurl)
+            _, addresses = _doc_destination(newurl)
         except HTTPException as exc:
             raise SSRFRedirectError(str(exc.detail)) from exc
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            self.destinations[redirected.full_url] = addresses
+        return redirected
 
 
 def fetch_doc_bytes(url: str, *, max_bytes: int = MAX_DOC_HTML_BYTES) -> tuple[bytes, str, str]:
-    clean_url = parse_doc_target(url)
+    clean_url, addresses = _doc_destination(url)
     headers = {
         "User-Agent": "DevLearn/1.0 (+https://github.com/byless91/DevLearn)",
         "Accept": "text/html, text/markdown, text/plain;q=0.9, application/xhtml+xml;q=0.8",
     }
     req = UrlRequest(clean_url, headers=headers)
-    opener = build_opener(_SafeDocRedirectHandler())
+    destinations = {req.full_url: addresses}
+
+    def pinned_destination(target: str) -> list[str]:
+        return destinations.pop(target) if target in destinations else _doc_destination(target)[1]
+
+    opener = build_opener(ProxyHandler({}), PinnedHTTPHandler(pinned_destination),
+                          _SafeDocRedirectHandler(destinations=destinations))
     try:
         with opener.open(req, timeout=REQUEST_TIMEOUT) as response:
             final_url = response.geturl()
-            try:
-                parse_doc_target(final_url)
-            except HTTPException as exc:
-                raise SSRFRedirectError(str(exc.detail)) from exc
             raw_ct = response.headers.get("Content-Type", "")
             media_type = raw_ct.split(";", 1)[0].strip().lower()
             if media_type not in ALLOWED_DOC_CONTENT_TYPES:
@@ -677,18 +721,19 @@ def is_skipped_project_path(rel_path: str) -> bool:
 _is_skipped_path = is_skipped_project_path
 
 
-def build_project_index_context(digest_view: ProjectDigestView, payload: dict) -> dict:
+def build_project_context(digest_view: ProjectDigestView, payload: dict, *, include_full: bool) -> dict:
+    contents = {item["path"]: item["content"] for item in payload["files"]} if include_full else {}
     return {
-        "sourceType": payload["sourceType"],
-        "sourceRef": payload["sourceRef"],
-        "tree": payload.get("tree", ""),
-        "indexOnly": True,
+        "sourceType": digest_view.sourceType,
+        "sourceRef": "本机项目" if digest_view.sourceType == "local" else digest_view.sourceRef,
+        "tree": build_tree([item.path for item in digest_view.files]),
+        **({"indexOnly": True} if not include_full else {}),
         "files": [
             {
                 "path": item.path,
                 "reason": item.reason,
                 "bytes": item.bytes,
-                "content": "",
+                "content": contents.get(item.path, ""),
             }
             for item in digest_view.files
         ],
@@ -1108,6 +1153,8 @@ def apply_read(request: Request, scope: str, version: str, body: ApplyRead):
     spec = entry.request
     # Never reconstruct a branch or silently drop exclusions or deselected files on resync.
     target = None if (spec.excludePaths or partial_selection) else spec.target
+    if partial_selection:
+        tree = build_tree([item["path"] for item in selected_files])
     return save_project_digest(manager.history.db, scope, spec.kind, source, tree, selected_files, target, spec.expected)
 
 

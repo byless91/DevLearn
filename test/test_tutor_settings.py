@@ -25,6 +25,46 @@ def _start_stub_server(handler_cls):
     return server, server.server_address[1]
 
 
+def test_probe_connects_only_to_resolved_public_addresses(monkeypatch):
+    import http.client
+    import ipaddress
+    import socket
+    import ssl
+
+    import pytest
+
+    from backend.app import tutor_settings
+
+    checked = []
+    connected = []
+
+    def no_network(destination, *_args):
+        connected.append(destination)
+        raise OSError("local test intercept")
+
+    def inspect_tls(connection):
+        assert connection.host == "models.example.org"
+        assert connection._context.check_hostname and connection._context.verify_mode == ssl.CERT_REQUIRED
+        connection._create_connection((connection.host, connection.port), connection.timeout, None)
+
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", inspect_tls)
+    monkeypatch.setattr(socket, "create_connection", no_network)
+
+    def resolve(host):
+        checked.append(host)
+        return [ipaddress.ip_address("93.184.216.34"), ipaddress.ip_address("2606:4700::1111")]
+
+    monkeypatch.setattr(tutor_settings, "resolve_host_ips", resolve)
+    assert not tutor_settings._probe_models_sync("https://models.example.org:444/v1", "probe-fixture").ok
+    assert checked == ["models.example.org"]
+    assert connected == [("93.184.216.34", 444), ("2606:4700::1111", 444)]
+    for addresses in ([], ["93.184.216.34", "10.0.0.8"]):
+        monkeypatch.setattr(tutor_settings, "resolve_host_ips", lambda _host: list(map(ipaddress.ip_address, addresses)))
+        with pytest.raises(tutor_settings.ProviderSSRFError):
+            tutor_settings._probe_models_sync("https://models.example.org/v1", "probe-fixture")
+    assert len(connected) == 2
+
+
 def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
     fake = "sk-P4_SECRET_SERVER_FIXTURE_9a2f"
@@ -335,6 +375,11 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             parsed = json.loads(raw) if raw else {}
             auth = self.headers.get("Authorization")
             seen_auths.append(auth)
+            if self.path == "/redirect/chat/completions":
+                self.send_response(307)
+                self.send_header("Location", "/v1/chat/completions")
+                self.end_headers()
+                return
             if self.path == "/v1/chat/completions" and auth == f"Bearer {expected_secret}":
                 requests.append(json.dumps(parsed, ensure_ascii=False))
                 is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
@@ -455,6 +500,17 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             assert run_state["execution"]["model"] == "stub-alpha"
             assert expected_secret not in json.dumps(run_state)
 
+            redirect_config = {"provider": "custom", "baseUrl": f"http://localhost:{port}/redirect",
+                               "modelId": "stub-alpha", "apiKey": expected_secret}
+            assert client.post(CONFIG, json=redirect_config).status_code == 200
+            received = len(requests)
+            redirect_call = client.post("/api/runs", json={
+                "key": str(uuid.uuid4()), "mode": "real", "question": "模型拒绝跳转",
+            })
+            assert outcome(client, redirect_call.json()["runId"])[0]["status"] == "failed"
+            assert len(requests) == received
+            assert client.post(CONFIG, json={**redirect_config, "baseUrl": stub_base}).status_code == 200
+
             path = "/api/knowledge/nodes/agent-development/tools"
             node = client.get(path).json()
             assert node["personal"]["legacy"]
@@ -472,6 +528,67 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
                 assert len(requests) > count and "可分享教材标记" in requests[-1]
                 for marker in ["私人网址", "旧库私人标记", "example.org/private", "个人导师摘记", expected_secret]:
                     assert marker not in "".join(requests[count:])
+
+            project = tmp_path / "P32_PRIVATE_LOCAL_ROOT"
+            project.mkdir()
+            (project / "README.md").write_text("P32_README_BODY", encoding="utf-8")
+            (project / "main.py").write_text("P32_SELECTED_BODY", encoding="utf-8")
+            omitted = "P32_OMITTED_FILE.md"
+            (project / omitted).write_text("P32_OMITTED_BODY", encoding="utf-8")
+            manager = app.state.manager
+            original_send = manager.worker.send
+            starts = []
+
+            async def record_start(kind, **fields):
+                if kind == "start":
+                    starts.append({key: value for key, value in fields.items() if key != "runtimeKey"})
+                return await original_send(kind, **fields)
+
+            monkeypatch.setattr(manager.worker, "send", record_start)
+            for digest_path, context in [
+                ("/api/projects/mini-agent/digest", {}),
+                (path + "/digest", {"node": {"packId": "agent-development", "nodeId": "tools"}}),
+            ]:
+                read_id = str(uuid.uuid4())
+                preview = client.post(digest_path + "/preview", json={
+                    "readId": read_id, "kind": "local", "target": str(project), "expected": None,
+                })
+                assert preview.status_code == 200, preview.text
+                assert omitted in preview.json()["tree"]
+                applied = client.post(digest_path + "/apply", json={
+                    "readId": read_id, "token": preview.json()["token"],
+                    "selectedPaths": ["README.md", "main.py"],
+                })
+                assert applied.status_code == 200 and omitted not in applied.json()["tree"]
+                assert applied.json()["sourceRef"] == str(project)
+                for legacy in (False, True):
+                    if legacy:
+                        with sqlite3.connect(data_dir / "learning.db") as db:
+                            db.execute(
+                                "UPDATE project_digests SET payload=json_set(payload, '$.tree', ?), "
+                                "manifest=json_set(manifest, '$.tree', ?) WHERE scope=?",
+                                (omitted, omitted, applied.json()["scope"]),
+                            )
+                        assert omitted in client.get(digest_path).json()["tree"]
+                    for options in ({}, {"includeFullProjectDigest": True},
+                                    {"references": [{"kind": "project_file", "id": "main.py"}]}):
+                        call = client.post("/api/runs", json={
+                            "key": str(uuid.uuid4()), "mode": "real",
+                            "question": "核对项目读取范围", **context, **options,
+                        })
+                        assert call.status_code == 200, call.text
+                        state, _ = outcome(client, call.json()["runId"])
+                        assert state["status"] == "completed"
+                        assert state["context"]["projectDigest"]["sourceRef"] == str(project)
+                        start = starts[-1]
+                        assert "projectDigest" not in start["context"]
+                        sent = json.dumps(start, ensure_ascii=False)
+                        for data in (sent, requests[-1]):
+                            assert "本机项目" in data and "main.py" in data and "README.md" in data
+                            assert all(marker not in data for marker in (project.name, omitted, "P32_OMITTED_BODY"))
+                            assert ("P32_SELECTED_BODY" in data) is bool(options)
+                            assert ("P32_README_BODY" in data) is bool(options.get("includeFullProjectDigest"))
+            monkeypatch.setattr(manager.worker, "send", original_send)
 
             # Offline author review returns honest insufficient with NO fake exercise; real review returns adoptable suggestion!
             draft = client.post("/api/author/drafts", json={}).json()

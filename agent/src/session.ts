@@ -1,17 +1,15 @@
 import { createHash } from "node:crypto";
+import type { LookupAddress } from "node:dns";
+import { lookup } from "node:dns/promises";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  compact,
-  createAgentSession,
-  DefaultResourceLoader,
+import type {
   ModelRuntime,
-  SessionManager,
-  SettingsManager,
-  loadSkills,
-  type ToolDefinition,
-  type AgentSession,
+  ToolDefinition,
+  AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import type {
   AuthorReviewPrompt,
@@ -714,12 +712,8 @@ export function buildDynamicSystemPrompt(
   } else if (cmd.coachAction === "transfer" && builtinTransfer) {
     effectivePolicy += "\n\n只提出下面这一道预测题，不给答案、提示或评分。请学习者先独立预测。\n" + builtinTransfer[0];
   } else if (cmd.coachAction === "transfer" && customPy) {
-    if (customPy.transferPrompt?.trim()) {
-      effectivePolicy += "\n\n只提出下面这一道预测题，不给答案、提示或评分。请学习者先独立预测。\n" + customPy.transferPrompt.trim();
-    } else {
-      effectivePolicy +=
-        "\n\n请基于当前章节目标与 <exercise_context> 现场出 1 道单变量迁移情境预测题（只改变输入边界、调用顺序或资源上限中的一个条件，请学习者预测结果与原因）。只提出这 1 道题，不给答案、提示或评分。";
-    }
+    effectivePolicy +=
+      "\n\n若 <exercise_context> 有迁移题（transferPrompt），请使用这道题。否则基于当前章节目标现场出 1 道单变量迁移情境预测题（只改变输入边界、调用顺序或资源上限中的一个条件）。只提出这 1 道题，请学习者独立预测，不给答案、提示或评分。";
   } else if (cmd.coachAction === "transfer_answer" && builtinTransfer) {
     const [transferQuestion, transferKeyPoints] = builtinTransfer;
     effectivePolicy +=
@@ -727,20 +721,13 @@ export function buildDynamicSystemPrompt(
       + `内部核对要点（禁止直接全文照搬给答错的学习者）：${transferKeyPoints}`
       + "回复简洁（通常不超过 150 字）。若回答有误或不完整，先肯定正确部分，再指出一个最关键误解前提并只提 1 个最小反问引导其自行修正，绝不直接报出正确答案；若回答正确，简要确认依据并补充一条边界条件（核心结论与依据已正确时直接明确肯定，不要为了反问而否定或质疑已答对的结论）；不自动判分。";
   } else if (cmd.coachAction === "transfer_answer" && customPy) {
-    const qNote = customPy.transferPrompt?.trim() ? `（题目：${customPy.transferPrompt.trim()}）` : "（对照上一轮刚提出的迁移预测题）";
-    const pointsNote = customPy.transferPoints?.trim()
-      ? `内部核对要点（禁止直接全文照搬给答错的学习者）：${customPy.transferPoints.trim()}。`
-      : "请结合 <exercise_context> 与当前章节目标内部核对逻辑，禁止直接报出完整答案。";
     effectivePolicy +=
-      `\n\n学习者正在回答本步迁移预测题${qNote}。${pointsNote}`
+      "\n\n学习者正在回答本步迁移预测题。若 <exercise_context> 有题目（transferPrompt）和要点（transferPoints），用于内部核对。缺少时参考上一轮的问题及当前章节目标，禁止直接照搬要点或报出完整答案。"
       + "回复简洁（通常不超过 150 字）。若回答有误或不完整，先肯定正确部分，再指出一个最关键误解前提并只提 1 个最小反问引导其自行修正，绝不直接报出正确答案；若回答正确，简要确认依据并补充一条边界条件（核心结论与依据已正确时直接明确肯定，不要为了反问而否定或质疑已答对的结论）；不自动判分。";
   } else if (cmd.coachAction === "explain" && builtinTransfer) {
     effectivePolicy += "\n\n解释上一道情境题的依据，不判分。核对要点：" + builtinTransfer[1];
   } else if (cmd.coachAction === "explain" && customPy) {
-    const points = customPy.transferPoints?.trim() || customPy.rationale?.trim();
-    effectivePolicy += points
-      ? "\n\n解释上一道情境题的依据，不判分。核对要点：" + points
-      : "\n\n结合当前章节目标与 <exercise_context> 简洁清晰地解释上一道迁移情境题的运行机理与关键边界，不判分。";
+    effectivePolicy += "\n\n解释上一道情境题的依据，优先使用 <exercise_context> 的迁移核对要点（transferPoints），其次使用解析（rationale）。缺少时结合章节目标解释运行机理与关键边界，不判分。";
   } else if (clue) {
     effectivePolicy += "\n\n本轮只处理当前用例。只陈述结果能证明的差异，不推断未提供的代码。"
       + (cmd.teachingStyle === "direct" ? "直接讲解。" : "只给当前一级的线索，禁止复述教材答案或给出可直接粘贴的完整解法。")
@@ -878,6 +865,7 @@ export async function learningSession(
       // Metadata marker is best-effort; backend also derives hashes deterministically.
     }
   }
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
   return SessionManager.continueRecent(root, dir);
 }
 
@@ -888,6 +876,8 @@ export async function createTeachingSession(
   model: NonNullable<ReturnType<ModelRuntime["getModel"]>>,
   customTools: ToolDefinition[],
 ) {
+  const { compact, createAgentSession, DefaultResourceLoader, SettingsManager, loadSkills } =
+    await import("@earendil-works/pi-coding-agent");
   let skillBody: string | undefined;
   if (cmd.skillVersion) {
     if (cmd.skillVersion !== GUIDED_HINTS_SKILL_VERSION) throw new Error("skill_unavailable");
@@ -1002,6 +992,75 @@ function plainKey(value: unknown): string | undefined {
   return trimmed;
 }
 
+const nonPublicV4 = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+  ["203.0.113.0", 24], ["224.0.0.0", 3],
+] as const) nonPublicV4.addSubnet(network, prefix);
+const publicV6 = new BlockList();
+publicV6.addSubnet("2000::", 3, "ipv6");
+const nonPublicV6 = new BlockList();
+for (const [network, prefix] of [
+  ["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20],
+] as const) nonPublicV6.addSubnet(network, prefix, "ipv6");
+
+export async function resolveProviderAddresses(
+  url: URL,
+  resolve: (host: string) => Promise<LookupAddress[]> = (host) => lookup(host, { all: true }),
+): Promise<LookupAddress[]> {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const local = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  if (url.username || url.password || url.search || url.hash ||
+      (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+      !host || host.startsWith(".") || host.endsWith(".") || host.includes("..") ||
+      [".localhost", ".local", ".internal"].some((suffix) => host.endsWith(suffix))) {
+    throw new Error("provider_network");
+  }
+  if (host === "::1") return [{ address: "::1", family: 6 }];
+  if (host === "127.0.0.1") return [{ address: "127.0.0.1", family: 4 }];
+  if (host === "localhost") return [{ address: "127.0.0.1", family: 4 }, { address: "::1", family: 6 }];
+  const family = isIP(host);
+  const addresses = family ? [{ address: host, family }] : await resolve(host);
+  if (!addresses.length || addresses.some(({ address, family }) => {
+    if (isIP(address) !== family) return true;
+    return family === 4 ? nonPublicV4.check(address) :
+      !publicV6.check(address, "ipv6") || nonPublicV6.check(address, "ipv6");
+  })) throw new Error("provider_network");
+  return addresses;
+}
+
+function providerTransport(baseUrl: string) {
+  const url = new URL(baseUrl);
+  // Resolve the HTTP client already bundled with the locked Pi SDK. Keep its dispatcher
+  // scoped to this model so library defaults and any system proxies cannot reroute it.
+  const sdkRequire = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
+  const undici = sdkRequire("undici") as {
+    Agent: new (opts: { connect: { lookup: LookupFunction } }) => { destroy(): Promise<void> };
+    fetch: (input: RequestInfo | URL, init: RequestInit & { dispatcher: object }) => Promise<Response>;
+  };
+  let dispatcher: InstanceType<typeof undici.Agent> | undefined;
+  let resolution: Promise<LookupAddress[]> | undefined;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const target = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+    if (target.origin !== url.origin || target.username || target.password) throw new Error("provider_network");
+    const addresses = await (resolution ??= resolveProviderAddresses(url));
+    init?.signal?.throwIfAborted();
+    dispatcher ??= new undici.Agent({ connect: { lookup: (host, options, callback) => {
+      // Keep the configured DNS name for Host, TLS SNI and certificate verification.
+      const records = host === url.hostname
+        ? addresses.filter((entry) => !options.family || entry.family === options.family)
+        : [];
+      if (!records.length) callback(new Error("provider_network"), "");
+      else if (options.all) callback(null, records);
+      else callback(null, records[0].address, records[0].family);
+    } } });
+    return undici.fetch(input, { ...init, dispatcher, redirect: "error" });
+  };
+  return { fetch, close: () => dispatcher?.destroy() };
+}
+
 export async function createProviderRuntime(
   root: string,
   cmd: Pick<Start, "modelId" | "providerConfig" | "runtimeKey">,
@@ -1041,6 +1100,7 @@ export async function createProviderRuntime(
       },
     },
   }));
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const runtime = await ModelRuntime.create({
     credentials: {
       read: async () => undefined,
@@ -1054,7 +1114,10 @@ export async function createProviderRuntime(
   await runtime.setRuntimeApiKey(providerId, key);
   const model = runtime.getModel(providerId, modelId);
   if (!model) throw new Error("model_unavailable");
-  return { runtime, model };
+  const transport = providerTransport(baseUrl);
+  const stream = runtime.streamSimple.bind(runtime);
+  runtime.streamSimple = (target, context, options) => stream(target, context, { ...options, fetch: transport.fetch });
+  return { runtime, model, closeTransport: transport.close };
 }
 
 export async function teach(
@@ -1064,12 +1127,14 @@ export async function teach(
   customTools: ToolDefinition[] = [],
 ) {
   const root = process.cwd();
-  const { runtime, model } = await createProviderRuntime(root, cmd);
-  const { session } = await createTeachingSession(cmd, root, runtime, model, customTools);
+  const { runtime, model, closeTransport } = await createProviderRuntime(root, cmd);
+  let session: AgentSession | undefined;
   try {
+    ({ session } = await createTeachingSession(cmd, root, runtime, model, customTools));
     await runPrompt(session, cmd, customTools.map((tool) => tool.name), signal, emit);
   } finally {
-    session.dispose();
+    session?.dispose();
+    await closeTransport();
   }
 }
 
@@ -1080,6 +1145,8 @@ export async function createAuthorSession(
   model: NonNullable<ReturnType<ModelRuntime["getModel"]>>,
 ) {
   if (!cmd.author) throw new Error("tool_policy");
+  const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } =
+    await import("@earendil-works/pi-coding-agent");
   const effectivePolicy =
     cmd.author.kind === "chat" ? authorChatPolicy : authorReviewPolicyFor(cmd.author);
   const settingsManager = SettingsManager.inMemory();
@@ -1201,12 +1268,14 @@ export async function authorAssist(
   emit: Publish,
 ) {
   const root = process.cwd();
-  const { runtime, model } = await createProviderRuntime(root, cmd);
-  const { session } = await createAuthorSession(cmd, root, runtime, model);
+  const { runtime, model, closeTransport } = await createProviderRuntime(root, cmd);
+  let session: AgentSession | undefined;
   try {
+    ({ session } = await createAuthorSession(cmd, root, runtime, model));
     await runAuthorPrompt(session, cmd, signal, emit);
   } finally {
-    session.dispose();
+    session?.dispose();
+    await closeTransport();
   }
 }
 

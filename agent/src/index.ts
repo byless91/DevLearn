@@ -85,12 +85,6 @@ export interface Snapshot {
   selection: string;
   version: number;
   knowledgeIds?: string[];
-  projectDigest?: {
-    sourceType: "github" | "local" | "doc";
-    sourceRef: string;
-    fileCount: number;
-    totalBytes: number;
-  };
   node?: {
     packId: string;
     packTitle: string;

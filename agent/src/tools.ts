@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Publish, Start } from "./index.js";
 
 interface Ticket {
@@ -48,7 +48,7 @@ export async function feedback(
 export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
   if (cmd.context.relation || cmd.graphContext) return [];
   if (!cmd.exercise || cmd.context.disk) return [];
-  const exercise = defineTool({
+  const exercise: ToolDefinition = {
     name: "exercise_feedback",
     label: "内置反馈",
     description: "经本机学习者确认，获取本次内置练习反馈",
@@ -61,6 +61,6 @@ export function lessonTools(cmd: Start, signal: AbortSignal, emit: Publish) {
         details: {},
       };
     },
-  });
+  };
   return [exercise];
 }

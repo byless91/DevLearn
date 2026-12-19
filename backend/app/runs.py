@@ -22,7 +22,7 @@ from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_err
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
 from .project_sources import (
-    build_project_index_context,
+    build_project_context,
     is_sensitive_project_path,
     is_skipped_project_path,
     load_project_digest,
@@ -1370,14 +1370,10 @@ class Manager:
             referenced_context = self._resolve_references(body, course, loaded_digest)
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
-            if loaded_digest:
-                project_context = (
-                    loaded_digest[1]
-                    if body.includeFullProjectDigest
-                    else build_project_index_context(loaded_digest[0], loaded_digest[1])
-                )
-            else:
-                project_context = None
+            project_context = (
+                build_project_context(*loaded_digest, include_full=body.includeFullProjectDigest)
+                if loaded_digest else None
+            )
             check_ticket = None
             if checking:
                 with file_errors():
@@ -1532,7 +1528,7 @@ class Manager:
             auto_code_path = auto_code_path if auto_code else None
             dispatch_fields = dict(
                 mode=body.mode,
-                context=run.context,
+                context={key: value for key, value in run.context.items() if key != "projectDigest"},
                 question=question,
                 exercise=body.exercise,
                 **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None else {}),
