@@ -1,6 +1,6 @@
 # P31 Python 执行安全、必要整理与候选包
 
-**已批准实施**。起始提交 `0ec365d`（main，[P30 用户已签核](P30_TASKS.md#8-用户签核)）。本阶段交付可独立复验的本地 Windows 候选包。待 [P32](P32_TASKS.md) 签核后再确认正式发布。
+**已交付待复验**。起始提交 `0ec365d`（main，[P30 用户已签核](P30_TASKS.md#8-用户签核)）。本阶段交付可独立复验的本地 Windows 候选包。待 [P32](P32_TASKS.md) 签核后再确认正式发布。
 
 ## 1. 目标与现场
 
@@ -39,3 +39,31 @@
 ## 4. 实施批准
 
 用户明确回复“批准P31实施”。批准版本为 `2e8eaeb` 的 A、B、C 三项，含提前处理作者试跑确认。其余 P32 工作、真实模型评测及正式发布均未启动。执行者完成自测后交独立复验。
+
+## 5. 执行交付记录
+
+**已交付待复验**。实现提交 `64015f065d89b81f5d88a9c447577cb6d59fc975`，打包和回归收口提交 `58bf8afe0d420095d91a92c5eb984f32981d6478`。
+
+- **A · 本机预检**。`POST /api/exercises/inspect` 在会话校验后复用 Windows Job 和受限子进程。通过管道传入内容，仅解析语法树，返回有限的来源、行号、类别及语法错误。回归覆盖环境变量继承限制、超时、输出超量、进程异常和恢复，预检与拒绝路径的执行调用计数均为零。
+- **B · 绑定确认**。学习端 `LessonPane` 调用共享 `usePythonInspection`／`PythonTrustPanel`，按课程版本及脚本摘要复用本页确认。作者端 `Author` 将单跑、双跑和建议题预检提交给 `inspect_draft_python`，由 `test_draft_python` 按草稿、章节、动作、候选、代码角色及实际源码摘要重算会话绑定凭据。双跑用一次预检、两次执行。未保存新章可试跑，预检取消和过期响应不会触发执行。
+- **C · 本机候选包**。首包归档包含旧 `.agent-deploy-*` 和 `.deploy-*` 目录。打包脚本在复制 Agent 产物时过滤这两类残留，保留用户本地文件。最终包列出 17,672 条目录项，旧打包目录及敏感文件名规则命中均为 0，`agent/dist` 仅有 `index.js`、`session.js` 和 `tools.js`。README 与便携包说明同步独立目录、备份与解压步骤。
+
+### 自测
+
+| 核对项 | 结果 | 本地证据（仓库相对路径） |
+|---|---|---|
+| `pnpm.cmd build`、OpenAPI 导出及 `openapi-typescript --check` | 通过 | `test-results/p31/final-build.log`、`build.log` |
+| `node test/eval/run_eval.mjs` 与八套 `node --test` | 离线评测 16/16，Node 54/54 | `test-results/p31/node-eval.log` |
+| `pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs --show-capture=no` | 141 通过，2 项真实调用用例跳过。执行端重型测试结束于 2026-12-18 22:31:53（北京时间） | `test-results/p31/pytest.log` |
+| `node test/author_browser.mjs frontend/dist` 串行运行 `--p31`、`--p27`、`--p30`、`--workbench-visual`、`--p22`，另运行 `node test/course_browser.mjs frontend/dist` | 均通过。P30 首轮功能断言通过，服务退出超时。测试服务对齐正式启动器的 3 秒优雅退出设置后复跑通过。执行端 Edge 结束于 2026-12-18 22:42:23（北京时间） | `test-results/p31/browser-final.log`、`browser-retry.log` |
+
+独立端补验发现恢复内置教材时先显示通知，下一动画帧才将焦点交给「编辑教材」。现有回归增加最多 2 秒的实际焦点等待，保留原断言。独立端确认此版 P30（含原生 125% 和退出）及 P31、P27、工作台视觉、P22、课程用例通过。
+
+Edge 专项首轮建议题从点击到出现确认按钮为 221 ms。已确认的同内容双跑复跑增加 0 条预检请求，每轮发起两次执行请求。截图在 `test-results/p31/p31/`，包括 `p31-author-findings.png`、`p31-learning-1440.png`、`p31-learning-1280.png`、`p31-native-125.png` 和 `p31-native-125-actions.png`。
+
+### 便携包与验证边界
+
+- 本地候选 `test-results/p31/verified-candidate/DevLearn-v1.1.0-rc.1-win-x64.zip`，同目录有 `.sha256` 文件。大小 91,326,136 字节，SHA-256 为 `a34838eb104a942352adc594bbce7a42701032221ec811ea325561adfc5ca3d3`。打包和冒烟日志见 `test-results/p31/package-verified.log` 与 `portable-verified.log`。
+- 解压到中文带空格的新目录。PATH 仅含 Windows 系统目录，使用包内 Python 3.13.14 和 Node 24.14.0。隔离回环端口 `60991` 与临时学习库上，启动预检、未授权拒绝、配对与健康检查、五章节课程、图谱、离线导师、编课与学习端 Python 预检和运行均通过。服务和 Worker 已退出。
+- 此次新解压环境从启动到服务就绪为 **3.021 秒**，离线导师首问从请求到完成为 **41.467 秒**，作者首次预检为 **457 ms**。前一次短窗口冒烟未观察到离线回复完成。首问可能受首次模块加载、文件系统缓存或实时扫描影响，尚无证据确认原因。保留首问延迟风险，等待独立冷热对照。
+- 避让日常 `8765` 和用户库。未运行 `test/test_launcher.py`、`test/browser.mjs` 和 `test/launcher_browser.mjs`，双击与系统浏览器自动打开未纳入本次便携冒烟。真实模型、移动端专项和正式发布不在本轮验证范围。
