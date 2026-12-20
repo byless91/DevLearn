@@ -1,6 +1,6 @@
 # P33 阅读空间与课程管理
 
-**已交付待复验**。基线为 main 的 `bb5a91c`。2026-12-19 用户反馈知识点侧栏收起后正文不变宽，课程与内容页操作指引不清、内容堆叠，随后明确回复“按照你建议的做”。批准桌面端 A–D，保留 [v1.1.0](P32_TASKS.md) 原发布，维护版本另行确认。
+**已复验待用户签核**。基线为 main 的 `bb5a91c`。2026-12-19 用户反馈知识点侧栏收起后正文不变宽，课程与内容页操作指引不清、内容堆叠，随后明确回复“按照你建议的做”。批准桌面端 A–D，保留 [v1.1.0](P32_TASKS.md) 原发布，维护版本另行确认。
 
 ## 一、依据与取舍
 
@@ -66,3 +66,13 @@
 截图包括 `before/1440-both-closed.png`、`p33-final/1440-both-closed.png`、`p33-final/native125-both-closed.png`、`p33-final/reading-notes-1920.png`、`p33-final/courses-1440.png`、`p33-final/drafts-1440.png`、`p33-final/catalog-recent-study.png`。前后测量原始数据为 `before/reading-widths.json` 和 `p33-final/reading-widths.json`。
 
 课程列表使用当前窗口已加载的课内进度，其他窗口的进度更新须等相应课内快照刷新。常规回归跳过 `test/test_launcher.py`、`test/browser.mjs` 和 `test/launcher_browser.mjs`，未对日常 8765、移动端或真实外部模型做专项验证。v1.1.0 发布保持现状，等待独立复验与用户签核。
+
+## 五、独立复验与签核建议（2026-12-20）
+
+复核 `d953fd9`、`db3f9af` 至交付提交 `2974850`，对应 [GitHub CI](https://github.com/byless91/DevLearn/actions/runs/50578230887) 通过。建议签核 A–D。未发现阻塞问题，未新增运行依赖、后端接口或逐门进度请求。
+
+- **独立构建与测试**。以 `test-results/p33-verify/` 为输出目录，分别运行 Worker 的 `tsc -p agent --outDir`、前端的 `tsc --noEmit` 和 `vite build --outDir`，3 个 Worker、12 个前端产物与交付构建逐字节相同。内存比对 `scripts/export_api.py` 输出及 `openapi-typescript --check` 通过。重跑第四节的 Node、离线评测、pytest 矩阵，分别通过 55、16、142 项，跳过 2 个真实模型用例。保留分包大小和 TestClient 弃用警告。
+- **桌面回归**。使用独立构建、隔离库与随机端口，依次运行 `node test/author_browser.mjs test-results/p33-verify/web` 的 `--p33`、`--p23`、`--p28`、`--workbench-visual`、`--p26`、`--p30`、`--p32` 及 `node test/course_browser.mjs test-results/p33-verify/web`，八组均通过。核对课程与草稿分列、筛选、已完成复习、取消与焦点恢复、失败重试、草稿及学习位置往返。
+- **实测对照**。16 组收栏测量与第四节一致，阅读区居中，页面无横向溢出。另用 1700 × 828 窗口打开两版 Pi SDK 教材，旧版始终宽 630 px，新版双栏展开、收一栏、收双栏、恢复分别为 760、920、1080、760 px。双栏收起时代码块宽 1080 px，普通段落限宽 975 px。四个管理页签切换后可返回原知识点。证据见独立输出目录中的 `screens/p33/reading-widths.json`、`comparison/observations.json` 及同目录截图。
+
+跨窗口进度刷新限制与第四节所列未测项仍适用。未替换日常实例，未打标签或发布维护版本。
