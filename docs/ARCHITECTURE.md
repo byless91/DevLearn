@@ -113,6 +113,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
   - 连续会话导师与设置：[Tutor.tsx](../frontend/src/Tutor.tsx)、[TutorThread.tsx](../frontend/src/TutorThread.tsx)（含逐条离线标记、首段前等待提示、划词存摘记与一键查看笔记）、[TutorSettingsDialog.tsx](../frontend/src/TutorSettingsDialog.tsx)、[markdown.tsx](../frontend/src/markdown.tsx)（全站统一安全 Markdown 渲染、`remark-gfm` 表格横向滚动与 AST 级中文加粗边界修复）。
   - 多专区图谱与编课：[Graph.tsx](../frontend/src/Graph.tsx)、[GraphEditor.tsx](../frontend/src/GraphEditor.tsx)、[LocalContent.tsx](../frontend/src/LocalContent.tsx)、[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[AuthorPresentation.tsx](../frontend/src/AuthorPresentation.tsx)。
 - **视觉边界**：遵循 [D-06](DECISIONS.md#d-06全站统一浅色暖纸白与桌面端优先覆盖总指导书-91-深色默认)，全站纯手写 CSS Token（[style.css](../frontend/src/style.css)、[author.css](../frontend/src/author.css)），暖纸白浅色主题 + 深青绿主操作，**仅 Monaco 编辑/Diff 工具区保持深色**，支持 `prefers-reduced-motion`、键盘焦点与 125% 缩放。
+- **阅读与内容管理**：知识点阅读宽度由工作台现有栏位状态决定，教材、笔记和资源工具共用阅读边界。课程与内容按四个本页任务切换；课程状态来自与入口同课程、版本及练习目录的已加载课程快照。管理列表复用现有包与课程接口，未知进度显示「进入课程」，不对每门课程单发请求。
 
 ---
 

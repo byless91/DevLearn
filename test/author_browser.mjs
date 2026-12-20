@@ -204,6 +204,12 @@ async function launchFormal() {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+const openContentTask = async (page, name) => {
+  await page.getByRole("tab", { name, exact: true }).click();
+  return page.getByRole("tabpanel", { name, exact: true });
+};
+const learningAction = row => row.getByRole("button", { name: /^(开始学习|继续学习|复习课程|进入课程)$/ });
+const moreActions = row => row.locator(".action-menu summary");
 const waitDraftSaved = async (page) => {
   await page.locator('.author-status[data-saved="recent"]').filter({ hasText: /草稿已保存 · \d{2}:\d{2}/ }).waitFor();
 };
@@ -481,6 +487,11 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) {
+      const result = await measureP33Reading(zoom, service, "native125");
+      assert.ok(result.every(entry => entry.zoom === 1.25));
+      return result;
+    }
     if (process.argv.includes("--p31") || process.argv.includes("--p32")) {
       const phase = process.argv.includes("--p32") ? "p32" : "p31";
       await zoom.goto(page.url());
@@ -532,7 +543,7 @@ async function verifyNativeZoom(page, service) {
       const capture = await context.newCDPSession(zoom);
       await writeFile(join(screenshots, "p28-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
       await button(zoom, "课程与内容").click();
-      const backupSection = zoom.getByRole("region", { name: "本机数据备份" });
+      const backupSection = await openContentTask(zoom, "数据备份");
       await backupSection.waitFor();
       await button(backupSection, "导出学习库备份").click();
       await backupSection.getByRole("group", { name: "确认导出学习库备份" }).waitFor();
@@ -748,6 +759,7 @@ async function verifyVisual(service) {
   await page.reload();
   await button(page, "课程与内容").click();
   await page.getByRole("heading", { name: "课程与内容", level: 1 }).waitFor();
+  await openContentTask(page, "编课草稿");
   await button(page, "继续编课").click();
   await page.setViewportSize({ width: 1440, height: 960 });
   // P14-A: draft with populated document.material auto-expands 高级：共享阅读材料 in 课程设置.
@@ -1811,7 +1823,7 @@ async function verifyWorkbench(service) {
   // Regression: clicking 「进入图谱」 on another zone from 「课程与内容」 must sync both activeZone and left-rail course.
   const zoneSelect = page.getByRole("banner").getByLabel("切换学习专区");
   await button(page, "课程与内容").click();
-  const zoneListSection = catalog.getByRole("region", { name: "学习专区列表" });
+  const zoneListSection = await openContentTask(page, "学习专区");
   const vibeZoneRow = zoneListSection.locator(".course-row").filter({ hasText: "Vibe Coding" });
   await button(vibeZoneRow, "进入图谱").click();
   await page.locator(".graph-heading").getByText("Vibe Coding · 1.0.0").waitFor();
@@ -2675,7 +2687,7 @@ async function verifyWorkbench(service) {
   await exportDialog.waitFor({ state: "hidden" });
 
   await button(page, "课程与内容").click();
-  const p16ZonesSection = page.getByRole("region", { name: "学习专区列表" });
+  const p16ZonesSection = await openContentTask(page, "学习专区");
   const p16AgentZoneRow = p16ZonesSection.locator(".course-row").filter({ hasText: "Agent 开发" }).first();
   await p16AgentZoneRow.locator(".action-menu summary").click();
   await button(p16AgentZoneRow, "导出专区包").click();
@@ -3243,7 +3255,7 @@ async function verifyExportFocus(page, action, trigger) {
 }
 
 async function verifyZoneMenu(page, capture) {
-  const zone = page.getByRole("region",{ name:"学习专区列表" }).locator(".course-row").filter({hasText:"Agent 开发"}).first();
+  const zone = (await openContentTask(page, "学习专区")).locator(".course-row").filter({hasText:"Agent 开发"}).first();
   const more = zone.locator(".action-menu summary");
   await more.press("Enter");
   await page.keyboard.press("Tab");
@@ -3576,7 +3588,7 @@ async function verifyProjectReading(service) {
   await verifyZoneMenu(page, () => shot("catalog-menu"));
   await page.setViewportSize({width:1440,height:960});
   await shot("catalog");
-  await button(page, "继续学习").press("Enter");
+  await learningAction((await openContentTask(page, "我的课程")).locator(".course-row").filter({ hasText: "Mini Agent" })).press("Enter");
   await button(page, "打开 loop.py").waitFor();
   await verifyNativeZoom(page, service);
   console.log("P23 project preview, late cancel, failure, discard, replacement, reference reset and clear passed",writes);
@@ -4854,7 +4866,7 @@ async function verifyP28(service) {
   // B1: In-app one-click personal .db backup export with inline confirmation, SQLite verification & restore command.
   await button(page, "课程与内容").click();
   await page.getByRole("heading", { name: "课程与内容", exact: true }).waitFor();
-  const backupSection = page.getByRole("region", { name: "本机数据备份" });
+  const backupSection = await openContentTask(page, "数据备份");
   await backupSection.waitFor();
   await button(backupSection, "导出学习库备份").click();
   const backupConfirm = backupSection.getByRole("group", { name: "确认导出学习库备份" });
@@ -5266,10 +5278,256 @@ async function captureP28Assets(service) {
   console.log("P28 sanitized 1440px docs/assets screenshots captured:", assetsDir);
 }
 
+async function measureP33Reading(page, service, label) {
+  await page.goto(service.base + "/#/zone/agent-development/node/agent-development/pi");
+  const article = page.locator(".node-study-reading");
+  await article.waitFor();
+  const stats = [];
+  const left = (collapsed) => button(page, collapsed ? "展开目录栏" : "收起目录栏");
+  const right = (collapsed) => button(page, collapsed ? "展开导师栏" : "收起导师栏");
+  for (const [state, next] of [
+    ["both-open", null], ["left-closed", () => page.keyboard.press("Alt+BracketLeft")],
+    ["both-closed", () => right(false).click()], ["right-closed", () => left(true).click()],
+  ]) {
+    await next?.();
+    await article.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {})));
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const layout = await article.evaluate(el => {
+      const width = node => Math.round(node?.getBoundingClientRect().width ?? 0);
+      const root = el.closest(".node-study");
+      const shell = el.closest(".shell");
+      const guide = el.closest(".lesson");
+      const pane = guide.getBoundingClientRect(), aligned = root.getBoundingClientRect();
+      return {
+        viewport: innerWidth, zoom: devicePixelRatio, article: width(el), header: width(root.querySelector("header")),
+        code: width(el.querySelector("pre")), tabs: width(root.querySelector(".node-study-tabs")),
+        available: Math.round(guide.clientWidth - parseFloat(getComputedStyle(guide).paddingLeft) - parseFloat(getComputedStyle(guide).paddingRight)),
+        centerError: Math.abs(Math.round((pane.left + pane.right - aligned.left - aligned.right) / 2)),
+        noOverflow: document.documentElement.scrollWidth <= innerWidth,
+        leftClosed: shell.dataset.railCollapsed === "true", rightClosed: shell.dataset.rightCollapsed === "true",
+      };
+    });
+    assert.equal(layout.leftClosed, state === "left-closed" || state === "both-closed");
+    assert.equal(layout.rightClosed, state === "right-closed" || state === "both-closed");
+    assert.ok(layout.noOverflow);
+    if (!process.argv.includes("--p33-before")) {
+      assert.equal(layout.article, Math.min(layout.available, state === "both-open" ? 760 : state === "both-closed" ? 1080 : 920));
+      assert.equal(layout.article, layout.header);
+      assert.ok(layout.centerError <= 9);
+    }
+    stats.push({ label, state, ...layout });
+    const capture = await page.context().newCDPSession(page);
+    const shot = Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64");
+    await capture.detach();
+    await writeFile(join(screenshots, `${label}-${state}.png`), shot);
+  }
+  await right(true).click();
+  return stats;
+}
+
+async function verifyP33(service) {
+  const page = await pair(service, false);
+  const metrics = [];
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    metrics.push(...await measureP33Reading(page, service, String(width)));
+  }
+  metrics.push(...await verifyNativeZoom(page, service));
+  await writeFile(join(screenshots, "reading-widths.json"), JSON.stringify(metrics, null, 2));
+  if (process.argv.includes("--p33-before")) return;
+  console.log("P33 reading measurements", JSON.stringify(metrics.map(({ label, state, article }) => [label, state, article])));
+
+  const req = page.request;
+  const auth = await (await req.get(service.base + "/api/health")).json();
+  const headers = { Origin: service.base, "X-CSRF-Token": auth.csrf };
+  const call = async (path, body, method = "POST") => {
+    const response = await req.fetch(service.base + "/api" + path, { method, headers, data: body });
+    assert.equal(response.status(), 200, await response.text());
+    return response.json();
+  };
+  const nodePath = "/knowledge/nodes/agent-development/pi";
+  const node = await (await req.get(service.base + "/api" + nodePath)).json();
+  const wide = "宽内容".repeat(110);
+  await call(nodePath, { target: "material", revision: node.revision,
+    markdown: node.markdown + "\n\n```text\n" + wide + "\n```\n\n| 标记 | 样例 |\n|---|---|\n| 内容 | " + wide + " |",
+  }, "PUT");
+  await call(nodePath + "/append", { markdown: "P33 本机笔记" });
+  await page.reload();
+  await page.locator(".node-study-reading .md-table-wrap").waitFor();
+  const readingAnchor = page.locator(".node-study-reading pre").last();
+  await page.locator(".node-study").evaluate(el => {
+    const animate = el.animate.bind(el);
+    el.dataset.p33Motion = "";
+    el.animate = (frames, options) => {
+      el.dataset.p33Motion = JSON.stringify({ frames, duration: options.duration });
+      return animate(frames, options);
+    };
+  });
+  await readingAnchor.evaluate(el => el.scrollIntoView({ block: "center" }));
+  const oldScroll = await page.locator("main.lesson").evaluate(el => el.scrollTop);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press("Alt+BracketLeft");
+  assert.equal(await page.locator(".node-study").getAttribute("data-p33-motion"), "");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.keyboard.press("Alt+BracketRight");
+  const motion = JSON.parse(await page.locator(".node-study").getAttribute("data-p33-motion"));
+  assert.deepEqual(motion, { frames: [{ opacity: 0.9 }, { opacity: 1 }], duration: 120 });
+  assert.ok(await page.locator("main.lesson").evaluate(el => el.scrollTop) > 0 && oldScroll > 0);
+  assert.ok(await readingAnchor.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const pane = el.closest("main").getBoundingClientRect();
+    return el.scrollWidth > el.clientWidth && bounds.bottom > pane.top && bounds.top < pane.bottom;
+  }));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(screenshots, "reading-wide-content.png") });
+  const notes = page.getByRole("tab", { name: "我的笔记", exact: true });
+  await page.getByRole("tab", { name: "教材", exact: true }).press("ArrowRight");
+  await notes.and(page.locator(":focus")).waitFor();
+  await page.getByText("P33 本机笔记", { exact: true }).waitFor();
+  const notesWidth = (await page.locator(".node-study-reading").boundingBox()).width;
+  assert.equal(notesWidth, 1080);
+  await page.screenshot({ path: join(screenshots, "reading-notes-1920.png") });
+  await button(page, "课程与内容").press("Enter");
+  assert.equal(await page.locator(".shell").getAttribute("data-rail-collapsed"), "true");
+  await page.keyboard.press("Alt+BracketLeft");
+  await page.getByRole("region", { name: "最近学习", exact: true }).getByText(/Pi SDK/).waitFor();
+  await page.screenshot({ path: join(screenshots, "catalog-recent-study.png") });
+  await page.keyboard.press("Alt+BracketLeft");
+  await button(page, "返回学习位置").press("Enter");
+  await page.locator(".node-study h1").waitFor();
+  await page.getByText("P33 本机笔记", { exact: true }).waitFor();
+  await button(page, "课程与内容").and(page.locator(":focus")).waitFor();
+  assert.equal(await page.locator(".shell").getAttribute("data-right-collapsed"), "true");
+
+  for (let index = 1; index <= 5; index++) {
+    const zone = index === 5 ? "vibe-coding" : "agent-development";
+    const draft = await call("/author/drafts", { knowledgePack: zone });
+    const saved = await call("/author/drafts/" + draft.id, {
+      revision: draft.revision, document: { ...draft.document, title: "P33 阅读课 " + index,
+        chapters: [{ ...draft.document.chapters[0], title: "测试章节", markdown: "仅供离线验收。" }] },
+    });
+    if (index <= 3) {
+      const path = "/author/drafts/" + draft.id;
+      const preview = await call(path + "/publication", { revision: saved.revision });
+      assert.ok(preview.token);
+      await call(path + "/publish", { revision: saved.revision, token: preview.token });
+    }
+  }
+
+  const coursePath = "/projects/mini-agent?workspace=practice-a";
+  const mini = await (await req.get(service.base + "/api" + coursePath)).json();
+  const learningUrl = service.base + "/#/zone/agent-development/course/mini-agent/messages";
+  await page.goto(learningUrl);
+  await page.reload();
+  await button(page, "打开 loop.py").waitFor();
+  await button(page, "课程与内容").press("Enter");
+  await page.locator("#content-panel-0").getByRole("button", { name: "开始学习", exact: true }).waitFor();
+  await button(page, "返回学习位置").press("Enter");
+  await call("/progress", { workspace: "practice-a", project: "mini-agent", step: mini.lessons[0].id, packVersion: mini.version });
+  await page.reload();
+  await button(page, "打开 loop.py").waitFor();
+  await page.keyboard.press("Alt+BracketRight");
+  const ordinary = (await page.locator(".workbench-chapter").boundingBox()).width;
+  assert.ok(ordinary > 760);
+  await button(page, "课程与内容").press("Enter");
+  await page.locator("#content-panel-0").getByRole("button", { name: "继续学习", exact: true }).waitFor();
+  await button(page, "返回学习位置").press("Enter");
+  for (const { id } of mini.lessons.slice(1)) {
+    await call("/progress", { workspace: "practice-a", project: "mini-agent", step: id, packVersion: mini.version });
+  }
+  await page.reload();
+  await button(page, "已完成").waitFor();
+  const courseReads = [];
+  const trackCourseReads = request => {
+    if (/\/api\/projects\/[^/?]+\?workspace=/.test(request.url())) courseReads.push(request.url());
+  };
+  page.on("request", trackCourseReads);
+  await button(page, "课程与内容").click();
+  const courseTab = page.getByRole("tab", { name: "我的课程", exact: true });
+  const courses = page.getByRole("tabpanel", { name: "我的课程" });
+  const miniRow = courses.locator(".course-row").filter({ hasText: "Mini Agent" });
+  await button(miniRow, "复习课程").waitFor();
+  await miniRow.getByText(/5 \/ 5 章已完成/).waitFor();
+  const unknown = courses.locator(".course-row").filter({ hasText: "P33 阅读课 1" });
+  await button(unknown, "进入课程").waitFor();
+  await moreActions(unknown).press("Enter");
+  await button(unknown, "移除课程").press("Enter");
+  await button(unknown, "取消移除").press("Enter");
+  await moreActions(unknown).and(page.locator(":focus")).waitFor();
+  await page.getByLabel("课程与草稿筛选范围").selectOption("all");
+  assert.equal(await courses.locator(".course-row:not(.content-card-bundled)").count(), 5);
+  assert.equal(courseReads.length, 0, "Changing the catalog must not request every course");
+  page.off("request", trackCourseReads);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: join(screenshots, "courses-1440.png") });
+  await courseTab.press("ArrowRight");
+  const draftTab = page.getByRole("tab", { name: "编课草稿", exact: true });
+  await draftTab.and(page.locator(":focus")).waitFor();
+  const drafts = page.getByRole("tabpanel", { name: "编课草稿" });
+  assert.equal(await drafts.locator(".course-row").count(), 5);
+  await page.getByLabel("草稿发布状态").selectOption("published");
+  assert.equal(await drafts.locator(".course-row").count(), 3);
+  await page.getByLabel("草稿发布状态").selectOption("draft");
+  assert.equal(await drafts.locator(".course-row").count(), 2);
+  await page.getByLabel("课程与草稿筛选范围").selectOption("zone");
+  assert.equal(await drafts.locator(".course-row").count(), 1);
+  await page.getByLabel("草稿发布状态").selectOption("all");
+  await page.screenshot({ path: join(screenshots, "drafts-1440.png") });
+  await button(drafts.locator(".course-row").filter({ hasText: "P33 阅读课 1" }), "继续编课").press("Enter");
+  await page.getByLabel("本章正文").fill("P33 保存返回验收。");
+  await button(page, "保存草稿").press("Enter");
+  await waitDraftSaved(page);
+  await button(page, "返回课程与内容").press("Enter");
+  await draftTab.and(page.locator(":focus")).waitFor();
+  await draftTab.press("End");
+  await page.getByRole("tabpanel", { name: "数据备份" }).waitFor();
+  await page.getByRole("tab", { name: "数据备份" }).press("ArrowLeft");
+  await page.getByRole("tabpanel", { name: "学习专区" }).waitFor();
+  await page.getByRole("tab", { name: "学习专区" }).press("Home");
+  await button(miniRow, "复习课程").press("Enter");
+  await button(page, "已完成").waitFor();
+  assert.deepEqual((await (await req.get(service.base + "/api" + coursePath)).json()).progress,
+    Object.fromEntries(mini.lessons.map(({ id }) => [id, "completed"])));
+  await button(page, "打开 loop.py").press("Enter");
+  const editor = page.getByLabel("Python 代码编辑器").locator(".monaco-editor");
+  await editor.waitFor();
+  await pasteCode(page, editor, "# P33_SCRATCH");
+  const scratchLine = editor.locator(".view-lines").getByText(/P33_SCRATCH/);
+  await scratchLine.waitFor();
+  await button(page, "课程与内容").press("Enter");
+  await page.getByRole("banner").getByLabel("切换学习专区").selectOption("vibe-coding");
+  await button(page, "返回学习位置").press("Enter");
+  await scratchLine.waitFor();
+  await page.keyboard.press("Alt+BracketLeft");
+  await button(page, "知识关系图谱").click();
+  await page.locator(".graph-canvas-wrap").waitFor();
+  const graphUrl = page.url();
+  await button(page, "课程与内容").click();
+  await button(page, "返回学习位置").press("Enter");
+  await page.waitForURL(graphUrl);
+  await page.locator(".graph-canvas-wrap").waitFor();
+
+  await page.route("**/api/author/drafts", route => route.fulfill({
+    status: 503, json: { detail: "P33 模拟草稿读取失败" },
+  }), { times: 1 });
+  await page.reload();
+  await button(page, "课程与内容").click();
+  await openContentTask(page, "编课草稿");
+  await page.getByRole("alert").filter({ hasText: "P33 模拟草稿读取失败" }).waitFor();
+  await button(page, "重试读取草稿").press("Enter");
+  await button(page.getByRole("tabpanel", { name: "编课草稿" }).locator(".course-row").filter({ hasText: "P33 阅读课 1" }),
+    "继续编课").waitFor();
+  await page.context().close();
+  console.log("P33 categories, trusted progress, review, draft return, filters, cancellation, keyboard and collapsed navigation passed");
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p30")) await verifyP30(service);
+  if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);
+  else if (process.argv.includes("--p30")) await verifyP30(service);
   else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
   else if (process.argv.includes("--p28")) await verifyP28(service);
   else if (process.argv.includes("--p27") || process.argv.includes("--p31") || process.argv.includes("--p32")) await verifyP27(service);
@@ -5312,15 +5570,18 @@ try {
   assert.equal(await tempOutline.locator("li").count(), 1);
   await button(page, "返回课程与内容").press("Enter");
   await button(page, "放弃修改").press("Enter");
-  const draftSection = page.getByRole("region", { name: "阅读课草稿" });
+  const draftSection = await openContentTask(page, "编课草稿");
   const tempDraftRow = draftSection.locator(".course-row").filter({ hasText: "未命名阅读课" });
+  await moreActions(tempDraftRow).press("Enter");
   await button(tempDraftRow, "删除草稿").press("Enter");
   await button(tempDraftRow, "取消删除").press("Enter");
   assert.equal(await tempDraftRow.count(), 1);
+  await moreActions(tempDraftRow).press("Enter");
   await button(tempDraftRow, "删除草稿").press("Enter");
   await button(tempDraftRow, "确认删除草稿").press("Enter");
   await page.getByText("草稿已删除。", { exact: true }).waitFor();
-  assert.equal(await draftSection.count(), 0);
+  await draftSection.getByText(/暂无草稿/).waitFor();
+  assert.equal(await tempDraftRow.count(), 0);
 
   await button(page, "新建阅读课").press("Enter");
   await button(page, "课程设置").press("Enter");
@@ -5382,6 +5643,7 @@ try {
   const other = await page.context().newPage();
   await other.goto(service.base);
   await button(other, "课程与内容").press("Enter");
+  await openContentTask(other, "编课草稿");
   await button(other, "继续编课").press("Enter");
   await other.getByLabel("本章正文").fill("另一窗口的正文");
   await button(other, "保存草稿").press("Enter");
@@ -5397,6 +5659,7 @@ try {
   await service.stop();
   service = await launch();
   const reopened = await pair(service);
+  await openContentTask(reopened, "编课草稿");
   await button(reopened, "继续编课").press("Enter");
   await button(reopened, "02　找到请求").press("Enter");
   assert.equal(await reopened.getByLabel("本章正文").inputValue(), "当前窗口的正文");
@@ -5460,8 +5723,10 @@ try {
   await button(reopened, "已完成").waitFor();
   // P11-A: in-place edit and re-publish an already-published reading course while preserving chapter progress.
   await button(reopened, "课程与内容").press("Enter");
-  const publishedDraftRow = reopened.getByRole("region", { name: "阅读课草稿" }).locator(".course-row").filter({ hasText: "工具调用阅读课" });
+  const publishedDraftRow = (await openContentTask(reopened, "编课草稿")).locator(".course-row").filter({ hasText: "工具调用阅读课" });
+  await moreActions(publishedDraftRow).press("Enter");
   assert.ok(await button(publishedDraftRow, "另存为新课").isVisible());
+  await reopened.keyboard.press("Escape");
   await button(publishedDraftRow, "继续编课").press("Enter");
   await reopened.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
   await reopened.getByLabel("本章正文").fill("返回 B、A 依次到达（原地修订版）。");
@@ -5478,8 +5743,8 @@ try {
   await service.stop();
   service = await launch();
   const learner = await pair(service);
-  const published = learner.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(learner, "继续学习") });
-  await published.getByRole("button", { name: "继续学习" }).press("Enter");
+  const published = (await openContentTask(learner, "我的课程")).locator(".course-row").filter({ hasText: "工具调用阅读课" });
+  await learningAction(published).press("Enter");
   await learner.getByRole("heading", { name: "核对返回", exact: true }).waitFor();
   await button(learner, "已完成").waitFor();
   assert.equal(await learner.getByText("返回 B 属于第二次请求", { exact: true }).count(), 0);
@@ -5488,10 +5753,12 @@ try {
 
   // Remove the published reading course while actively studying it, verify safe fallback to Mini Agent & restart persistence
   await button(learner, "课程与内容").press("Enter");
-  const publishedRow = learner.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(learner, "移除课程") });
+  const publishedRow = (await openContentTask(learner, "我的课程")).locator(".course-row").filter({ hasText: "工具调用阅读课" });
+  await moreActions(publishedRow).press("Enter");
   await button(publishedRow, "移除课程").press("Enter");
   await button(publishedRow, "取消移除").press("Enter");
   assert.equal(await publishedRow.count(), 1);
+  await moreActions(publishedRow).press("Enter");
   await button(publishedRow, "移除课程").press("Enter");
   await button(publishedRow, "确认移除课程").press("Enter");
   await learner.getByText("已移除课程「工具调用阅读课」。", { exact: true }).waitFor();
@@ -5501,7 +5768,7 @@ try {
   await service.stop();
   service = await launch();
   const afterRemove = await pair(service);
-  assert.equal(await afterRemove.locator(".course-row").filter({ hasText: "工具调用阅读课" }).filter({ has: button(afterRemove, "继续学习") }).count(), 0);
+  assert.equal(await (await openContentTask(afterRemove, "我的课程")).locator(".course-row").filter({ hasText: "工具调用阅读课" }).count(), 0);
   console.log("P8 controlled draft, chapter and course removal passed", service.base);
 
   // Minimal-required publish, compact publish-issues alert, 3-layer save feedback, and graceful empty rendering.
@@ -5570,7 +5837,7 @@ try {
 
   // Add short-answer exercise WITHOUT rationale -> update publish -> verify 判断依据 is omitted when viewing answer.
   await button(afterRemove, "课程与内容").click();
-  const minDraftRow = afterRemove.getByRole("region", { name: "阅读课草稿" }).locator(".course-row").filter({ hasText: "极简纯阅读课" });
+  const minDraftRow = (await openContentTask(afterRemove, "编课草稿")).locator(".course-row").filter({ hasText: "极简纯阅读课" });
   await button(minDraftRow, "继续编课").click();
   await afterRemove.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
   await button(afterRemove, "添加自测题").click();
@@ -5591,7 +5858,8 @@ try {
   console.log("Author minimal publish, save feedback and empty optional rendering passed", service.base);
 
   await button(afterRemove, "课程与内容").click();
-  const minCourseRow = afterRemove.locator(".course-row").filter({ hasText: "极简纯阅读课" }).filter({ has: button(afterRemove, "移除课程") });
+  const minCourseRow = (await openContentTask(afterRemove, "我的课程")).locator(".course-row").filter({ hasText: "极简纯阅读课" });
+  await moreActions(minCourseRow).click();
   await button(minCourseRow, "移除课程").click();
   await button(minCourseRow, "确认移除课程").click();
   await afterRemove.getByText("已移除课程「极简纯阅读课」。", { exact: true }).waitFor();

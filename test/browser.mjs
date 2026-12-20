@@ -818,7 +818,8 @@ try {
   assert.equal(await page.getByLabel("当前项目").inputValue(), "mini-agent");
   assert.equal(await tutor.getByText(/先找 tool_request/).count(), 0);
   await contentButton.click();
-  await localContent.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
+  await localContent.getByRole("tab", { name: "学习专区", exact: true }).click();
+  await localContent.getByRole("tabpanel", { name: "学习专区" }).locator(".pack-list li").filter({ hasText: "响应轨迹图" })
     .getByRole("button", { name: "打开知识包" }).click();
   await directRelations.press("Enter");
   await page.getByRole("button", { name: "轨迹阅读 · 包含 → 调用匹配" }).click();

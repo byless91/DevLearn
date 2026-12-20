@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { ActionMenu, useDesktop } from "./ActionMenu";
 import { api, apiBlob, errorMessage } from "./api";
 import type { components } from "./schema";
@@ -10,6 +10,7 @@ export type ZoneSummary = components["schemas"]["ZoneSummary"];
 type Preview = components["schemas"]["PackPreview"];
 const traceCourse = "agent-trace";
 const defaultZone = "agent-development";
+const contentTabs = ["我的课程", "编课草稿", "学习专区", "数据备份"] as const;
 const RESTORE_COMMAND = String.raw`$python = if (Test-Path '.\runtime\python\python.exe') {
   '.\runtime\python\python.exe'
 } else {
@@ -22,6 +23,7 @@ export function LocalContent({
   zones,
   activeZone,
   update,
+  courseProgress,
   openProject,
   openGraph,
   openDraft,
@@ -37,6 +39,7 @@ export function LocalContent({
   zones: ZoneSummary[];
   activeZone: string;
   update: () => Promise<void>;
+  courseProgress: (pack: Pack) => { completed: number; total: number; started: boolean } | undefined;
   openProject: (id: string) => void;
   openGraph: (id: string) => void;
   openDraft: (draft: Draft) => void;
@@ -63,6 +66,7 @@ export function LocalContent({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [draftLoading, setDraftLoading] = useState(true);
   const [draftError, setDraftError] = useState("");
   const [draftNotice, setDraftNotice] = useState("");
   const [draftBusy, setDraftBusy] = useState(false);
@@ -72,6 +76,9 @@ export function LocalContent({
   const [confirmZoneId, setConfirmZoneId] = useState<string>();
   const [zoneDeleteError, setZoneDeleteError] = useState("");
   const [scope, setScope] = useState<"zone" | "all">("zone");
+  const [task, setTask] = useState(0);
+  const taskTabs = useRef<HTMLDivElement>(null);
+  const [publication, setPublication] = useState<"all" | "published" | "draft">("all");
   const [backupConfirmOpen, setBackupConfirmOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState("");
@@ -85,9 +92,11 @@ export function LocalContent({
 
   useEffect(() => {
     let current = true;
+    setDraftLoading(true);
     void api("/author/drafts").then((loaded: Draft[]) => {
       if (current) { setDrafts(loaded); setDraftError(""); }
-    }).catch((cause: Error) => { if (current) setDraftError(cause.message); });
+    }).catch((cause: Error) => { if (current) setDraftError(cause.message); })
+      .finally(() => { if (current) setDraftLoading(false); });
     return () => { current = false; };
   }, [draftReload, draftRetry]);
 
@@ -122,7 +131,10 @@ export function LocalContent({
     try {
       const url = id ? `/author/drafts/${id}${copy ? "/copy" : ""}` : "/author/drafts";
       const payload = id ? (copy ? {} : undefined) : { knowledgePack: activeZone };
-      openDraft(await api(url, payload));
+      const draft: Draft = await api(url, payload);
+      setTask(1);
+      if (!id || copy) setPublication("all");
+      openDraft(draft);
     } catch (cause) {
       setDraftError(cause instanceof Error ? cause.message : "无法打开草稿");
     } finally {
@@ -293,15 +305,32 @@ export function LocalContent({
   const courses = scope === "all"
     ? allCourses
     : allCourses.filter((item) => (item.knowledgePack ?? defaultZone) === activeZone);
-  const filteredDrafts = scope === "all"
+  const scopedDrafts = scope === "all"
     ? drafts
     : drafts.filter((draft) => draft.document.knowledgePack === activeZone);
+  const filteredDrafts = scopedDrafts.filter((draft) =>
+    publication === "all" || Boolean(draft.publishedId) === (publication === "published"));
+  const counts = [courses.length, !drafts.length && (draftLoading || draftError) ? undefined : filteredDrafts.length, zones.length];
   const importedKnowledgeById = new Map(
     packs.filter((item) => item.kind === "knowledge" && !item.builtIn).map((item) => [item.id, item]),
   );
   const activeZoneTitle = zones.find((zone) => zone.id === activeZone)?.title ?? activeZone;
+  const zoneTitle = (id: string | null | undefined) => zones.find((zone) => zone.id === (id ?? defaultZone))?.title;
   const showBundledTrace = (scope === "all" || activeZone === defaultZone)
     && !allCourses.some((course) => course.id === traceCourse);
+
+  function selectTask(next: number) {
+    setTask(next);
+    setConfirmPackId(undefined);
+    setConfirmDraftId(undefined);
+    setConfirmZoneId(undefined);
+    if (!backupBusy) setBackupConfirmOpen(false);
+  }
+
+  function closeRowConfirmation(event: MouseEvent<HTMLButtonElement>, clear: () => void) {
+    event.currentTarget.closest(".course-row")?.querySelector<HTMLElement>("summary")?.focus();
+    clear();
+  }
 
   return (
     <section
@@ -320,10 +349,7 @@ export function LocalContent({
       }}
     >
       <header className="content-page-head">
-        <div>
-          <h1>课程与内容</h1>
-          <p className="content-page-sub">管理学习专区、本机课程与自编阅读课草稿。</p>
-        </div>
+        <h1>课程与内容</h1>
         <div className="content-head-actions">
           <button
             className={desktop && courses.length ? undefined : "primary"}
@@ -424,24 +450,52 @@ export function LocalContent({
         </p>
       )}
 
-      <section className="content-group" aria-label="我的课程">
-        <div className="content-group-head">
-          <div className="content-group-title">
-            <h2>我的课程</h2>
-            <small>{courses.length} 门</small>
-          </div>
-          <div className="content-scope-toggle" role="group" aria-label="课程筛选范围">
-            <button type="button" aria-pressed={scope === "zone"} onClick={() => setScope("zone")}>
-              仅看当前专区（{activeZoneTitle}）
-            </button>
-            <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
-              全部专区
-            </button>
-          </div>
-        </div>
+      <div ref={taskTabs} className="content-task-tabs" role="tablist" aria-label="内容管理"
+        onKeyDown={event => {
+          const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+          const next = offset ? (task + offset + contentTabs.length) % contentTabs.length
+            : event.key === "Home" ? 0 : event.key === "End" ? contentTabs.length - 1 : undefined;
+          if (next === undefined) return;
+          event.preventDefault();
+          selectTask(next);
+          taskTabs.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+        }}>
+        {contentTabs.map((label, index) => (
+          <button key={label} id={`content-tab-${index}`} role="tab" type="button"
+            aria-controls={`content-panel-${index}`} aria-selected={task === index}
+            aria-description={counts[index] === undefined ? undefined : `${counts[index]} 项`}
+            tabIndex={task === index ? 0 : -1} onClick={() => selectTask(index)}>
+            {label}{counts[index] !== undefined && <small aria-hidden="true">{counts[index]}</small>}
+          </button>
+        ))}
+      </div>
+      {task < 2 && <div className="content-filters">
+        <label>专区 <select aria-label="课程与草稿筛选范围" value={scope}
+          onChange={event => {
+            setScope(event.target.value === "all" ? "all" : "zone");
+            setConfirmPackId(undefined);
+            setConfirmDraftId(undefined);
+          }}>
+          <option value="zone">当前专区（{activeZoneTitle}）</option>
+          <option value="all">全部专区</option>
+        </select></label>
+        {task === 1 && <label>发布状态 <select aria-label="草稿发布状态" value={publication}
+          onChange={event => {
+            const next = event.target.value;
+            setPublication(next === "published" || next === "draft" ? next : "all");
+            setConfirmDraftId(undefined);
+          }}>
+          <option value="all">全部状态</option>
+          <option value="draft">未发布</option>
+          <option value="published">已发布</option>
+        </select></label>}
+      </div>}
+
+      <section id="content-panel-0" role="tabpanel" aria-labelledby="content-tab-0"
+        className="content-group" hidden={task !== 0}>
         {courses.length === 0 && !showBundledTrace ? (
           <div className="content-empty-card">
-            <p>当前专区「{activeZoneTitle}」暂无课程，可直接新建阅读课或切换到全部专区查看。</p>
+            <p>{scope === "zone" ? `「${activeZoneTitle}」暂无课程。可切换到全部专区，或导入课程。` : "暂无课程。可导入课程或新建阅读课。"}</p>
           </div>
         ) : (
           <ul className="pack-list content-cards">
@@ -449,6 +503,10 @@ export function LocalContent({
               const confirming = confirmPackId === item.id;
               const badgeKind = item.interactive ? "code" : "reading";
               const badgeLabel = item.interactive ? "代码练习" : item.builtIn ? "内置阅读课" : "阅读课";
+              const progress = courseProgress(item);
+              const action = !progress ? "进入课程" : progress.completed === progress.total ? "复习课程"
+                : progress.started ? "继续学习" : "开始学习";
+              const sourceDraft = drafts.some((draft) => draft.publishedId === item.id);
               return (
                 <li className="course-row content-card" key={item.id}>
                   <div className="content-card-main">
@@ -456,11 +514,14 @@ export function LocalContent({
                       <strong>{item.title}</strong>
                       <span className="content-badge" data-kind={badgeKind}>{badgeLabel}</span>
                     </div>
-                    <small>版本 {item.version} · {item.source}</small>
+                    <small>{[zoneTitle(item.knowledgePack), sourceDraft && "本机发布",
+                      progress && `${progress.completed} / ${progress.total} 章已完成`].filter(Boolean).join(" · ")}</small>
                   </div>
                   <div className="course-row-actions">
-                    <button className="primary" onClick={() => openProject(item.id)}>继续学习</button>
-                    {!item.builtIn && (
+                    <button className="primary" onClick={() => openProject(item.id)}>{action}</button>
+                    <ActionMenu label={item.title + " · 更多操作"}>
+                      <small className="content-menu-meta">版本 {item.version}<br />{item.source}</small>
+                      {!item.builtIn && (
                       <button
                         type="button"
                         className="danger-ghost"
@@ -470,7 +531,8 @@ export function LocalContent({
                       >
                         移除课程
                       </button>
-                    )}
+                      )}
+                    </ActionMenu>
                   </div>
                   {!item.builtIn && confirming && (
                     <div className="inline-confirm" role="group" aria-label="确认移除课程">
@@ -479,7 +541,7 @@ export function LocalContent({
                         <button type="button" className="danger" disabled={busy} onClick={() => void removePack(item)}>
                           确认移除课程
                         </button>
-                        <button type="button" disabled={busy} onClick={() => setConfirmPackId(undefined)}>
+                        <button type="button" disabled={busy} onClick={event => closeRowConfirmation(event, () => setConfirmPackId(undefined))}>
                           取消移除
                         </button>
                       </div>
@@ -508,31 +570,42 @@ export function LocalContent({
         )}
       </section>
 
-      {filteredDrafts.length > 0 && (
-        <section className="content-group" aria-label="阅读课草稿">
-          <div className="content-group-head">
-            <h2>阅读课草稿</h2>
-            <small>{filteredDrafts.length} 份</small>
-          </div>
+        <section id="content-panel-1" role="tabpanel" aria-labelledby="content-tab-1"
+          className="content-group" hidden={task !== 1}>
+          {filteredDrafts.length === 0 ? (draftLoading ? (
+            <p role="status">正在读取草稿…</p>
+          ) : !draftError && (
+            <div className="content-empty-card">
+              <p>{scopedDrafts.length ? "没有符合发布状态的草稿。可调整筛选。" : "暂无草稿。可新建阅读课，或切换专区查看已有草稿。"}</p>
+            </div>
+          )) : (
           <ul className="pack-list content-cards">
             {filteredDrafts.map((draft) => {
               const title = draft.document.title || "未命名阅读课";
               const confirming = confirmDraftId === draft.id;
+              const published = allCourses.find(item => item.id === draft.publishedId);
               return (
                 <li key={draft.id} className="course-row content-card">
                   <div className="content-card-main">
                     <div className="content-card-title-row">
                       <strong>{title}</strong>
                       <span className="content-badge" data-kind={draft.publishedId ? "published" : "draft"}>
-                        {draft.publishedId ? "已发布到本机" : `修订 ${draft.revision}`}
+                        {draft.publishedId ? "已有发布版" : "未发布草稿"}
                       </span>
                     </div>
-                    <small>{draft.document.chapters.length} 章</small>
+                    <small>{zoneTitle(draft.document.knowledgePack)} · {draft.document.chapters.length} 章</small>
                   </div>
                   <div className="course-row-actions">
-                    <button disabled={draftBusy} onClick={() => void editDraft(draft.id, false)}>
+                    <button className="primary" disabled={draftBusy} onClick={() => void editDraft(draft.id, false)}>
                       继续编课
                     </button>
+                    <ActionMenu label={title + " · 更多操作"}>
+                    <small className="content-menu-meta">草稿修订 {draft.revision}</small>
+                    {published && (
+                      <button disabled={draftBusy} onClick={() => openProject(published.id)}>
+                        打开已发布课程
+                      </button>
+                    )}
                     {draft.publishedId && (
                       <button disabled={draftBusy} onClick={() => void editDraft(draft.id, true)}>
                         另存为新课
@@ -547,6 +620,7 @@ export function LocalContent({
                     >
                       删除草稿
                     </button>
+                    </ActionMenu>
                   </div>
                   {confirming && (
                     <div className="inline-confirm" role="group" aria-label="确认删除草稿">
@@ -559,7 +633,7 @@ export function LocalContent({
                         <button type="button" className="danger" disabled={draftBusy} onClick={() => void deleteDraft(draft)}>
                           确认删除草稿
                         </button>
-                        <button type="button" disabled={draftBusy} onClick={() => setConfirmDraftId(undefined)}>
+                        <button type="button" disabled={draftBusy} onClick={event => closeRowConfirmation(event, () => setConfirmDraftId(undefined))}>
                           取消删除
                         </button>
                       </div>
@@ -569,10 +643,11 @@ export function LocalContent({
               );
             })}
           </ul>
+          )}
         </section>
-      )}
 
-      <section className="content-group" aria-label="学习专区列表">
+      <section id="content-panel-2" role="tabpanel" aria-labelledby="content-tab-2"
+        className="content-group" hidden={task !== 2}>
         <div className="content-group-head">
           <div className="content-group-title">
             <h2>学习专区</h2>
@@ -718,7 +793,8 @@ export function LocalContent({
         </ul>
       </section>
 
-      <section className="content-group" aria-label="本机数据备份">
+      <section id="content-panel-3" role="tabpanel" aria-labelledby="content-tab-3"
+        className="content-group" hidden={task !== 3}>
         <div className="content-group-head">
           <div className="content-group-title">
             <h2>本机数据备份</h2>

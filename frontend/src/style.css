@@ -2180,17 +2180,11 @@ summary { color: var(--muted); cursor: pointer; }
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px 18px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
 }
 .content-page-head h1 {
   margin: 0;
   letter-spacing: -.03em;
-}
-.content-page-sub {
-  margin: 4px 0 0;
-  font-size: var(--fs-sm);
-  color: var(--muted);
 }
 .content-head-actions {
   display: flex;
@@ -2227,7 +2221,7 @@ summary { color: var(--muted); cursor: pointer; }
   font-size: var(--fs-md);
 }
 .content-group {
-  margin-top: 24px;
+  margin-top: 12px;
 }
 .content-group-head {
   display: flex;
@@ -2274,19 +2268,14 @@ summary { color: var(--muted); cursor: pointer; }
 }
 .content-cards {
   display: grid;
-  gap: 10px;
 }
 .pack-list li.content-card {
-  padding: 14px 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
 }
 .pack-list li.content-card-bundled {
-  border-style: dashed;
-  background: var(--canvas);
-  box-shadow: none;
+  background: var(--panel-tint);
+  padding-inline: 12px;
 }
 @media (min-width: 851px) {
   .content-page-head h1 { font-size: 32px; }
@@ -2297,14 +2286,6 @@ summary { color: var(--muted); cursor: pointer; }
     box-shadow: none;
   }
   .content-group .course-row-actions .primary { padding-inline: 18px; }
-  .content-group .pack-list li.content-card:has(.action-menu) {
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    padding-inline: 0;
-  }
 }
 .content-card-main {
   min-width: 0;
@@ -4414,14 +4395,67 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   align-items: baseline;
   gap: 8px;
 }
-.content-scope-toggle {
-  display: inline-flex;
+.content-task-tabs {
+  display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 20px;
+  border-bottom: 1px solid var(--line);
 }
-.content-scope-toggle button {
-  padding: 3px 10px;
+.content-task-tabs > button {
+  padding: 8px 2px;
+  margin-bottom: -1px;
+  color: var(--detail);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.content-task-tabs > button:hover:not(:disabled),
+.content-task-tabs > button[aria-selected="true"] {
+  color: var(--accent-strong);
+  background: transparent;
+  border-color: var(--accent);
+}
+.content-task-tabs small {
+  margin-inline-start: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.content-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-block: 12px 8px;
   font-size: var(--fs-xs);
+}
+.content-filters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.content-menu-meta {
+  display: block;
+  padding: 5px 8px;
+  max-width: 26ch;
+  color: var(--detail);
+}
+.rail-recent {
+  display: grid;
+  gap: 5px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding: 12px 10px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rail-recent small, .rail-recent span {
+  color: var(--detail);
+  font-size: var(--fs-xs);
+}
+.rail-recent button {
+  width: fit-content;
+  margin: 4px 0;
 }
 .content-empty-card {
   padding: 16px 18px;
@@ -6600,7 +6634,7 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   .rail-link svg { color: var(--muted); }
   .rail-link[aria-pressed=true] svg { color: var(--accent); }
   .workbench-chapter[data-tab="指导"] {
-    max-width: var(--reading-width);
+    max-width: max(840px, var(--reading-width));
     margin-inline: auto;
     & .lesson-task-bar:empty { display: none; }
     & .lesson-guide { font-size: 15px; line-height: 1.86; max-width: none; }

@@ -199,7 +199,8 @@ try {
   await button(page, "预览导入").press("Enter");
   await button(page, "确认导入").press("Enter");
   await content.getByText("已安装 响应轨迹图", { exact: true }).waitFor();
-  await content.locator(".pack-list li").filter({ hasText: "响应轨迹图" })
+  await content.getByRole("tab", { name: "学习专区", exact: true }).press("Enter");
+  await content.getByRole("tabpanel", { name: "学习专区" }).locator(".pack-list li").filter({ hasText: "响应轨迹图" })
     .getByRole("button", { name: "打开知识包" }).press("Enter");
   await addToolTag(page, "待复习");
 

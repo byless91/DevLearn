@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "./api";
 import { AppHeader } from "./AppHeader";
 import { BindingDialog } from "./BindingDialog";
@@ -200,7 +200,10 @@ export function Workspace() {
   const [contentError, setContentError] = useState("");
   const contentBack = useRef<HTMLButtonElement>(null);
   const contentTrigger = useRef<HTMLButtonElement>(null);
-  const returnFromContentRef = useRef<HashRoute | null>(null);
+  const collapsedContentTrigger = useRef<HTMLButtonElement>(null);
+  const returnFromContentRef = useRef<{ route: HashRoute; title?: string; detail?: string; scroll: number; notes: boolean } | null>(null);
+  const nodeNotesTab = useRef(false);
+  const returnNotesNode = useRef<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceId>("practice-a");
   const [bindings, setBindings] = useState<Binding[]>([]);
   const [bindingForm, showBindingForm] = useState(false);
@@ -299,6 +302,25 @@ export function Workspace() {
   const [layoutResetNotice, setLayoutResetNotice] = useState("");
   const [onboardingDismissed, setOnboardingDismissed] = useState(() => readOnboardingDismissed());
   const lessonMainRef = useRef<HTMLElement>(null);
+  const readingRails = useRef({ left: railCollapsed, right: rightCollapsed });
+  useLayoutEffect(() => {
+    const changed = readingRails.current.left !== railCollapsed || readingRails.current.right !== rightCollapsed;
+    readingRails.current = { left: railCollapsed, right: rightCollapsed };
+    if (!changed || viewportWidth <= 850 || (route.kind !== "node" && (route.kind !== "course" || tab !== "指导"))) return;
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    if (preference.matches) return;
+    const reading = lessonMainRef.current?.querySelector<HTMLElement>(
+      route.kind === "node" ? ".node-study" : ".workbench-chapter",
+    );
+    // Fade the settled column without animating width or disturbing the scroll anchor.
+    const motion = reading?.animate([{ opacity: 0.9 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    const reduceMotion = () => { if (preference.matches) motion?.cancel(); };
+    preference.addEventListener("change", reduceMotion);
+    return () => {
+      preference.removeEventListener("change", reduceMotion);
+      motion?.cancel();
+    };
+  }, [railCollapsed, rightCollapsed, route.kind, tab, viewportWidth]);
   const [resizing, setResizing] = useState<"left" | "right" | null>(null);
   const resizeOrigin = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
   const viewKey = project + "/" + workspace;
@@ -581,9 +603,10 @@ export function Workspace() {
     if (route.kind === "content") {
       const z = resolveZone(route.zoneId);
       setActiveZone(z);
-      setGraphPack(z);
-      writeStoredZone(z);
-      ensureCourseForZone(z);
+      if (!returnFromContentRef.current) {
+        setGraphPack(z);
+        ensureCourseForZone(z);
+      }
       const normalized: HashRoute = { kind: "content", zoneId: z };
       if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
@@ -733,7 +756,11 @@ export function Workspace() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [zoneDialogOpen, zoneBusy]);
-  useEffect(() => { if (contentVisible) contentBack.current?.focus(); }, [contentVisible]);
+  useEffect(() => {
+    if (!contentVisible) return;
+    if (lessonMainRef.current) lessonMainRef.current.scrollTop = 0;
+    contentBack.current?.focus();
+  }, [contentVisible]);
 
   useEffect(() => {
     void api("/workspaces").then(setBindings).catch((error: Error) => setBindingError(error.message));
@@ -982,6 +1009,7 @@ export function Workspace() {
   }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry]);
 
   function openNodeStudy(packId: string, nodeId: string) {
+    returnNotesNode.current = null;
     setFocusNotesRequest(null);
     setPanel("学习");
     navigate({ kind: "node", zoneId: activeZone, packId, nodeId });
@@ -994,29 +1022,51 @@ export function Workspace() {
 
   function openContent() {
     if (routeRef.current.kind !== "content") {
-      returnFromContentRef.current = routeRef.current;
+      const prior = routeRef.current;
+      returnFromContentRef.current = {
+        route: prior,
+        title: prior.kind === "node" ? nodeStudy?.title ?? "知识点学习"
+          : prior.kind === "graph" ? knowledge?.title ?? "知识关系图谱" : course?.title,
+        detail: prior.kind === "course" ? chapter?.title : undefined,
+        scroll: lessonMainRef.current?.scrollTop ?? 0,
+        notes: prior.kind === "node" && nodeNotesTab.current,
+      };
     }
     setPanel("学习");
     navigate({ kind: "content", zoneId: activeZone });
   }
 
   function returnFromContent() {
-    const prev = returnFromContentRef.current;
+    const origin = returnFromContentRef.current;
+    const prev = origin?.route;
     returnFromContentRef.current = null;
-    if (prev && prev.kind === "graph" && prev.zoneId === activeZone) {
-      navigate(prev);
-    } else if (prev && prev.kind === "node" && prev.zoneId === activeZone) {
+    const originalZone = prev && prev.kind !== "author" && zones.some(zone => zone.id === prev.zoneId);
+    const restore = originalZone && prev &&
+      (prev.kind === "node" || prev.kind === "graph" || (prev.kind === "course" && (!prev.project ||
+        packs.some(pack => pack.kind === "project" && pack.id === prev.project))));
+    if (restore) {
+      returnNotesNode.current = prev.kind === "node" && origin?.notes ? prev.packId + "/" + prev.nodeId : null;
       navigate(prev);
     } else {
+      const next = availableCourses.some(item => item.id === project)
+        ? { project, step, tab }
+        : syncZoneCourse(activeZone);
       navigate({
         kind: "course",
         zoneId: activeZone,
-        project,
-        step: project ? step : "",
-        tab,
+        project: next.project,
+        step: next.project ? next.step : "",
+        tab: next.tab,
       });
     }
-    requestAnimationFrame(() => contentTrigger.current?.focus());
+    requestAnimationFrame(() => {
+      if (restore && origin && lessonMainRef.current) lessonMainRef.current.scrollTop = origin.scroll;
+      const trigger = contentTrigger.current;
+      if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
+      else if (collapsedContentTrigger.current?.getClientRects().length)
+        collapsedContentTrigger.current.focus({ preventScroll: true });
+      else lessonMainRef.current?.focus({ preventScroll: true });
+    });
   }
 
   function openAuthor(nextDraft: AuthorDraft) {
@@ -1126,6 +1176,12 @@ export function Workspace() {
   }
 
   function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[]; replace?: boolean }) {
+    if (routeRef.current.kind === "content" && !options?.openGraph) {
+      setActiveZone(nextZoneId);
+      setZoneDraftError("");
+      navigate({ kind: "content", zoneId: nextZoneId }, { replace: options?.replace });
+      return;
+    }
     graphSelfSyncedRef.current = null;
     setGraphTutorOpen(false);
     setActiveZone(nextZoneId);
@@ -1142,8 +1198,6 @@ export function Workspace() {
       setGraphOpened(true);
       setPanel("学习");
       navigate({ kind: "graph", zoneId: nextZoneId }, { replace: options.replace });
-    } else if (routeRef.current.kind === "content") {
-      navigate({ kind: "content", zoneId: nextZoneId }, { replace: options?.replace });
     } else if (routeRef.current.kind === "graph") {
       setGraphOpened(true);
       setPanel("学习");
@@ -1421,6 +1475,20 @@ export function Workspace() {
     setTab("指导");
     setPanel("学习");
     navigate({ kind: "course", zoneId: activeZone, project, step: target.id, tab: "指导" });
+  }
+
+  function courseProgress(pack: Pack) {
+    const target = pack.id === project ? workspace : positions.current.get(pack.id)?.workspace ?? "practice-a";
+    if (target !== "practice-a" && target !== "practice-b" && !bindings.some(item => item.id === target)) return;
+    const view = views[pack.id + "/" + target];
+    if (!view || view.version !== pack.version || !view.lessons.length) return;
+    const states = view.lessons.map(lesson => view.progress[lesson.id]);
+    if (states.some(state => state === undefined)) return;
+    return {
+      completed: states.filter(state => state === "completed").length,
+      total: states.length,
+      started: states.some(state => state === "learning" || state === "completed"),
+    };
   }
 
   function updateProgress(owner: string, target: string, id: string, version: string | null | undefined, next: Progress) {
@@ -1872,6 +1940,10 @@ export function Workspace() {
           </svg>
         </button>
       )}
+      {railCollapsed && !contentVisible && (
+        <button type="button" className="app-header-back" ref={collapsedContentTrigger}
+          onClick={() => requestLeave(openContent)}>课程与内容</button>
+      )}
     </div>
   );
 
@@ -1909,6 +1981,10 @@ export function Workspace() {
             className="rail-link"
             aria-pressed={!graphVisible && !contentVisible && !nodeStudyTarget}
             onClick={() => requestLeave(() => {
+              if (contentVisible) {
+                returnFromContent();
+                return;
+              }
               setPanel("学习");
               navigate({
                 kind: "course",
@@ -1925,14 +2001,22 @@ export function Workspace() {
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
             onClick={() => requestLeave(openContent)}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>课程与内容</button>
         </div>
-        {nodeStudyActive ? (
+        {contentVisible ? (
+          <section className="rail-recent" aria-label="最近学习">
+            <small>最近学习</small>
+            <strong>{returnFromContentRef.current?.title ?? course?.title ?? "暂无课程"}</strong>
+            {(returnFromContentRef.current?.detail ?? (!returnFromContentRef.current ? chapter?.title : undefined))
+              && <span>{returnFromContentRef.current?.detail ?? chapter?.title}</span>}
+            <button type="button" onClick={returnFromContent}>返回学习</button>
+          </section>
+        ) : nodeStudyActive ? (
           <NodeStudyRail
             node={nodeStudy}
             loading={nodeStudyLoading}
             onSelectNeighbor={(nextId) => nodeStudyTarget && requestLeave(() => openNodeStudy(nodeStudyTarget.packId, nextId))}
             onOpenLesson={(id, owner, version) => requestLeave(() => openProject(owner, id, version))}
           />
-        ) : !(graphVisible && !contentVisible) && course && (() => {
+        ) : !graphVisible && course && (() => {
           const completedCount = course.lessons.filter((item) => course.progress[item.id] === "completed").length;
           const totalCount = course.lessons.length;
           const pct = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;
@@ -2023,7 +2107,7 @@ export function Workspace() {
         onPointerCancel={endResize}
         onDoubleClick={() => setRail(RAIL_DEFAULT)}
         onKeyDown={(event) => keyResize("left", event)} />
-      <main ref={lessonMainRef} className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
+      <main ref={lessonMainRef} tabIndex={-1} className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
@@ -2032,6 +2116,7 @@ export function Workspace() {
             zones={zones}
             activeZone={activeZone}
             update={refreshPacks}
+            courseProgress={courseProgress}
             openProject={(id) => openProject(id)}
             openGraph={(id) => showGraph(undefined, id)}
             openDraft={openAuthor}
@@ -2087,6 +2172,8 @@ export function Workspace() {
           <NodeStudyMain
             guard={guard}
             node={nodeStudy}
+            restoreNotes={returnNotesNode.current === nodeStudyPackId + "/" + nodeStudyNodeId}
+            onNotesTabChange={(isNotes) => { nodeNotesTab.current = isNotes; }}
             loading={nodeStudyLoading}
             error={nodeStudyError}
             onRetry={() => setNodeStudyRetry((value) => value + 1)}
@@ -2461,7 +2548,7 @@ export function Workspace() {
         setRetry((value) => value + 1);
         navigate({ kind: "content", zoneId: activeZone });
         void refreshPacks().catch((error: Error) => setContentError(error.message));
-        requestAnimationFrame(() => document.getElementById("new-reading-course")?.focus());
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(".content-task-tabs [aria-selected=true]")?.focus());
       }}
     />}
     <TutorSettingsDialog
