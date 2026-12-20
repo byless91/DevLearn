@@ -1,6 +1,6 @@
 # P33 阅读空间与课程管理
 
-**已批准实施**。基线为 main 的 `bb5a91c`。2026-12-19 用户反馈知识点侧栏收起后正文不变宽，课程与内容页操作指引不清、内容堆叠，随后明确回复“按照你建议的做”。批准桌面端 A–D，保留 [v1.1.0](P32_TASKS.md) 原发布，维护版本另行确认。
+**已交付待复验**。基线为 main 的 `bb5a91c`。2026-12-19 用户反馈知识点侧栏收起后正文不变宽，课程与内容页操作指引不清、内容堆叠，随后明确回复“按照你建议的做”。批准桌面端 A–D，保留 [v1.1.0](P32_TASKS.md) 原发布，维护版本另行确认。
 
 ## 一、依据与取舍
 
@@ -25,3 +25,44 @@
 1. 以生产构建和隔离库记录桌面 1280、1440 及宽屏、Edge 原生 125% 下左右栏四种组合的实际正文宽度和截图。覆盖 Pi SDK 教材、笔记、普通课程、长代码表格、快捷键、焦点、减少动效、无页面横向溢出。
 2. 验证四页签及键盘切换、筛选、空态、同名课程与草稿、已完成 5/5、未知进度、编课返回、导入、移除取消、失败重试、备份与学习位置往返。更新依赖旧文案或旧页面结构的现有回归，保留原业务断言。
 3. 遵守 [AGENTS.md](../AGENTS.md) 离线与端口约定。构建、契约、Node、离线评测、pytest 后严格串行 Edge。交付提交、实际命令、截图、宽度对照、风险与未测项，独立复验后由用户签核。本阶段不打标签、不发布、不替换日常服务。
+
+## 四、执行结果
+
+执行使用 `frontend-design`（`~/.codex/skills/frontend-design/SKILL.md`），按 D-06 保留暖纸白、深青绿、现有字体和焦点样式。
+
+- **A**：知识点标题、简介、教材与笔记和阅读正文共用居中边界。项目读码与参考资源在空间足够时紧随页签。普通课程指导保留 P23 既有的宽白卡，并在收栏时放宽。栏位切换只重排一次，阅读区用 120 ms 淡入反馈，减少动效模式下关闭该反馈。
+- **B/C**：四个任务页签支持方向键、Home 和 End。课程与草稿共用当前／全部专区筛选，草稿另有发布状态筛选。课程从已有、版本吻合且与打开该课相同练习目录的快照计算状态，未知显示「进入课程」。保留草稿与发布课程的关联入口、更多菜单和危险操作确认。
+- **D**：管理页侧栏保留主导航、导师设置和原收栏操作，按进入时的学习路由返回。收栏时从顶栏进入仍可返回。章节、知识点笔记页签和图谱选择随往返恢复。
+
+类型与调用链为 `Workspace` 的 `PackInfo → CourseView`（课程/版本/练习目录匹配）→ `LocalContent.courseProgress` → 课程行动和进度文案。管理页签与筛选是本页状态。返回入口复用 `HashRoute` 与既有侧栏状态；没有新增 API、数据表或运行依赖。
+
+### Pi SDK 教材宽度
+
+同一 Pi SDK 内置教材，按「双栏展开 / 收目录 / 收导师 / 双栏收起」顺序记录 CSS 像素。原生缩放列用 Edge 真实 125%。代码块与正文同宽，阅读列居中，小窗按可用空间缩小。对照来自 P32 签核候选包内与 v1.1.0 同源的静态构建和 P33 生产构建，日志和截图留在 `test-results/p33/`。
+
+| 桌面条件 | v1.1.0 | P33 |
+|---|---|---|
+| 1280px | 630 / 630 / 630 / 630 | 685 / 902 / 920 / 1080 |
+| 1440px | 630 / 630 / 630 / 630 | 760 / 920 / 920 / 1080 |
+| 1920px | 630 / 630 / 630 / 630 | 760 / 920 / 920 / 1080 |
+| 1280px 窗口，原生 125% | 422 / 630 / 630 / 630 | 422 / 639 / 723 / 940 |
+
+### 执行者验证与交接
+
+阅读列提交 `d953fd9`、课程管理与剩余交互提交 `db3f9af` 均已推送 `origin/main`。最终构建入口脚本为 `index-Dw-51xaq.js`。暂存差异已扫查本机路径和凭据。测试使用隔离库、随机本机端口和本机模型桩，Edge 套件在 pytest 完成后串行运行。
+
+| 验证 | 命令与结果 | 本机记录（`test-results/p33/`） |
+|---|---|---|
+| 构建与契约 | `pnpm.cmd build` 通过。运行 `backend/.venv/Scripts/python.exe scripts/export_api.py` 与 `pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check`，契约无差异。 | `build.log`、`contract.log` |
+| 单元与评测 | 按[标准矩阵](ARCHITECTURE.md#62-标准离线测试与评测矩阵)运行 `node --test` 的八个测试文件，55 通过。`node test/eval/run_eval.mjs --offline` 16/16 通过。 | `node.log`、`eval.log` |
+| 后端 | `backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs`，142 通过，2 个显式真实模型用例跳过。 | `pytest.log` |
+| P33 与受影响回归 | 最终生产构建运行 `node test/author_browser.mjs frontend/dist` 加 `--p33`、`--p23`、`--workbench-visual`、`--p28`，以及 `node test/course_browser.mjs frontend/dist`，均通过。普通课程在 1440px、双栏展开时，指导卡和读码操作卡内宽同为 838px。 | `p33-final.log`、`p23-final.log`、`workbench-visual-final.log`、`p28-final.log`、`course-final.log` |
+| 已完成的关联回归 | 此阶段前一构建另外通过 `--p21-c --desktop`、`--p21-d`、`--p22`、`--p26`、`--p27`、`--p30`、`--p31`、`--p32`、`--assistant`、`--visual`。 | 同名日志 |
+
+定向验收确认 Mini Agent 的 0/5、部分完成、5/5 和未缓存课程分别显示「开始学习」「继续学习」「复习课程」和「进入课程」。复习保持 5/5，切换列表筛选不会逐门请求进度。键盘切换页签、发布状态筛选、取消移除后焦点返回、草稿读取 503 后重试通过。管理页切换专区后可以返回原课程的未保存代码，收栏时可从顶栏进入并返回。知识点笔记页签和图谱路由也完成往返验证。
+
+同一生产构建补跑 `node test/author_browser.mjs frontend/dist --p33`。长教材测试把长代码块置于正文中段，分别在减少动效及正常动效设置下收栏，同一代码块始终在视口内。实测减少动效时没有播放，正常时只对阅读区透明度做 120 ms 动画。浏览器原生横向滚动仍可查看长代码，页面无横向溢出。见 `reading-anchor.log` 和 `reading-anchor/reading-wide-content.png`。
+
+截图包括 `before/1440-both-closed.png`、`p33-final/1440-both-closed.png`、`p33-final/native125-both-closed.png`、`p33-final/reading-notes-1920.png`、`p33-final/courses-1440.png`、`p33-final/drafts-1440.png`、`p33-final/catalog-recent-study.png`。前后测量原始数据为 `before/reading-widths.json` 和 `p33-final/reading-widths.json`。
+
+课程列表使用当前窗口已加载的课内进度，其他窗口的进度更新须等相应课内快照刷新。常规回归跳过 `test/test_launcher.py`、`test/browser.mjs` 和 `test/launcher_browser.mjs`，未对日常 8765、移动端或真实外部模型做专项验证。v1.1.0 发布保持现状，等待独立复验与用户签核。

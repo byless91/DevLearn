@@ -5350,8 +5350,9 @@ async function verifyP33(service) {
   const nodePath = "/knowledge/nodes/agent-development/pi";
   const node = await (await req.get(service.base + "/api" + nodePath)).json();
   const wide = "宽内容".repeat(110);
+  const trailingProse = Array.from({ length: 12 }, () => "后续阅读段落，供检查收栏时的正文阅读位置。".repeat(8)).join("\n\n");
   await call(nodePath, { target: "material", revision: node.revision,
-    markdown: node.markdown + "\n\n```text\n" + wide + "\n```\n\n| 标记 | 样例 |\n|---|---|\n| 内容 | " + wide + " |",
+    markdown: node.markdown + "\n\n```text\n" + wide + "\n```\n\n| 标记 | 样例 |\n|---|---|\n| 内容 | " + wide + " |\n\n" + trailingProse,
   }, "PUT");
   await call(nodePath + "/append", { markdown: "P33 本机笔记" });
   await page.reload();
@@ -5366,20 +5367,24 @@ async function verifyP33(service) {
     };
   });
   await readingAnchor.evaluate(el => el.scrollIntoView({ block: "center" }));
-  const oldScroll = await page.locator("main.lesson").evaluate(el => el.scrollTop);
+  const main = page.locator("main.lesson");
+  assert.ok(await main.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight > 100));
+  const anchorIsVisible = () => readingAnchor.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const pane = el.closest("main").getBoundingClientRect();
+    return bounds.bottom > pane.top && bounds.top < pane.bottom;
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.keyboard.press("Alt+BracketLeft");
   assert.equal(await page.locator(".node-study").getAttribute("data-p33-motion"), "");
+  assert.ok(await anchorIsVisible(), "Reduced motion fold left the reading anchor off screen");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.keyboard.press("Alt+BracketRight");
   const motion = JSON.parse(await page.locator(".node-study").getAttribute("data-p33-motion"));
   assert.deepEqual(motion, { frames: [{ opacity: 0.9 }, { opacity: 1 }], duration: 120 });
-  assert.ok(await page.locator("main.lesson").evaluate(el => el.scrollTop) > 0 && oldScroll > 0);
-  assert.ok(await readingAnchor.evaluate(el => {
-    const bounds = el.getBoundingClientRect();
-    const pane = el.closest("main").getBoundingClientRect();
-    return el.scrollWidth > el.clientWidth && bounds.bottom > pane.top && bounds.top < pane.bottom;
-  }));
+  assert.ok(await main.evaluate(el => el.scrollTop > 0));
+  assert.ok(await anchorIsVisible(), "Folding with motion left the reading anchor off screen");
+  assert.ok(await readingAnchor.evaluate(el => el.scrollWidth > el.clientWidth));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(screenshots, "reading-wide-content.png") });
   const notes = page.getByRole("tab", { name: "我的笔记", exact: true });
