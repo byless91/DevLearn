@@ -87,6 +87,7 @@
 | P30 体验减法、界面收口与产品边界固化 | 用户已签核 | [P30 验收与签核](docs/P30_TASKS.md) |
 | P31 Python 执行安全、必要整理与候选包 | 用户已签核 | [P31 验收与签核](docs/P31_TASKS.md) |
 | P32 读码隐私、试跑结果、便携恢复与首问性能 | 用户已签核 | [P32 签核与正式发布记录](docs/P32_TASKS.md) |
-| P33 阅读空间与课程管理 | 已复验待用户签核 | [P33 补充修订与验收](docs/P33_TASKS.md) |
+| P33 阅读空间与课程管理 | 用户已签核 | [P33 补充修订与签核](docs/P33_TASKS.md) |
+| P34 知识点自检与导师表达 | 方案待批准 | [P34 方案与验收](docs/P34_TASKS.md) |
 
-**当前活跃阶段为 P33（含补充修订，已复验待用户签核）**。保留已发布的 [v1.1.0](https://github.com/byless91/DevLearn/releases/tag/v1.1.0)，维护版本另行确认。
+**当前活跃阶段为 P34（方案待批准）**。保留已发布的 [v1.1.0](https://github.com/byless91/DevLearn/releases/tag/v1.1.0)，维护版本另行确认。
