@@ -90,4 +90,4 @@
 | P33 阅读空间与课程管理 | 用户已签核 | [P33 补充修订与签核](docs/P33_TASKS.md) |
 | P34 知识点自检与导师表达 | 已复验待用户签核 | [P34 方案与验收](docs/P34_TASKS.md) |
 
-**当前活跃阶段为 P34（A/B 均已交付并通过独立离线复验，待用户签核或单独授权小规模真实模型抽检）**。保留已发布的 [v1.1.0](https://github.com/byless91/DevLearn/releases/tag/v1.1.0)，维护版本另行确认。
+**当前活跃阶段为 P34（含补充修订 P34-R1–R5 均已交付并通过独立离线复验，待用户签核；真实模型抽检受本机 TUN Fake-IP 拦截待确认是否复跑）**。保留已发布的 [v1.1.0](https://github.com/byless91/DevLearn/releases/tag/v1.1.0)，维护版本另行确认。

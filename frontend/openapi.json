@@ -7664,6 +7664,26 @@
           "materialDigest": {
             "type": "string",
             "title": "Materialdigest"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "insufficient"
+            ],
+            "title": "Status",
+            "default": "ready"
+          },
+          "providerKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providerkey"
           }
         },
         "additionalProperties": false,
@@ -8653,6 +8673,11 @@
             "type": "string",
             "title": "Providerlabel",
             "default": "DoCode"
+          },
+          "providerIdentity": {
+            "type": "string",
+            "title": "Provideridentity",
+            "default": ""
           },
           "presets": {
             "items": {

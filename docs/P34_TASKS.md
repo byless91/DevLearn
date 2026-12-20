@@ -1,6 +1,6 @@
 # P34 知识点自检与导师表达
 
-**已复验待用户签核**。2026-12-20，起点为 `main` 的 `d85551b`（衔接原规划基线 `06e0795`）。用户已签核 [P33](P33_TASKS.md)，并于 2026-12-20 明确批准启动 P34（含第六节补充确认的 3 项执行细节），分两次交付：先 P34-A，再 P34-B。目标是让学习者能独立尝试一道题，知道自己的理解差在哪里，并在窄栏里一眼找到导师回答的重点。沿用 [D-05、D-06、D-08、D-09、D-11](DECISIONS.md)。
+**已复验待用户签核**（含补充修订 P34-R1–R5，见第八节）。2026-12-20，起点为 `main` 的 `d85551b`（衔接原规划基线 `06e0795`）。用户已签核 [P33](P33_TASKS.md)，并于 2026-12-20 明确批准启动 P34（含第六节补充确认的 3 项执行细节），分两次交付：先 P34-A，再 P34-B。目标是让学习者能独立尝试一道题，知道自己的理解差在哪里，并在窄栏里一眼找到导师回答的重点。沿用 [D-05、D-06、D-08、D-09、D-11](DECISIONS.md)。
 
 ## 一、调研与取舍
 
@@ -98,3 +98,33 @@ P34-A 与 P34-B 均由独立执行子代理分批落地，主会话按 [AGENTS.m
 - **常规未测项**：按 [AGENTS.md](../AGENTS.md) 隔离 `127.0.0.1:8765` 日常运行实例，跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；未做移动端专项验收；未打新版本标签或发布维护包。
 - **真实模型可读性说明**：上述全部验证均在 100% 离线及本机 `127.0.0.1` OpenAI 兼容桩下完成，证明协议、上下文隔离、提示词后置顺序、交互与回归闭环正确，但**尚未执行外部真实模型抽检**（按第五节第 4 条，若需对真实模型做改前/改后可读性与自检反馈抽样对比，须另获用户明确单独授权）。
 - **独立复核建议**：**建议签核 P34（A + B）**，或先授权一次小规模真实模型对照抽检后再签核。
+
+## 八、独立评审补充修订（P34-R1–R5，2026-12-20）
+
+2026-12-20 另一独立会话基于 `e2d0335` 复核并复现了 3 项边界缺陷与 2 项体验问题；用户已明确批准按以下 5 项实施 **P34 补充修订**（起点 `e2d0335`，零新表、零新路由、零新增运行依赖），并**单独授权**在离线复验通过后执行一次小规模真实模型对照抽检（结果仅留本机脱敏目录 `test-results/p34-live/`，不入库）。
+
+| 编号 | 修订内容与可观察验收条件 |
+|---|---|
+| **P34-R1** | **隔离不同调用模式与模型服务商的自检作答**：后端校验自检题源及上一轮作答必须与当前 `mode` 及服务商（含自定义端点身份）一致，不一致返回 `409` 且绝不跨模式/服务商附带 `previousAnswer` / `previousFeedback`；前端切换调用方式或服务商后自动使旧自检失效，**保留用户未提交草稿**并提示「重新出题 / 退出自检」。 |
+| **P34-R2** | **区分有效题目与教材依据不足**：`SelfCheckMeta` 新增可选 `status: "ready" \| "insufficient"`（默认 `"ready"` 兼容历史记录）。出题提示词约定依据不足时以 `[教材依据不足]` 开头，后端完成态识别该标记及明确“教材缺少/不足以出题”句式并记为 `insufficient`，后续作答/讲解请求拒绝 `422`；前端进入独立「依据不足」态（仅显示原因与「补充教材 / 返回提问」，不显示作答框与「看讲解」），刷新后不恢复作答态。 |
+| **P34-R3** | **保护未提交的自检作答草稿**：提交等待期间禁用自检输入框，仅在提交成功且草稿未变时清空；存在未提交草稿时点击「再出一道」弹出紧凑行内确认（「当前作答尚未提交，确定换题吗？」+「确认换题 / 继续编辑」），无草稿时直接换题零摩擦。 |
+| **P34-R4** | **换题避免重复考察**：`ask` 仅从同范围/同会话代次/同教材摘要/同模式与服务商历史补带最近 1 道有效题目（`previousQuestion`）与轮次计数，引导真实模型切换考察角度（机制理解 / 条件变化预测 / 误区辨别）；离线演示在 3 套精简模板间轮换。 |
+| **P34-R5** | **消除表达规则冲突并精简离线自检文案**：公共表达规范仅守底线（优先级边界、首句可独立理解、简单问题不凑字数、证据不足不猜测、尊重当轮要求）；`plain` / `concise` / `deep` 各自独立定义深度与结构（消除 `concise` 强制要点与简单问题一句结束、`deep` 与 `direct`“明确要求才展开”的冲突）；同步精简离线自检演示模板文案。 |
+
+### 8.1 补充修订交付与独立复验结果（2026-12-20）
+
+- **改动摘要（零新表、零新路由、零新增运行依赖，`guided-hints 1.1.0` 与会话哈希不变）**：
+  - **R1**：[tutor_settings.py](../backend/app/tutor_settings.py) 新增无密钥端点标识 `provider_identity_key`（`"simulated"` 或 `"real:<provider>:<url_hash12>"`）并暴露于 `TutorSettings.providerIdentity`；[contracts.py](../backend/app/contracts.py) 在 `SelfCheckMeta` 增补可选 `status` 与 `providerKey`；[runs.py](../backend/app/runs.py) 强制校验题源及上一轮作答与当前 `mode + providerKey` 一致（不一致返 `409` 且绝不跨模式/服务商附带历史作答）；[selfCheck.ts](../frontend/src/selfCheck.ts) 与 [Tutor.tsx](../frontend/src/Tutor.tsx) 在切换调用模式/服务商时进入 `expired (reason="mode")` 态并保留未提交草稿预览。
+  - **R2**：[agent/src/session.ts](../agent/src/session.ts) 出题规则约定依据不足以 `[教材依据不足]` 开头；[runs.py](../backend/app/runs.py) 新增 `is_insufficient_self_check_question` 在完成态标记 `status="insufficient"` 并对后续作答/讲解返 `422`；[selfCheck.ts](../frontend/src/selfCheck.ts) / [Tutor.tsx](../frontend/src/Tutor.tsx) / [TutorThread.tsx](../frontend/src/TutorThread.tsx) 进入独立「依据不足」态（仅提供「补充教材 / 返回提问」，隐藏作答框与「看讲解」，刷新不恢复作答态，徽标显示「依据不足」）。
+  - **R3**：[Tutor.tsx](../frontend/src/Tutor.tsx) 提交期间禁用自检作答框，且仅在草稿未变化时清空；存在未提交草稿点击「再出一道 / 重新出题」时展示紧凑行内确认（`确认换题 / 继续编辑`），无草稿时零摩擦直接换题。
+  - **R4**：[runs.py](../backend/app/runs.py) `ask` 从同范围/代次/教材摘要/模式服务商历史提取最近 1 道有效题目 `previousQuestion` 与轮次 `askIndex`；[agent/src/session.ts](../agent/src/session.ts) 引导真实模型在机制理解/条件变化预测/误区辨别间轮换角度，离线模板按 3 套精简模板轮换。
+  - **R5**：[agent/src/session.ts](../agent/src/session.ts) 消除公共规则与 `concise` / `deep` / `direct` 之间的条款冲突并精简离线自检演示文案。
+- **独立离线复验结果（100% 离线）**：
+  - `pnpm.cmd build`、`backend\.venv\Scripts\python.exe scripts/export_api.py`、`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` → **全部通过**。
+  - 8 个 Node 测试文件 → **60/60 通过**；`node test/eval/run_eval.mjs` → **16/16 通过**。
+  - `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs` → **146 passed, 2 skipped, 0 failed**（含针对 R1 跨模式/跨端点 `409` 防泄漏、R2 自然语言及标记识别 `insufficient` 拒答 `422`、R4 换题附带 `previousQuestion` 与离线 3 模板轮换的专项复现用例）。
+  - 隔离端口串行 Edge：`--p34-a`（含 R1–R4 端到端复现）、`--p34-b`、`--p30`、`--p22` → **全部通过**，1440 / 1280 / 原生 125% 缩放与截图核对通过。
+  - 文档相对链接校验通过；暂存差异隐私扫描 0 命中。
+- **经授权小规模真实模型抽检阻塞说明**：
+  - 按用户授权尝试在隔离临时目录通过官方链路调用本机已配置的 `do-code / deepseek-v4.1-flash` 时，本机 DNS 将目标域名解析为 `198.18.0.98`（代理 TUN Fake-IP 段 `198.18.0.0/15`），被 DevLearn 自身 SSRF 防护策略（`nonPublicV4`）按设计拦截为 `provider_network`；同时本机 `127.0.0.1:11434`（Ollama）未运行。为严守安全边界未做绕过，**外部真实模型抽检暂未完成**（关闭 TUN Fake-IP 或将模型域名加入直连/Bypass 后即可复跑）。
+- **独立复核建议**：R1–R5 五项评审问题均已闭环并通过离线全矩阵与 Edge 复现验证，**建议签核 P34**（或调整代理 Fake-IP 后补跑真实模型抽检再签核）。

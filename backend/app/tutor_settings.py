@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import ctypes
+import hashlib
 import ipaddress
 import json
 import os
@@ -303,6 +304,24 @@ def credential_id(provider: str, url: str) -> str:
     return provider + "|" + validate_provider_base_url(url)[0]
 
 
+def provider_identity_key(
+    mode: Literal["simulated", "real"],
+    provider: str | None = None,
+    base_url: str | None = None,
+) -> str:
+    """Return a non-secret deterministic identity for the active call mode and provider endpoint."""
+    if mode != "real":
+        return "simulated"
+    normalized_url = (base_url or "").strip()
+    if normalized_url:
+        try:
+            normalized_url = validate_provider_base_url(normalized_url)[0]
+        except ProviderSSRFError:
+            pass
+    digest = hashlib.sha256(normalized_url.lower().encode("utf-8")).hexdigest()[:12]
+    return f"real:{provider or ''}:{digest}"
+
+
 def resolve_credential(manager, provider: ProviderId, base_url: str, override_key=None,
                        saved=None) -> tuple[str | None, CredentialSource]:
     url, local = validate_provider_base_url(base_url)
@@ -405,6 +424,7 @@ class TutorSettings(BaseModel):
     credentialSource: CredentialSource = "none"
     provider: ProviderId = "do-code"
     providerLabel: str = "DoCode"
+    providerIdentity: str = ""
     presets: list[ProviderPreset]
     models: list[ModelStatus]
     skill: SkillInfo
@@ -474,6 +494,7 @@ def view(manager) -> TutorSettings:
         credentialSource=source,
         provider=prefs.provider,
         providerLabel=preset["label"],
+        providerIdentity=provider_identity_key("real", prefs.provider, prefs.baseUrl),
         presets=[ProviderPreset(**item) for item in PRESETS],
         models=[ModelStatus(id=model) for model in suggested],
         skill=SkillInfo(**SKILL),

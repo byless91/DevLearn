@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import sqlite3
 import time
 import uuid
@@ -31,7 +32,7 @@ from .project_sources import (
     is_skipped_project_path,
     load_project_digest,
 )
-from .tutor_settings import SKILL, resolve_credential, preferences, provider_config_for
+from .tutor_settings import SKILL, provider_identity_key, resolve_credential, preferences, provider_config_for
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -186,12 +187,50 @@ MAX_LEARNER_CONTEXT_CHARS = 400
 MAX_DYNAMIC_CONTEXT_CHARS = 8000
 MAX_SELF_CHECK_QUESTION_CHARS = 1500
 MAX_SELF_CHECK_PRIOR_CHARS = 800
+MAX_SELF_CHECK_PREV_QUESTION_CHARS = 600
 NODE_CHECK_ACTIONS = ("node_check_ask", "node_check_answer", "node_check_explain")
 SELF_CHECK_ACTION_MAP: dict[str, Literal["ask", "answer", "explain"]] = {
     "node_check_ask": "ask",
     "node_check_answer": "answer",
     "node_check_explain": "explain",
 }
+_SELF_CHECK_INSUFFICIENT_TAG_RE = re.compile(r"^[\[【]\s*教材依据不足\s*[\]】]")
+_SELF_CHECK_INSUFFICIENT_LEAD_RE = re.compile(
+    r"^(?:当前|现有|已保存|该知识点(?:的)?)?教材(?:内容|正文)?(?:确实)?(?:缺少|不足以|不够|没有|无法)[^。！？\n]{0,48}(?:依据|出题|机制|支撑|判断|题目)"
+)
+_SELF_CHECK_INSUFFICIENT_REFUSAL_RE = re.compile(
+    r"(?:请先补充教材|补充教材后再|无法(?:设计|生成|提出|出)[^。！？\n]{0,16}(?:自检题|题目|机制题)|缺少[^。！？\n]{0,24}(?:出题依据|机制依据|判断依据))"
+)
+
+
+def is_insufficient_self_check_question(text: str) -> bool:
+    """Detect when a self-check ask turn returned no valid question due to insufficient material."""
+    trimmed = text.strip() if isinstance(text, str) else ""
+    if not trimmed:
+        return True
+    cleaned = trimmed.lstrip("*_#>` \t\r\n")
+    if not cleaned:
+        return True
+    if _SELF_CHECK_INSUFFICIENT_TAG_RE.match(cleaned):
+        return True
+    if _SELF_CHECK_INSUFFICIENT_LEAD_RE.search(cleaned):
+        return True
+    if "？" not in cleaned and "?" not in cleaned and _SELF_CHECK_INSUFFICIENT_REFUSAL_RE.search(cleaned):
+        return True
+    return False
+
+
+def _run_self_check_provider_key(archived: dict) -> str:
+    sc = archived.get("selfCheck")
+    if isinstance(sc, dict):
+        pk = sc.get("providerKey")
+        if isinstance(pk, str) and pk:
+            return pk
+    if archived.get("mode") == "simulated":
+        return "simulated"
+    execution = archived.get("execution")
+    provider = execution.get("provider") if isinstance(execution, dict) else None
+    return f"real:{provider or ''}"
 _BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
 _LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
 
@@ -809,6 +848,17 @@ class Manager:
             elif run.timed_out and event["type"] in TERMINAL:
                 run.record("failed", {"reason": "model_timeout"})
             else:
+                if (
+                    event["type"] == "completed"
+                    and not run.author_kind
+                    and isinstance(run.self_check, dict)
+                    and run.self_check.get("action") == "ask"
+                ):
+                    run.self_check["status"] = (
+                        "insufficient"
+                        if is_insufficient_self_check_question(run.text)
+                        else "ready"
+                    )
                 run.record(event["type"], event["payload"])
             if run.status in TERMINAL:
                 self.active = None
@@ -1134,10 +1184,38 @@ class Manager:
         canonical_scope: str,
         session_epoch: int,
         current_material_digest: str,
+        current_provider_key: str,
     ) -> dict:
         action = SELF_CHECK_ACTION_MAP[body.coachAction]
         if action == "ask":
-            return {"action": "ask"}
+            recent_turns = self.history.turns_for_scope(
+                canonical_scope, session_epoch, limit=30
+            )
+            matching_asks = [
+                turn
+                for turn in recent_turns
+                if (
+                    isinstance(turn, dict)
+                    and turn.get("status") == "completed"
+                    and turn.get("mode") == body.mode
+                    and _run_self_check_provider_key(turn) == current_provider_key
+                    and isinstance(turn.get("text"), str)
+                    and turn["text"].strip()
+                    and isinstance(turn.get("selfCheck"), dict)
+                    and turn["selfCheck"].get("action") == "ask"
+                    and turn["selfCheck"].get("status", "ready") != "insufficient"
+                    and turn["selfCheck"].get("materialDigest") == current_material_digest
+                )
+            ]
+            ask_payload: dict = {
+                "action": "ask",
+                "askIndex": len(matching_asks),
+            }
+            if matching_asks:
+                ask_payload["previousQuestion"] = _trim_text_to_budget(
+                    matching_asks[-1]["text"].strip(), MAX_SELF_CHECK_PREV_QUESTION_CHARS
+                )
+            return ask_payload
         question_run_id = body.selfCheckQuestionRunId
         archived = self.history.get(question_run_id) if question_run_id else None
         q_meta = archived.get("selfCheck") if isinstance(archived, dict) else None
@@ -1162,6 +1240,13 @@ class Manager:
             or q_node.get("nodeId") != node_brief["nodeId"]
         ):
             raise HTTPException(422, "找不到对应的有效自检题，请重新出题")
+        if q_meta.get("status") == "insufficient":
+            raise HTTPException(422, "该次出题因教材依据不足未生成有效题目，请补充教材后重新出题")
+        if (
+            archived.get("mode") != body.mode
+            or _run_self_check_provider_key(archived) != current_provider_key
+        ):
+            raise HTTPException(409, "当前调用方式或模型服务商已变更，原自检题不跨模式沿用，请重新出题")
         if q_meta.get("materialDigest") != current_material_digest:
             raise HTTPException(409, "知识点教材已更新，原自检题已过期，请重新出题")
         payload: dict = {
@@ -1179,6 +1264,8 @@ class Manager:
                 if (
                     isinstance(turn, dict)
                     and turn.get("status") == "completed"
+                    and turn.get("mode") == body.mode
+                    and _run_self_check_provider_key(turn) == current_provider_key
                     and isinstance(t_meta, dict)
                     and t_meta.get("action") == "answer"
                     and t_meta.get("questionRunId") == question_run_id
@@ -1479,6 +1566,12 @@ class Manager:
                     ),
                 }
                 question = body.question
+            selected = preferences(self.history.db)
+            current_provider_key = provider_identity_key(
+                body.mode,
+                selected.provider if body.mode == "real" else None,
+                selected.baseUrl if body.mode == "real" else None,
+            )
             loaded_digest = None
             self_check_context = None
             self_check_material_digest = None
@@ -1500,7 +1593,12 @@ class Manager:
                     node_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
                     node_epoch = self.history.session_epoch(node_scope)
                     self_check_context = self._resolve_self_check_context(
-                        body, node_brief, node_scope, node_epoch, self_check_material_digest
+                        body,
+                        node_brief,
+                        node_scope,
+                        node_epoch,
+                        self_check_material_digest,
+                        current_provider_key,
                     )
                     node_context = {
                         **node_brief,
@@ -1589,6 +1687,8 @@ class Manager:
                         run.id if body.coachAction == "node_check_ask" else body.selfCheckQuestionRunId
                     ),
                     "materialDigest": self_check_material_digest,
+                    "status": "ready",
+                    "providerKey": current_provider_key,
                 }
             if loaded_digest and not is_node_check:
                 digest_view = loaded_digest[0]
@@ -1598,7 +1698,6 @@ class Manager:
                     "fileCount": len(digest_view.files),
                     "totalBytes": digest_view.totalBytes,
                 }
-            selected = preferences(self.history.db)
             model_id = selected.modelId if body.mode == "real" else None
             provider_config = provider_config_for(selected) if body.mode == "real" else None
             guided = (

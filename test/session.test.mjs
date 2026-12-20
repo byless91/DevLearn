@@ -2391,7 +2391,7 @@ test("P34-A: self-check prompts strictly isolate node material, support prior at
     assert.ok(out.includes("[离线演示模板]"));
     assert.ok(out.includes("导师设置"));
   }
-  assert.ok(offlineAnswer.includes("无法对你的具体回答做个性化正误评价"));
+  assert.ok(offlineAnswer.includes("无法做个性化正误评价"));
   assert.ok(offlineExplain.includes("不会自动标记「已学」"));
 });
 
@@ -2586,7 +2586,7 @@ test("P34-B: buildDynamicSystemPrompt injects unified expression rules & presets
       );
       assert.ok(sys.includes("优先级边界"), "Must declare strict priority boundary");
       assert.ok(sys.includes("首句争取可独立理解"), "Must include narrow-sidebar first-sentence rule");
-      assert.ok(sys.includes("简单问题一句就能结束"), "Must include short-answer rule");
+      assert.ok(sys.includes("简单问题一句话能答清就直接结束"), "Must include short-answer rule");
       assert.ok(!sys.includes("核心原理、关键边界与排查结论，并给出简短可直接对照的代码示例或核对清单"));
       promptsByPreset[preset ?? "default"] = sys;
     }
@@ -2680,4 +2680,96 @@ test("P34-B: buildDynamicSystemPrompt injects unified expression rules & presets
   });
   assert.equal(s1.getSessionId(), s2.getSessionId());
   assert.equal(buildExpressionGuidance({ expressionStyle: "invalid" }).includes(EXPRESSION_STYLE_POLICIES.plain), true);
+});
+
+test("P34-R2/R4/R5: self-check insufficient tag, non-repeat ask rotation, and conflict-free expression presets", () => {
+  const nodeContext = {
+    packId: "agent-development",
+    packTitle: "Agent 开发",
+    nodeId: "loop",
+    title: "Agent Loop",
+    type: "pattern",
+    summary: "循环执行工具并将结果回填消息列表。",
+    markdown: "每轮收到工具请求后执行工具并把结果写回消息列表，直到模型给出最终答复或达到轮次上限。",
+  };
+  const baseCmd = {
+    v: 1,
+    type: "start",
+    runId: "p34-r-1",
+    requestId: "req-p34-r-1",
+    mode: "real",
+    exercise: false,
+    question: "",
+    nodeContext,
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      objective: "Agent Loop",
+      file: "",
+      selection: "",
+      version: 1,
+    },
+  };
+
+  // R2: ask prompt mandates [教材依据不足] prefix when saved material lacks basis
+  const firstAskSys = buildSelfCheckSystemPrompt({
+    ...baseCmd,
+    coachAction: "node_check_ask",
+    selfCheckContext: { action: "ask" },
+  });
+  assert.ok(firstAskSys.includes("[教材依据不足]"));
+  assert.ok(!firstAskSys.includes("<self_check_context>\n"));
+  assert.ok(!firstAskSys.includes("</self_check_context>"));
+
+  // R4: ask with previousQuestion injects <self_check_context> & angle-rotation instruction
+  const repeatAskSys = buildSelfCheckSystemPrompt({
+    ...baseCmd,
+    coachAction: "node_check_ask",
+    selfCheckContext: {
+      action: "ask",
+      previousQuestion: "如果工具返回结果没有写回消息列表，下一轮会发生什么？",
+      askIndex: 1,
+    },
+  });
+  assert.ok(repeatAskSys.includes("<self_check_context>\n"));
+  assert.ok(repeatAskSys.includes("</self_check_context>"));
+  assert.ok(repeatAskSys.includes("previousQuestion"));
+  assert.ok(repeatAskSys.includes("如果工具返回结果没有写回消息列表，下一轮会发生什么？"));
+  assert.ok(repeatAskSys.includes("严禁重复相同情境或同类问法"));
+
+  // R4 + R5: offline ask rotates across 3 distinct concise templates and wraps cleanly
+  const ask0 = simulateNodeSelfCheck(nodeContext, { action: "ask", askIndex: 0 }).join("");
+  const ask1 = simulateNodeSelfCheck(nodeContext, { action: "ask", askIndex: 1 }).join("");
+  const ask2 = simulateNodeSelfCheck(nodeContext, { action: "ask", askIndex: 2 }).join("");
+  const ask3 = simulateNodeSelfCheck(nodeContext, { action: "ask", askIndex: 3 }).join("");
+  assert.equal(new Set([ask0, ask1, ask2]).size, 3, "Offline ask must rotate across 3 distinct templates");
+  assert.equal(ask3, ask0, "Offline ask rotation should wrap cleanly on askIndex=3");
+  for (const out of [
+    ask0,
+    ask1,
+    ask2,
+    simulateNodeSelfCheck(nodeContext, { action: "answer" }, "我的思路").join(""),
+    simulateNodeSelfCheck(nodeContext, { action: "explain" }).join(""),
+  ]) {
+    assert.ok(out.includes("[离线演示模板]"));
+    assert.ok(out.includes("导师设置"));
+    assert.ok(out.length < 240, `Expected concise offline self-check copy (<240 chars), got ${out.length}`);
+  }
+
+  // R5: zero conflict between commonExpressionPolicy, concise/deep presets, and direct mode
+  const deepDirect = buildExpressionGuidance({ expressionStyle: "deep", teachingStyle: "direct" });
+  assert.ok(deepDirect.includes("主动展开底层机理"));
+  assert.ok(!deepDirect.includes("仅在学习者明确要求详细时再展开"));
+  assert.ok(!deepDirect.includes("按需只选一个示例或边界"));
+  assert.ok(deepDirect.includes("篇幅与深度严格按上方「表达偏好」与当轮要求控制"));
+
+  const conciseDirect = buildExpressionGuidance({ expressionStyle: "concise", teachingStyle: "direct" });
+  assert.ok(conciseDirect.includes("简单问题 1–2 句直给核心结论"));
+  assert.ok(conciseDirect.includes("确有多个并列事实或检查项时再列最多 2–3 条短要点"));
+  assert.ok(!conciseDirect.includes("再用 2–3 条短要点列出关键事实或检查项"));
+
+  const plainGuided = buildExpressionGuidance({ expressionStyle: "plain", teachingStyle: "guided" });
+  assert.ok(plainGuided.includes("默认 1–3 短段"));
+  assert.ok(!plainGuided.includes("本轮为直接讲解"));
 });

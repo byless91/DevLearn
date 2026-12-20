@@ -155,6 +155,8 @@ class SelfCheckMeta(BaseModel):
     action: Literal["ask", "answer", "explain"]
     questionRunId: str
     materialDigest: str
+    status: Literal["ready", "insufficient"] = "ready"
+    providerKey: str | None = None
 
 
 class State(BaseModel):

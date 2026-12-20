@@ -55,6 +55,8 @@ export interface SelfCheckContext {
   questionText?: string;
   previousAnswer?: string;
   previousFeedback?: string;
+  previousQuestion?: string;
+  askIndex?: number;
 }
 
 export interface GraphContext {

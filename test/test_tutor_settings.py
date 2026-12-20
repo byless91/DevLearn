@@ -848,6 +848,11 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
             assert saved_concise.status_code == 200, saved_concise.text
             assert saved_concise.json()["preferences"]["expressionStyle"] == "concise"
             assert saved_concise.json()["credentialSource"] == "temporary"
+            provider_id_custom = saved_concise.json()["providerIdentity"]
+            assert provider_id_custom.startswith("real:custom:")
+            assert expected_secret not in provider_id_custom
+            assert stub_base not in provider_id_custom
+            assert provider_id_custom != loaded["providerIdentity"]
 
             # Updating expressionStyle to deep without passing apiKey preserves temporary key, skillEnabled, and session epoch!
             saved_deep = client.post(
@@ -938,6 +943,8 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
             sys2 = captured_systems[-1]
             assert sys2.index("</lesson_markdown_context>") < sys2.index("当前表达偏好：深入原理（deep）")
             assert "核心原理、关键边界与排查结论，并给出简短可直接对照的代码示例或核对清单" not in sys2
+            assert "仅在学习者明确要求详细时再展开" not in sys2
+            assert "主动展开底层机理" in sys2
 
             # 3) Guided exercise + deep -> preserves strict anti-leak priority
             r3 = client.post(

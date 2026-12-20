@@ -750,8 +750,17 @@ export function TutorThread({
               </span>
               <span className="tutor-role">导师</span>
               {selfCheckAction && (
-                <span className="tutor-selfcheck-tag" data-action={selfCheckAction}>
-                  {SELF_CHECK_ACTION_LABELS[selfCheckAction]}
+                <span
+                  className={
+                    "tutor-selfcheck-tag"
+                    + (selfCheckAction === "ask" && visible.selfCheck?.status === "insufficient" ? " is-warn" : "")
+                  }
+                  data-action={selfCheckAction}
+                  data-status={visible.selfCheck?.status || undefined}
+                >
+                  {selfCheckAction === "ask" && visible.selfCheck?.status === "insufficient"
+                    ? "依据不足"
+                    : SELF_CHECK_ACTION_LABELS[selfCheckAction]}
                 </span>
               )}
               {stepMeta && !questionText && <span className="tutor-step-badge">{stepMeta.badge}</span>}

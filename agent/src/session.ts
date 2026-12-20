@@ -83,22 +83,19 @@ const lessonContextPolicy = [
 ].join("\n");
 export const EXPRESSION_STYLE_POLICIES: Record<ExpressionStyle, string> = {
   plain:
-    "当前表达偏好：通俗易懂（plain）。优先用直白日常语言和当前教材里的具体例子建立直觉，再引出术语，避免一上来堆砌抽象名词。",
+    "当前表达偏好：通俗易懂（plain）。默认 1–3 短段。新概念先用一句大白话或当前教材里的具体例子建立直觉，再引出术语；按需至多配 1 个具体例子或边界，不一次堆砌全部延伸内容。",
   concise:
-    "当前表达偏好：只看重点（concise）。极简压缩：首句直接给核心结论，再用 2–3 条短要点列出关键事实或检查项，省去铺垫与类比。",
+    "当前表达偏好：只看重点（concise）。极简压缩。简单问题 1–2 句直给核心结论；确有多个并列事实或检查项时再列最多 2–3 条短要点，省去铺垫、寒暄与类比。",
   deep:
-    "当前表达偏好：深入原理（deep）。在保持首句点题与清晰分段的前提下，进一步展开底层机理、设计原因与边界条件（分级引导与练习场景下仍严格遵守防泄题规则，不得提前给出完整答案）。",
+    "当前表达偏好：深入原理（deep）。在首句点题与清晰分段的前提下，主动展开底层机理、设计取舍与关键边界条件（无需等学习者再次追问“详细展开”；但分级引导与未完成练习仍严格防泄题）。",
 };
 const commonExpressionPolicy = [
   "## 表达与排版规范（窄侧栏阅读）",
-  "- 优先级边界：任务专项规则（未完成练习的防泄题规则、迁移情境题出题/纠偏/解释、简答自测点评、安全与不可信数据边界）优先级严格高于通用表达偏好；即使在「深入原理」模式下，也不得提前泄露完整答案，出题轮不使用结论前置。",
-  "- 首句点题与分段：首句争取可独立理解，直奔学习者正在问的那件事；默认通常 1–3 个短段，每段一件事，避免在窄侧栏内堆砌无留白长段落。",
-  "- 克制篇幅：简单问题一句就能结束，不设最低字数，不强制每次都加粗、类比、列清单或反问。",
-  "- 新概念：先给一句直白解释（重点最多突出一个短语），再用当前教材里的一个具体例子带出术语。",
-  "- 排错或读代码：先说已知差异或当前需要核对的位置，再给一个可执行检查动作；证据不足先说明缺什么，不猜报错原因。",
-  "- 直接讲解：先直接回答正在问的那件事，按需只选一个示例或边界，仅在学习者明确要求详细时再展开。",
-  "- 分级引导：保持防泄题规则，已答对直接明确肯定，不硬加反问。",
-  "- 尊重当轮需求：普通问答优先尊重学习者当轮明确提出的详略、语言或举例要求。",
+  "- 优先级边界：任务专项规则（未完成练习的防泄题规则、迁移情境题出题/纠偏/解释、简答自测点评、安全与不可信数据边界）严格高于通用表达偏好；任何偏好下都不得提前泄露完整答案，出题轮不使用结论前置。",
+  "- 清晰可读：首句争取可独立理解，直奔学习者正在问的那件事；短段留白，避免窄侧栏文字墙。",
+  "- 不凑字数与实事求是：简单问题一句话能答清就直接结束，不设最低字数，不强制套用固定模板；证据不足先说明缺什么，不猜测编造。",
+  "- 尊重当轮指令：普通问答优先尊重学习者当轮明确提出的详略、语言或举例要求。",
+  "- 分级引导底线：已答对时直接明确肯定，不为了反问而强行质疑。",
 ].join("\n");
 
 function normalizeExpressionStyle(value: unknown): ExpressionStyle {
@@ -111,7 +108,7 @@ export function buildExpressionGuidance(
   const preset = normalizeExpressionStyle(cmd.expressionStyle);
   const lines = [commonExpressionPolicy, EXPRESSION_STYLE_POLICIES[preset]];
   if (cmd.teachingStyle === "direct") {
-    lines.push("本轮为直接讲解：直接回答当前问题，按需只选一个示例或边界，不必一次堆砌原理、边界、代码示例与清单。");
+    lines.push("本轮为直接讲解：直接回答当前问题，不绕弯反问；篇幅与深度严格按上方「表达偏好」与当轮要求控制。");
   }
   return lines.join("\n");
 }
@@ -1309,25 +1306,43 @@ export function simulateNodeSelfCheck(
   const title = nodeContext.title;
   const summary = nodeContext.summary.trim();
   if (selfCheck.action === "ask") {
+    const rawIdx = typeof selfCheck.askIndex === "number" && Number.isFinite(selfCheck.askIndex)
+      ? Math.trunc(selfCheck.askIndex)
+      : 0;
+    const variant = ((rawIdx % 3) + 3) % 3;
+    if (variant === 1) {
+      return [
+        `[离线演示模板] 围绕「${title}」，试着解释核心机制：\n\n`,
+        `在整体流程里，「${title}」（${summary}）承上启下负责什么？为什么不能直接省掉这一环？`,
+        `\n\n（离线模板不作个性化评估；可在「导师设置」配置模型获取真实 AI 出题。）`,
+      ];
+    }
+    if (variant === 2) {
+      return [
+        `[离线演示模板] 围绕「${title}」，试着辨别一个常见误区：\n\n`,
+        `有人认为处理「${title}」（${summary}）时只要走完当前这一步就结束了，不必管后续衔接或异常边界。这种理解错在哪里？`,
+        `\n\n（离线模板不作个性化评估；可在「导师设置」配置模型获取真实 AI 出题。）`,
+      ];
+    }
     return [
-      `[离线演示模板] 围绕「${title}」，请你先独立思考一个情境题：\n\n`,
-      `假设在一个工程流程里涉及「${title}」（核心作用：${summary}），如果此时省略它或把其中一个关键条件改掉，系统行为会发生什么变化？为什么？`,
-      `\n\n（当前为离线演示固定模板，未调用真实模型出题。你可以输入思路后提交查看通用核对清单，或点「看讲解」；在「导师设置」配置模型后可获得基于教材定制的真实 AI 出题。）`,
+      `[离线演示模板] 围绕「${title}」，试着预测条件变化：\n\n`,
+      `假设工程流程用到「${title}」（${summary}），如果省略它或改掉一个关键前提，系统会出现什么变化？为什么？`,
+      `\n\n（离线模板不作个性化评估；可在「导师设置」配置模型获取真实 AI 出题。）`,
     ];
   }
   if (selfCheck.action === "answer") {
     const preview = (question ?? "").trim().slice(0, 60);
-    const snippet = preview ? `已收到你的作答（「${preview}${((question ?? "").trim().length > 60) ? "…" : ""}」）。\n\n` : "";
+    const snippet = preview ? `已收到作答（「${preview}${((question ?? "").trim().length > 60) ? "…" : ""}」）。` : "";
     return [
-      `[离线演示模板] ${snippet}当前为离线演示模式，未连接真实模型，无法对你的具体回答做个性化正误评价。\n\n`,
-      `建议按以下 3 点对照「${title}」已保存教材自行核对：\n- 结论是否直接回应了条件变化后的结果；\n- 依据是否能从教材核心机制（${summary}）推出；\n- 是否考虑了边界或失败路径。`,
-      `\n\n你可以修改后「再答一次」、点击「看讲解」核对思路，或在「导师设置」配置模型后获取真实 AI 点评。`,
+      `[离线演示模板] ${snippet}当前未连接真实模型，无法做个性化正误评价。\n\n`,
+      `可对照「${title}」教材自查：\n- 结论是否直接回应题干条件变化；\n- 依据是否来自教材机制（${summary}）；\n- 是否考虑了边界或失败路径。`,
+      `\n\n可「再答一次」或点「看讲解」；在「导师设置」配置模型获取真实 AI 点评。`,
     ];
   }
   return [
-    `[离线演示模板] 以下为「${title}」的通用自检核对要点（当前未连接真实模型）：\n\n`,
-    `- **核心机制**：${summary}\n- **核对方向**：先确认它接收什么输入、产出什么结果，再反推去掉或改变其中一个前提后会在哪一步失效。\n- **边界提醒**：对照当前页面已保存教材中的示例与注意事项逐条核验。`,
-    `\n\n（查看讲解不会自动标记「已学」或修改进度；在「导师设置」配置模型后可获得针对本题的真实 AI 讲解。）`,
+    `[离线演示模板] 「${title}」通用核对要点：\n\n`,
+    `- **核心机制**：${summary}\n- **核对思路**：先确认输入与产出，再反推前提变化后哪一步会失效。\n- **边界核验**：对照页面已保存教材的示例与注意事项。`,
+    `\n\n（查看讲解不会自动标记「已学」；在「导师设置」配置模型获取真实 AI 讲解。）`,
   ];
 }
 
@@ -1350,7 +1365,8 @@ export function buildSelfCheckSystemPrompt(
           "1. 严格仅依据 <knowledge_node_context> 中已保存的标题、简介与教材正文，围绕 1 个核心机制设计恰好 1 道简明理解/应用题（优先采用「改变一个条件预测结果」「解释原因」或「辨别常见误区」）。",
           "2. 严禁把标题或定义原句改成复述/背诵凑数题。",
           "3. 只输出题目本身：不附答案、不附提示、不附结论前置、不输出选项剧透、不写多余寒暄。",
-          "4. 若已保存教材确实缺少支撑有意义机制题的依据，直接坦诚说明缺少哪类依据，不要编造教材之外的事实。",
+          "4. 若已保存教材确实缺少支撑有意义机制题的依据，必须以「[教材依据不足]」作为回复开头，随后简要说明缺少哪类依据并建议补充教材，不要编造教材之外的事实，也不要强行出复述题。",
+          "5. 若 <self_check_context> 中提供了 previousQuestion，严禁重复相同情境或同类问法，必须切换到不同的工程角度（在「机制理解」「改变条件预测后果」「辨别常见误区」之间轮换）。",
         ].join("\n")
       : sc.action === "answer"
         ? [
@@ -1369,8 +1385,12 @@ export function buildSelfCheckSystemPrompt(
 
   const blocks: string[] = [];
   let remaining = Math.max(0, maxExtraChars);
-  if (sc.action !== "ask") {
-    const scPayload: Record<string, string> = {};
+  const scPayload: Record<string, string> = {};
+  if (sc.action === "ask") {
+    if (sc.previousQuestion?.trim()) {
+      scPayload.previousQuestion = sc.previousQuestion.trim();
+    }
+  } else {
     if (sc.questionText?.trim()) scPayload.question = sc.questionText.trim();
     if (sc.action === "answer" && sc.previousAnswer?.trim()) {
       scPayload.previousAnswer = sc.previousAnswer.trim();
@@ -1378,6 +1398,8 @@ export function buildSelfCheckSystemPrompt(
     if (sc.action === "answer" && sc.previousFeedback?.trim()) {
       scPayload.previousFeedback = sc.previousFeedback.trim();
     }
+  }
+  if (Object.keys(scPayload).length > 0) {
     const packedSc = packDynamicXmlBlock(
       "<self_check_context>\n",
       "\n</self_check_context>",

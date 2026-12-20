@@ -352,6 +352,8 @@ def test_p34a_node_self_check_validation_and_offline_lifecycle(client):
         "action": "ask",
         "questionRunId": ask_final["runId"],
         "materialDigest": view["materialDigest"],
+        "status": "ready",
+        "providerKey": "simulated",
     }
 
     # Empty answer rejected even with valid questionRunId
@@ -393,12 +395,14 @@ def test_p34a_node_self_check_validation_and_offline_lifecycle(client):
     })
     assert ans_final["status"] == "completed"
     assert "[离线演示模板]" in ans_final["text"]
-    assert "无法对你的具体回答做个性化正误评价" in ans_final["text"]
+    assert "无法做个性化正误评价" in ans_final["text"]
     assert ans_final["question"] == "如果不回填工具结果，模型看不到查询结论。"
     assert ans_final["selfCheck"] == {
         "action": "answer",
         "questionRunId": ask_final["runId"],
         "materialDigest": view["materialDigest"],
+        "status": "ready",
+        "providerKey": "simulated",
     }
 
     # Reusing same idempotency key with different selfCheckQuestionRunId -> 409
@@ -446,6 +450,8 @@ def test_p34a_node_self_check_validation_and_offline_lifecycle(client):
         "action": "explain",
         "questionRunId": ask_final["runId"],
         "materialDigest": view["materialDigest"],
+        "status": "ready",
+        "providerKey": "simulated",
     }
 
     # Editing saved material changes materialDigest -> old questionRunId returns 409
@@ -756,3 +762,286 @@ def test_p34a_node_self_check_real_stub_isolation_and_prior_attempt(tmp_path, mo
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_p34_revisions_r1_r2_r4_isolation_insufficient_and_no_repeat(tmp_path, monkeypatch):
+    """Reproduction & regression tests for P34-R1 (mode/provider isolation), R2 (insufficient basis), and R4 (no repeat)."""
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "data"))
+    secret_a = "stub-p34r-key-a"
+    secret_b = "stub-p34r-key-b"
+    captured_a: list[dict] = []
+    captured_b: list[dict] = []
+    replies_a = [
+        "【桩A题1】查价工具返回后直接发给用户，这段循环还缺哪一步？",
+        "【桩A点评1】你提到了结果回填，但谁还需要再次调用模型？",
+    ]
+    replies_b = [
+        "现有教材缺少可用于判断机制的依据，请先补充教材。",
+        "[教材依据不足] 当前教材只有标题，缺少机制说明。",
+        "【桩B题1】如果工具执行异常直接向外抛错，多轮循环会怎样？",
+        "【桩B点评1】异常直接抛出会打断循环，第二轮不会执行。",
+        "【桩B题2】从常见误区角度看，把工具输出直接拼进用户输入会带来什么问题？",
+    ]
+
+    def make_handler(expected_secret: str, bucket: list[dict], planned: list[str]):
+        class StubHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8")
+                parsed = json.loads(raw) if raw else {}
+                if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != f"Bearer {expected_secret}":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                idx = len(bucket)
+                bucket.append(parsed)
+                content = planned[idx] if idx < len(planned) else "默认桩回复"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.end_headers()
+                chunk1 = {
+                    "id": f"chatcmpl-r-{idx}",
+                    "object": "chat.completion.chunk",
+                    "created": 1700000000,
+                    "model": parsed.get("model", "stub-model"),
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+                }
+                chunk2 = {
+                    "id": f"chatcmpl-r-{idx}",
+                    "object": "chat.completion.chunk",
+                    "created": 1700000000,
+                    "model": parsed.get("model", "stub-model"),
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+                self.wfile.write(f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+
+        return StubHandler
+
+    server_a = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(secret_a, captured_a, replies_a))
+    server_b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(secret_b, captured_b, replies_b))
+    port_a = server_a.server_address[1]
+    port_b = server_b.server_address[1]
+    threading.Thread(target=server_a.serve_forever, daemon=True).start()
+    threading.Thread(target=server_b.serve_forever, daemon=True).start()
+
+    try:
+        with TestClient(app, base_url=BASE) as c:
+            pair(c)
+            node_ref = {"packId": "agent-development", "nodeId": "loop"}
+
+            # R4 (offline): 3 consecutive offline asks rotate across 3 distinct concise templates
+            off_ask_1 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "simulated",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            off_ask_2 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "simulated",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            off_ask_3 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "simulated",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert len({off_ask_1["text"], off_ask_2["text"], off_ask_3["text"]}) == 3
+
+            # R1: submit offline answer with unique secret marker, then switch to real stub A
+            off_ans = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "simulated",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": off_ask_3["runId"],
+                "question": "OFFLINE_SECRET_MARKER_991 我的离线作答",
+            })
+            assert off_ans["status"] == "completed"
+
+            cfg_a = c.post("/api/settings/tutor", json={
+                "provider": "custom",
+                "baseUrl": f"http://127.0.0.1:{port_a}/v1",
+                "modelId": "stub-a",
+                "contextWindow": 32768,
+                "skillEnabled": True,
+                "apiKey": secret_a,
+                "rememberKey": False,
+            })
+            assert cfg_a.status_code == 200
+            provider_id_a = cfg_a.json()["providerIdentity"]
+
+            # Cross-mode answer & explain on offline questionRunId MUST return 409 with ZERO HTTP calls to stub A
+            cross_ans = c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": off_ask_3["runId"],
+                "question": "试图把离线题续到真实模型",
+            })
+            assert cross_ans.status_code == 409
+            assert "不跨模式" in cross_ans.json()["detail"]
+            cross_exp = c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_explain",
+                "selfCheckQuestionRunId": off_ask_3["runId"],
+            })
+            assert cross_exp.status_code == 409
+            assert len(captured_a) == 0
+
+            # Real ask + answer on stub A -> offline marker MUST NOT leak
+            ask_a = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert ask_a["status"] == "completed"
+            assert ask_a["selfCheck"]["status"] == "ready"
+            assert ask_a["selfCheck"]["providerKey"] == provider_id_a
+            ans_a = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": ask_a["runId"],
+                "question": "STUB_A_ANSWER_MARKER_772 我的桩A作答",
+            })
+            assert ans_a["status"] == "completed"
+            assert len(captured_a) == 2
+            assert "OFFLINE_SECRET_MARKER_991" not in json.dumps(captured_a, ensure_ascii=False)
+
+            # Switch to stub B (different custom baseUrl) -> providerIdentity MUST differ
+            cfg_b = c.post("/api/settings/tutor", json={
+                "provider": "custom",
+                "baseUrl": f"http://127.0.0.1:{port_b}/v1",
+                "modelId": "stub-b",
+                "contextWindow": 32768,
+                "skillEnabled": True,
+                "apiKey": secret_b,
+                "rememberKey": False,
+            })
+            assert cfg_b.status_code == 200
+            provider_id_b = cfg_b.json()["providerIdentity"]
+            assert provider_id_b != provider_id_a
+
+            # Answering stub A's question under stub B MUST fail 409 with ZERO calls to stub B
+            cross_prov = c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": ask_a["runId"],
+                "question": "试图跨端点继续回答",
+            })
+            assert cross_prov.status_code == 409
+            assert len(captured_b) == 0
+
+            # R2: Stub B returns natural insufficient phrasing -> status=="insufficient", answer/explain -> 422
+            insuf_1 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert insuf_1["status"] == "completed"
+            assert insuf_1["selfCheck"]["status"] == "insufficient"
+            assert c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": insuf_1["runId"],
+                "question": "强行作答依据不足的题",
+            }).status_code == 422
+            assert c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_explain",
+                "selfCheckQuestionRunId": insuf_1["runId"],
+            }).status_code == 422
+
+            # R2: Stub B returns tagged [教材依据不足] -> status=="insufficient", answer/explain -> 422
+            insuf_2 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert insuf_2["status"] == "completed"
+            assert insuf_2["selfCheck"]["status"] == "insufficient"
+            assert c.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": insuf_2["runId"],
+                "question": "再次强行作答",
+            }).status_code == 422
+            hist = c.get("/api/history?kind=node&packId=agent-development&nodeId=loop").json()
+            insuf_turns = [t for t in hist["turns"] if t["runId"] in {insuf_1["runId"], insuf_2["runId"]}]
+            assert len(insuf_turns) == 2
+            assert all(t["selfCheck"]["status"] == "insufficient" for t in insuf_turns)
+
+            # R4 (real): Valid ask #1 on stub B -> no previousQuestion (insufficient asks & stub A asks ignored!)
+            ask_b1 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert ask_b1["status"] == "completed"
+            assert ask_b1["selfCheck"]["status"] == "ready"
+            ask_b1_wire = json.dumps(captured_b[2], ensure_ascii=False)
+            assert "</self_check_context>" not in ask_b1_wire
+            assert '\\"previousQuestion\\":' not in ask_b1_wire
+            assert "OFFLINE_SECRET_MARKER_991" not in ask_b1_wire
+            assert "STUB_A_ANSWER_MARKER_772" not in ask_b1_wire
+
+            # Answer ask_b1 on stub B -> neither offline marker nor stub A marker leaks
+            ans_b1 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_answer",
+                "selfCheckQuestionRunId": ask_b1["runId"],
+                "question": "异常直接抛出会打断循环",
+            })
+            assert ans_b1["status"] == "completed"
+            ans_b1_wire = json.dumps(captured_b[3], ensure_ascii=False)
+            assert "OFFLINE_SECRET_MARKER_991" not in ans_b1_wire
+            assert "STUB_A_ANSWER_MARKER_772" not in ans_b1_wire
+
+            # R4 (real): Valid ask #2 on stub B (再出一道) -> injects previousQuestion from ask_b1 + anti-repeat rule
+            ask_b2 = _run_and_wait(c, {
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "node": node_ref,
+                "coachAction": "node_check_ask",
+            })
+            assert ask_b2["status"] == "completed"
+            assert ask_b2["selfCheck"]["status"] == "ready"
+            ask_b2_wire = json.dumps(captured_b[4], ensure_ascii=False)
+            assert "</self_check_context>" in ask_b2_wire
+            assert '\\"previousQuestion\\":' in ask_b2_wire
+            assert replies_b[2] in ask_b2_wire
+            assert "严禁重复相同情境或同类问法" in ask_b2_wire
+            assert "OFFLINE_SECRET_MARKER_991" not in ask_b2_wire
+            assert "STUB_A_ANSWER_MARKER_772" not in ask_b2_wire
+    finally:
+        server_a.shutdown()
+        server_a.server_close()
+        server_b.shutdown()
+        server_b.server_close()

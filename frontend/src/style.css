@@ -6808,6 +6808,10 @@ button.node-selfcheck-btn:hover:not(:disabled) {
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
+.tutor-selfcheck-tag.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
 .tutor-selfcheck-area {
   display: flex;
   flex-direction: column;
@@ -6960,7 +6964,45 @@ button.node-selfcheck-btn:hover:not(:disabled) {
 .tutor .tutor-selfcheck-inline-link:focus-visible,
 .tutor .tutor-selfcheck-chip:focus-visible,
 .tutor .tutor-selfcheck-exit:focus-visible,
+.tutor .tutor-selfcheck-confirm button:focus-visible,
 button.node-selfcheck-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.tutor-selfcheck-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-control);
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.tutor-selfcheck-draft-preview {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  border: 1px dashed var(--line);
+  color: var(--detail);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tutor-selfcheck-confirm-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.tutor .tutor-selfcheck-confirm button {
+  margin: 0;
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
 }

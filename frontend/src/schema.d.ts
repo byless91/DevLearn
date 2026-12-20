@@ -2724,6 +2724,14 @@ export interface components {
             questionRunId: string;
             /** Materialdigest */
             materialDigest: string;
+            /**
+             * Status
+             * @default ready
+             * @enum {string}
+             */
+            status: "ready" | "insufficient";
+            /** Providerkey */
+            providerKey?: string | null;
         };
         /** SelfTest */
         SelfTest: {
@@ -3038,6 +3046,11 @@ export interface components {
              * @default DoCode
              */
             providerLabel: string;
+            /**
+             * Provideridentity
+             * @default
+             */
+            providerIdentity: string;
             /** Presets */
             presets: components["schemas"]["ProviderPreset"][];
             /** Models */

@@ -1,12 +1,36 @@
-import type { TutorTurn } from "./TutorThread";
+import type { TutorReply, TutorTurn } from "./TutorThread";
 
 export type SelfCheckScopeState =
   | { phase: "idle" }
   | { phase: "prep" }
-  | { phase: "answering"; questionRunId: string; materialDigest: string }
-  | { phase: "feedback"; questionRunId: string; materialDigest: string }
+  | {
+      phase: "answering";
+      questionRunId: string;
+      materialDigest: string;
+      mode: "simulated" | "real";
+      providerKey: string | null;
+    }
+  | {
+      phase: "feedback";
+      questionRunId: string;
+      materialDigest: string;
+      mode: "simulated" | "real";
+      providerKey: string | null;
+    }
   | { phase: "explained"; questionRunId: string; materialDigest: string }
-  | { phase: "expired"; questionRunId: string; materialDigest: string };
+  | { phase: "insufficient"; questionRunId: string; materialDigest: string }
+  | {
+      phase: "expired";
+      reason: "material" | "mode";
+      questionRunId: string;
+      materialDigest: string;
+    };
+
+export function selfCheckReplyProviderKey(reply: TutorReply): string | null {
+  if (reply.selfCheck?.providerKey) return reply.selfCheck.providerKey;
+  if (reply.mode === "simulated") return "simulated";
+  return null;
+}
 
 const EXITED_STORAGE_KEY = "devlearn.selfCheckExited";
 const MAX_EXITED_ENTRIES = 60;
@@ -85,23 +109,30 @@ export function deriveRecoverableSelfCheck(
   scope: string,
   epoch: number,
   currentMaterialDigest: string | undefined,
-): Exclude<SelfCheckScopeState, { phase: "idle" | "prep" | "explained" }> | null {
+  currentProviderKey?: string | null,
+): Exclude<SelfCheckScopeState, { phase: "idle" | "prep" | "explained" | "insufficient" }> | null {
   let latestAskIndex = -1;
   let questionRunId = "";
   let materialDigest = "";
+  let askMode: "simulated" | "real" = "simulated";
+  let askProviderKey: string | null = null;
 
   for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
     const reply = turns[idx].reply;
     const sc = reply.selfCheck;
     if (
       reply.status === "completed"
-      && reply.text.trim()
       && sc?.action === "ask"
       && sc.questionRunId
     ) {
+      if (sc.status === "insufficient" || !reply.text.trim()) {
+        return null;
+      }
       latestAskIndex = idx;
       questionRunId = sc.questionRunId;
       materialDigest = sc.materialDigest;
+      askMode = reply.mode;
+      askProviderKey = selfCheckReplyProviderKey(reply);
       break;
     }
   }
@@ -119,17 +150,26 @@ export function deriveRecoverableSelfCheck(
     if (sc.action === "explain") {
       return null;
     }
-    if (sc.action === "answer") {
+    if (
+      sc.action === "answer"
+      && reply.mode === askMode
+      && selfCheckReplyProviderKey(reply) === askProviderKey
+    ) {
       hasAnswer = true;
     }
   }
 
+  if (currentProviderKey && askProviderKey !== currentProviderKey) {
+    return { phase: "expired", reason: "mode", questionRunId, materialDigest };
+  }
   if (currentMaterialDigest && materialDigest !== currentMaterialDigest) {
-    return { phase: "expired", questionRunId, materialDigest };
+    return { phase: "expired", reason: "material", questionRunId, materialDigest };
   }
   return {
     phase: hasAnswer ? "feedback" : "answering",
     questionRunId,
     materialDigest,
+    mode: askMode,
+    providerKey: askProviderKey,
   };
 }

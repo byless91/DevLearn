@@ -5940,11 +5940,136 @@ async function verifyP34A(service) {
   await page.locator(".node-study-notice").waitFor();
   assert.equal(await button(customPrep, "出一道题").isDisabled(), false);
   await button(customPrep, "出一道题").click();
-  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
-  await tutor.getByLabel("自检作答", { exact: true }).waitFor();
+  const customAsk1Turn = tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]');
+  await customAsk1Turn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  const askText1 = (await customAsk1Turn.locator(".tutor-response").textContent()) ?? "";
+  const customAnswerInput = tutor.getByLabel("自检作答", { exact: true });
+  await customAnswerInput.waitFor();
+
+  // 3. P34-R3 & P34-R4: offline draft confirmation + 3-template rotation on 再出一道
+  await customAnswerInput.fill("离线作答进入反馈态");
+  await button(tutor, "提交作答").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+
+  await customAnswerInput.fill("未提交的新作答草稿_R3");
+  await button(tutor, "再出一道").click();
+  const confirmBar = tutor.locator(".tutor-selfcheck-confirm");
+  await confirmBar.waitFor();
+  await confirmBar.getByText("当前作答尚未提交，确定换题吗？").waitFor();
+  assert.equal(await fits(), true, "P34-R3 confirm bar must not overflow horizontally");
+  await button(confirmBar, "继续编辑").click();
+  await confirmBar.waitFor({ state: "hidden" });
+  assert.equal(await customAnswerInput.inputValue(), "未提交的新作答草稿_R3");
+
+  await button(tutor, "再出一道").click();
+  await confirmBar.waitFor();
+  await button(confirmBar, "确认换题").click();
+  const customAsk2Turn = tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]');
+  await customAsk2Turn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  const askText2 = (await customAsk2Turn.locator(".tutor-response").textContent()) ?? "";
+  assert.notEqual(askText2, askText1, "P34-R4 offline 再出一道 must rotate to a different question template");
+
+  // Empty draft 再出一道 fires immediately without confirmation
+  await customAnswerInput.fill("第二次离线作答");
+  await button(tutor, "提交作答").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  assert.equal(await customAnswerInput.inputValue(), "");
+  await button(tutor, "再出一道").click();
+  assert.equal(await tutor.locator(".tutor-selfcheck-confirm").count(), 0, "Empty draft 再出一道 must not prompt");
+  const customAsk3Turn = tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]');
+  await customAsk3Turn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  const askText3 = (await customAsk3Turn.locator(".tutor-response").textContent()) ?? "";
+  assert.equal(new Set([askText1, askText2, askText3]).size, 3, "P34-R4 offline asks must rotate across 3 distinct templates");
+
+  // 4. P34-R1, P34-R2, P34-R3 (real local stub): mode switch expiry + draft preservation, insufficient UI, disabled textarea while submitting
+  const stubKey = "local-p34r-browser-stub-77ee";
+  const stubRequests = [];
+  const slowStarted = Promise.withResolvers();
+  const slowGate = Promise.withResolvers();
+  const stub = await startOpenAIStubServer(stubKey, (_userText, body) => {
+    const idx = stubRequests.length;
+    stubRequests.push(JSON.stringify(body.messages ?? []));
+    if (idx === 0) {
+      return { replyText: "现有教材缺少可用于判断机制的依据，请先补充教材。" };
+    }
+    if (idx === 1) {
+      return { replyText: "【真实题1】如果布隆过滤器把不存在的键误判为存在，这次请求会怎么流转？" };
+    }
+    slowStarted.resolve();
+    return {
+      replyText: "依据成立：布隆过滤器存在假阳性，误判后会穿透到下一层存储核验。",
+      beforeFirst: slowGate,
+    };
+  });
+
+  try {
+    await customAnswerInput.fill("跨模式不丢失草稿_R1_SECRET");
+    await tutor.locator(".tutor-status-pill").click();
+    const settingsDialog = page.getByRole("dialog", { name: "导师设置" });
+    await settingsDialog.waitFor();
+    await settingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await settingsDialog.getByLabel("Base URL").fill(stub.baseUrl);
+    await settingsDialog.getByLabel("模型名称").fill("stub-local-1");
+    await settingsDialog.getByLabel("API Key").fill(stubKey);
+    await button(settingsDialog, "保存导师设置").click();
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await page.keyboard.press("Escape");
+    await settingsDialog.waitFor({ state: "hidden" });
+
+    // Switch call mode simulated -> real: old offline question expires immediately, unsent draft preserved, 0 calls to stub
+    await tutor.getByLabel("调用方式").selectOption("real");
+    const modeExpiredCard = tutor.locator(".tutor-selfcheck-card.is-expired");
+    await modeExpiredCard.waitFor();
+    await modeExpiredCard.getByText(/调用方式或模型服务商已变更/).waitFor();
+    await modeExpiredCard.getByText(/跨模式不丢失草稿_R1_SECRET/).waitFor();
+    await button(modeExpiredCard, "退出自检").waitFor();
+    assert.equal(stubRequests.length, 0, "Switching mode must NOT send offline self-check to real stub");
+
+    // Clicking 重新出题 with preserved unsent draft prompts confirmation -> 确认换题 -> stub returns insufficient
+    await button(modeExpiredCard, "重新出题").click();
+    await confirmBar.waitFor();
+    await button(confirmBar, "确认换题").click();
+    const insufTurn = tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]');
+    await insufTurn.getByText("自定义模型 · 已完成", { exact: true }).waitFor();
+    await insufTurn.getByText("依据不足", { exact: true }).waitFor();
+    const insufArea = tutor.locator('.tutor-selfcheck-area[data-phase="insufficient"]');
+    await insufArea.waitFor();
+    await insufArea.getByText("教材依据不足", { exact: true }).waitFor();
+    await button(insufArea, "补充教材").waitFor();
+    await button(insufArea, "返回提问").waitFor();
+    assert.equal(await tutor.getByLabel("自检作答", { exact: true }).count(), 0, "Insufficient ask must NOT show answer box");
+    assert.equal(await tutor.getByRole("button", { name: "看讲解" }).count(), 0, "Insufficient ask must NOT show 看讲解");
+    assert.equal(stubRequests[0].includes("跨模式不丢失草稿_R1_SECRET"), false, "Offline draft must NEVER leak to real stub");
+    assert.equal(await fits(), true, "P34-R2 insufficient card must not overflow horizontally");
+
+    // Reload after insufficient ask -> must NOT recover into answering mode
+    await page.reload();
+    await page.locator(".node-selfcheck-btn").waitFor();
+    await tutor.getByLabel("导师问题").waitFor();
+    assert.equal(await tutor.locator(".tutor-selfcheck-area").count(), 0, "Insufficient ask must not auto-resume after reload");
+
+    // Real ask #2 (valid) + slow real answer submit -> textarea MUST be disabled while in flight
+    await button(page.locator(".node-study-actions"), "让导师考考我").click();
+    await button(tutor.locator(".tutor-selfcheck-card"), "出一道题").click();
+    const validRealAskTurn = tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]');
+    await validRealAskTurn.getByText(/【真实题1】/).waitFor();
+    await validRealAskTurn.getByText("自定义模型 · 已完成", { exact: true }).waitFor();
+    await customAnswerInput.waitFor();
+    await customAnswerInput.fill("慢速提交期间应禁用输入框");
+    await button(tutor, "提交作答").click();
+    await slowStarted.promise;
+    assert.equal(await customAnswerInput.isDisabled(), true, "P34-R3 self-check textarea must be disabled while submitting");
+    slowGate.resolve();
+    await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("自定义模型 · 已完成", { exact: true }).waitFor();
+    assert.equal(await customAnswerInput.isDisabled(), false, "Self-check textarea must re-enable after completion");
+    assert.equal(await customAnswerInput.inputValue(), "");
+  } finally {
+    slowGate.resolve();
+    await stub.close();
+  }
 
   await page.context().close();
-  console.log("P34-A built-in & custom zone self-check lifecycle, isolation, recovery, empty-material guide & 125% zoom passed");
+  console.log("P34-A + P34-R1/R2/R3/R4 built-in & custom zone self-check lifecycle, isolation, insufficient basis, draft guard, no-repeat & 125% zoom passed");
 }
 
 async function verifyP34B(service) {
