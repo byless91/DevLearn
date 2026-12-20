@@ -15,7 +15,7 @@ from test_security import BASE
 from test_workspaces import pair
 
 
-def test_course_mastery_persisted_across_workspaces_and_restart(tmp_path, monkeypatch):
+def test_course_evidence_across_workspaces_and_restart(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
     graph = "/api/knowledge/graph"
     node = "/api/knowledge/nodes/agent-development/"
@@ -23,22 +23,34 @@ def test_course_mastery_persisted_across_workspaces_and_restart(tmp_path, monkey
         pair(c)
         assert confirm(c, c.post("/api/packs/preview", json={"bundled": "agent-trace"})).status_code == 200
 
-        def complete(project, step, workspace):
-            assert c.post("/api/progress", json={
+        def update(project, step, workspace, completed=True):
+            response = c.post("/api/progress", json={
                 "project": project, "packVersion": "1.0.0", "workspace": workspace, "step": step,
-            }).status_code == 200
+                "completed": completed,
+            })
+            assert response.json() == {"status": "completed" if completed else "learning"}
+
+        def stream_evidence():
+            return c.get(graph).json()["lessons"]["stream"][0]["completed"]
 
         assert c.post(node + "stream/mastery", json={"mastered": True}).status_code == 200
-        complete("agent-trace", "first-response", "practice-a")
-        assert c.get(graph).json()["courseMasteredNodeIds"] == ["stream"]
+        update("agent-trace", "first-response", "practice-a")
+        update("agent-trace", "first-response", "practice-b")
+        assert stream_evidence()
+        update("agent-trace", "first-response", "practice-a", False)
+        assert stream_evidence()
+        update("agent-trace", "first-response", "practice-b", False)
+        assert not stream_evidence()
+        assert c.get(node + "stream").json()["mastered"]
+        update("agent-trace", "first-response", "practice-a")
         removed = c.post(node + "stream/mastery", json={"mastered": False}).json()
-        assert removed["courseMastered"] and not removed["mastered"]
-        complete("mini-agent", "tools", "practice-b")
-        complete("mini-agent", "guardrails", "practice-a")
-        assert not c.get(node + "tools").json()["courseMastered"]
-        complete("agent-trace", "tools", "practice-b")
-        assert c.get(node + "tools").json()["courseMastered"]
-        assert not c.get(node + "python").json()["courseMastered"]
+        assert removed["lessons"][0]["completed"] and not removed["mastered"]
+        update("mini-agent", "tools", "practice-b")
+        update("mini-agent", "guardrails", "practice-a")
+        assert not c.get(node + "tools").json()["mastered"]
+        update("agent-trace", "tools", "practice-b")
+        assert any(link["completed"] for link in c.get(node + "tools").json()["lessons"])
+        assert not c.get(node + "python").json()["mastered"]
 
     # Old-version rows must not satisfy a current link if no progress was migrated.
     with sqlite3.connect(tmp_path / "learning.db") as db:
@@ -46,10 +58,10 @@ def test_course_mastery_persisted_across_workspaces_and_restart(tmp_path, monkey
                    "WHERE workspace='agent-trace/1.0.0/practice-b' AND step='tools'")
     with TestClient(app, base_url=BASE) as c:
         pair(c)
-        assert c.get(node + "stream").json()["courseMastered"]
+        assert c.get(node + "stream").json()["lessons"][0]["completed"]
         after = c.get(graph).json()
-        assert "stream" in after["courseMasteredNodeIds"]
-        assert "tools" not in after["courseMasteredNodeIds"]
+        assert after["lessons"]["stream"][0]["completed"]
+        assert not any(link["completed"] for link in after["lessons"]["tools"] if link["project"] == "agent-trace")
         assert not after["masteredNodeIds"]
 
 
@@ -234,14 +246,14 @@ def test_lesson_link_completed_reflects_progress_in_graph_and_node_study(client)
         ("loop", False),
         ("tools", False),
     ]
-    assert "loop" not in graph_partial["courseMasteredNodeIds"]
+    assert "loop" not in graph_partial["masteredNodeIds"]
     node_partial = client.get("/api/knowledge/nodes/agent-development/loop").json()
     assert [(item["id"], item["completed"]) for item in node_partial["lessons"]] == [
         ("messages", True),
         ("loop", False),
         ("tools", False),
     ]
-    assert node_partial["courseMastered"] is False
+    assert node_partial["mastered"] is False
 
     for step_id in ("loop", "tools"):
         assert client.post(
@@ -251,7 +263,7 @@ def test_lesson_link_completed_reflects_progress_in_graph_and_node_study(client)
 
     graph_done = client.get("/api/knowledge/graph").json()
     assert all(item["completed"] is True for item in graph_done["lessons"]["loop"])
-    assert "loop" in graph_done["courseMasteredNodeIds"]
+    assert "loop" not in graph_done["masteredNodeIds"]
     node_done = client.get("/api/knowledge/nodes/agent-development/loop").json()
     assert all(item["completed"] is True for item in node_done["lessons"])
-    assert node_done["courseMastered"] is True
+    assert node_done["mastered"] is False

@@ -487,6 +487,20 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p33-supplement")) {
+      await zoom.goto(service.base);
+      const layout = await measureCourseGuide(zoom, "native-125");
+      assert.equal(layout.zoom, 1.25);
+      const summary = zoom.locator(".progressive-hints > summary");
+      await summary.press("Enter");
+      await button(zoom.locator(".progressive-hints"), "显示提示 1 / 3").waitFor();
+      await summary.press("Space");
+      assert.equal(await zoom.locator(".progressive-hints").getAttribute("open"), null);
+      await summary.and(zoom.locator(":focus-visible")).waitFor();
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(join(screenshots, "guide-native-125.png"), Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"));
+      return layout;
+    }
     if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) {
       const result = await measureP33Reading(zoom, service, "native125");
       assert.ok(result.every(entry => entry.zoom === 1.25));
@@ -1087,8 +1101,8 @@ async function verifyWorkbench(service) {
   assert.ok(await first.evaluate((node) => node === document.activeElement && node.matches(":focus-visible") &&
     getComputedStyle(node).outlineColor === "rgb(15, 118, 110)"));
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const hintsRegion = page.getByRole("region", { name: "分级提示" });
-  await hintsRegion.waitFor();
+  const hintsRegion = page.locator(".progressive-hints");
+  await hintsRegion.locator("summary").press("Enter");
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
   await button(hintsRegion, "显示提示 1 / 3").click();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 1);
@@ -1098,8 +1112,8 @@ async function verifyWorkbench(service) {
   await button(hintsRegion, "显示提示 3 / 3").click();
   assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 3);
   await hintsRegion.getByText("已查看全部 3 级提示", { exact: true }).waitFor();
-  await button(hintsRegion, "收起提示").click();
-  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
+  await hintsRegion.locator("summary").press("Space");
+  assert.equal(await hintsRegion.locator(".progressive-hints-list").isVisible(), false);
   await hintsRegion.getByText("已查看 3 / 3 级", { exact: true }).waitFor();
   await page.locator(".course-progress").waitFor();
   assert.equal(await page.locator(".course-progress-meta small").textContent(), "0 / 5");
@@ -1235,7 +1249,9 @@ async function verifyWorkbench(service) {
   assert.equal((await collapsedTaskCard.textContent())?.includes("明白模型本身不记事"), false);
   await button(collapsedTaskCard, "提示 (0/3)").click();
   await page.locator('.lesson-task-card[data-collapsed="false"]').waitFor();
-  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 1);
+  await hintsRegion.locator("summary").and(page.locator(":focus")).waitFor();
+  assert.equal(await hintsRegion.locator(".progressive-hints-list li").count(), 0);
+  await button(hintsRegion, "显示提示 1 / 3").press("Enter");
   await button(page, "收起讲解").click();
   await collapsedTaskCard.waitFor();
   await button(collapsedTaskCard, "提示 (1/3)").waitFor();
@@ -2254,7 +2270,7 @@ async function verifyWorkbench(service) {
   assert.equal(await nodeStudyPane.getByRole("button", { name: "标记为已学", exact: true }).count(), 1);
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
   await topMasteryBtn.click();
-  await topMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  await topMasteryBtn.getByText("取消已学标记", { exact: true }).waitFor();
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "true");
   await page.getByRole("banner").getByRole("button", { name: "返回知识图谱", exact: true }).click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -2288,7 +2304,7 @@ async function verifyWorkbench(service) {
   await page.locator(".graph-results").getByRole("button", { name: "工具调用", exact: true }).click();
   await button(page, "打开知识点学习").click();
   await nodeStudyPane.getByRole("heading", { name: "工具调用", exact: true, level: 1 }).waitFor();
-  await topMasteryBtn.getByText("✓ 已学", { exact: true }).waitFor();
+  await topMasteryBtn.getByText("取消已学标记", { exact: true }).waitFor();
   await topMasteryBtn.click();
   await topMasteryBtn.getByText("标记为已学", { exact: true }).waitFor();
   assert.equal(await topMasteryBtn.getAttribute("aria-pressed"), "false");
@@ -2631,17 +2647,17 @@ async function verifyWorkbench(service) {
   await customPySection.scrollIntoViewIfNeeded();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-custom-python.png") });
-  // P12-C: complete linked custom chapter and verify the linked knowledge node lights up as mastered on the graph.
+  // P12-C: complete a linked custom chapter and verify its knowledge node is exposed on the graph.
   await completeCustomBtn.click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await button(page, "知识关系图谱").click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
   await page.getByLabel("搜索知识").fill("Agent 开发");
   await page.locator(".graph-results").getByRole("button", { name: "Agent 开发", exact: true }).click();
   await page.locator(".graph-detail").getByRole("heading", { name: "Agent 开发", exact: true }).waitFor();
-  await page.locator('.graph-detail [data-mastered="true"]').getByText("✓ 已学（课程达成）", { exact: true }).waitFor();
+  await page.locator('.graph-detail [data-learning-status="已接触"]').waitFor();
   assert.equal(
-    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("agent").hasClass("mastered")),
+    await page.locator(".graph").evaluate((el) => el._cyreg.cy.getElementById("agent").hasClass("exposed")),
     true,
   );
 
@@ -2932,41 +2948,41 @@ async function verifyAutoPair(service) {
   console.log("P17-B #pair= auto-pairing checks passed", service.base);
 }
 
-async function verifyCourseMastery(service, restart = false) {
+async function verifyCourseEvidence(service, restart = false) {
   const page = await pair(service, !restart);
   page.setDefaultTimeout(8000);
   const node = "#/zone/agent-development/node/agent-development/stream";
-  const legend = page.locator(".graph-legend-status.is-mastered");
+  const legend = page.locator(".graph-legend-status.is-exposed");
   if (!restart) {
     await button(page, "预览轨迹课").press("Enter");
     await button(page, "确认导入").press("Enter");
     await page.getByRole("heading", { name: "找到首次响应" }).waitFor();
     await button(page, "标记完成").press("Enter");
-    await button(page, "已完成").waitFor();
+    await page.locator(".lesson-completed:visible").waitFor();
     await button(page, "知识关系图谱").press("Enter");
-    await legend.filter({ hasText: /1\s*\/\s*22/ }).waitFor();
+    await legend.filter({ hasText: /2\s*\/\s*22/ }).waitFor();
     await page.waitForLoadState("networkidle");
     await page.reload();
   } else {
     await button(page, "课程与内容").waitFor();
     await page.goto(service.base + node);
-    await page.locator(".node-mastery-badge.is-course").first().waitFor();
+    await page.locator(".node-evidence-chip[data-learning-status=已接触]").first().waitFor();
     await button(page, "返回知识图谱").press("Enter");
   }
-  await legend.filter({ hasText: /1\s*\/\s*22/ }).waitFor();
+  await legend.filter({ hasText: /2\s*\/\s*22/ }).waitFor();
   await page.getByLabel("搜索知识").fill("流式输出");
   const item = button(page.locator(".graph-results"), "流式输出");
   await item.press("Enter");
-  assert.equal(await item.getAttribute("data-mastered"), "true");
-  await page.locator(".graph-detail").getByText("✓ 已学（课程达成）", { exact: true }).waitFor();
-  assert.ok(await page.locator(".graph").evaluate(el => el._cyreg.cy.getElementById("stream").hasClass("mastered")));
+  assert.equal(await item.getAttribute("data-learning-status"), "已接触");
+  await page.locator(".graph-detail").getByText("已接触", { exact: true }).waitFor();
+  assert.ok(await page.locator(".graph").evaluate(el => el._cyreg.cy.getElementById("stream").hasClass("exposed")));
   await page.screenshot({ path: join(screenshots, restart ? "restart.png" : "refresh.png") });
   await button(page, "打开知识点学习").press("Enter");
   await page.waitForURL(service.base + "/" + node);
-  await page.locator(".node-mastery-badge.is-course").first().waitFor();
+  await page.locator(".node-evidence-chip[data-learning-status=已接触]").first().waitFor();
   await page.waitForLoadState("networkidle");
   await page.reload();
-  await page.locator(".node-mastery-badge.is-course").first().waitFor();
+  await page.locator(".node-evidence-chip[data-learning-status=已接触]").first().waitFor();
   if (restart) {
     await page.setViewportSize({width:390, height:844});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -2975,7 +2991,7 @@ async function verifyCourseMastery(service, restart = false) {
   }
   await page.waitForLoadState("networkidle");
   await page.context().close();
-  console.log("P19-D 1/22 graph, canvas, detail, direct micro-lesson", restart ? "restart" : "refresh", service.base);
+  console.log("P19-D / P33 2/22 exposed graph, canvas, detail, direct micro-lesson", restart ? "restart" : "refresh", service.base);
 }
 
 async function verifyEditing(service) {
@@ -4820,7 +4836,7 @@ async function verifyP28(service) {
 
   // A3: Real learning evidence on Knowledge Node & Graph Detail.
   await button(page, "标记完成").click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
 
   await button(page, "知识关系图谱").click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -4851,11 +4867,13 @@ async function verifyP28(service) {
   await evidenceStrip.getByText("关联章节 1 / 3 已完成", { exact: true }).waitFor();
   await shot("p28-node-evidence-1440");
 
-  // Unlinked node without notes or mastery must not render an empty evidence strip.
+  // An unlinked node shows its learning status without unrelated evidence.
   await page.goto(`${service.base}/#/zone/agent-development/node/agent-development/python`);
   const pythonMain = page.getByRole("region", { name: "知识点学习：Python" });
   await pythonMain.getByRole("heading", { name: "Python", exact: true, level: 1 }).waitFor();
-  assert.equal(await pythonMain.locator(".node-evidence-strip").count(), 0);
+  const pythonEvidence = pythonMain.locator(".node-evidence-strip");
+  await pythonEvidence.getByText("尚未学习", { exact: true }).waitFor();
+  assert.equal(await pythonEvidence.locator('[data-evidence="notes"], [data-evidence="lessons"]').count(), 0);
 
   // B2: Once a lesson is completed, clearing onboardingDismissed still does not show onboarding banner.
   await page.evaluate(() => localStorage.removeItem("devlearn.onboardingDismissed"));
@@ -5205,7 +5223,7 @@ async function captureP28Assets(service) {
 
   // Mark Ch.1 completed so Graph & Node Study show authentic learning evidence.
   await button(page, "标记完成").click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
 
   // 2. knowledge-graph.png: Wide Knowledge Graph with Agent Loop selected & real learning evidence.
   await button(page, "知识关系图谱").click();
@@ -5327,6 +5345,168 @@ async function measureP33Reading(page, service, label) {
   return stats;
 }
 
+async function measureCourseGuide(page, label) {
+  const chapter = page.locator('.workbench-chapter[data-tab="指导"]');
+  await chapter.locator(".lesson-guide pre").first().waitFor();
+  const layout = await chapter.evaluate(el => {
+    const bounds = node => node.getBoundingClientRect();
+    const pane = bounds(el.closest("main"));
+    const frame = bounds(el);
+    const article = el.querySelector(".lesson-guide");
+    const section = el.querySelector(".lesson-task-card") ?? article;
+    const header = el.querySelector(".lesson-read-head") ?? el.querySelector(".project-resources-area");
+    const code = bounds(article.querySelector("pre"));
+    return { width: innerWidth, zoom: devicePixelRatio, frame: frame.width,
+      left: frame.left - pane.left, right: pane.right - frame.right,
+      heading: bounds(el.querySelector("h1")).left - frame.left,
+      card: bounds(section).left - frame.left, actions: bounds(header).left - frame.left,
+      code: code.width, prose: Number.parseFloat(getComputedStyle(article.querySelector("p")).maxInlineSize),
+      overflow: document.documentElement.scrollWidth > innerWidth };
+  });
+  assert.equal(layout.overflow, false, JSON.stringify(layout));
+  assert.ok(layout.left >= 23 && layout.right >= 23 && Math.abs(layout.left - layout.right) <= 2, JSON.stringify(layout));
+  assert.ok(layout.heading <= 1 && layout.card <= 1 && layout.actions <= 1, JSON.stringify(layout));
+  assert.ok(layout.code >= layout.frame - 48 && layout.prose >= 910 && layout.prose <= 1030, JSON.stringify(layout));
+  return { label, ...layout };
+}
+
+async function verifyP33Supplement(service) {
+  const page = await pair(service, false);
+  const layout = [];
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 960 });
+    layout.push(await measureCourseGuide(page, String(width)));
+    await page.screenshot({ path: join(screenshots, `guide-${width}.png`) });
+  }
+  assert.ok(layout[0].left <= 32 && layout[1].left <= 32);
+  assert.equal(layout[2].frame, 1040);
+  await page.keyboard.press("Alt+BracketLeft");
+  layout.push(await measureCourseGuide(page, "one-closed"));
+  assert.equal(layout.at(-1).frame, 1120);
+  await page.keyboard.press("Alt+BracketRight");
+  layout.push(await measureCourseGuide(page, "both-closed"));
+  assert.equal(layout.at(-1).frame, 1200);
+  await page.keyboard.press("Alt+BracketLeft");
+  await page.keyboard.press("Alt+BracketRight");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const hints = page.locator(".progressive-hints");
+  const summary = hints.locator("summary");
+  assert.equal(await hints.getAttribute("open"), null);
+  await hints.getByText("已查看 0 / 3 级").waitFor();
+  await summary.press("Enter");
+  await summary.and(page.locator(":focus-visible")).waitFor();
+  assert.equal(await hints.locator("li").count(), 0);
+  await button(hints, "显示提示 1 / 3").press("Enter");
+  await hints.getByText("已查看 1 / 3 级").waitFor();
+  assert.equal(await hints.locator(".progressive-hints-list > li").count(), 1);
+  await summary.press("Space");
+  assert.equal(await hints.locator(".progressive-hints-list").isVisible(), false);
+  await summary.press("Enter");
+  assert.equal(await hints.locator(".progressive-hints-list > li").count(), 1);
+  await page.screenshot({ path: join(screenshots, "hints-one.png") });
+
+  const health = await (await page.request.get(service.base + "/api/health")).json();
+  const headers = { Origin: service.base, "X-CSRF-Token": health.csrf };
+  const path = "/projects/mini-agent?workspace=practice-";
+  const read = async (endpoint) => (await page.request.get(service.base + "/api" + endpoint)).json();
+  const mini = await read(path + "a");
+  for (const { id } of mini.lessons) {
+    const response = await page.request.post(service.base + "/api/progress", {
+      headers, data: { workspace: "practice-a", step: id, packVersion: mini.version },
+    });
+    assert.equal(response.status(), 200, await response.text());
+  }
+  await page.reload();
+  const count = page.locator(".course-progress-meta small");
+  await count.getByText("5 / 5", { exact: true }).waitFor();
+  await page.route("**/api/progress", route => route.fulfill({
+    status: 503, json: { detail: "进度保存失败，请重试" },
+  }), { times: 1 });
+  await button(page, "取消完成").press("Enter");
+  await page.getByText("进度保存失败，请重试", { exact: true }).waitFor();
+  assert.equal(await count.textContent(), "5 / 5");
+  await button(page, "取消完成").press("Enter");
+  await count.getByText("4 / 5", { exact: true }).waitFor();
+  await page.reload();
+  await count.getByText("4 / 5", { exact: true }).waitFor();
+  assert.equal((await read(path + "b")).progress.messages, "new");
+  assert.equal((await read(path + "a")).progress.loop, "completed");
+  await button(page, "课程与内容").click();
+  const row = page.getByRole("tabpanel", { name: "我的课程" }).locator(".course-row").filter({ hasText: "Mini Agent" });
+  await button(row, "继续学习").waitFor();
+  await row.getByText(/4 \/ 5 章已完成/).waitFor();
+  await button(page, "返回学习位置").press("Enter");
+  await button(page, "标记完成").press("Enter");
+  await count.getByText("5 / 5", { exact: true }).waitFor();
+
+  let release;
+  const pauseWrite = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/progress", async route => {
+    await pauseWrite;
+    await route.continue();
+  }, { times: 1 });
+  const outbound = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/progress"));
+  await button(page, "取消完成").press("Enter");
+  assert.deepEqual((await outbound).postDataJSON(), {
+    workspace: "practice-a", step: "messages", packVersion: mini.version, completed: false,
+  });
+  try {
+    await button(page, "知识关系图谱").click();
+    await page.getByLabel("搜索知识").fill("Agent Loop");
+    const entry = button(page.locator(".graph-results"), "Agent Loop");
+    await entry.press("Enter");
+    assert.equal(await entry.getAttribute("data-learning-status"), "已接触");
+    const detail = page.locator(".graph-detail");
+    await detail.locator('[data-learning-status="已接触"]').waitFor();
+    await detail.getByText("关联章节 3 / 3 已完成", { exact: true }).waitFor();
+    assert.ok(await page.locator(".graph").evaluate(el => el._cyreg.cy.getElementById("loop").hasClass("exposed")));
+    await button(detail, "打开知识点学习").click();
+    const evidence = page.locator(".node-evidence-strip");
+    await evidence.getByText("已接触", { exact: true }).waitFor();
+    await button(page, "标记为已学").press("Enter");
+    await evidence.locator('[data-learning-status="已学"]').waitFor();
+    await button(page, "取消已学标记").press("Enter");
+    await evidence.locator('[data-learning-status="已接触"]').waitFor();
+    await page.getByRole("tab", { name: "我的笔记" }).click();
+    await button(page, "编辑笔记").click();
+    const note = page.getByLabel("笔记正文");
+    const draft = "迟到的课程进度更新应保留本机笔记草稿。";
+    await note.fill(draft);
+    release();
+    await evidence.getByText("关联章节 2 / 3 已完成", { exact: true }).waitFor();
+    assert.equal(await note.inputValue(), draft);
+    await button(page, "保存笔记").press("Enter");
+    await evidence.getByText("已记个人笔记").waitFor();
+    await page.screenshot({ path: join(screenshots, "node-exposed.png") });
+    await button(page, "返回知识图谱").press("Enter");
+    const notedCanvas = await page.locator(".graph").evaluate(el => {
+      const node = el._cyreg.cy.getElementById("loop");
+      return { exposed: node.hasClass("exposed"), noted: node.hasClass("noted"), ring: node.style("underlay-color") };
+    });
+    assert.deepEqual(notedCanvas, { exposed: true, noted: true, ring: "rgb(115,145,138)" });
+    await page.goto(service.base + "/#/zone/agent-development/node/agent-development/pi");
+    await button(page, "标记为已学").press("Enter");
+    await page.locator('.node-evidence-strip [data-learning-status="已学"]').waitFor();
+    await button(page, "返回知识图谱").press("Enter");
+    const legend = page.locator(".graph-legend");
+    const counts = await legend.locator(".graph-legend-status").allTextContents();
+    const totals = counts.filter(text => /已学|已接触|尚未学习/.test(text)).map(text => {
+      const [, own, all] = text.match(/\((\d+) \/ (\d+)\)/);
+      return [Number(own), Number(all)];
+    });
+    assert.equal(totals.length, 3);
+    assert.ok(totals.every(([own]) => own > 0));
+    assert.ok(totals.every(([, all]) => all === totals.reduce((sum, [own]) => sum + own, 0)));
+    await page.screenshot({ path: join(screenshots, "graph-statuses.png") });
+  } finally {
+    release();
+  }
+  layout.push(await verifyNativeZoom(page, service));
+  await writeFile(join(screenshots, "guide-widths.json"), JSON.stringify(layout, null, 2));
+  console.log("P33 supplement passed: guide widths, keyboard, staged hints, undo/retry, cross-workspace scope, delayed refresh, draft and graph", layout);
+  await page.context().close();
+}
+
 async function verifyP33(service) {
   const page = await pair(service, false);
   const metrics = [];
@@ -5443,7 +5623,7 @@ async function verifyP33(service) {
     await call("/progress", { workspace: "practice-a", project: "mini-agent", step: id, packVersion: mini.version });
   }
   await page.reload();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   const courseReads = [];
   const trackCourseReads = request => {
     if (/\/api\/projects\/[^/?]+\?workspace=/.test(request.url())) courseReads.push(request.url());
@@ -5492,7 +5672,7 @@ async function verifyP33(service) {
   await page.getByRole("tabpanel", { name: "学习专区" }).waitFor();
   await page.getByRole("tab", { name: "学习专区" }).press("Home");
   await button(miniRow, "复习课程").press("Enter");
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   assert.deepEqual((await (await req.get(service.base + "/api" + coursePath)).json()).progress,
     Object.fromEntries(mini.lessons.map(({ id }) => [id, "completed"])));
   await button(page, "打开 loop.py").press("Enter");
@@ -5531,7 +5711,8 @@ async function verifyP33(service) {
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);
+  if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);
+  else if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);
   else if (process.argv.includes("--p30")) await verifyP30(service);
   else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);
   else if (process.argv.includes("--p28")) await verifyP28(service);
@@ -5542,10 +5723,10 @@ try {
   else if (process.argv.includes("--p21-c")) await verifySelectionLimit(service);
   else if (process.argv.includes("--p21-d")) await verifyGraphVisibility(service);
   else if (process.argv.includes("--p19-d")) {
-    await verifyCourseMastery(service);
+    await verifyCourseEvidence(service);
     await service.stop();
     service = await launch();
-    await verifyCourseMastery(service, true);
+    await verifyCourseEvidence(service, true);
   }
   else if (process.argv.includes("--p19-a")) await verifyEditing(service);
   else if (workbenchBaseline || workbenchVisual) {
@@ -5573,8 +5754,16 @@ try {
   await button(page, "确认删除本章").press("Enter");
   await page.getByText("已删除章节，保存草稿后生效。", { exact: true }).waitFor();
   assert.equal(await tempOutline.locator("li").count(), 1);
-  await button(page, "返回课程与内容").press("Enter");
-  await button(page, "放弃修改").press("Enter");
+  await page.locator('.author-status[data-dirty="true"]').waitFor();
+  // Adding a chapter schedules focus on the title. Settle that frame before moving focus to Back.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const backToContent = button(page, "返回课程与内容");
+  await backToContent.focus();
+  await backToContent.and(page.locator(":focus")).waitFor();
+  await page.keyboard.press("Enter");
+  const leaveDraft = page.getByRole("dialog", { name: "处理未保存编辑" });
+  await leaveDraft.waitFor();
+  await button(leaveDraft, "放弃修改").press("Enter");
   const draftSection = await openContentTask(page, "编课草稿");
   const tempDraftRow = draftSection.locator(".course-row").filter({ hasText: "未命名阅读课" });
   await moreActions(tempDraftRow).press("Enter");
@@ -5725,7 +5914,7 @@ try {
   await button(reopened, "查看参考答案").press("Enter");
   await reopened.getByText("返回 B 属于第二次请求", { exact: true }).waitFor();
   await button(reopened, "标记完成").press("Enter");
-  await button(reopened, "已完成").waitFor();
+  await reopened.locator(".lesson-completed:visible").waitFor();
   // P11-A: in-place edit and re-publish an already-published reading course while preserving chapter progress.
   await button(reopened, "课程与内容").press("Enter");
   const publishedDraftRow = (await openContentTask(reopened, "编课草稿")).locator(".course-row").filter({ hasText: "工具调用阅读课" });
@@ -5744,14 +5933,14 @@ try {
   await button(reopened, "开始学习").press("Enter");
   await reopened.getByRole("heading", { name: "核对返回", exact: true }).waitFor();
   await reopened.getByText(/原地修订版/).waitFor();
-  await button(reopened, "已完成").waitFor();
+  await reopened.locator(".lesson-completed:visible").waitFor();
   await service.stop();
   service = await launch();
   const learner = await pair(service);
   const published = (await openContentTask(learner, "我的课程")).locator(".course-row").filter({ hasText: "工具调用阅读课" });
   await learningAction(published).press("Enter");
   await learner.getByRole("heading", { name: "核对返回", exact: true }).waitFor();
-  await button(learner, "已完成").waitFor();
+  await learner.locator(".lesson-completed:visible").waitFor();
   assert.equal(await learner.getByText("返回 B 属于第二次请求", { exact: true }).count(), 0);
   await learner.screenshot({ path: join(screenshots, "published-after-restart.png") });
   console.log("P8 trial, publication, graph and progress restart passed", service.base);

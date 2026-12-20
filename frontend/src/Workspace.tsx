@@ -253,6 +253,9 @@ export function Workspace() {
   const [nodeStudyLoading, setNodeStudyLoading] = useState(false);
   const [nodeStudyError, setNodeStudyError] = useState("");
   const [nodeStudyRetry, setNodeStudyRetry] = useState(0);
+  const nodeStudyCurrent = useRef(nodeStudy);
+  nodeStudyCurrent.current = nodeStudy;
+  const previousNodeStudyRetry = useRef(nodeStudyRetry);
   const [focusNotesRequest, setFocusNotesRequest] = useState<FocusNotesRequest | null>(null);
   const focusNotesTickRef = useRef(0);
   const graphHeading = useRef<HTMLHeadingElement>(null);
@@ -268,7 +271,10 @@ export function Workspace() {
   const [views, setViews] = useState<Partial<Record<WorkspaceId, Course>>>({});
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [completion, setCompletion] = useState<{ key: string; busy: boolean; error: string }>();
+  const [completion, setCompletion] = useState<Record<string, { busy: boolean; error: string }>>({});
+  const pendingCompletion = useRef(new Set<string>());
+  const progressClock = useRef(0);
+  const progressWrites = useRef(new Map<string, number>());
   const [selected, setSelected] = useState<{
     key: string;
     selection: string;
@@ -349,7 +355,7 @@ export function Workspace() {
   const review = pending?.view.reviewStatus;
   const appliedHere = !dirty && applied?.lesson === lessonKey && applied.revision === diskFile?.revision ? applied : undefined;
   const progress = course?.progress[step] ?? "new";
-  const status = completion?.key === lessonKey ? completion : undefined;
+  const status = completion[lessonKey];
   const plainReading = Boolean(course && isPlainReadingCourse(course));
   const lessonTabs: LessonTab[] = !course?.builtIn
     ? (plainReading ? ["指导"] : ["指导", "编辑"])
@@ -983,6 +989,8 @@ export function Workspace() {
   }, [graphPack, graphRetry]);
 
   useEffect(() => {
+    const retryUnchanged = previousNodeStudyRetry.current === nodeStudyRetry;
+    previousNodeStudyRetry.current = nodeStudyRetry;
     if (!nodeStudyPackId || !nodeStudyNodeId) {
       setNodeStudy(null);
       setNodeStudyError("");
@@ -990,14 +998,22 @@ export function Workspace() {
       return;
     }
     let active = true;
-    setNodeStudyLoading(true);
-    setNodeStudyError("");
+    const current = nodeStudyCurrent.current;
+    const refreshEvidence = retryUnchanged && current?.packId === nodeStudyPackId && current.nodeId === nodeStudyNodeId;
+    if (!refreshEvidence) {
+      setNodeStudyLoading(true);
+      setNodeStudyError("");
+    }
     void api(`/knowledge/nodes/${nodeStudyPackId}/${nodeStudyNodeId}`)
       .then((loaded: NodeStudyData) => {
-        if (active) setNodeStudy(loaded);
+        if (!active) return;
+        // A delayed chapter write only refreshes evidence on an already open node.
+        setNodeStudy(previous => refreshEvidence && previous?.packId === loaded.packId && previous.nodeId === loaded.nodeId
+          ? { ...previous, lessons: loaded.lessons }
+          : loaded);
       })
       .catch((error: Error) => {
-        if (active) {
+        if (active && !refreshEvidence) {
           setNodeStudy(null);
           setNodeStudyError(error.message);
         }
@@ -1006,7 +1022,7 @@ export function Workspace() {
         if (active) setNodeStudyLoading(false);
       });
     return () => { active = false; };
-  }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry]);
+  }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry, graphRetry]);
 
   function openNodeStudy(packId: string, nodeId: string) {
     returnNotesNode.current = null;
@@ -1347,17 +1363,18 @@ export function Workspace() {
     }
     let current = true;
     setLoadError("");
+    const readStarted = progressClock.current;
     void api("/projects/" + project + "?workspace=" + workspace + (linkVersion ? "&version=" + linkVersion : ""))
       .then((loaded: Course) => {
         if (!current) return;
         setViews((previous) => {
           const last = previous[viewKey];
           const progress = { ...loaded.progress };
-          if (last?.version === loaded.version) {
+          if (last && last.version === loaded.version) {
             for (const { id } of loaded.lessons) {
-              if (last.progress[id] === "completed") progress[id] = "completed";
-              if (last.progress[id] === "learning" && progress[id] === "new") {
-                progress[id] = "learning";
+              const key = [project, loaded.version, workspace, id].join("/");
+              if ((progressWrites.current.get(key) ?? 0) > readStarted) {
+                progress[id] = last.progress[id];
               }
             }
           }
@@ -1491,12 +1508,17 @@ export function Workspace() {
     };
   }
 
-  function updateProgress(owner: string, target: string, id: string, version: string | null | undefined, next: Progress) {
+  function updateProgress(owner: string, target: string, id: string, version: string | null | undefined,
+    next: Progress, explicit = false) {
     const key = owner + "/" + target;
+    const progressKey = [owner, version, target, id].join("/");
+    const previousWrite = progressWrites.current.get(progressKey) ?? 0;
+    // An automatic "learning" update must not hide a concurrent manual change.
+    if (explicit || !previousWrite) progressWrites.current.set(progressKey, ++progressClock.current);
     setViews((previous) => {
       const view = previous[key];
       const lesson = view?.lessons.find((item) => item.id === id);
-      if (!view || !lesson || version !== view.version || view.progress[lesson.id] === "completed") {
+      if (!view || !lesson || version !== view.version || (!explicit && view.progress[lesson.id] !== "new")) {
         return previous;
       }
       return {
@@ -1506,19 +1528,23 @@ export function Workspace() {
     });
   }
 
-  async function complete() {
-    if (!course || completion?.busy) return;
-    setCompletion({ key: lessonKey, busy: true, error: "" });
+  async function saveCompletion(completed: boolean) {
+    if (!course || pendingCompletion.current.has(lessonKey)) return;
+    pendingCompletion.current.add(lessonKey);
+    setCompletion(last => ({ ...last, [lessonKey]: { busy: true, error: "" } }));
     try {
-      await api("/progress", { workspace, step, packVersion: course.version,
+      const result: components["schemas"]["ProgressResult"] = await api("/progress", {
+        workspace, step, packVersion: course.version, completed,
         ...(project === builtin ? {} : { project }) });
-      updateProgress(project, workspace, step, course.version, "completed");
+      updateProgress(project, workspace, step, course.version, result.status, true);
       setGraphRetry(value => value + 1);
-      setCompletion((last) => last?.key === lessonKey ? undefined : last);
+      setCompletion(({ [lessonKey]: _saved, ...rest }) => rest);
     } catch (error) {
-      setCompletion((last) => last?.key === lessonKey
-        ? { key: lessonKey, busy: false, error: error instanceof Error ? error.message : String(error) }
-        : last);
+      setCompletion(last => ({ ...last, [lessonKey]: {
+        busy: false, error: error instanceof Error ? error.message : String(error),
+      } }));
+    } finally {
+      pendingCompletion.current.delete(lessonKey);
     }
   }
 
@@ -2107,7 +2133,8 @@ export function Workspace() {
         onPointerCancel={endResize}
         onDoubleClick={() => setRail(RAIL_DEFAULT)}
         onKeyDown={(event) => keyResize("left", event)} />
-      <main ref={lessonMainRef} tabIndex={-1} className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
+      <main ref={lessonMainRef} tabIndex={-1} data-guidance={(route.kind === "course" && tab === "指导") || undefined}
+        className={"lesson pane " + (panel === "学习" ? "mobile-active" : "")}>
         <div hidden={!contentVisible}>
           {contentError && <p role="alert">{contentError} <button onClick={() =>
             void refreshPacks().catch((error: Error) => setContentError(error.message))}>重新读取内容</button></p>}
@@ -2178,7 +2205,9 @@ export function Workspace() {
             error={nodeStudyError}
             onRetry={() => setNodeStudyRetry((value) => value + 1)}
             onUpdated={(next) => {
-              setNodeStudy(next);
+              setNodeStudy(previous => previous?.packId === next.packId && previous.nodeId === next.nodeId
+                ? { ...next, lessons: previous.lessons }
+                : previous);
               setKnowledge((previous) => {
                 if (!previous || previous.packId !== next.packId) return previous;
                 let changed = false;
@@ -2358,7 +2387,8 @@ export function Workspace() {
             onQuoteToTutor={quoteToTutor}
             onChooseWorkspace={chooseWorkspace}
             onOpenBindingDialog={openBindingDialog}
-            onComplete={() => void complete()}
+            onComplete={() => void saveCompletion(true)}
+            onUndoCompletion={() => void saveCompletion(false)}
             onGoChapter={go}
             onDiskChange={(operation, proposal) => void diskChange(operation, proposal)}
             onReloadFile={reloadFile}

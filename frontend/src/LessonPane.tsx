@@ -261,6 +261,7 @@ export interface LessonPaneProps {
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;
   onComplete: () => void;
+  onUndoCompletion: () => void;
   onGoChapter: (id: Step) => void;
   onDiskChange: (operation: "save" | "undo" | "proposal" | "commit" | "recovery", proposal?: string) => void;
   onReloadFile: () => void;
@@ -322,6 +323,7 @@ export function LessonPane({
   onChooseWorkspace,
   onOpenBindingDialog,
   onComplete,
+  onUndoCompletion,
   onGoChapter,
   onDiskChange,
   onReloadFile,
@@ -362,6 +364,17 @@ export function LessonPane({
   const quickConceptTriggerRef = useRef<HTMLButtonElement | null>(null);
   const quickConceptCardRef = useRef<HTMLDivElement | null>(null);
   const guideRef = useRef<HTMLElement | null>(null);
+  const focusHints = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!taskExpanded || !focusHints.current) return;
+    focusHints.current = false;
+    const hints = guideRef.current?.querySelector<HTMLDetailsElement>(".progressive-hints");
+    if (hints) {
+      hints.open = true;
+      hints.querySelector("summary")?.focus();
+    }
+  }, [taskExpanded]);
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1280px)");
@@ -605,9 +618,10 @@ export function LessonPane({
   const completionActions = (
     <>
       <div className="actions lesson-complete-actions">
-        <button className={tab === "测试" && progress !== "completed" ? "primary" : undefined}
-          disabled={progress === "completed" || completionBusy} onClick={onComplete}>
-          {completionBusy ? "正在保存…" : progress === "completed" ? "已完成" : "标记完成"}
+        {progress === "completed" && <span className="lesson-completed">✓ 已完成</span>}
+        <button type="button" className={tab === "测试" && progress !== "completed" ? "primary" : undefined}
+          disabled={completionBusy} onClick={progress === "completed" ? onUndoCompletion : onComplete}>
+          {completionBusy ? "正在保存…" : progress === "completed" ? "取消完成" : "标记完成"}
         </button>
         {progress === "completed" && !drawerVisible && (nextLesson ? (
           <button className={guideAction || tab === "测试" ? "primary" : undefined} onClick={() => onGoChapter(nextLesson.id)}>
@@ -1299,7 +1313,7 @@ export function LessonPane({
                       type="button"
                       className="lesson-task-hint-btn"
                       onClick={() => {
-                        if (revealedHints < totalHints) updateRevealedHints(revealedHints + 1);
+                        focusHints.current = true;
                         setTaskExpanded(true);
                       }}
                     >
@@ -1338,7 +1352,6 @@ export function LessonPane({
                 </div>
                 <LessonReading
                   key={lessonKey}
-                  chapterKey={lessonKey}
                   exercise={chapter.exercise}
                   revealedHints={revealedHints}
                   onRevealedHintsChange={updateRevealedHints}
@@ -1406,7 +1419,6 @@ export function LessonPane({
                 {!desktop && !plainReading && openFile}
                 <LessonReading
                   key={lessonKey}
-                  chapterKey={lessonKey}
                   exercise={isCustomPython ? null : chapter.exercise}
                   revealedHints={revealedHints}
                   onRevealedHintsChange={updateRevealedHints}

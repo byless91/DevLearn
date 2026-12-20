@@ -211,7 +211,7 @@ async function learnTools(page, workspace, path, original) {
   await screenshot(page, "check-passed");
   await button(page, "指导").click();
   await button(page, "标记完成").click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   const history = await getHistory(page, "mini-agent", workspace);
   assert.equal(history.progress, "completed");
   const { last } = history;
@@ -232,7 +232,7 @@ async function learnTools(page, workspace, path, original) {
 async function recoverDiskExercise(page, workspace, path, original, saved) {
   await page.getByLabel("当前练习目录").selectOption(workspace);
   await button(page, "03　实现工具调用").click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await page.locator(".tutor").getByText("离线示例 · 已完成", { exact: true }).waitFor();
   const history = await getHistory(page, "mini-agent", workspace);
   assert.equal(history.progress, "completed");
@@ -258,7 +258,7 @@ async function recoverDiskExercise(page, workspace, path, original, saved) {
   await page.getByText(/旧版本结果/).waitFor();
   await screenshot(page, "after-undo");
   await button(page, "指导").click();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   return restored;
 }
 
@@ -325,7 +325,7 @@ async function runImportedProject(browser) {
     await page.getByText(/先找 tool_request/).waitFor();
     await page.getByText("离线示例 · 已完成", { exact: true }).waitFor();
     await page.getByRole("button", { name: "标记完成" }).click();
-    await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
+    await page.locator(".lesson-completed:visible").waitFor();
     const before = await getHistory(page, "trace-basics");
     assert.equal(before.progress, "completed");
     assert.equal(before.last.context.project, "trace-basics");
@@ -339,7 +339,7 @@ async function runImportedProject(browser) {
     const reopened = await open(browser, service.code);
     await reopened.getByLabel("当前项目").selectOption("trace-basics");
     await reopened.getByRole("button", { name: /追踪工具结果/ }).click();
-    await reopened.getByRole("button", { name: "已完成", exact: true }).waitFor();
+    await reopened.locator(".lesson-completed:visible").waitFor();
     await reopened.getByText(/先找 tool_request/).waitFor();
     const after = await getHistory(reopened, "trace-basics");
     assert.equal(after.last.runId, before.last.runId);

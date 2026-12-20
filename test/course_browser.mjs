@@ -95,7 +95,7 @@ try {
   const miniDraft = page.locator(".view-lines .view-line").filter({ hasText: /P6\s+草稿/ });
   await button(page, "03　实现工具调用").press("Enter");
   await button(page, "标记完成").press("Enter");
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await button(page, "打开 loop.py").press("Enter");
   await page.locator(".monaco-editor:visible").click();
   await page.keyboard.press("Control+Home");
@@ -151,7 +151,7 @@ try {
   assert.equal(await tutor.locator(".tutor-offline-banner").count(), 0);
   assert.equal(await prompt.inputValue(), "");
   await button(page, "标记完成").press("Enter");
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   const trace = await history(page, service, "agent-trace");
   const mini = await history(page, service, "mini-agent");
   assert.equal(mini.progress, "completed");
@@ -178,12 +178,12 @@ try {
   await button(page, traceLink).waitFor();
   await page.screenshot({ path: join(artifacts, "graph-links.png") });
   await button(page, traceLink).press("Enter");
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await tutor.locator(".tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   await button(page, "知识关系图谱").press("Enter");
   await button(page, miniLink).press("Enter");
   await page.getByRole("heading", { name: "实现工具调用" }).waitFor();
-  await button(page, "已完成").waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
 
   await button(page, "知识关系图谱").press("Enter");
   await addToolTag(page, "待复习");
@@ -208,11 +208,11 @@ try {
   service = await launch();
   const reopened = await pair(service);
   await button(reopened, "03　实现工具调用").press("Enter");
-  await button(reopened, "已完成").waitFor();
+  await reopened.locator(".lesson-completed:visible").waitFor();
   assert.deepEqual(await history(reopened, service, "mini-agent"), mini);
   await reopened.getByLabel("当前项目").selectOption("agent-trace");
   await button(reopened, "02　定位工具结果").press("Enter");
-  await button(reopened, "已完成").waitFor();
+  await reopened.locator(".lesson-completed:visible").waitFor();
   await reopened.locator(".tutor .tutor-response").getByText(/核对 c-18 与 c-17.*第二个请求的结果先返回/).waitFor();
   assert.deepEqual(await history(reopened, service, "agent-trace"), trace);
   await reopened.screenshot({ path: join(artifacts, "after-restart.png") });

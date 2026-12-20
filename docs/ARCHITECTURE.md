@@ -59,7 +59,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | 表名 | 关键字段 | 职责 |
 |---|---|---|
 | `runs` | `id`, `request_key UNIQUE`, `signature`, `workspace`, `step`, `view` | 任务快照、幂等提交键与历史回复查询；启动时按保留上限（全局最近 500 + 每 `scope` 最近 30，绝不清理活跃任务与 `file_changes` 关联项）温和裁剪 |
-| `progress` | `PRIMARY KEY (workspace, step)`, `status` | 章节学习进度（`learning` / `completed`）；导师完成仅 `DO NOTHING` 补写 `learning`，不覆盖手动完成 |
+| `progress` | `PRIMARY KEY (workspace, step)`, `status` | 章节学习进度（`learning` / `completed`）。`POST /api/progress` 省略 `completed` 时沿用标记完成，传 `false` 时在同一课程版本及练习目录改回 `learning`。导师结束仅以 `DO NOTHING` 补写首次学习记录。 |
 | `bindings` | `id`, `root`, `identity UNIQUE`, `writable` | 本机练习目录绑定记录及 NTFS 卷/索引身份标识 |
 | `file_changes` | `id`, `workspace`, `kind`, `before_hash`, `after_hash`, `previous BLOB`, `state` | 磁盘写入审计、单步撤销快照及中断恢复状态 |
 | `installed_packs` | `id`, `kind`, `version`, `digest`, `info`, `snapshot` | 导入或作者发布的只读项目包/知识包快照（内置包直接读取仓库 `content/`） |
@@ -72,6 +72,8 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | `knowledge_materials` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 可编辑、复制与确认导入/分享的教材正文及链接（直接提问与 `@` 引用默认来源） |
 | `node_mastery` | `PRIMARY KEY (pack_id, node_id)`, `mastered_at` | 知识点微课手动「已学」状态（独立于标签，导出自动排除，删除专区/节点级联清理） |
 | `tutor_sessions` | `scope PRIMARY KEY`, `epoch`, `updated_at` | 课程 / 知识点 / 图谱连续对话会话代际号，支持独立“新对话”重置 |
+
+图谱与知识点页复用关联章节的 `completed` 证据，由后端按当前课程版本与有效练习目录汇总。节点已有手动标记则显示「已学」，其余节点按关联章节是否至少完成一章显示「已接触」或「尚未学习」。
 
 ### 3.2 独立凭据、个人备份、中断恢复与脱敏日志
 

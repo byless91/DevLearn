@@ -386,6 +386,7 @@ a { color: var(--accent-strong); text-underline-offset: .17em; }
 }
 .shell-body {
   --reading-width: 760px;
+  --course-reading-width: 1040px;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -407,6 +408,9 @@ a { color: var(--accent-strong); text-underline-offset: .17em; }
   }
   .shell > .shell-body > .lesson {
     grid-column: 3;
+  }
+  .shell > .shell-body > .lesson[data-guidance="true"] {
+    padding-inline: clamp(24px, 2vw, 32px);
   }
   .shell > .shell-body > .pane-splitter-right {
     grid-column: 4;
@@ -430,9 +434,11 @@ a { color: var(--accent-strong); text-underline-offset: .17em; }
   }
   .shell:is([data-rail-collapsed="true"], [data-right-collapsed="true"]) > .shell-body {
     --reading-width: 920px;
+    --course-reading-width: 1120px;
   }
   .shell[data-rail-collapsed="true"][data-right-collapsed="true"] > .shell-body {
     --reading-width: 1080px;
+    --course-reading-width: 1200px;
   }
   .shell[data-right-collapsed="true"] > .shell-body > .mentor,
   .shell[data-right-collapsed="true"] > .shell-body > .pane-splitter-right,
@@ -663,26 +669,20 @@ hr {
 }
 .progressive-hints {
   margin: 22px 0 18px;
-  padding: 14px 16px;
+  padding: 0 16px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius-panel);
 }
-.progressive-hints-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
-  margin-bottom: 8px;
-}
-.progressive-hints-head h3 {
-  margin: 0;
+.progressive-hints > summary {
+  padding-block: 9px;
+  cursor: pointer;
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
 }
 .progressive-hints-count {
+  margin-inline-start: 8px;
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--muted);
@@ -702,6 +702,7 @@ hr {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding-bottom: 12px;
 }
 .progressive-hints-actions button {
   font-size: var(--fs-sm);
@@ -711,12 +712,6 @@ hr {
   font-size: var(--fs-sm);
   color: var(--accent-strong);
   font-weight: var(--fw-semibold);
-}
-.progressive-hints-collapse {
-  color: var(--muted);
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
 }
 .lesson-footer-meta {
   display: flex;
@@ -1179,6 +1174,10 @@ summary { color: var(--muted); cursor: pointer; }
 .lesson-complete-actions {
   align-items: center;
 }
+.lesson-completed {
+  color: var(--success);
+  font-weight: var(--fw-semibold);
+}
 .code-surface-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1255,6 +1254,7 @@ summary { color: var(--muted); cursor: pointer; }
   --graph-edge: #94a3b8;
   --graph-edge-label: #244842;
   --graph-mastered: #059669;
+  --graph-exposed: #73918a;
   --graph-noted: #d97706;
 }
 .graph-stage {
@@ -1779,6 +1779,19 @@ summary { color: var(--muted); cursor: pointer; }
 }
 .graph-legend-status.is-noted > i {
   border-color: var(--graph-noted);
+}
+.graph-legend-status.is-exposed > i {
+  border-color: var(--graph-exposed);
+}
+.node-evidence-chip[data-learning-status="已接触"],
+.graph-status-badge[data-learning-status="已接触"] {
+  border: 1px solid color-mix(in srgb, #73918a 55%, var(--line));
+  background: color-mix(in srgb, #73918a 9%, var(--surface));
+  color: var(--detail);
+}
+.graph-status-badge[data-learning-status="尚未学习"],
+.graph-results button small {
+  color: var(--muted);
 }
 .graph-detail {
   background: var(--surface);
@@ -5323,19 +5336,6 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--success) 56%, var(--line));
   color: var(--success);
 }
-.node-mastery-badge.is-course {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 11px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--control-hover-line);
-  background: var(--selection);
-  color: var(--accent-strong);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  line-height: 1.4;
-}
 .node-study-footer {
   align-items: center;
   justify-content: space-between;
@@ -6634,10 +6634,11 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   .rail-link svg { color: var(--muted); }
   .rail-link[aria-pressed=true] svg { color: var(--accent); }
   .workbench-chapter[data-tab="指导"] {
-    max-width: max(840px, var(--reading-width));
+    max-width: var(--course-reading-width);
     margin-inline: auto;
     & .lesson-task-bar:empty { display: none; }
     & .lesson-guide { font-size: 15px; line-height: 1.86; max-width: none; }
+    & .lesson-guide :where(p, li:not(:has(pre, table))) { max-inline-size: 65ic; }
     & .lesson-guide h2 { margin: 24px 0 14px; font-size: 20px; }
     & .lesson-guide h3 { margin-top: 20px; font-size: 16px; }
     & .lesson-guide li::marker { color: #437e78; }

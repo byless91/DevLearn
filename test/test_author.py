@@ -135,7 +135,8 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert "已补充说明" in updated_view["lessons"][0]["markdown"]
         assert updated_view["progress"][chapter["id"]] == "completed"
         graph = client.get("/api/knowledge/graph").json()
-        assert "python" in graph["courseMasteredNodeIds"]
+        assert any(link["completed"] for link in graph["lessons"]["python"])
+        assert "python" not in graph["masteredNodeIds"]
         assert graph["lessons"]["python"][0]["packVersion"] == "1.0.1"
     with TestClient(app, base_url=BASE) as client:
         pair(client)

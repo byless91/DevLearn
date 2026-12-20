@@ -3462,13 +3462,13 @@
     },
     "/api/progress": {
       "post": {
-        "summary": "Complete",
-        "operationId": "complete_api_progress_post",
+        "summary": "Update Progress",
+        "operationId": "update_progress_api_progress_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Completion"
+                "$ref": "#/components/schemas/ProgressUpdate"
               }
             }
           },
@@ -3479,7 +3479,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressResult"
+                }
               }
             }
           },
@@ -4330,45 +4332,6 @@
           "expected"
         ],
         "title": "ClearDigest"
-      },
-      "Completion": {
-        "properties": {
-          "workspace": {
-            "type": "string",
-            "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
-            "title": "Workspace"
-          },
-          "step": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]{0,39}$",
-            "title": "Step"
-          },
-          "packVersion": {
-            "type": "string",
-            "maxLength": 32,
-            "title": "Packversion"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{0,39}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "workspace",
-          "step",
-          "packVersion"
-        ],
-        "title": "Completion"
       },
       "Confirmation": {
         "properties": {
@@ -5706,14 +5669,6 @@
             "type": "array",
             "title": "Masterednodeids"
           },
-          "courseMasteredNodeIds": {
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9-]{0,39}$"
-            },
-            "type": "array",
-            "title": "Coursemasterednodeids"
-          },
           "lockedNodeIds": {
             "items": {
               "type": "string"
@@ -6324,11 +6279,6 @@
             "title": "Mastered",
             "default": false
           },
-          "courseMastered": {
-            "type": "boolean",
-            "title": "Coursemastered",
-            "default": false
-          },
           "updatedAt": {
             "anyOf": [
               {
@@ -6875,6 +6825,67 @@
           "writable"
         ],
         "title": "Preview"
+      },
+      "ProgressResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "learning"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ProgressResult"
+      },
+      "ProgressUpdate": {
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+            "title": "Workspace"
+          },
+          "step": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Step"
+          },
+          "packVersion": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Packversion"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "completed": {
+            "type": "boolean",
+            "title": "Completed",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workspace",
+          "step",
+          "packVersion"
+        ],
+        "title": "ProgressUpdate"
       },
       "ProjectDigestBrief": {
         "properties": {

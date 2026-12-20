@@ -249,6 +249,18 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
             "context": "new",
         }
         assert c.post("/api/progress", json=body).json() == {"status": "completed"}
+        undo = {**body, "completed": False}
+        assert c.post("/api/progress", json={**undo, "packVersion": "0.1.0"}).status_code == 409
+        c.portal.call(lambda: app.state.manager.history.db.execute("PRAGMA query_only=on").close())
+        assert c.post("/api/progress", json=undo).status_code == 503
+        assert c.get(path + "practice-a").json()["progress"]["loop"] == "completed"
+        c.portal.call(lambda: app.state.manager.history.db.execute("PRAGMA query_only=off").close())
+        for _ in range(2):
+            assert c.post("/api/progress", json=undo).json() == {"status": "learning"}
+        assert outcome(c, start(c, step="loop"))[0]["status"] == "completed"
+        assert c.get(path + "practice-a").json()["progress"]["loop"] == "learning"
+        assert c.get("/api/runs/old-p0").json() == original
+        assert c.post("/api/progress", json=body).json() == {"status": "completed"}
         assert outcome(c, start(c, step="loop"))[0]["status"] == "completed"
         assert c.get(path + "practice-a").json()["progress"]["loop"] == "completed"
         assert c.get(path + "practice-b").json()["progress"]["loop"] == "new"

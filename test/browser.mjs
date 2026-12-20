@@ -806,7 +806,7 @@ try {
   await tutor.getByText(/先找 tool_request/).waitFor();
   await tutor.getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await complete.click();
-  await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await page.screenshot({ path: join(dir, "p4-imported-course.png") });
   await page.getByRole("button", { name: /初读响应轨迹/ }).click();
   await ask("这一步先看哪条记录？");
@@ -905,7 +905,7 @@ try {
   await page.reload();
   await page.getByLabel("当前项目").selectOption("trace-basics");
   await page.getByRole("button", { name: /追踪工具结果/ }).click();
-  await page.getByRole("button", { name: "已完成", exact: true }).waitFor();
+  await page.locator(".lesson-completed:visible").waitFor();
   await tutor.getByText(/先找 tool_request/).waitFor();
   assert.equal(externalAssets, 0);
   const settingsButton = page.getByRole("button", { name: "导师设置", exact: true });

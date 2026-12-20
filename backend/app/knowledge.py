@@ -219,7 +219,6 @@ class GraphView(BaseModel):
     zoneKind: ZoneKind = "builtin"
     notedNodeIds: list[str] = Field(default_factory=list)
     masteredNodeIds: list[NodeId] = Field(default_factory=list)
-    courseMasteredNodeIds: list[NodeId] = Field(default_factory=list)
     lockedNodeIds: list[str] = Field(default_factory=list)
     lockedEdgeIds: list[str] = Field(default_factory=list)
 
@@ -323,10 +322,6 @@ def graph_view(
         zoneKind=zone_kind,
         notedNodeIds=noted,
         masteredNodeIds=mastered,
-        courseMasteredNodeIds=sorted(
-            node_id for node_id, lessons in links.items()
-            if lessons and completed and all((link.project, link.id) in completed for link in lessons)
-        ),
         lockedNodeIds=locked_nodes,
         lockedEdgeIds=locked_edges,
     )

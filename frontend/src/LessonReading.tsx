@@ -180,7 +180,6 @@ type ParsedHints = {
   after: string;
 };
 
-const viewedHintsByLesson = new Map<string, number>();
 
 export function extractProgressiveHints(markdown: string): ParsedHints | null {
   const lines = markdown.split(/\r?\n/);
@@ -264,7 +263,6 @@ export interface LessonReadingProps {
   children: string;
   exercise?: Question | null;
   editorial?: boolean;
-  chapterKey?: string;
   revealedHints?: number;
   onRevealedHintsChange?: (next: number) => void;
   onReviewSelfTest?: (attempt: string) => void;
@@ -275,7 +273,6 @@ export function LessonReading({
   children,
   exercise,
   editorial = false,
-  chapterKey,
   revealedHints,
   onRevealedHintsChange,
   onReviewSelfTest,
@@ -295,7 +292,6 @@ export function LessonReading({
       )}
       <ProgressiveHints
         hints={parsed.hints}
-        chapterKey={chapterKey}
         revealed={revealedHints}
         onRevealedChange={onRevealedHintsChange}
       />
@@ -330,12 +326,10 @@ export function LessonReading({
 
 function ProgressiveHints({
   hints,
-  chapterKey,
   revealed: controlledRevealed,
   onRevealedChange,
 }: {
   hints: string[];
-  chapterKey?: string;
   revealed?: number;
   onRevealedChange?: (next: number) => void;
 }) {
@@ -343,37 +337,14 @@ function ProgressiveHints({
   const revealed = controlledRevealed !== undefined
     ? Math.max(0, Math.min(hints.length, controlledRevealed))
     : uncontrolledRevealed;
-  const [viewed, setViewed] = useState(() =>
-    Math.max(chapterKey ? viewedHintsByLesson.get(chapterKey) ?? 0 : 0, revealed),
-  );
-
-  useEffect(() => {
-    if (revealed > viewed) {
-      setViewed(revealed);
-      if (chapterKey) viewedHintsByLesson.set(chapterKey, revealed);
-    }
-  }, [revealed, viewed, chapterKey]);
-
-  function updateRevealed(next: number) {
+  function revealNext() {
+    const next = Math.min(hints.length, revealed + 1);
     if (onRevealedChange) onRevealedChange(next);
     else setUncontrolledRevealed(next);
   }
 
-  function revealNext() {
-    const next = Math.min(hints.length, revealed + 1);
-    updateRevealed(next);
-    setViewed((prev) => {
-      const updated = Math.max(prev, next);
-      if (chapterKey) viewedHintsByLesson.set(chapterKey, updated);
-      return updated;
-    });
-  }
-
-  return <section className="progressive-hints" aria-label="分级提示">
-    <div className="progressive-hints-head">
-      <h3>分级提示</h3>
-      <small className="progressive-hints-count">已查看 {viewed} / {hints.length} 级</small>
-    </div>
+  return <details className="progressive-hints">
+    <summary>分级提示 <small className="progressive-hints-count">已查看 {revealed} / {hints.length} 级</small></summary>
     {revealed > 0 && <ol className="progressive-hints-list">
       {hints.slice(0, revealed).map((item, idx) => (
         <li key={idx}>
@@ -393,11 +364,8 @@ function ProgressiveHints({
       ) : (
         <span className="progressive-hints-done" role="status">已查看全部 {hints.length} 级提示</span>
       )}
-      {revealed > 0 && (
-        <button type="button" className="progressive-hints-collapse" onClick={() => updateRevealed(0)}>收起提示</button>
-      )}
     </div>
-  </section>;
+  </details>;
 }
 
 function SelfTest({

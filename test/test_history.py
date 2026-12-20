@@ -201,7 +201,7 @@ def test_personal_backup_restore(tmp_path, monkeypatch):
             assert note["markdown"] == "备份时点教材"
             assert "备份前的笔记" in note["personal"]["markdown"] and note["mastered"]
             assert ("稍后新增" in note["personal"]["markdown"]) == (directory == profile)
-            assert c.get("/api/knowledge/graph").json()["courseMasteredNodeIds"] == ["stream"]
+            assert c.get("/api/knowledge/graph").json()["lessons"]["stream"][0]["completed"]
             assert "重点" in c.get("/api/knowledge/tags").text
             assert c.get(draft_path).json()["revision"] == 2
             assert c.get("/api/runs/" + run).json()["text"] == state["text"]

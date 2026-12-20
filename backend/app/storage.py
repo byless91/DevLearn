@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+from typing import Literal
 import logging
 import time
 from pathlib import Path
@@ -371,12 +372,12 @@ class History:
             )
         )
 
-    def complete(self, workspace, step):
+    def set_progress(self, workspace: str, step: str, status: Literal["completed", "learning"]):
         with self.db:
             self.db.execute(
-                "INSERT INTO progress VALUES(?,?,'completed') "
+                "INSERT INTO progress VALUES(?,?,?) "
                 "ON CONFLICT(workspace,step) DO UPDATE SET status=excluded.status",
-                (workspace, step),
+                (workspace, step, status),
             )
 
     def get(self, rid):

@@ -1178,8 +1178,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Complete */
-        post: operations["complete_api_progress_post"];
+        /** Update Progress */
+        post: operations["update_progress_api_progress_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1475,17 +1475,6 @@ export interface components {
         ClearDigest: {
             /** Expected */
             expected: string;
-        };
-        /** Completion */
-        Completion: {
-            /** Workspace */
-            workspace: string;
-            /** Step */
-            step: string;
-            /** Packversion */
-            packVersion: string;
-            /** Project */
-            project?: string | null;
         };
         /** Confirmation */
         Confirmation: {
@@ -1986,8 +1975,6 @@ export interface components {
             notedNodeIds?: string[];
             /** Masterednodeids */
             masteredNodeIds?: string[];
-            /** Coursemasterednodeids */
-            courseMasteredNodeIds?: string[];
             /** Lockednodeids */
             lockedNodeIds?: string[];
             /** Lockededgeids */
@@ -2205,11 +2192,6 @@ export interface components {
              * @default false
              */
             mastered: boolean;
-            /**
-             * Coursemastered
-             * @default false
-             */
-            courseMastered: boolean;
             /** Updatedat */
             updatedAt?: string | null;
             /** Neighbors */
@@ -2444,6 +2426,30 @@ export interface components {
             file: string;
             /** Writable */
             writable: boolean;
+        };
+        /** ProgressResult */
+        ProgressResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "learning";
+        };
+        /** ProgressUpdate */
+        ProgressUpdate: {
+            /** Workspace */
+            workspace: string;
+            /** Step */
+            step: string;
+            /** Packversion */
+            packVersion: string;
+            /** Project */
+            project?: string | null;
+            /**
+             * Completed
+             * @default true
+             */
+            completed: boolean;
         };
         /** ProjectDigestBrief */
         ProjectDigestBrief: {
@@ -5949,7 +5955,7 @@ export interface operations {
             };
         };
     };
-    complete_api_progress_post: {
+    update_progress_api_progress_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5958,7 +5964,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Completion"];
+                "application/json": components["schemas"]["ProgressUpdate"];
             };
         };
         responses: {
@@ -5968,7 +5974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProgressResult"];
                 };
             };
             /** @description Validation Error */

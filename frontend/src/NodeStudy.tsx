@@ -394,40 +394,22 @@ export function NodeStudyMain({
     }
   }
 
-  const masteryControl = node.mastered ? (
+  const masteryControl = (
     <button
       type="button"
-      className="node-mastery-btn is-mastered"
-      aria-pressed="true"
-      disabled={busy || masteryBusy}
-      title="点击可取消已学标记"
-      onClick={() => void toggleMastery()}
-    >
-      {masteryBusy ? "正在更新…" : "✓ 已学"}
-    </button>
-  ) : node.courseMastered ? (
-    <span
-      className="node-mastery-badge is-course"
-      title="该知识点关联的所有课程章节均已学完"
-    >
-      ✓ 已学 · 课程达成
-    </span>
-  ) : (
-    <button
-      type="button"
-      className="node-mastery-btn"
-      aria-pressed="false"
+      className={"node-mastery-btn" + (node.mastered ? " is-mastered" : "")}
+      aria-pressed={node.mastered}
       disabled={busy || masteryBusy}
       onClick={() => void toggleMastery()}
     >
-      {masteryBusy ? "正在更新…" : "标记为已学"}
+      {masteryBusy ? "正在更新…" : node.mastered ? "取消已学标记" : "标记为已学"}
     </button>
   );
 
   const hasPersonalNotes = Boolean(node.personal.markdown.trim() || node.personal.resources.length > 0);
   const totalLessons = node.lessons.length;
   const completedLessons = node.lessons.filter((lesson) => lesson.completed).length;
-  const showEvidence = totalLessons > 0 || hasPersonalNotes || node.mastered || node.courseMastered;
+  const learningStatus = node.mastered ? "已学" : completedLessons > 0 ? "已接触" : "尚未学习";
 
   return (
     <section className="node-study" aria-label={`知识点学习：${node.title}`}>
@@ -475,32 +457,25 @@ export function NodeStudyMain({
         </div>
         <h1>{node.title}</h1>
         <p className="chapter-objective"><strong>核心简介</strong>{node.summary}</p>
-        {showEvidence && (
-          <div className="node-evidence-strip" role="group" aria-label="学习记录">
-            {totalLessons > 0 && (
-              <span
-                className={"node-evidence-chip" + (completedLessons === totalLessons ? " is-complete" : "")}
-                data-evidence="lessons"
-              >
-                关联章节 {completedLessons} / {totalLessons} 已完成
-              </span>
-            )}
-            {hasPersonalNotes && (
-              <span className="node-evidence-chip is-noted" data-evidence="notes">
-                已记个人笔记
-              </span>
-            )}
-            {node.mastered ? (
-              <span className="node-evidence-chip is-mastered" data-evidence="mastery">
-                已标记已学
-              </span>
-            ) : node.courseMastered ? (
-              <span className="node-evidence-chip is-mastered" data-evidence="mastery">
-                关联课程已学完
-              </span>
-            ) : null}
-          </div>
-        )}
+        <div className="node-evidence-strip" role="group" aria-label="学习记录">
+          <span className={"node-evidence-chip" + (node.mastered ? " is-mastered" : "")}
+            data-evidence="mastery" data-learning-status={learningStatus}>
+            {node.mastered && "✓ "}{learningStatus}
+          </span>
+          {totalLessons > 0 && (
+            <span
+              className={"node-evidence-chip" + (completedLessons === totalLessons ? " is-complete" : "")}
+              data-evidence="lessons"
+            >
+              关联章节 {completedLessons} / {totalLessons} 已完成
+            </span>
+          )}
+          {hasPersonalNotes && (
+            <span className="node-evidence-chip is-noted" data-evidence="notes">
+              已记个人笔记
+            </span>
+          )}
+        </div>
       </header>
 
       {confirmingReset && node.hasOverride && !editing && (

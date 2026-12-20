@@ -397,13 +397,11 @@ export function Graph({
   const lastAppliedTargetRef = useRef<{ packId: string; target: Props["target"] } | null>(null);
   const savingTag = useRef(false);
   const [tagBusy, setTagBusy] = useState(false);
-  const courseMasteredIds = useMemo(() => new Set(data.courseMasteredNodeIds ?? []), [data.courseMasteredNodeIds]);
-  const manualMasteredIds = useMemo(() => new Set(data.masteredNodeIds ?? []), [data.masteredNodeIds]);
-  const masteredIds = useMemo(() => {
-    const ids = new Set<string>(courseMasteredIds);
-    for (const id of manualMasteredIds) ids.add(id);
-    return ids;
-  }, [courseMasteredIds, manualMasteredIds]);
+  const masteredIds = useMemo(() => new Set(data.masteredNodeIds ?? []), [data.masteredNodeIds]);
+  const exposedIds = useMemo(() => new Set(data.nodes.filter(({ id }) =>
+    !masteredIds.has(id) && data.lessons[id]?.some((lesson) => lesson.completed),
+  ).map(({ id }) => id)), [data.nodes, data.lessons, masteredIds]);
+  const learningStatus = (id: string) => masteredIds.has(id) ? "已学" : exposedIds.has(id) ? "已接触" : "尚未学习";
   const notedIds = useMemo(() => new Set(data.notedNodeIds ?? []), [data.notedNodeIds]);
   const edges = data.edges.filter((edge) => edge.source === selected || edge.target === selected);
   const neighbors = new Set([selected, ...edges.flatMap((edge) => [edge.source, edge.target])]);
@@ -412,9 +410,6 @@ export function Graph({
     && matchesTitle(item, query),
   );
   const node = matches.find((item) => item.id === selected);
-  const selectedManualMastered = Boolean(node && manualMasteredIds.has(node.id));
-  const selectedCourseMastered = Boolean(node && courseMasteredIds.has(node.id));
-  const selectedMastered = selectedManualMastered || selectedCourseMastered;
   const selectedNoted = Boolean(node && notedIds.has(node.id));
   const selectedLessons = node ? (data.lessons[node.id] ?? []) : [];
   const completedSelectedLessons = selectedLessons.filter((lesson) => lesson.completed).length;
@@ -495,6 +490,7 @@ export function Graph({
     const edgeColor = color("--graph-edge");
     const edgeLabel = color("--graph-edge-label");
     const masteredColor = color("--graph-mastered") || accent;
+    const exposedColor = color("--graph-exposed") || accent;
     const notedColor = color("--graph-noted") || emphasis;
     setHasPositions(saved.size > 0);
     setLayoutStatus("");
@@ -575,6 +571,15 @@ export function Graph({
         { selector: 'node[nodeType = "project"].focus.mastered', style: {
           "underlay-shape": "round-rectangle",
         } },
+        { selector: "node.exposed", style: {
+          "underlay-color": exposedColor, "underlay-padding": 5, "underlay-opacity": 0.48, "underlay-shape": "ellipse",
+        } },
+        { selector: "node.exposed.focus", style: {
+          "underlay-padding": 7,
+        } },
+        { selector: 'node[nodeType = "project"].exposed', style: {
+          "underlay-shape": "round-rectangle",
+        } },
         { selector: "edge.near", style: {
           "line-color": accent, "target-arrow-color": accent,
           width: 2.2, "z-index": 5,
@@ -601,6 +606,7 @@ export function Graph({
           "text-opacity": 0.72,
           color: detailColor,
         } },
+        { selector: "node.exposed.dim, node.exposed.hover-dim", style: { "underlay-opacity": 0.24 } },
         { selector: "node.overview", style: { label: "" } },
         { selector: 'node.overview.focus, node.overview.match, node.overview[nodeType = "domain"]', style: {
           label: "data(label)", "font-size": 23, color: ink, "text-opacity": 1,
@@ -846,7 +852,7 @@ export function Graph({
       }
     }
     cy.batch(() => {
-      cy.elements().removeClass("focus match near chosen dim filtered tagged mastered noted");
+      cy.elements().removeClass("focus match near chosen dim filtered tagged mastered exposed noted");
       if (query.trim()) {
         for (const match of matches) cy.getElementById(match.id).addClass("match");
       }
@@ -858,6 +864,9 @@ export function Graph({
       }
       if (masteredIds.size > 0) {
         cy.nodes().filter((item) => masteredIds.has(item.id())).addClass("mastered");
+      }
+      if (exposedIds.size > 0) {
+        cy.nodes().filter((item) => exposedIds.has(item.id())).addClass("exposed");
       }
       if (node) {
         cy.nodes().filter((item) => !neighbors.has(item.id())).addClass("dim");
@@ -1233,26 +1242,23 @@ export function Graph({
             </button>
           </header>
           <h2 ref={detailsHeading} tabIndex={-1}>{node.title}</h2>
-          {(selectedMastered || selectedNoted || selectedLessons.length > 0) && (
-            <div className="graph-detail-badges" role="group" aria-label="知识点学习状态">
-              {selectedLessons.length > 0 && (
-                <span
-                  className={"graph-status-badge is-lessons" + (completedSelectedLessons === selectedLessons.length ? " is-complete" : "")}
-                  data-lessons-progress={`${completedSelectedLessons}/${selectedLessons.length}`}
-                >
-                  关联章节 {completedSelectedLessons} / {selectedLessons.length} 已完成
-                </span>
-              )}
-              {selectedMastered && (
-                <span className="graph-status-badge is-mastered" data-mastered="true">
-                  {selectedManualMastered ? "✓ 已学" : "✓ 已学（课程达成）"}
-                </span>
-              )}
-              {selectedNoted && (
-                <span className="graph-status-badge is-noted" data-noted="true">已记个人笔记</span>
-              )}
-            </div>
-          )}
+          <div className="graph-detail-badges" role="group" aria-label="知识点学习状态">
+            {selectedLessons.length > 0 && (
+              <span
+                className={"graph-status-badge is-lessons" + (completedSelectedLessons === selectedLessons.length ? " is-complete" : "")}
+                data-lessons-progress={`${completedSelectedLessons}/${selectedLessons.length}`}
+              >
+                关联章节 {completedSelectedLessons} / {selectedLessons.length} 已完成
+              </span>
+            )}
+            <span className={"graph-status-badge" + (masteredIds.has(node.id) ? " is-mastered" : "")}
+              data-mastered={masteredIds.has(node.id) || undefined} data-learning-status={learningStatus(node.id)}>
+              {masteredIds.has(node.id) && "✓ "}{learningStatus(node.id)}
+            </span>
+            {selectedNoted && (
+              <span className="graph-status-badge is-noted" data-noted="true">已记个人笔记</span>
+            )}
+          </div>
           <p>{node.summary}</p>
           {onOpenNode && (
             <div className="graph-detail-primary">
@@ -1350,6 +1356,12 @@ export function Graph({
         <span className="graph-legend-check" aria-hidden="true">✓</span>
         <span>已学 ({masteredIds.size} / {data.nodes.length})</span>
       </span>
+      <span className="graph-legend-status is-exposed">
+        <i aria-hidden="true" />已接触 ({exposedIds.size} / {data.nodes.length})
+      </span>
+      <span className="graph-legend-status">
+        尚未学习 ({data.nodes.length - masteredIds.size - exposedIds.size} / {data.nodes.length})
+      </span>
       {notedIds.size > 0 && (
         <span className="graph-legend-status is-noted">
           <i aria-hidden="true" />个人笔记 ({notedIds.size})
@@ -1369,10 +1381,13 @@ export function Graph({
               type="button"
               aria-pressed={selected === item.id}
               data-mastered={isMastered ? "true" : undefined}
+              data-learning-status={learningStatus(item.id)}
+              aria-description={learningStatus(item.id)}
               onClick={() => focus(item.id)}
             >
               {isMastered && <span className="graph-node-check" aria-hidden="true">✓</span>}
               <span>{item.title}</span>
+              <small aria-hidden="true">{learningStatus(item.id)}</small>
             </button>
           );
         })}

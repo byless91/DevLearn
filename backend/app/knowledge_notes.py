@@ -60,7 +60,6 @@ class NodeStudyView(BaseModel):
     hasOverride: bool
     hasDefault: bool
     mastered: bool = False
-    courseMastered: bool = False
     updatedAt: str | None = None
     neighbors: list[NodeNeighbor]
     lessons: list[LessonLink]
@@ -306,7 +305,6 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
         hasOverride=has_override,
         hasDefault=has_default,
         mastered=node_id in graph.masteredNodeIds,
-        courseMastered=node_id in graph.courseMasteredNodeIds,
         updatedAt=updated_at,
         neighbors=neighbors,
         lessons=graph.lessons.get(node.id, []),

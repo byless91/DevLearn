@@ -362,12 +362,17 @@ async def course(request: Request, workspace: Workspace, project: ContentId, ver
     return course.view(manager.history.progress(course.storage_scope(workspace)))
 
 
-class Completion(BaseModel):
+class ProgressUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workspace: Workspace
     step: StepId
     packVersion: str = Field(max_length=32)
     project: ContentId | None = None
+    completed: bool = True
+
+
+class ProgressResult(BaseModel):
+    status: Literal["completed", "learning"]
 
 
 class CheckInput(FileVersion):
@@ -495,7 +500,7 @@ async def latest_check(workspace: Workspace, step: StepId, request: Request):
 
 
 @app.post("/api/progress")
-async def complete(body: Completion, request: Request):
+async def update_progress(body: ProgressUpdate, request: Request) -> ProgressResult:
     manager = request.app.state.manager
     manager.workspaces.require(body.workspace)
     course = manager.packs.course(body.project)
@@ -505,11 +510,12 @@ async def complete(body: Completion, request: Request):
         raise HTTPException(422, "课程步骤不存在")
     if body.packVersion != course.manifest.version:
         raise HTTPException(409, "课程版本已更新，请重新加载课程")
+    status = "completed" if body.completed else "learning"
     try:
-        manager.history.complete(course.storage_scope(body.workspace), body.step)
+        manager.history.set_progress(course.storage_scope(body.workspace), body.step, status)
     except sqlite3.Error as exc:
         raise HTTPException(503, "进度保存失败，请重试") from exc
-    return {"status": "completed"}
+    return ProgressResult(status=status)
 
 
 dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
