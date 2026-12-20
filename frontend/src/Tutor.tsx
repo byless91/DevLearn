@@ -7,6 +7,13 @@ import type { NodeMentorContext } from "./NodeStudy";
 import { formatDisplaySourceRef, type ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import {
+  clearAllExitedSelfCheck,
+  clearExitedSelfCheckForScope,
+  deriveRecoverableSelfCheck,
+  markSelfCheckQuestionExited,
+  type SelfCheckScopeState,
+} from "./selfCheck";
+import {
   referenceOptionKey,
   TutorBadgeIcon,
   TutorContextBar,
@@ -23,6 +30,9 @@ export interface TutorProps {
   graphPackId?: string;
   graphContext?: GraphMentorContext;
   nodeContext?: NodeMentorContext;
+  nodeMaterialDigest?: string;
+  nodeSelfCheckReady?: boolean;
+  onEditNodeMaterial?: () => void;
   onBusy: (busy: boolean) => void;
   workspace: string;
   project: string;
@@ -81,6 +91,7 @@ export interface TutorControls {
   transfer: () => void;
   ask: (result: CheckResult, item: CheckCase) => void;
   reviewSelfTest: (attempt: string) => void;
+  startNodeSelfCheck: () => void;
   focusInput: () => void;
   attachProjectFile: (filePath: string) => ProjectFileAttachResult;
 }
@@ -163,6 +174,8 @@ export function Tutor(props: TutorProps) {
   const [teaching, setTeaching] = useState<"guided" | "assist">("guided");
   const tutorMode = props.disk?.writable ? teaching : "guided";
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
+  const [selfCheckByScope, setSelfCheckByScope] = useState<Record<string, SelfCheckScopeState>>({});
+  const [selfCheckDrafts, setSelfCheckDrafts] = useState<Partial<Record<string, string>>>({});
   const [selectedRefsByScope, setSelectedRefsByScope] = useState<Record<string, TutorReferenceOption[]>>({});
   const [refPicker, setRefPicker] = useState<
     | null
@@ -181,10 +194,12 @@ export function Tutor(props: TutorProps) {
   const [resetting, setResetting] = useState(false);
   const stream = useRef<EventSource | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const selfCheckActionBtnRef = useRef<HTMLButtonElement>(null);
   const composerBoxRef = useRef<HTMLDivElement>(null);
   const refSearchInputRef = useRef<HTMLInputElement>(null);
   const notifiedRuns = useRef(new Set<string>());
   const scopeEpochs = useRef<Record<string, number>>({});
+  const selfCheckInFlightRef = useRef(false);
   const isNode = Boolean(props.nodeContext);
   const graphPackId = props.graphPackId || "agent-development";
   const canonicalScope = props.showingGraph
@@ -194,6 +209,17 @@ export function Tutor(props: TutorProps) {
       : props.packVersion
         ? `course:${props.project}:${props.packVersion}:${props.workspace}`
         : `course:${props.project}:pending:${props.workspace}`;
+  const canonicalScopeRef = useRef(canonicalScope);
+  canonicalScopeRef.current = canonicalScope;
+  const nodeDigestRef = useRef(props.nodeMaterialDigest);
+  nodeDigestRef.current = props.nodeMaterialDigest;
+  const selfCheckState: SelfCheckScopeState = isNode
+    ? (selfCheckByScope[canonicalScope] ?? { phase: "idle" })
+    : { phase: "idle" };
+  const selfCheckActive = isNode && selfCheckState.phase !== "idle";
+  const selfCheckAnswerPhase = selfCheckState.phase === "answering" || selfCheckState.phase === "feedback";
+  const selfCheckDraft = selfCheckDrafts[canonicalScope] ?? "";
+  const nodeSelfCheckReady = props.nodeSelfCheckReady ?? true;
   const lessonContextKey = `${canonicalScope}/${props.step}`;
   const realAllowed = credentialConfigured === true;
   const realBlocked = credentialConfigured === false;
@@ -330,11 +356,36 @@ export function Tutor(props: TutorProps) {
   }, [refPicker]);
 
   useEffect(() => {
+    if (!isNode || !props.nodeMaterialDigest) return;
+    setSelfCheckByScope((previous) => {
+      const current = previous[canonicalScope];
+      if (!current) return previous;
+      if (
+        (current.phase === "answering" || current.phase === "feedback")
+        && current.materialDigest !== props.nodeMaterialDigest
+      ) {
+        return {
+          ...previous,
+          [canonicalScope]: {
+            phase: "expired",
+            questionRunId: current.questionRunId,
+            materialDigest: current.materialDigest,
+          },
+        };
+      }
+      return previous;
+    });
+  }, [isNode, canonicalScope, props.nodeMaterialDigest]);
+
+  useEffect(() => {
     if (!props.sessionsClearedTick) return;
     stream.current?.close();
     scopeEpochs.current = {};
     setThreads({});
     setDrafts({});
+    setSelfCheckByScope({});
+    setSelfCheckDrafts({});
+    clearAllExitedSelfCheck();
     setSelectedRefsByScope({});
     setRefPicker(null);
     setCompactionByScope({});
@@ -380,6 +431,19 @@ export function Tutor(props: TutorProps) {
           const merged = Array.from(byId.values()).slice(-MAX_MEMORY_TURNS);
           return { ...previous, [resolvedScope]: merged };
         });
+        if (props.nodeContext && resolvedScope === canonicalScope) {
+          setSelfCheckByScope((previous) => {
+            if (previous[resolvedScope] !== undefined) return previous;
+            const recovered = deriveRecoverableSelfCheck(
+              serverTurns,
+              resolvedScope,
+              epoch,
+              nodeDigestRef.current,
+            );
+            if (!recovered) return previous;
+            return { ...previous, [resolvedScope]: recovered };
+          });
+        }
       })
       .catch((e) => {
         if (current) fail(errorMessage(e), canonicalScope);
@@ -436,13 +500,13 @@ export function Tutor(props: TutorProps) {
     run: TutorReply,
     live = false,
     question?: string,
-    completed?: () => void,
+    completed?: (finalRun: TutorReply) => void,
     onIncomplete?: () => void,
   ) {
     const notifyArrival = (finalRun: TutorReply) => {
       if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
       notifiedRuns.current.add(finalRun.runId);
-      if (finalRun.status === "completed" && finalRun.text.trim()) completed?.();
+      if (finalRun.status === "completed" && finalRun.text.trim()) completed?.(finalRun);
       else onIncomplete?.();
       props.onReplyArrived?.(finalRun.runId);
     };
@@ -604,6 +668,9 @@ export function Tutor(props: TutorProps) {
       scopeEpochs.current[result.scope] = result.sessionEpoch;
       setThreads((previous) => ({ ...previous, [result.scope]: [] }));
       setDrafts((previous) => ({ ...previous, [result.scope]: "" }));
+      setSelfCheckByScope((previous) => ({ ...previous, [result.scope]: { phase: "idle" } }));
+      setSelfCheckDrafts((previous) => ({ ...previous, [result.scope]: "" }));
+      clearExitedSelfCheckForScope(result.scope);
       setSelectedRefsByScope((previous) => {
         if (!(result.scope in previous)) return previous;
         const next = { ...previous };
@@ -888,6 +955,151 @@ export function Tutor(props: TutorProps) {
     }
   }
 
+  function startNodeSelfCheck() {
+    if (!props.nodeContext) return;
+    setRefPicker(null);
+    fail("");
+    const existing = selfCheckByScope[canonicalScope];
+    const stayAnswering = existing?.phase === "answering" || existing?.phase === "feedback";
+    if (!stayAnswering) {
+      setSelfCheckByScope((previous) => {
+        const current = previous[canonicalScope];
+        if (current?.phase === "answering" || current?.phase === "feedback") return previous;
+        return { ...previous, [canonicalScope]: { phase: "prep" } };
+      });
+    }
+    requestAnimationFrame(() => {
+      if (stayAnswering) textareaRef.current?.focus();
+      else selfCheckActionBtnRef.current?.focus();
+    });
+  }
+
+  function exitNodeSelfCheck() {
+    if (!isNode) return;
+    const current = selfCheckByScope[canonicalScope];
+    if (current && "questionRunId" in current) {
+      markSelfCheckQuestionExited(
+        canonicalScope,
+        scopeEpochs.current[canonicalScope] ?? 0,
+        current.questionRunId,
+      );
+    }
+    setSelfCheckByScope((previous) => ({ ...previous, [canonicalScope]: { phase: "idle" } }));
+    setRefPicker(null);
+    fail("");
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  async function sendSelfCheck(action: "node_check_ask" | "node_check_answer" | "node_check_explain") {
+    if (busy || selfCheckInFlightRef.current || !props.nodeContext) return;
+    if (action === "node_check_ask" && !nodeSelfCheckReady) return;
+    const submittedScope = canonicalScope;
+    const submittedEpoch = scopeEpochs.current[submittedScope] ?? 0;
+    const submittedNode = props.nodeContext;
+    const currentState = selfCheckState;
+    let questionRunId: string | undefined;
+    let outgoingAnswer: string | undefined;
+    const rawDraft = selfCheckDraft;
+    if (action === "node_check_answer" || action === "node_check_explain") {
+      if (currentState.phase !== "answering" && currentState.phase !== "feedback") return;
+      questionRunId = currentState.questionRunId;
+      if (action === "node_check_answer") {
+        outgoingAnswer = rawDraft.trim().slice(0, MAX_QUESTION_CHARS);
+        if (!outgoingAnswer) return;
+      }
+    }
+    selfCheckInFlightRef.current = true;
+    setBusy(true);
+    setRefPicker(null);
+    fail("", submittedScope);
+    try {
+      const payload = {
+        key: crypto.randomUUID(),
+        mode: actualMode,
+        coachAction: action,
+        node: { packId: submittedNode.packId, nodeId: submittedNode.nodeId },
+        ...(outgoingAnswer ? { question: outgoingAnswer } : {}),
+        ...(questionRunId ? { selfCheckQuestionRunId: questionRunId } : {}),
+      };
+      const created: TutorReply = await api("/runs", payload);
+      if (action === "node_check_answer") {
+        setSelfCheckDrafts((previous) => ({ ...previous, [submittedScope]: "" }));
+      }
+      await attach(
+        created,
+        true,
+        outgoingAnswer,
+        (finalRun) => {
+          if ((scopeEpochs.current[submittedScope] ?? 0) !== submittedEpoch) return;
+          const meta = finalRun.selfCheck;
+          if (!meta) return;
+          if (action === "node_check_ask" && meta.action === "ask") {
+            setSelfCheckByScope((previous) => ({
+              ...previous,
+              [submittedScope]: {
+                phase: "answering",
+                questionRunId: meta.questionRunId,
+                materialDigest: meta.materialDigest,
+              },
+            }));
+            setSelfCheckDrafts((previous) => ({ ...previous, [submittedScope]: "" }));
+            if (canonicalScopeRef.current === submittedScope) {
+              requestAnimationFrame(() => textareaRef.current?.focus());
+            }
+          } else if (action === "node_check_answer" && meta.action === "answer") {
+            setSelfCheckByScope((previous) => ({
+              ...previous,
+              [submittedScope]: {
+                phase: "feedback",
+                questionRunId: meta.questionRunId,
+                materialDigest: meta.materialDigest,
+              },
+            }));
+            if (canonicalScopeRef.current === submittedScope) {
+              requestAnimationFrame(() => textareaRef.current?.focus());
+            }
+          } else if (action === "node_check_explain" && meta.action === "explain") {
+            setSelfCheckByScope((previous) => ({
+              ...previous,
+              [submittedScope]: {
+                phase: "explained",
+                questionRunId: meta.questionRunId,
+                materialDigest: meta.materialDigest,
+              },
+            }));
+          }
+        },
+        action === "node_check_answer"
+          ? () => setSelfCheckDrafts((previous) =>
+              !(previous[submittedScope] ?? "").trim()
+                ? { ...previous, [submittedScope]: rawDraft }
+                : previous,
+            )
+          : undefined,
+      );
+    } catch (e) {
+      if (
+        e instanceof ApiError
+        && e.status === 409
+        && e.message.includes("已过期")
+        && "questionRunId" in currentState
+      ) {
+        setSelfCheckByScope((previous) => ({
+          ...previous,
+          [submittedScope]: {
+            phase: "expired",
+            questionRunId: currentState.questionRunId,
+            materialDigest: currentState.materialDigest,
+          },
+        }));
+      }
+      fail(errorMessage(e), submittedScope);
+      setBusy(false);
+    } finally {
+      selfCheckInFlightRef.current = false;
+    }
+  }
+
   function attachProjectFile(filePath: string): ProjectFileAttachResult {
     const matchedFile = props.projectDigest?.files.find((item) => item.path === filePath);
     if (props.showingGraph || diskAssist || !props.projectDigest || !matchedFile || !validProjectFilePaths.has(filePath)) {
@@ -942,6 +1154,7 @@ export function Tutor(props: TutorProps) {
       const cleaned = attempt.trim();
       if (cleaned) void send(undefined, undefined, undefined, undefined, cleaned);
     },
+    startNodeSelfCheck,
     focusInput: () => { textareaRef.current?.focus(); },
     attachProjectFile,
   }));
@@ -1079,6 +1292,7 @@ export function Tutor(props: TutorProps) {
         lessons={props.nodeContext || props.showingGraph ? undefined : props.lessons}
         busy={busy}
         canSend={canSend}
+        selfCheckActive={selfCheckActive}
         labels={labels}
         failures={failures}
         coaching={awaitingTransferAnswer
@@ -1102,9 +1316,222 @@ export function Tutor(props: TutorProps) {
         className="tutor-composer"
         onSubmit={(e) => {
           e.preventDefault();
+          if (selfCheckActive) {
+            if (selfCheckAnswerPhase) void sendSelfCheck("node_check_answer");
+            return;
+          }
           void send();
         }}
       >
+        {selfCheckActive && props.nodeContext ? (
+          <div className="tutor-selfcheck-area" data-phase={selfCheckState.phase}>
+            {selfCheckState.phase === "prep" && (
+              <section className="tutor-selfcheck-card" aria-label="知识点自检准备">
+                <div className="tutor-selfcheck-card-head">
+                  <span className="tutor-selfcheck-badge">知识点自检</span>
+                  <strong className="tutor-selfcheck-title">{props.nodeContext.title}</strong>
+                </div>
+                <p className="tutor-selfcheck-scope">
+                  仅基于当前已保存教材，不含私人笔记与项目源码。
+                </p>
+                <div className="tutor-selfcheck-model">
+                  <span>
+                    当前模型：{liveModelActive ? providerSummary : "离线演示（固定模板，不含个性化点评）"}
+                  </span>
+                  {!liveModelActive && props.onOpenSettings && (
+                    <button
+                      type="button"
+                      className="tutor-selfcheck-inline-link"
+                      disabled={busy}
+                      onClick={props.onOpenSettings}
+                    >
+                      配置模型
+                    </button>
+                  )}
+                </div>
+                {!nodeSelfCheckReady && (
+                  <p className="tutor-selfcheck-warn" role="status">
+                    当前知识点缺少有效已保存教材，请先补充教材后再出题。
+                  </p>
+                )}
+                <div className="tutor-selfcheck-actions">
+                  {!nodeSelfCheckReady && props.onEditNodeMaterial && (
+                    <button
+                      ref={selfCheckActionBtnRef}
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      onClick={props.onEditNodeMaterial}
+                    >
+                      补充教材
+                    </button>
+                  )}
+                  <button
+                    ref={nodeSelfCheckReady ? selfCheckActionBtnRef : undefined}
+                    type="button"
+                    className={nodeSelfCheckReady ? "primary" : undefined}
+                    disabled={busy || !nodeSelfCheckReady}
+                    onClick={() => void sendSelfCheck("node_check_ask")}
+                  >
+                    出一道题
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={exitNodeSelfCheck}
+                  >
+                    返回提问
+                  </button>
+                </div>
+              </section>
+            )}
+            {selfCheckState.phase === "expired" && (
+              <section className="tutor-selfcheck-card is-expired" aria-label="自检题已过期">
+                <div className="tutor-selfcheck-card-head">
+                  <span className="tutor-selfcheck-badge is-warn">自检题已过期</span>
+                  <strong className="tutor-selfcheck-title">{props.nodeContext.title}</strong>
+                </div>
+                <p className="tutor-selfcheck-warn" role="status">
+                  教材已更新，原自检题已过期。
+                  {nodeSelfCheckReady ? "可基于最新已保存教材重新出题。" : "当前已保存教材内容不足，请先补充教材。"}
+                </p>
+                <div className="tutor-selfcheck-actions">
+                  {!nodeSelfCheckReady && props.onEditNodeMaterial ? (
+                    <button
+                      ref={selfCheckActionBtnRef}
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      onClick={props.onEditNodeMaterial}
+                    >
+                      补充教材
+                    </button>
+                  ) : (
+                    <button
+                      ref={selfCheckActionBtnRef}
+                      type="button"
+                      className="primary"
+                      disabled={busy || !nodeSelfCheckReady}
+                      onClick={() => void sendSelfCheck("node_check_ask")}
+                    >
+                      重新出题
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={exitNodeSelfCheck}
+                  >
+                    返回提问
+                  </button>
+                </div>
+              </section>
+            )}
+            {selfCheckState.phase === "explained" && (
+              <section className="tutor-selfcheck-card" aria-label="自检讲解完成">
+                <div className="tutor-selfcheck-card-head">
+                  <span className="tutor-selfcheck-badge">自检已讲解</span>
+                  <strong className="tutor-selfcheck-title">{props.nodeContext.title}</strong>
+                </div>
+                <p className="tutor-selfcheck-scope">
+                  查看讲解不会自动标记「已学」，需要时可在页面顶部手动标记。
+                </p>
+                <div className="tutor-selfcheck-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy || !nodeSelfCheckReady}
+                    onClick={() => void sendSelfCheck("node_check_ask")}
+                  >
+                    再出一道
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={exitNodeSelfCheck}
+                  >
+                    退出自检
+                  </button>
+                </div>
+              </section>
+            )}
+            {selfCheckAnswerPhase && (
+              <>
+                <div className="tutor-selfcheck-strip" role="region" aria-label="自检作答控制">
+                  <span className="tutor-selfcheck-strip-info">
+                    <span className="tutor-selfcheck-badge">知识点自检</span>
+                    <small>仅基于已保存教材</small>
+                  </span>
+                  <div className="tutor-selfcheck-strip-actions">
+                    <button
+                      type="button"
+                      className="tutor-selfcheck-chip"
+                      disabled={busy}
+                      onClick={() => void sendSelfCheck("node_check_explain")}
+                    >
+                      看讲解
+                    </button>
+                    {selfCheckState.phase === "feedback" && (
+                      <button
+                        type="button"
+                        className="tutor-selfcheck-chip"
+                        disabled={busy || !nodeSelfCheckReady}
+                        onClick={() => void sendSelfCheck("node_check_ask")}
+                      >
+                        再出一道
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="tutor-input-surface">
+                  <div className="tutor-composer-box">
+                    <textarea
+                      ref={textareaRef}
+                      aria-label="自检作答"
+                      maxLength={MAX_QUESTION_CHARS}
+                      value={selfCheckDraft}
+                      placeholder={
+                        selfCheckState.phase === "feedback"
+                          ? "修正或补充思路再答一次（Ctrl+Enter 提交作答）"
+                          : "输入你的判断和理由（Ctrl+Enter 提交作答），或点上方「看讲解」"
+                      }
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void sendSelfCheck("node_check_answer");
+                        }
+                      }}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setSelfCheckDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
+                      }}
+                    />
+                    <div className="tutor-composer-foot">
+                      <div className="tutor-composer-controls">
+                        <button
+                          type="button"
+                          className="tutor-selfcheck-exit"
+                          disabled={busy}
+                          onClick={exitNodeSelfCheck}
+                        >
+                          退出自检
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        className="tutor-send"
+                        disabled={busy || !selfCheckDraft.trim()}
+                      >
+                        提交作答
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+        <>
         {selectionTooLong && !trimmedSelection && (
           <p role="alert">选区超过 {MAX_SELECTION_CHARS} 字。请缩小选区，或清除选区后发送。</p>
         )}
@@ -1348,6 +1775,8 @@ export function Tutor(props: TutorProps) {
         </div>
         </div>
         </div>
+        </>
+        )}
         {diskAssist && (
           <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>
         )}

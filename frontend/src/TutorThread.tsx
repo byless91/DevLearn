@@ -36,6 +36,11 @@ type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
 type QuickPromptItem = { text: string; intent: QuickPromptIntent };
 
 const FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+const SELF_CHECK_ACTION_LABELS: Record<"ask" | "answer" | "explain", string> = {
+  ask: "自检出题",
+  answer: "自检点评",
+  explain: "自检讲解",
+};
 const MIN_EXCERPT_CHARS = 2;
 const MAX_EXCERPT_CHARS = 8000;
 const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
@@ -184,6 +189,7 @@ function isInsideIgnoredReplySelection(node: Node | null): boolean {
 function TutorReplyActions({
   text,
   offlineExample,
+  blockSaveNote,
   saveTargets,
   onSaveToNote,
   onOpenNoteTarget,
@@ -192,6 +198,7 @@ function TutorReplyActions({
 }: {
   text: string;
   offlineExample: boolean;
+  blockSaveNote?: string;
   saveTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
   onOpenNoteTarget?: (target: SaveNoteTarget) => void;
@@ -336,6 +343,9 @@ function TutorReplyActions({
           {activeJumpTarget ? "已保存（离线示例内容）" : "存为笔记时将保存离线示例内容。"}
         </small>
       )}
+      {!canSave && blockSaveNote && (
+        <small className="tutor-offline-save">{blockSaveNote}</small>
+      )}
       {onOpenNoteTarget && activeJumpTarget && (
         <button
           type="button"
@@ -368,6 +378,7 @@ export interface TutorThreadProps {
   lessons?: { id: string; title: string }[];
   busy: boolean;
   canSend: boolean;
+  selfCheckActive?: boolean;
   labels: Record<TutorReply["status"], string>;
   failures: Record<string, string>;
   coaching?: React.ReactNode;
@@ -456,6 +467,7 @@ export function TutorThread({
   lessons,
   busy,
   canSend,
+  selfCheckActive,
   labels,
   failures,
   coaching,
@@ -702,9 +714,16 @@ export function TutorThread({
     );
     const streaming = !isTerminal(visible.status);
     const questionText = turn.question || visible.question || undefined;
+    const selfCheckAction = visible.selfCheck?.action;
+    const isOfflineSelfCheck = Boolean(visible.selfCheck && visible.mode === "simulated");
 
     return (
-      <div className="tutor-turn" key={turn.runId} data-latest={isLatest || undefined}>
+      <div
+        className="tutor-turn"
+        key={turn.runId}
+        data-latest={isLatest || undefined}
+        data-selfcheck={selfCheckAction || undefined}
+      >
         {showDivider && stepMeta && (
           <div className="tutor-chapter-divider" role="separator">
             <span>切至{stepMeta.badge}{stepMeta.title ? ` · ${stepMeta.title}` : ""}</span>
@@ -714,6 +733,7 @@ export function TutorThread({
           <div className="tutor-user-bubble">
             <div className="tutor-user-head">
               <span className="tutor-role">你</span>
+              {selfCheckAction === "answer" && <span className="tutor-selfcheck-tag">自检作答</span>}
               {stepMeta && <span className="tutor-step-badge">{stepMeta.badge}</span>}
             </div>
             <p>{questionText}</p>
@@ -726,6 +746,11 @@ export function TutorThread({
                 <TutorBadgeIcon size={11} />
               </span>
               <span className="tutor-role">导师</span>
+              {selfCheckAction && (
+                <span className="tutor-selfcheck-tag" data-action={selfCheckAction}>
+                  {SELF_CHECK_ACTION_LABELS[selfCheckAction]}
+                </span>
+              )}
               {stepMeta && !questionText && <span className="tutor-step-badge">{stepMeta.badge}</span>}
             </span>
             <small className="tutor-status-meta">
@@ -739,7 +764,11 @@ export function TutorThread({
           {visible.text && (
             <div
               className="tutor-response"
-              data-saveable-reply={visible.status === "completed" && visible.text.trim() ? turn.runId : undefined}
+              data-saveable-reply={
+                visible.status === "completed" && visible.text.trim() && !isOfflineSelfCheck
+                  ? turn.runId
+                  : undefined
+              }
             >
               <Markdown
                 skipHtml
@@ -817,9 +846,10 @@ export function TutorThread({
             <TutorReplyActions
               text={visible.text}
               offlineExample={visible.mode === "simulated"}
-              saveTargets={saveNoteTargets}
-              onSaveToNote={onSaveToNote}
-              onOpenNoteTarget={onOpenNoteTarget}
+              blockSaveNote={isOfflineSelfCheck ? "离线演示自检模板不存为笔记" : undefined}
+              saveTargets={isOfflineSelfCheck ? undefined : saveNoteTargets}
+              onSaveToNote={isOfflineSelfCheck ? undefined : onSaveToNote}
+              onOpenNoteTarget={isOfflineSelfCheck ? undefined : onOpenNoteTarget}
               excerptFeedback={excerptFeedbackByRun[turn.runId]}
               onClearExcerptFeedback={() => {
                 setExcerptFeedbackByRun((previous) => {
@@ -832,7 +862,7 @@ export function TutorThread({
             />
           )}
         </div>
-        {isLatest && (coaching || visible.status === "completed") && !busy && canSend && (
+        {isLatest && (coaching || (!selfCheckActive && visible.status === "completed")) && !busy && canSend && (
           <div className="tutor-followups" aria-label="快捷追问">
             {coaching ?? FOLLOWUP_CHIPS.map((chip) => (
               <button
@@ -996,6 +1026,10 @@ export function TutorThread({
             ))}
           </div>
         </section>
+      ) : !showingGraph && selfCheckActive ? (
+        <p className="tutor-empty">
+          已进入知识点自检准备状态。确认下方教材范围与模型后，点击「出一道题」开始检验理解。
+        </p>
       ) : !showingGraph && quickPrompts.length > 0 ? (
         <section className="tutor-quick-prompts tutor-welcome-card" aria-label="快捷提问">
           <div className="tutor-graph-actions">

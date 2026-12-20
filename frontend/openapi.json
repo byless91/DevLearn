@@ -3878,6 +3878,16 @@
             ],
             "title": "Compacted"
           },
+          "selfCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfCheckMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "result": {
             "anyOf": [
               {
@@ -6266,6 +6276,14 @@
             "type": "string",
             "title": "Revision"
           },
+          "materialDigest": {
+            "type": "string",
+            "title": "Materialdigest"
+          },
+          "selfCheckReady": {
+            "type": "boolean",
+            "title": "Selfcheckready"
+          },
           "hasOverride": {
             "type": "boolean",
             "title": "Hasoverride"
@@ -6327,6 +6345,8 @@
           "markdown",
           "resources",
           "revision",
+          "materialDigest",
+          "selfCheckReady",
           "hasOverride",
           "hasDefault",
           "neighbors",
@@ -7606,6 +7626,35 @@
         ],
         "title": "SaveInput"
       },
+      "SelfCheckMeta": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "answer",
+              "explain"
+            ],
+            "title": "Action"
+          },
+          "questionRunId": {
+            "type": "string",
+            "title": "Questionrunid"
+          },
+          "materialDigest": {
+            "type": "string",
+            "title": "Materialdigest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "questionRunId",
+          "materialDigest"
+        ],
+        "title": "SelfCheckMeta"
+      },
       "SelfTest": {
         "properties": {
           "kind": {
@@ -7855,8 +7904,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 1500,
-                "minLength": 1
+                "maxLength": 1500
               },
               {
                 "type": "null"
@@ -7960,7 +8008,10 @@
                   "transfer",
                   "transfer_answer",
                   "explain",
-                  "self_test_review"
+                  "self_test_review",
+                  "node_check_ask",
+                  "node_check_answer",
+                  "node_check_explain"
                 ]
               },
               {
@@ -7968,6 +8019,19 @@
               }
             ],
             "title": "Coachaction"
+          },
+          "selfCheckQuestionRunId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selfcheckquestionrunid"
           },
           "includeLessonContext": {
             "type": "boolean",
@@ -8236,6 +8300,16 @@
               }
             ],
             "title": "Compacted"
+          },
+          "selfCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfCheckMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

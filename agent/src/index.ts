@@ -50,6 +50,13 @@ export interface NodeContext {
   markdown: string;
 }
 
+export interface SelfCheckContext {
+  action: "ask" | "answer" | "explain";
+  questionText?: string;
+  previousAnswer?: string;
+  previousFeedback?: string;
+}
+
 export interface GraphContext {
   packId: string;
   packTitle: string;
@@ -139,7 +146,19 @@ export interface Start {
   sessionScope?: string;
   sessionEpoch?: number;
   teachingStyle?: "guided" | "direct";
-  coachAction?: "diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain" | "self_test_review";
+  coachAction?:
+    | "diagnose"
+    | "locate"
+    | "example"
+    | "suggest"
+    | "transfer"
+    | "transfer_answer"
+    | "explain"
+    | "self_test_review"
+    | "node_check_ask"
+    | "node_check_answer"
+    | "node_check_explain";
+  selfCheckContext?: SelfCheckContext;
   codeContext?: string;
   codeContextPath?: string;
   testSummary?: string;
@@ -262,6 +281,37 @@ async function execute(cmd: Start, signal: AbortSignal) {
         await authorAssist(cmd, signal, emit);
       } else {
         await simulateAuthor(cmd.author, signal, emit);
+      }
+      await emit("completed");
+      return;
+    }
+    if (cmd.selfCheckContext) {
+      if (
+        cmd.exercise
+        || cmd.context.disk
+        || cmd.context.relation
+        || cmd.graphContext
+        || !cmd.nodeContext
+        || cmd.projectContext
+        || cmd.referencedContext?.length
+        || cmd.learnerContext
+        || cmd.lessonContext
+        || cmd.codeContext
+        || cmd.testSummary
+        || cmd.exerciseContext
+        || cmd.context.selection?.trim()
+      ) {
+        throw new Error("tool_policy");
+      }
+      if (cmd.mode === "real") {
+        const { runSelfCheck } = await import("./session.js");
+        await runSelfCheck(cmd, signal, emit);
+      } else {
+        const { simulateNodeSelfCheck } = await import("./session.js");
+        for (const text of simulateNodeSelfCheck(cmd.nodeContext, cmd.selfCheckContext, cmd.question)) {
+          await delay(35, undefined, { signal });
+          await emit("delta", { text });
+        }
       }
       await emit("completed");
       return;

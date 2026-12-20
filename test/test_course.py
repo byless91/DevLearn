@@ -208,7 +208,7 @@ def test_p0_history_and_progress_recover_without_downgrading(tmp_path, monkeypat
             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
             "codeContext", "codeContextPath", "testSummary", "coachAction",
-            "projectDigestVersion", "practiceState",
+            "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
         })
         .encode()
     ).hexdigest()

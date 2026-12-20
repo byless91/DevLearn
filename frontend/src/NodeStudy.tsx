@@ -139,6 +139,9 @@ export interface NodeStudyMainProps {
   onQuoteToTutor?: (snippet: string) => void;
   focusNotesRequest?: FocusNotesRequest | null;
   onConsumeFocusNotes?: (tick: number) => void;
+  editMaterialRequest?: FocusNotesRequest | null;
+  onConsumeEditMaterial?: (tick: number) => void;
+  onStartSelfCheck?: () => void;
   restoreNotes?: boolean;
   onNotesTabChange?: (isNotes: boolean) => void;
 }
@@ -158,6 +161,9 @@ export function NodeStudyMain({
   onQuoteToTutor,
   focusNotesRequest,
   onConsumeFocusNotes,
+  editMaterialRequest,
+  onConsumeEditMaterial,
+  onStartSelfCheck,
   restoreNotes,
   onNotesTabChange,
 }: NodeStudyMainProps) {
@@ -194,6 +200,7 @@ export function NodeStudyMain({
   const materialTabRef = useRef<HTMLButtonElement | null>(null);
   const notesTabRef = useRef<HTMLButtonElement | null>(null);
   const consumedFocusTickRef = useRef(0);
+  const consumedEditMaterialTickRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
   const focusNotesRef = useRef(focusNotesRequest);
   focusNotesRef.current = focusNotesRequest;
@@ -256,6 +263,24 @@ export function NodeStudyMain({
       });
     });
   }, [node?.packId, node?.nodeId, loading, focusNotesRequest, editing, dirty, onConsumeFocusNotes]);
+
+  useEffect(() => {
+    if (loading || !node || !editMaterialRequest) return;
+    if (editMaterialRequest.packId !== node.packId || editMaterialRequest.nodeId !== node.nodeId) return;
+    if (editMaterialRequest.tick <= consumedEditMaterialTickRef.current) return;
+    consumedEditMaterialTickRef.current = editMaterialRequest.tick;
+    onConsumeEditMaterial?.(editMaterialRequest.tick);
+    if (editing && dirty) return;
+    setPersonal(false);
+    setActiveTab("material");
+    setDraftMarkdown(node.markdown);
+    setDraftResources(node.resources);
+    setConfirmingReset(undefined);
+    setSaveError("");
+    setNotice("");
+    setConflict(false);
+    setBase(node);
+  }, [node, loading, editMaterialRequest, editing, dirty, onConsumeEditMaterial]);
 
   useEffect(() => {
     if (!notice) {
@@ -432,6 +457,16 @@ export function NodeStudyMain({
             ) : (
               <>
                 {masteryControl}
+                {onStartSelfCheck && (
+                  <button
+                    type="button"
+                    className="node-selfcheck-btn"
+                    disabled={busy || masteryBusy}
+                    onClick={onStartSelfCheck}
+                  >
+                    让导师考考我
+                  </button>
+                )}
                 <button type="button" ref={editMaterial} disabled={busy || masteryBusy} onClick={() => beginEdit(false)}>
                   编辑教材
                 </button>

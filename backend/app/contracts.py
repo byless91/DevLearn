@@ -149,6 +149,14 @@ class Execution(BaseModel):
     skillVersion: str | None
 
 
+class SelfCheckMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["ask", "answer", "explain"]
+    questionRunId: str
+    materialDigest: str
+
+
 class State(BaseModel):
     runId: str
     sessionId: str
@@ -173,6 +181,7 @@ class State(BaseModel):
     stepTitle: str | None = None
     contextUsage: ContextUsage | None = None
     compacted: bool | None = None
+    selfCheck: SelfCheckMeta | None = None
 
 
 class HistoryView(BaseModel):

@@ -27,6 +27,7 @@ DOCS_ROOT = Path(__file__).resolve().parents[2] / "content" / "knowledge-docs"
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 RESOURCES_COMMENT_RE = re.compile(r"^\s*<!--\s*devlearn-resources:\s*(\[[\s\S]*?\])\s*-->\s*\r?\n?")
 MAX_DOC_BYTES = 32_768
+SELF_CHECK_MIN_MATERIAL_CHARS = 20
 
 
 class NodeNeighbor(BaseModel):
@@ -57,6 +58,8 @@ class NodeStudyView(BaseModel):
     markdown: str
     resources: list[CourseResource]
     revision: str
+    materialDigest: str
+    selfCheckReady: bool
     hasOverride: bool
     hasDefault: bool
     mastered: bool = False
@@ -209,6 +212,21 @@ def note_revision(markdown: str, resources: list[CourseResource], overridden: bo
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def node_material_digest(title: str, summary: str, saved_material: str) -> str:
+    payload = [title, summary, saved_material]
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def is_self_check_material_sufficient(saved_material: str) -> bool:
+    return len(re.sub(r"\s+", "", saved_material or "")) >= SELF_CHECK_MIN_MATERIAL_CHARS
+
+
+def saved_node_material(view: NodeStudyView) -> str:
+    return view.markdown if (view.hasOverride or view.hasDefault) else ""
+
+
 def validate_note_size(markdown: str) -> None:
     limits = []
     if len(markdown) > 32_000:
@@ -291,6 +309,7 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
     digest_view = loaded_digest[0] if loaded_digest else None
     digest_payload = loaded_digest[1] if loaded_digest else None
 
+    saved_material = markdown if (has_override or has_default) else ""
     view = NodeStudyView(
         personal=personal,
         packId=pack_id,
@@ -302,6 +321,8 @@ def resolve_node_study(manager, pack_id: str, node_id: str) -> tuple[NodeStudyVi
         markdown=markdown,
         resources=resources,
         revision=note_revision(markdown, resources, has_override),
+        materialDigest=node_material_digest(node.title, node.summary, saved_material),
+        selfCheckReady=is_self_check_material_sufficient(saved_material),
         hasOverride=has_override,
         hasDefault=has_default,
         mastered=node_id in graph.masteredNodeIds,

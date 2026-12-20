@@ -231,7 +231,7 @@ def test_p1_archived_idempotency_and_shape(client):
         "relation", "disk", "testToken", "project", "node", "graph",
         "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
         "codeContext", "codeContextPath", "testSummary", "coachAction",
-        "projectDigestVersion", "practiceState",
+        "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
     }).encode()).hexdigest()
     archived, _ = outcome(client, start(client, step="messages", packVersion="1.0.0"))
     archived["runId"] = "old-p1"

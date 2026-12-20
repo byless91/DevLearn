@@ -487,6 +487,32 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p34-a")) {
+      const p34Dir = resolve("test-results", "p34-a");
+      await mkdir(p34Dir, { recursive: true });
+      await zoom.goto(page.url());
+      await zoom.locator(".node-selfcheck-btn").waitFor();
+      await zoom.locator(".node-selfcheck-btn").press("Enter");
+      await zoom.locator(".tutor-selfcheck-card").waitFor();
+      const [dpr, fitsDoc, fitsCard] = await zoom.evaluate(() => {
+        const card = document.querySelector(".tutor-selfcheck-card");
+        return [
+          devicePixelRatio,
+          document.documentElement.scrollWidth <= innerWidth,
+          card ? card.scrollWidth <= card.clientWidth + 1 : false,
+        ];
+      });
+      assert.equal(dpr, 1.25);
+      assert.equal(fitsDoc, true, "P34-A native 125% must have zero horizontal overflow");
+      assert.equal(fitsCard, true, "P34-A selfcheck card must fit cleanly at 125% zoom");
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(
+        join(p34Dir, "p34a-native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"),
+      );
+      console.log("P34-A Edge native 125% zoom check passed");
+      return;
+    }
     if (process.argv.includes("--p33-supplement")) {
       await zoom.goto(service.base);
       const layout = await measureCourseGuide(zoom, "native-125");
@@ -1489,7 +1515,7 @@ async function verifyWorkbench(service) {
   await page.setViewportSize({ width: 1440, height: 960 });
   // Reload page and confirm P15-A Hash URL restores Chapter 2 AND all 3 cross-chapter turns & divider from /api/history.
   await page.reload();
-  await page.getByRole("heading", { name: "Agent Loop", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
   await tutor.locator(".tutor-turn").nth(2).waitFor();
   assert.equal(await tutor.locator(".tutor-turn").count(), 3);
   await tutor.locator(".tutor-chapter-divider").getByText("切至第 2 章 · Agent Loop", { exact: true }).waitFor();
@@ -5708,10 +5734,195 @@ async function verifyP33(service) {
   console.log("P33 categories, trusted progress, review, draft return, filters, cancellation, keyboard and collapsed navigation passed");
 }
 
+async function verifyP34A(service) {
+  const p34Dir = resolve("test-results", "p34-a");
+  await mkdir(p34Dir, { recursive: true });
+  const page = await pair(service, false);
+  page.setDefaultTimeout(12000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+  let runPostCount = 0;
+  let lastRunPayload = null;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/api/runs")) {
+      runPostCount += 1;
+      try {
+        lastRunPayload = JSON.parse(req.postData() || "null");
+      } catch {
+        lastRunPayload = null;
+      }
+    }
+  });
+
+  // 1. Built-in zone: Agent 开发 / Agent Loop
+  await page.goto(`${service.base}/#/zone/agent-development/node/agent-development/loop`);
+  await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  const tutor = page.locator(".tutor");
+  const selfCheckBtn = button(page.locator(".node-study-actions"), "让导师考考我");
+  await selfCheckBtn.waitFor();
+  assert.equal(await fits(), true, "1440 node page must not overflow horizontally");
+
+  // Prepare normal Q&A draft + @ reference to verify preservation across self-check
+  const normalInput = tutor.getByLabel("导师问题");
+  await normalInput.fill("我的普通提问草稿保留测试");
+  await tutor.locator(".tutor-ref-trigger").click();
+  await tutor.locator(".tutor-ref-option").first().click();
+  await tutor.locator(".tutor-attachments summary").waitFor();
+
+  // Click 让导师考考我 -> enters prep state without sending any POST /api/runs
+  const beforePrepRuns = runPostCount;
+  await selfCheckBtn.click();
+  const prepCard = tutor.locator(".tutor-selfcheck-card");
+  await prepCard.waitFor();
+  assert.equal(runPostCount, beforePrepRuns, "Entering self-check prep must NOT auto-send a run");
+  await prepCard.getByText("仅基于当前已保存教材，不含私人笔记与项目源码。").waitFor();
+  await button(prepCard, "配置模型").waitFor();
+  await button(prepCard, "出一道题").waitFor();
+  await page.screenshot({ path: join(p34Dir, "p34a-prep-1440.png") });
+
+  // Return to normal Q&A -> draft & @ ref restored intact
+  await button(prepCard, "返回提问").click();
+  assert.equal(await tutor.getByLabel("导师问题").inputValue(), "我的普通提问草稿保留测试");
+  const refSummary = (await tutor.locator(".tutor-attachments summary").textContent()) ?? "";
+  assert.ok(refSummary.includes("1 项引用"), `Expected preserved reference in summary, got: ${refSummary}`);
+
+  // Re-enter prep and click 出一道题 (offline demo)
+  await selfCheckBtn.click();
+  await button(prepCard, "出一道题").click();
+  const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+  await latestTurn.getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  await latestTurn.getByText("自检出题", { exact: true }).waitFor();
+  await latestTurn.getByText(/\[离线演示模板\]/).waitFor();
+  assert.equal(runPostCount, beforePrepRuns + 1, "Ask must fire exactly 1 POST /api/runs");
+  assert.equal(lastRunPayload?.coachAction, "node_check_ask");
+  assert.equal("references" in (lastRunPayload ?? {}), false);
+  assert.equal("selection" in (lastRunPayload ?? {}), false);
+  assert.equal("projectDigestVersion" in (lastRunPayload ?? {}), false);
+
+  // Offline demo self-check turn MUST NOT be saveable to personal notes
+  assert.equal(await latestTurn.locator(".tutor-response").getAttribute("data-saveable-reply"), null);
+  assert.equal(await latestTurn.locator(".tutor-card-actions").getByRole("button", { name: "存为笔记" }).count(), 0);
+  await latestTurn.getByText("离线演示自检模板不存为笔记").waitFor();
+
+  const answerInput = tutor.getByLabel("自检作答", { exact: true });
+  await answerInput.waitFor();
+  await page.screenshot({ path: join(p34Dir, "p34a-answering-1440.png") });
+
+  // Failure retry keeps learner answer draft intact
+  await page.route("**/api/runs", (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ detail: "P34-A 模拟提交失败" }),
+  }), { times: 1 });
+  await answerInput.fill("失败重试需要保留的作答草稿");
+  await button(tutor, "提交作答").click();
+  await tutor.getByRole("alert").filter({ hasText: "P34-A 模拟提交失败" }).waitFor();
+  assert.equal(await answerInput.inputValue(), "失败重试需要保留的作答草稿");
+
+  // Attempt 1 submit succeeds -> enters feedback phase
+  await answerInput.fill("再查一次价格");
+  await button(tutor, "提交作答").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("自检点评", { exact: true }).waitFor();
+  await button(tutor, "再出一道").waitFor();
+
+  // Attempt 2 retry -> completes cleanly
+  await answerInput.fill("把查价结果回填消息列表再交回模型比较");
+  await button(tutor, "提交作答").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("把查价结果回填消息列表再交回模型比较").waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+
+  // Refresh recovery: active un-exited question recovers cleanly to feedback state
+  await page.reload();
+  await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  await tutor.getByLabel("自检作答", { exact: true }).waitFor();
+  await button(tutor, "再出一道").waitFor();
+
+  // Editing saved material immediately marks active question as expired
+  await button(page.locator(".node-study-actions"), "编辑教材").click();
+  const matTextarea = page.getByLabel("知识点正文");
+  await matTextarea.fill("## 更新教材\n\nAgent Loop 每轮执行工具后，必须把工具结果写回消息列表再交回模型继续推理，否则模型看不到工具输出。");
+  await button(page.locator(".node-study-actions"), "保存教材").click();
+  await tutor.locator(".tutor-selfcheck-card.is-expired").waitFor();
+  await tutor.getByText(/教材已更新，原自检题已过期/).waitFor();
+  await page.screenshot({ path: join(p34Dir, "p34a-expired-1440.png") });
+
+  // Re-ask on updated material -> explain -> exit
+  await button(tutor, "重新出题").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  await button(tutor, "看讲解").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="explain"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText("自检讲解", { exact: true }).waitFor();
+  await tutor.getByText("自检已讲解", { exact: true }).waitFor();
+  await button(tutor, "再出一道").waitFor();
+
+  // Exit self-check -> normal Q&A returns, does NOT auto-resume on refresh
+  await button(tutor, "退出自检").click();
+  await tutor.getByLabel("导师问题").waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+  await tutor.getByLabel("导师问题").waitFor();
+  assert.equal(await tutor.locator(".tutor-selfcheck-area").count(), 0, "Exited self-check must not auto-resume after reload");
+
+  // Mastery button stayed completely untouched
+  assert.equal(await page.locator(".node-mastery-btn").getAttribute("aria-pressed"), "false");
+
+  // Check 1280px desktop layout overflow & native 125% zoom
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await selfCheckBtn.click();
+  await tutor.locator(".tutor-selfcheck-card").waitFor();
+  assert.equal(await fits(), true, "1280 self-check prep must have zero horizontal overflow");
+  await page.screenshot({ path: join(p34Dir, "p34a-prep-1280.png") });
+  await button(tutor, "返回提问").click();
+  await verifyNativeZoom(page, service);
+
+  // 2. Custom zone with empty saved material -> prep guide -> 补充教材 -> save -> ask
+  const customZone = await page.evaluate(async () => {
+    const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+    const res = await fetch("/api/zones", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify({ title: "P34 自检自建专区", summary: "测试空教材引导" }),
+    });
+    if (!res.ok) throw new Error("Failed to create zone: " + res.status);
+    return res.json();
+  });
+  const customNodeId = customZone.nodes[0].id;
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`${service.base}/#/zone/${customZone.packId}/node/${customZone.packId}/${customNodeId}`);
+  await page.reload();
+  await page.locator(".node-selfcheck-btn").waitFor();
+  const runsBeforeCustom = runPostCount;
+  await button(page.locator(".node-study-actions"), "让导师考考我").click();
+  const customPrep = tutor.locator(".tutor-selfcheck-card");
+  await customPrep.waitFor();
+  assert.equal(runPostCount, runsBeforeCustom, "Empty material prep must send zero run requests");
+  await customPrep.getByText(/缺少有效已保存教材/).waitFor();
+  assert.equal(await button(customPrep, "出一道题").isDisabled(), true);
+  await page.screenshot({ path: join(p34Dir, "p34a-empty-material.png") });
+
+  // Click 补充教材 -> opens material editor directly -> save -> 出一道题 becomes enabled & runs
+  await button(customPrep, "补充教材").click();
+  const customTextarea = page.getByLabel("知识点正文");
+  await customTextarea.waitFor();
+  await customTextarea.fill("缓存穿透是指查询根本不存在的数据，每次都会绕过缓存直达数据库，常用布隆过滤器或缓存空对象缓解。");
+  await button(page.locator(".node-study-actions"), "保存教材").click();
+  await page.locator(".node-study-notice").waitFor();
+  assert.equal(await button(customPrep, "出一道题").isDisabled(), false);
+  await button(customPrep, "出一道题").click();
+  await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+  await tutor.getByLabel("自检作答", { exact: true }).waitFor();
+
+  await page.context().close();
+  console.log("P34-A built-in & custom zone self-check lifecycle, isolation, recovery, empty-material guide & 125% zoom passed");
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);
+  if (process.argv.includes("--p34-a")) await verifyP34A(service);
+  else if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);
   else if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);
   else if (process.argv.includes("--p30")) await verifyP30(service);
   else if (process.argv.includes("--p28-assets")) await captureP28Assets(service);

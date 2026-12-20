@@ -17,7 +17,11 @@ from .storage import COMPACTION_LOG_REASONS, History
 from .contracts import DiskContext, NodeRef, State, wire
 from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
 from .knowledge import BUILTIN_GRAPHS, RELATION_LABELS, RelationRef, graph_for, relation_for
-from .knowledge_notes import resolve_node_study
+from .knowledge_notes import (
+    is_self_check_material_sufficient,
+    resolve_node_study,
+    saved_node_material,
+)
 from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
@@ -114,7 +118,7 @@ class Start(BaseModel):
     packVersion: str | None = Field(default=None, max_length=32)
     selection: str = Field(default="", max_length=2048)
     version: int = Field(default=1, ge=1)
-    question: str | None = Field(default=None, min_length=1, max_length=1500)
+    question: str | None = Field(default=None, max_length=1500)
     exercise: bool = False
     relation: RelationRef | None = None
     disk: DiskInput | None = None
@@ -124,8 +128,10 @@ class Start(BaseModel):
     graph: GraphRef | None = None
     teachingStyle: Literal["guided", "direct"] | None = None
     coachAction: Literal[
-        "diagnose", "locate", "example", "suggest", "transfer", "transfer_answer", "explain", "self_test_review"
+        "diagnose", "locate", "example", "suggest", "transfer", "transfer_answer", "explain", "self_test_review",
+        "node_check_ask", "node_check_answer", "node_check_explain",
     ] | None = None
+    selfCheckQuestionRunId: str | None = Field(default=None, min_length=1, max_length=64)
     includeLessonContext: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
     includeFullProjectDigest: bool = False
@@ -134,6 +140,18 @@ class Start(BaseModel):
     codeContextPath: str | None = Field(default=None, max_length=120)
     testSummary: str | None = Field(default=None, max_length=1200)
     practiceState: PracticeState | None = None
+
+    @field_validator("selfCheckQuestionRunId")
+    @classmethod
+    def clean_self_check_question_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\0" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("自检题目标识格式无效")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("自检题目标识不能为空白")
+        return cleaned
 
     @field_validator("codeContext", "testSummary")
     @classmethod
@@ -166,6 +184,14 @@ MAX_LESSON_CONTEXT_CHARS = 3000
 MAX_REFERENCED_CONTEXT_CHARS = 6000
 MAX_LEARNER_CONTEXT_CHARS = 400
 MAX_DYNAMIC_CONTEXT_CHARS = 8000
+MAX_SELF_CHECK_QUESTION_CHARS = 1500
+MAX_SELF_CHECK_PRIOR_CHARS = 800
+NODE_CHECK_ACTIONS = ("node_check_ask", "node_check_answer", "node_check_explain")
+SELF_CHECK_ACTION_MAP: dict[str, Literal["ask", "answer", "explain"]] = {
+    "node_check_ask": "ask",
+    "node_check_answer": "answer",
+    "node_check_explain": "explain",
+}
 _BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
 _LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
 
@@ -471,6 +497,7 @@ class Run:
         session_epoch: int | None = None,
         question_text: str | None = None,
         step_title: str | None = None,
+        self_check: dict | None = None,
     ):
         self.id = uuid.uuid4().hex
         self.owner = owner
@@ -495,6 +522,7 @@ class Run:
         self.session_epoch = session_epoch
         self.question_text = question_text
         self.step_title = step_title if step_title is not None else self.context.get("title")
+        self.self_check = self_check
         if relation is not None:
             self.context["relation"] = relation.model_dump(exclude_none=True)
             self.scope += "/graph"
@@ -637,6 +665,7 @@ class Run:
             **({"stepTitle": self.step_title} if self.step_title is not None and not self.author_kind and not self.context.get("check") else {}),
             **({"contextUsage": self.context_usage} if self.context_usage is not None else {}),
             **({"compacted": self.compacted} if self.compacted is not None else {}),
+            **({"selfCheck": self.self_check} if self.self_check is not None else {}),
         )
 
 
@@ -1098,6 +1127,76 @@ class Manager:
             return None
         return _truncate_learner_context("\n".join(lines), MAX_LEARNER_CONTEXT_CHARS)
 
+    def _resolve_self_check_context(
+        self,
+        body: Start,
+        node_brief: dict,
+        canonical_scope: str,
+        session_epoch: int,
+        current_material_digest: str,
+    ) -> dict:
+        action = SELF_CHECK_ACTION_MAP[body.coachAction]
+        if action == "ask":
+            return {"action": "ask"}
+        question_run_id = body.selfCheckQuestionRunId
+        archived = self.history.get(question_run_id) if question_run_id else None
+        q_meta = archived.get("selfCheck") if isinstance(archived, dict) else None
+        q_node = (archived.get("context") or {}).get("node") if isinstance(archived, dict) else None
+        q_epoch = (
+            archived.get("sessionEpoch")
+            if isinstance(archived, dict) and archived.get("sessionEpoch") is not None
+            else 0
+        )
+        if (
+            not isinstance(archived, dict)
+            or archived.get("status") != "completed"
+            or not isinstance(archived.get("text"), str)
+            or not archived["text"].strip()
+            or not isinstance(q_meta, dict)
+            or q_meta.get("action") != "ask"
+            or q_meta.get("questionRunId") != question_run_id
+            or archived.get("scope") != canonical_scope
+            or q_epoch != session_epoch
+            or not isinstance(q_node, dict)
+            or q_node.get("packId") != node_brief["packId"]
+            or q_node.get("nodeId") != node_brief["nodeId"]
+        ):
+            raise HTTPException(422, "找不到对应的有效自检题，请重新出题")
+        if q_meta.get("materialDigest") != current_material_digest:
+            raise HTTPException(409, "知识点教材已更新，原自检题已过期，请重新出题")
+        payload: dict = {
+            "action": action,
+            "questionText": _trim_text_to_budget(
+                archived["text"].strip(), MAX_SELF_CHECK_QUESTION_CHARS
+            ),
+        }
+        if action == "answer":
+            recent_turns = self.history.turns_for_scope(
+                canonical_scope, session_epoch, limit=30
+            )
+            for turn in reversed(recent_turns):
+                t_meta = turn.get("selfCheck") if isinstance(turn, dict) else None
+                if (
+                    isinstance(turn, dict)
+                    and turn.get("status") == "completed"
+                    and isinstance(t_meta, dict)
+                    and t_meta.get("action") == "answer"
+                    and t_meta.get("questionRunId") == question_run_id
+                    and t_meta.get("materialDigest") == current_material_digest
+                    and isinstance(turn.get("question"), str)
+                    and turn["question"].strip()
+                    and isinstance(turn.get("text"), str)
+                    and turn["text"].strip()
+                ):
+                    payload["previousAnswer"] = _trim_text_to_budget(
+                        turn["question"].strip(), MAX_SELF_CHECK_PRIOR_CHARS
+                    )
+                    payload["previousFeedback"] = _trim_text_to_budget(
+                        turn["text"].strip(), MAX_SELF_CHECK_PRIOR_CHARS
+                    )
+                    break
+        return payload
+
     async def start(self, body, owner):
         async with self.lock:
             course = (
@@ -1108,6 +1207,14 @@ class Manager:
             self.workspaces.require(body.workspace)
             bound = body.workspace not in DEMO_IDS
             checking = body.testToken is not None
+            is_node_check = body.coachAction in NODE_CHECK_ACTIONS
+            if not is_node_check and body.question is not None and not body.question.strip():
+                raise HTTPException(422, "问题内容不能为空")
+            if body.selfCheckQuestionRunId is not None and body.coachAction not in (
+                "node_check_answer",
+                "node_check_explain",
+            ):
+                raise HTTPException(422, "仅知识点自检作答或看讲解时支持指定题目标识")
             step_spec = (
                 course.steps.get(body.step)
                 if (body.node is None and body.graph is None and body.relation is None)
@@ -1115,7 +1222,37 @@ class Manager:
             )
             has_custom_python = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "python_code")
             has_short_answer = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "short_answer")
-            if body.coachAction:
+            if is_node_check:
+                if body.node is None:
+                    raise HTTPException(422, "知识点自检仅适用于知识点学习页")
+                if (
+                    bound
+                    or checking
+                    or body.relation is not None
+                    or body.graph is not None
+                    or body.disk is not None
+                    or body.exercise
+                    or bool(body.selection)
+                    or bool(body.references)
+                    or body.includeFullProjectDigest
+                    or "projectDigestVersion" in body.model_fields_set
+                    or body.codeContext is not None
+                    or body.codeContextPath is not None
+                    or body.testSummary is not None
+                    or body.practiceState is not None
+                    or body.project is not None
+                    or body.packVersion is not None
+                ):
+                    raise HTTPException(422, "知识点自检仅基于当前已保存教材，不支持附加项目源码、引用、选区或练习参数")
+                if body.coachAction == "node_check_answer":
+                    if not (body.question or "").strip():
+                        raise HTTPException(422, "请先输入你的自检作答后再提交")
+                    if not body.selfCheckQuestionRunId:
+                        raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
+                elif body.coachAction == "node_check_explain":
+                    if not body.selfCheckQuestionRunId:
+                        raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
+            elif body.coachAction:
                 if (
                     bound or checking or body.disk or body.node or body.graph
                     or body.relation or body.exercise or not (body.question or "").strip()
@@ -1183,7 +1320,7 @@ class Manager:
                 for field in (
                     "relation", "disk", "testToken", "project", "node", "graph",
                     "teachingStyle", "codeContext", "codeContextPath", "testSummary",
-                    "coachAction", "projectDigestVersion", "practiceState",
+                    "coachAction", "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
                 )
                 if getattr(body, field) is None
             }
@@ -1222,7 +1359,7 @@ class Manager:
                             "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
                             "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
                             "codeContext", "codeContextPath", "testSummary", "coachAction",
-                            "projectDigestVersion", "practiceState",
+                            "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
                         }).encode()
                     ).hexdigest()
                 if archived[0] != expected:
@@ -1343,6 +1480,9 @@ class Manager:
                 }
                 question = body.question
             loaded_digest = None
+            self_check_context = None
+            self_check_material_digest = None
+            question_text_for_run: str | None = None
             if body.node is not None:
                 node_view, node_payload = resolve_node_study(self, body.node.packId, body.node.nodeId)
                 node_brief = {
@@ -1352,14 +1492,39 @@ class Manager:
                     "title": node_view.title,
                     "type": node_view.type,
                 }
-                node_context = {
-                    **node_brief,
-                    "summary": node_view.summary,
-                    "markdown": _truncate_utf8(node_view.markdown, 8 * 1024),
-                }
-                question = body.question or f"请用通俗语言解释「{node_view.title}」的核心要点。"
-                if node_view.digest is not None and node_payload is not None:
-                    loaded_digest = (node_view.digest, node_payload)
+                if is_node_check:
+                    saved_material = saved_node_material(node_view)
+                    if not is_self_check_material_sufficient(saved_material):
+                        raise HTTPException(422, "当前知识点缺少有效已保存教材，请先补充教材后再出题")
+                    self_check_material_digest = node_view.materialDigest
+                    node_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
+                    node_epoch = self.history.session_epoch(node_scope)
+                    self_check_context = self._resolve_self_check_context(
+                        body, node_brief, node_scope, node_epoch, self_check_material_digest
+                    )
+                    node_context = {
+                        **node_brief,
+                        "summary": node_view.summary,
+                        "markdown": _truncate_utf8(saved_material, 8 * 1024),
+                    }
+                    if body.coachAction == "node_check_answer":
+                        question = body.question.strip()
+                        question_text_for_run = question
+                    elif body.coachAction == "node_check_explain":
+                        question = "请基于当前知识点已保存教材讲解这道自检题。"
+                        question_text_for_run = None
+                    else:
+                        question = "请基于当前知识点已保存教材出一道自检题。"
+                        question_text_for_run = None
+                else:
+                    node_context = {
+                        **node_brief,
+                        "summary": node_view.summary,
+                        "markdown": _truncate_utf8(node_view.markdown, 8 * 1024),
+                    }
+                    question = body.question or f"请用通俗语言解释「{node_view.title}」的核心要点。"
+                    if node_view.digest is not None and node_payload is not None:
+                        loaded_digest = (node_view.digest, node_payload)
             if body.node is None and body.graph is None and not checking and relation is None:
                 loaded_digest = load_project_digest(self.history.db, course.manifest.id)
             # Omitted by older clients; explicit null means the user saw no project.
@@ -1367,12 +1532,12 @@ class Manager:
                 loaded_digest[0].fetchedAt if loaded_digest else None
             ):
                 raise HTTPException(409, "项目缓存已变更，请刷新后重新核对附带内容")
-            referenced_context = self._resolve_references(body, course, loaded_digest)
+            referenced_context = None if is_node_check else self._resolve_references(body, course, loaded_digest)
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
             project_context = (
                 build_project_context(*loaded_digest, include_full=body.includeFullProjectDigest)
-                if loaded_digest else None
+                if (loaded_digest and not is_node_check) else None
             )
             check_ticket = None
             if checking:
@@ -1408,10 +1573,24 @@ class Manager:
                 graph_brief,
                 canonical_scope=canonical_scope,
                 session_epoch=session_epoch,
-                question_text=None if checking else question,
+                question_text=(
+                    None
+                    if checking
+                    else question_text_for_run
+                    if is_node_check
+                    else question
+                ),
                 step_title=step_title,
             )
-            if loaded_digest:
+            if is_node_check and self_check_material_digest is not None:
+                run.self_check = {
+                    "action": SELF_CHECK_ACTION_MAP[body.coachAction],
+                    "questionRunId": (
+                        run.id if body.coachAction == "node_check_ask" else body.selfCheckQuestionRunId
+                    ),
+                    "materialDigest": self_check_material_digest,
+                }
+            if loaded_digest and not is_node_check:
                 digest_view = loaded_digest[0]
                 run.context["projectDigest"] = {
                     "sourceType": digest_view.sourceType,
@@ -1428,7 +1607,11 @@ class Manager:
                 else selected.skillEnabled
             )
             effective_style = "guided" if guided else "direct"
-            skill_version = SKILL["version"] if selected.skillEnabled and guided and not relation and not checking else None
+            skill_version = (
+                SKILL["version"]
+                if selected.skillEnabled and guided and not relation and not checking and not is_node_check
+                else None
+            )
             if model_id or skill_version:
                 run.execution = {"provider": selected.provider if model_id else None,
                                  "requestedModel": model_id, "model": None, "skillVersion": skill_version}
@@ -1496,7 +1679,7 @@ class Manager:
             )
             learner_context = (
                 None
-                if (relation is not None or checking)
+                if (relation is not None or checking or is_node_check)
                 else self._build_learner_context(
                     body,
                     course,
@@ -1531,14 +1714,15 @@ class Manager:
                 context={key: value for key, value in run.context.items() if key != "projectDigest"},
                 question=question,
                 exercise=body.exercise,
-                **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None else {}),
-                **({"teachingStyle": effective_style} if not relation and not checking else {}),
+                **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None and not is_node_check else {}),
+                **({"teachingStyle": effective_style} if not relation and not checking and not is_node_check else {}),
                 **({"stepIndex": step_index} if step_index is not None else {}),
                 **({"referencedContext": referenced_context} if referenced_context else {}),
                 **({"learnerContext": learner_context} if learner_context else {}),
                 **({"codeContext": auto_code} if auto_code else {}),
                 **({"codeContextPath": auto_code_path} if auto_code_path else {}),
                 **({"coachAction": body.coachAction} if body.coachAction else {}),
+                **({"selfCheckContext": self_check_context} if self_check_context else {}),
                 **({"testSummary": test_summary} if test_summary else {}),
                 **({"exerciseContext": exercise_context} if exercise_context else {}),
                 **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),

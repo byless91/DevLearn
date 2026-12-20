@@ -1325,6 +1325,7 @@ export interface components {
             contextUsage?: components["schemas"]["ContextUsage"] | null;
             /** Compacted */
             compacted?: boolean | null;
+            selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
             result?: components["schemas"]["ReviewResult"] | null;
         };
         /** AuthorTurn */
@@ -2183,6 +2184,10 @@ export interface components {
             resources: components["schemas"]["CourseResource"][];
             /** Revision */
             revision: string;
+            /** Materialdigest */
+            materialDigest: string;
+            /** Selfcheckready */
+            selfCheckReady: boolean;
             /** Hasoverride */
             hasOverride: boolean;
             /** Hasdefault */
@@ -2696,6 +2701,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** SelfCheckMeta */
+        SelfCheckMeta: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "ask" | "answer" | "explain";
+            /** Questionrunid */
+            questionRunId: string;
+            /** Materialdigest */
+            materialDigest: string;
+        };
         /** SelfTest */
         SelfTest: {
             /**
@@ -2835,7 +2852,9 @@ export interface components {
             /** Teachingstyle */
             teachingStyle?: ("guided" | "direct") | null;
             /** Coachaction */
-            coachAction?: ("diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain" | "self_test_review") | null;
+            coachAction?: ("diagnose" | "locate" | "example" | "suggest" | "transfer" | "transfer_answer" | "explain" | "self_test_review" | "node_check_ask" | "node_check_answer" | "node_check_explain") | null;
+            /** Selfcheckquestionrunid */
+            selfCheckQuestionRunId?: string | null;
             /**
              * Includelessoncontext
              * @default true
@@ -2905,6 +2924,7 @@ export interface components {
             contextUsage?: components["schemas"]["ContextUsage"] | null;
             /** Compacted */
             compacted?: boolean | null;
+            selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
         };
         /** TagChange */
         TagChange: {

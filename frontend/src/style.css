@@ -3097,9 +3097,10 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
 }
 .tutor-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   margin-bottom: 7px;
 }
 .tutor-role-wrap {
@@ -3107,6 +3108,8 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   align-items: center;
   gap: 6px;
   min-width: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .tutor-turn-avatar {
   flex: 0 0 20px;
@@ -3390,6 +3393,7 @@ dialog.app-dialog::backdrop { background: rgb(22 32 30 / 35%); }
   background: var(--panel-tint);
   color: var(--detail);
   font-size: var(--fs-xs);
+  white-space: nowrap;
 }
 .tutor-response {
   min-width: 0;
@@ -6766,4 +6770,191 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   .candidate-source { margin-block: 10px; }
   .candidate .project-digest-files li { padding-block: 6px; }
   .project-digest-bar .candidate .digest-impact { margin: 8px 0 12px; padding: 9px 12px; }
+}
+
+/* P34-A: Knowledge node self-check */
+button.node-selfcheck-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: var(--control-surface);
+  color: var(--accent-strong);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+button.node-selfcheck-btn:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.tutor-selfcheck-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--selection);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.tutor-selfcheck-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.tutor-selfcheck-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-panel);
+}
+.tutor-selfcheck-card.is-expired {
+  border-inline-start-color: #b45309;
+}
+.tutor-selfcheck-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tutor-selfcheck-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--selection);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.tutor-selfcheck-badge.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+.tutor-selfcheck-title {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.tutor-selfcheck-scope,
+.tutor-selfcheck-model {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tutor-selfcheck-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.tutor .tutor-selfcheck-inline-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.tutor .tutor-selfcheck-inline-link:hover:not(:disabled) {
+  color: var(--accent);
+  background: transparent;
+}
+.tutor-selfcheck-warn {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tutor-selfcheck-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.tutor .tutor-selfcheck-actions button {
+  padding: 4px 10px;
+  font-size: var(--fs-sm);
+}
+.tutor-selfcheck-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+}
+.tutor-selfcheck-strip-info {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.tutor-selfcheck-strip-info small {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.tutor-selfcheck-strip-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.tutor .tutor-selfcheck-chip,
+.tutor .tutor-selfcheck-exit {
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--detail);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  box-shadow: none;
+  white-space: nowrap;
+}
+.tutor .tutor-selfcheck-chip:hover:not(:disabled),
+.tutor .tutor-selfcheck-exit:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.tutor .tutor-selfcheck-inline-link:focus-visible,
+.tutor .tutor-selfcheck-chip:focus-visible,
+.tutor .tutor-selfcheck-exit:focus-visible,
+button.node-selfcheck-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

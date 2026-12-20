@@ -258,6 +258,8 @@ export function Workspace() {
   const previousNodeStudyRetry = useRef(nodeStudyRetry);
   const [focusNotesRequest, setFocusNotesRequest] = useState<FocusNotesRequest | null>(null);
   const focusNotesTickRef = useRef(0);
+  const [editMaterialRequest, setEditMaterialRequest] = useState<FocusNotesRequest | null>(null);
+  const editMaterialTickRef = useRef(0);
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const graphNavButton = useRef<HTMLButtonElement>(null);
@@ -2249,6 +2251,15 @@ export function Workspace() {
             onConsumeFocusNotes={(tick) => {
               setFocusNotesRequest((previous) => (previous && previous.tick === tick ? null : previous));
             }}
+            editMaterialRequest={editMaterialRequest}
+            onConsumeEditMaterial={(tick) => {
+              setEditMaterialRequest((previous) => (previous && previous.tick === tick ? null : previous));
+            }}
+            onStartSelfCheck={() => {
+              setRightCollapsed(false);
+              setPanel("导师");
+              tutor.current?.startNodeSelfCheck();
+            }}
           />
         )}
         <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>
@@ -2427,6 +2438,16 @@ export function Workspace() {
             nodeId: nodeStudy.nodeId,
             title: nodeStudy.title,
             type: nodeStudy.type,
+          } : undefined}
+          nodeMaterialDigest={nodeStudyActive && nodeStudy ? nodeStudy.materialDigest : undefined}
+          nodeSelfCheckReady={nodeStudyActive && nodeStudy ? nodeStudy.selfCheckReady : undefined}
+          onEditNodeMaterial={nodeStudyActive && nodeStudy ? () => {
+            editMaterialTickRef.current += 1;
+            setEditMaterialRequest({
+              packId: nodeStudy.packId,
+              nodeId: nodeStudy.nodeId,
+              tick: editMaterialTickRef.current,
+            });
           } : undefined}
           onBusy={setTutorBusy}
           workspace={workspace} project={project} offlineOnly={project !== builtin}
