@@ -92,3 +92,23 @@
 **范围与取舍**。本次更新 [P18](P18_TASKS.md)、[P19](P19_TASKS.md) 的自动已学口径，不改变历史签核。优先在现有 `LessonPane`、`Workspace`、`style.css`、`Graph`、`NodeStudy` 内复用布局、折叠与聚合数据。沿用 `main.py`、`storage.py` 中的进度接口及存储，兼容旧请求，按需同步 `knowledge.py`、`knowledge_notes.py`、契约、文档及既有测试。不引入新表、运行依赖、额外布局开关或逐节点请求。
 
 **复验重点**。沿用第三节离线矩阵，增加与反馈相近的宽屏三栏实测，检查中文、长代码、键盘与原生 125%。覆盖 5/5 → 4/5 → 5/5、同一节点关联多章和多个练习目录、无关联节点、全章完成后取消手动已学、版本冲突、保存失败重试与切换后迟到响应。另一有效目录仍有完成记录时保留相应接触证据。继续隔离日常服务，不发布。
+
+## 七、补充修订交付
+
+**状态为已交付待复验**。产品与回归提交 `d2d797f`。使用 `frontend-design`（`~/.codex/skills/frontend-design/SKILL.md`）沿用 D-06 的暖纸白、深青和键盘焦点。正式路径 `frontend/dist` 的入口脚本为 `index-_Ls0vBuw.js`。
+
+- 课程指导白卡、标题和操作区沿同一外框对齐。1280 与 1440 px 桌面三栏的两侧留白实测约 26、29 px。1920 px 桌面依次得到 1040、1120、1200 px 的内容上限，文本限 65 字符宽，代码区域分别为 996、1076、1156 px。原生 125% 的有效视口宽 1000 CSS px，保留 24 px 两侧留白。知识点宽度、编辑与 Diff 走各自原有布局。
+- 分级提示默认合起，显示本次查看数。Enter 或 Space 开合时保留已查看层级，编辑区快捷提示会定位到折叠标题，学习者逐级自行查看。
+- `LessonPane → Workspace → POST /api/progress → History.set_progress` 按当前课程版本、练习目录和章节保存。OpenAPI `ProgressUpdate.completed` 省略时兼容旧调用，`ProgressResult.status` 返回实际状态。保存后刷新图谱和打开的知识点证据，迟到读取以同一范围的新写入为准，正在编辑的笔记不重新挂载。验证了 5/5 → 4/5 → 5/5、保存失败重试、旧版本拒绝、另一目录独立、课内和课程列表一致，以及已有导师历史保留。
+- `GraphView.masteredNodeIds` 与 `NodeStudyView.mastered` 继续使用原有手动记录。两处复用 `LessonLink.completed`，按当前有效版本和目录汇总。任一关联章节完成即可计为已接触，手动已学优先，取消手动标记后即时回落。复验截图的 22 个节点分为已学 1、已接触 9、尚未学习 12。沿用 SQLite 与批量读取，无新表或运行依赖。
+
+| 验证 | 实际命令和结果 |
+|---|---|
+| 构建与契约 | `pnpm.cmd build`、`backend/.venv/Scripts/python.exe scripts/export_api.py`、`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` 通过。 |
+| 离线单测 | 按[标准矩阵](ARCHITECTURE.md#62-标准离线测试与评测矩阵)运行 `node --test` 的八个文件，55 项通过。 `node test/eval/run_eval.mjs --offline` 16/16 通过。 |
+| 后端 | `backend/.venv/Scripts/python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs`，142 通过，2 个显式在线测试跳过。 |
+| 隔离 Edge | 串行运行 `node test/author_browser.mjs frontend/dist` 的 `--p33-supplement`、`--workbench-visual`、`--p19-d`、`--p28`、`--p33`、`--p23`、`--p26`、`--p30`、`--p22`、`--p27`、`--p21-d`、`--p21-c --desktop`、`--assistant`、`--visual`，及 `node test/course_browser.mjs frontend/dist`。15 组均有通过记录。编课助手首轮等待放弃对话框超时，补充未保存状态和键盘焦点的就绪检查后连续两次通过，保留原对话框与草稿清理断言。 |
+
+原始日志位于 `test-results/p33-supplement/`。最终构建及浏览器日志位于其 `final/`，首轮退出状态见 `edge-status.log`，编课助手复跑见 `assistant-rerun.log` 与 `assistant-confirm.log`。 `final/p33-supplement/` 下包含 `guide-widths.json`、`guide-1440.png`、`guide-native-125.png`、`hints-one.png`、`graph-statuses.png` 和 `node-exposed.png`。测试进程已退出，暂存差异通过隐私扫描。
+
+保留已知 Vite 分包大小与 TestClient 弃用警告。另一个浏览器窗口的课程进度在重新加载课程快照后可见。固定 8765 的启动器和两份浏览器脚本、移动端专项与真实模型连接未运行。日常实例和已发布的 v1.1.0 保持原状。
