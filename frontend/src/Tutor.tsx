@@ -200,6 +200,7 @@ export function Tutor(props: TutorProps) {
   const notifiedRuns = useRef(new Set<string>());
   const scopeEpochs = useRef<Record<string, number>>({});
   const selfCheckInFlightRef = useRef(false);
+  const lastSkillEnabledRef = useRef<boolean | null>(null);
   const isNode = Boolean(props.nodeContext);
   const graphPackId = props.graphPackId || "agent-development";
   const canonicalScope = props.showingGraph
@@ -325,7 +326,11 @@ export function Tutor(props: TutorProps) {
         setCredentialConfigured(loaded.credentialConfigured);
         setConfiguredModel(loaded.preferences.modelId);
         setConfiguredProviderLabel(loaded.providerLabel || loaded.provider);
-        setTeachingStyle(loaded.preferences.skillEnabled ? "guided" : "direct");
+        const nextSkillEnabled = loaded.preferences.skillEnabled;
+        if (lastSkillEnabledRef.current === null || lastSkillEnabledRef.current !== nextSkillEnabled) {
+          lastSkillEnabledRef.current = nextSkillEnabled;
+          setTeachingStyle(nextSkillEnabled ? "guided" : "direct");
+        }
       })
       .catch(() => {
         if (active) setCredentialConfigured(null);
@@ -1293,6 +1298,7 @@ export function Tutor(props: TutorProps) {
         busy={busy}
         canSend={canSend}
         selfCheckActive={selfCheckActive}
+        teachingStyle={teachingStyle}
         labels={labels}
         failures={failures}
         coaching={awaitingTransferAnswer

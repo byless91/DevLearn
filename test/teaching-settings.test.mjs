@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 
 process.env.PI_OFFLINE = "1";
 const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
-const { createTeachingSession, runPrompt } = await import("../agent/dist/session.js");
+const { createTeachingSession, EXPRESSION_STYLE_POLICIES, runPrompt } = await import("../agent/dist/session.js");
 const { lessonTools } = await import("../agent/dist/tools.js");
 const ids = ["deepseek-v4.1-flash", "glm-5.3-flashx"];
 
@@ -204,4 +204,111 @@ test("P24-A3 lessonTools removes current_lesson, keeps exercise_feedback for non
     ),
     /tool_policy/,
   );
+});
+
+test("P34-B switching expressionStyle applies immediately on next turn in the same Pi session without changing sessionId", async () => {
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p34b-expr-"));
+  const seenSystems = [];
+  const runtime = await sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => assert.fail("writes disabled"),
+      delete: async () => assert.fail("delete disabled"),
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  });
+  runtime.registerProvider("do-code", {
+    baseUrl: "http://127.0.0.1:1",
+    api: "p34b-fixture",
+    models: [{
+      id: ids[0],
+      name: ids[0],
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 32768,
+      maxTokens: 2048,
+    }],
+    streamSimple(model, context) {
+      const sys = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+        .join("\n");
+      seenSystems.push(sys);
+      return offlineStream({
+        role: "assistant",
+        content: [{ type: "text", text: "好的，先看核心区别。" }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason: "stop",
+        timestamp: Date.now(),
+        usage: {
+          input: 40,
+          output: 12,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 52,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      });
+    },
+  });
+  await runtime.setRuntimeApiKey("do-code", "P34B_FIXTURE_KEY");
+  const model = runtime.getModel("do-code", ids[0]);
+  const signal = new AbortController().signal;
+
+  async function runTurn(overrides) {
+    const cmd = {
+      v: 1,
+      type: "start",
+      runId: "r-" + Math.random().toString(16).slice(2, 8),
+      requestId: "req-" + Math.random().toString(16).slice(2, 8),
+      mode: "real",
+      exercise: false,
+      modelId: ids[0],
+      sessionScope: "course:mini-agent:1.0.0:practice-a",
+      sessionEpoch: 0,
+      question: "模型为什么不记得上一句？",
+      lessonContext: {
+        stepId: "messages",
+        title: "消息与单次调用",
+        markdown: "## 消息列表\n\n每轮请求都必须携带历史消息，模型本身不保存状态。",
+        truncated: false,
+      },
+      context: {
+        project: "mini-agent",
+        workspace: "practice-a",
+        step: "messages",
+        objective: "理解无状态消息传递",
+        file: "loop.py",
+        version: 1,
+        selection: "",
+        packVersion: "1.0.0",
+      },
+      ...overrides,
+    };
+    const { session } = await createTeachingSession(cmd, root, runtime, model, []);
+    try {
+      await runPrompt(session, cmd, [], signal, async () => {});
+      return session.sessionId;
+    } finally {
+      session.dispose();
+    }
+  }
+
+  const sid1 = await runTurn({ teachingStyle: "guided", skillVersion: "1.1.0", expressionStyle: "plain" });
+  const sid2 = await runTurn({ teachingStyle: "guided", skillVersion: "1.1.0", expressionStyle: "concise" });
+  const sid3 = await runTurn({ teachingStyle: "direct", skillVersion: undefined, expressionStyle: "deep" });
+
+  assert.equal(sid1, sid2, "Changing expressionStyle must reuse the same Pi session");
+  assert.notEqual(sid2, sid3, "Switching skillEnabled/direct still uses its own skill-keyed session");
+  assert.equal(seenSystems.length, 3);
+  assert.ok(seenSystems[0].indexOf("</lesson_markdown_context>") < seenSystems[0].indexOf(EXPRESSION_STYLE_POLICIES.plain));
+  assert.ok(seenSystems[1].indexOf("</lesson_markdown_context>") < seenSystems[1].indexOf(EXPRESSION_STYLE_POLICIES.concise));
+  assert.ok(seenSystems[2].indexOf("</lesson_markdown_context>") < seenSystems[2].indexOf(EXPRESSION_STYLE_POLICIES.deep));
+  assert.ok(seenSystems[2].includes("本轮为直接讲解"));
 });

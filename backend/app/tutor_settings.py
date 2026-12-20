@@ -23,6 +23,7 @@ router = APIRouter(prefix="/api/settings/tutor")
 
 ProviderId = Literal["openai", "deepseek", "ollama", "do-code", "custom"]
 CredentialSource = Literal["temporary", "saved", "env", "pi_config", "optional_local", "none"]
+ExpressionStyle = Literal["plain", "concise", "deep"]
 
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 MODELS = ("deepseek-v4.1-flash", "glm-5.3-flashx")
@@ -330,6 +331,7 @@ class Preferences(BaseModel):
     modelId: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=120)
     contextWindow: int = Field(default=32768, ge=4096, le=2_000_000)
     skillEnabled: bool = True
+    expressionStyle: ExpressionStyle = "plain"
 
     @model_validator(mode="before")
     @classmethod
@@ -600,6 +602,7 @@ async def save_settings(body: PreferencesUpdate, request: Request):
         modelId=body.modelId,
         contextWindow=body.contextWindow,
         skillEnabled=body.skillEnabled,
+        expressionStyle=body.expressionStyle,
     )
     try:
         with db:

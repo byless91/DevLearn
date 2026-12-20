@@ -85,7 +85,8 @@ async function startOpenAIStubServer(expectedKey, responsePlan) {
         } else if (messagesText.includes("编课写作助手")) {
           replyText = "真实桩模型回答：已结合编课上下文提供改写建议。";
         }
-        const plan = responsePlan?.(userText);
+        const plan = responsePlan?.(userText, body);
+        if (typeof plan?.replyText === "string") replyText = plan.replyText;
         if (plan?.beforeFirst) await plan.beforeFirst.promise;
         if (res.destroyed) return;
         if (plan?.fail) {
@@ -487,6 +488,34 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p34-b")) {
+      const p34bDir = resolve("test-results", "p34-b");
+      await mkdir(p34bDir, { recursive: true });
+      await zoom.goto(page.url());
+      await zoom.locator(".tutor-code-block pre").first().waitFor();
+      const [dpr, fitsDoc, preScrollable, cardFits] = await zoom.evaluate(() => {
+        const pre = document.querySelector(".tutor-code-block pre");
+        const card = document.querySelector(".tutor-turn[data-latest='true'] .tutor-card");
+        const tutorEl = document.querySelector("aside.tutor");
+        return [
+          devicePixelRatio,
+          document.documentElement.scrollWidth <= innerWidth,
+          pre ? pre.scrollWidth > pre.clientWidth : false,
+          card && tutorEl ? card.getBoundingClientRect().right <= tutorEl.getBoundingClientRect().right + 1 : false,
+        ];
+      });
+      assert.equal(dpr, 1.25);
+      assert.equal(fitsDoc, true, "P34-B native 125% must have zero horizontal overflow");
+      assert.equal(preScrollable, true, "P34-B fenced long code block must preserve horizontal scroll at 125% zoom");
+      assert.equal(cardFits, true, "P34-B tutor reply card must fit inside sidebar at 125% zoom");
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(
+        join(p34bDir, "p34b-native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"),
+      );
+      console.log("P34-B Edge native 125% zoom check passed");
+      return;
+    }
     if (process.argv.includes("--p34-a")) {
       const p34Dir = resolve("test-results", "p34-a");
       await mkdir(p34Dir, { recursive: true });
@@ -5918,10 +5947,190 @@ async function verifyP34A(service) {
   console.log("P34-A built-in & custom zone self-check lifecycle, isolation, recovery, empty-material guide & 125% zoom passed");
 }
 
+async function verifyP34B(service) {
+  const p34bDir = resolve("test-results", "p34-b");
+  await mkdir(p34bDir, { recursive: true });
+  const stubKey = "local-p34b-browser-stub-44dd";
+  const seenStubSystems = [];
+  const longCodeReply = [
+    "**先看这次请求有没有带上历史消息。** 上一轮你说过名字，这一轮只发当前问题时模型看不到上一句。",
+    "",
+    "在当前章节的最小消息列表里，可以对照下面这段示例检查传入结构：",
+    "",
+    "```python",
+    'def build_messages_with_long_diagnostic_signature(user_question_text: str, assistant_reply_text: str, include_audit_marker: bool = False) -> list[dict[str, str]]:',
+    '    return [{"role": "user", "content": user_question_text}, {"role": "assistant", "content": assistant_reply_text}]',
+    "```",
+  ].join("\n");
+  const stub = await startOpenAIStubServer(stubKey, (_userText, body) => {
+    const sys = (body.messages ?? [])
+      .filter((m) => m.role === "system" || m.role === "developer")
+      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+      .join("\n");
+    seenStubSystems.push(sys);
+    return { replyText: longCodeReply };
+  });
+
+  const page = await pair(service, false);
+  try {
+    page.setDefaultTimeout(12000);
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+    const tutor = page.locator("aside.tutor");
+    const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+    // 1. Ordinary chat in guided mode -> follow-up chips MUST be 「再给一点提示」 + 「举个具体例子」
+    const promptInput = tutor.getByLabel("导师问题", { exact: true });
+    await promptInput.fill("模型为什么不记得我的名字？");
+    await promptInput.press("Control+Enter");
+    await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+    const followups = tutor.locator(".tutor-followups");
+    await followups.waitFor();
+    assert.deepEqual(
+      await followups.locator("button").allInnerTexts(),
+      ["再给一点提示", "举个具体例子"],
+      "Guided ordinary chat must keep original follow-up chips",
+    );
+
+    // 2. Switch teachingStyle to 「直接讲解」 -> follow-up chips become 「换个说法」 + 「举个具体例子」
+    const summary = tutor.locator(".tutor-attachments > summary");
+    if (!await summary.evaluate((el) => el.parentElement.open)) await summary.click();
+    const directBtn = button(tutor, "直接讲解");
+    await directBtn.click();
+    assert.equal(await directBtn.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(
+      await followups.locator("button").allInnerTexts(),
+      ["换个说法", "举个具体例子"],
+      "Direct ordinary chat must replace first follow-up chip with 「换个说法」",
+    );
+    assert.equal(await followups.getByRole("button", { name: "再给一点提示", exact: true }).count(), 0);
+
+    // Clicking 「换个说法」 sends cleanly with teachingStyle="direct"
+    const rephraseReq = page.waitForRequest((req) =>
+      req.method() === "POST" && req.url().endsWith("/api/runs"),
+    );
+    await button(followups, "换个说法").click();
+    const rephrasePayload = (await rephraseReq).postDataJSON();
+    assert.equal(rephrasePayload.question, "换个说法");
+    assert.equal(rephrasePayload.teachingStyle, "direct");
+    await tutor.locator('.tutor-turn[data-latest="true"] .tutor-user-bubble').getByText("换个说法", { exact: true }).waitFor();
+    await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+    assert.equal(await tutor.locator(".tutor-turn").count(), 2);
+    await page.screenshot({ path: join(p34bDir, "p34b-direct-followups-1440.png") });
+
+    // 3. Open 「导师设置」 -> verify default plain, switch concise -> save -> verify turns & teachingStyle preserved
+    await button(page, "导师设置").click();
+    const dialog = page.getByRole("dialog", { name: "导师设置" });
+    await dialog.waitFor();
+    const exprSelect = dialog.getByLabel("表达偏好");
+    await exprSelect.waitFor();
+    assert.equal(await exprSelect.inputValue(), "plain");
+    assert.deepEqual(
+      await exprSelect.locator("option").allInnerTexts(),
+      ["通俗易懂（默认）", "只看重点", "深入原理"],
+    );
+
+    await exprSelect.selectOption("concise");
+    await dialog.getByText(/2–3 条短要点/).waitFor();
+    await button(dialog, "保存导师设置").click();
+    await dialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await button(dialog, "关闭设置").click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // Existing conversation turns AND teachingStyle ("direct") MUST remain intact after saving expressionStyle
+    assert.equal(await tutor.locator(".tutor-turn").count(), 2, "Saving expressionStyle must not clear conversation turns");
+    if (!await summary.evaluate((el) => el.parentElement.open)) await summary.click();
+    assert.equal(
+      await button(tutor, "直接讲解").getAttribute("aria-pressed"),
+      "true",
+      "Saving expressionStyle must not reset teachingStyle",
+    );
+
+    // 4. Switch to deep + configure local OpenAI stub -> save -> reload -> verify persistence
+    await button(page, "导师设置").click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByLabel("表达偏好").inputValue(), "concise");
+    await dialog.getByLabel("模型服务商").selectOption("custom");
+    await dialog.getByLabel("Base URL").fill(stub.baseUrl);
+    await dialog.getByLabel("模型名称").fill("stub-local-1");
+    await dialog.getByLabel("API Key").fill(stubKey);
+    await dialog.getByLabel("表达偏好").selectOption("deep");
+    await dialog.getByText(/底层机理/).waitFor();
+    await page.screenshot({ path: join(p34bDir, "p34b-settings-1440.png") });
+    await button(dialog, "保存导师设置").click();
+    await dialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await button(dialog, "关闭设置").click();
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.reload();
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+    await tutor.locator(".tutor-turn").nth(1).waitFor();
+    assert.equal(await tutor.locator(".tutor-turn").count(), 2, "Conversation turns must persist after reload");
+    await button(page, "导师设置").click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByLabel("表达偏好").inputValue(), "deep");
+    await button(dialog, "关闭设置").click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // 5. Switch to real model (local 127.0.0.1 stub) and send a question returning a long fenced code block
+    const callMode = tutor.getByLabel("调用方式", { exact: true });
+    await callMode.waitFor();
+    await callMode.selectOption("real");
+    await promptInput.fill("给一个消息构造示例");
+    await promptInput.press("Control+Enter");
+    const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await latestTurn.getByText("自定义模型 · 已完成", { exact: true }).waitFor();
+    await latestTurn.locator(".tutor-code-block pre").waitFor();
+
+    assert.ok(seenStubSystems.length >= 1, "Real local stub must have received the request");
+    const sentSys = seenStubSystems.at(-1);
+    assert.ok(sentSys.includes("</lesson_markdown_context>"));
+    assert.ok(
+      sentSys.indexOf("</lesson_markdown_context>") < sentSys.indexOf("当前表达偏好：深入原理（deep）"),
+      "Real stack must inject expressionStyle preset AFTER dynamic.text",
+    );
+
+    // Verify 300px tutor sidebar rendering & fenced long code horizontal scroll without page overflow at 1440px and 1280px
+    for (const [label, width, height, shotName] of [
+      ["1440", 1440, 960, "p34b-code-sidebar-1440.png"],
+      ["1280", 1280, 800, "p34b-code-sidebar-1280.png"],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await sleep(100);
+      assert.equal(await fits(), true, `P34-B ${label}px must have zero horizontal overflow`);
+      const layout = await page.evaluate(() => {
+        const tutorEl = document.querySelector("aside.tutor");
+        const pre = document.querySelector(".tutor-turn[data-latest='true'] .tutor-code-block pre");
+        const card = document.querySelector(".tutor-turn[data-latest='true'] .tutor-card");
+        return {
+          tutorWidth: tutorEl ? Math.round(tutorEl.getBoundingClientRect().width) : 0,
+          preScrollWidth: pre ? pre.scrollWidth : 0,
+          preClientWidth: pre ? pre.clientWidth : 0,
+          cardFits: card && tutorEl
+            ? card.getBoundingClientRect().right <= tutorEl.getBoundingClientRect().right + 1
+            : false,
+        };
+      });
+      assert.ok(layout.tutorWidth >= 260 && layout.tutorWidth <= 360, `Expected compact ~300px sidebar at ${label}px, got ${layout.tutorWidth}`);
+      assert.ok(layout.preScrollWidth > layout.preClientWidth, `Long code block must scroll horizontally inside sidebar at ${label}px`);
+      assert.equal(layout.cardFits, true, `Tutor card must fit inside sidebar at ${label}px`);
+      await page.screenshot({ path: join(p34bDir, shotName) });
+    }
+
+    // 6. Native 125% zoom check
+    await verifyNativeZoom(page, service);
+    console.log("P34-B expression preferences, direct follow-up chip, real-stack injection & 1280/1440/125% sidebar layout passed");
+  } finally {
+    await page.context().close();
+    await stub.close();
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p34-a")) await verifyP34A(service);
+  if (process.argv.includes("--p34-b")) await verifyP34B(service);
+  else if (process.argv.includes("--p34-a")) await verifyP34A(service);
   else if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);
   else if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);
   else if (process.argv.includes("--p30")) await verifyP30(service);

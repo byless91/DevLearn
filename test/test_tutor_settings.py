@@ -89,6 +89,7 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
             "modelId": FLASH,
             "contextWindow": 32768,
             "skillEnabled": True,
+            "expressionStyle": "plain",
         }
         assert [item["id"] for item in loaded["models"]] == [FLASH, GLM]
         assert {item["gateway"] for item in loaded["models"]} == {"untested"}
@@ -106,6 +107,7 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
             "modelId": GLM,
             "contextWindow": 32768,
             "skillEnabled": True,
+            "expressionStyle": "plain",
         }
         report = client.post("/api/runs", json={"key": str(uuid.uuid4()), "selection": "P4_PRIVATE_MARKER"})
         state, events = outcome(client, report.json()["runId"])
@@ -172,6 +174,7 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
             "modelId": GLM,
             "contextWindow": 32768,
             "skillEnabled": False,
+            "expressionStyle": "plain",
         }
 
         # SSRF & scheme rejections -> 422
@@ -721,4 +724,334 @@ def test_log_rotation_and_failed_append_do_not_hide_success(tmp_path, monkeypatc
         response = client.post("/api/runs", json={"key": str(uuid.uuid4())})
         state, _ = outcome(client, response.json()["runId"])
         assert state["status"] == "completed"
+
+
+def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_path, monkeypatch):
+    data_dir = tmp_path / "profile"
+    data_dir.mkdir(parents=True)
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data_dir))
+    for env_key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DOCODE_API_KEY", "DEVLEARN_API_KEY"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # Seed legacy tutor_preferences row missing expressionStyle -> must default seamlessly to "plain".
+    with sqlite3.connect(data_dir / "learning.db") as db:
+        db.executescript(
+            """
+            PRAGMA user_version=11;
+            CREATE TABLE tutor_preferences (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+            INSERT INTO tutor_preferences VALUES(1, '{"provider":"do-code","baseUrl":"https://docode.cc/v1","modelId":"deepseek-v4.1-flash","contextWindow":32768,"skillEnabled":true}');
+            """
+        )
+
+    expected_secret = "local-p34b-stub-secret-88cc"
+    captured_systems: list[str] = []
+
+    class ExprStubHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            parsed = json.loads(raw) if raw else {}
+            if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != f"Bearer {expected_secret}":
+                self.send_response(401)
+                self.end_headers()
+                return
+            sys_msgs = "\n".join(
+                str(m.get("content", ""))
+                for m in parsed.get("messages", [])
+                if m.get("role") in ("system", "developer")
+            )
+            captured_systems.append(sys_msgs)
+            is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
+            content = (
+                json.dumps(
+                    {
+                        "kind": "suggestion",
+                        "feedback": "桩模型审题建议。",
+                        "quote": "每轮循环都要把工具结果回填给模型。",
+                        "exercise": {
+                            "prompt": "为什么要把工具结果回填给模型？",
+                            "answer": "模型才能看到工具输出并继续决策。",
+                            "rationale": "原文直接写明每轮循环都要回填工具结果。",
+                        },
+                    },
+                    ensure_ascii=False,
+                )
+                if is_author
+                else "先看核心结论：本轮请求必须携带历史消息。"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+            chunk1 = {
+                "id": "chatcmpl-p34b",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": parsed.get("model", "stub-expr"),
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p34b",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": parsed.get("model", "stub-expr"),
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            }
+            self.wfile.write(f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n".encode("utf-8"))
+            self.wfile.write(f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n".encode("utf-8"))
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    server, port = _start_stub_server(ExprStubHandler)
+    try:
+        stub_base = f"http://127.0.0.1:{port}/v1"
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            loaded = client.get(CONFIG).json()
+            assert loaded["preferences"]["expressionStyle"] == "plain"
+
+            # Reject invalid expressionStyle values -> 422
+            for bad in ("verbose", "", 123, None):
+                resp = client.post(
+                    CONFIG,
+                    json={
+                        "provider": "custom",
+                        "baseUrl": stub_base,
+                        "modelId": "stub-expr",
+                        "skillEnabled": True,
+                        "expressionStyle": bad,
+                    },
+                )
+                assert resp.status_code == 422, f"Expected 422 for expressionStyle={bad!r}, got {resp.status_code}"
+
+            # Advance course session epoch to 1, save custom provider + temporary key + concise expressionStyle
+            reset_res = client.post("/api/sessions/reset", json={"kind": "course", "workspace": "practice-a"})
+            assert reset_res.status_code == 200
+            epoch_before = reset_res.json()["sessionEpoch"]
+            assert epoch_before == 1
+
+            saved_concise = client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": True,
+                    "expressionStyle": "concise",
+                    "apiKey": expected_secret,
+                },
+            )
+            assert saved_concise.status_code == 200, saved_concise.text
+            assert saved_concise.json()["preferences"]["expressionStyle"] == "concise"
+            assert saved_concise.json()["credentialSource"] == "temporary"
+
+            # Updating expressionStyle to deep without passing apiKey preserves temporary key, skillEnabled, and session epoch!
+            saved_deep = client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": True,
+                    "expressionStyle": "deep",
+                },
+            )
+            assert saved_deep.status_code == 200, saved_deep.text
+            assert saved_deep.json()["preferences"]["expressionStyle"] == "deep"
+            assert saved_deep.json()["preferences"]["skillEnabled"] is True
+            assert saved_deep.json()["credentialSource"] == "temporary"
+            assert saved_deep.json()["credentialMask"] == "••••88cc"
+            hist_after = client.get("/api/history?workspace=practice-a&step=messages").json()
+            assert hist_after["sessionEpoch"] == epoch_before
+
+            # Intercept Worker start payloads while still forwarding to real Worker + local OpenAI stub
+            manager = app.state.manager
+            original_send = manager.worker.send
+            starts: list[dict] = []
+
+            async def spy_send(kind, **fields):
+                if kind == "start":
+                    starts.append({k: v for k, v in fields.items() if k != "runtimeKey"})
+                return await original_send(kind, **fields)
+
+            monkeypatch.setattr(manager.worker, "send", spy_send)
+
+            # 1) Guided + Skill + concise -> expressionStyle reaches Worker & appears AFTER dynamic context
+            assert client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": True,
+                    "expressionStyle": "concise",
+                },
+            ).status_code == 200
+            r1 = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "step": "messages",
+                    "teachingStyle": "guided",
+                    "question": "模型为什么不记得我的名字？",
+                },
+            )
+            assert r1.status_code == 200, r1.text
+            assert outcome(client, r1.json()["runId"])[0]["status"] == "completed"
+            assert starts[-1]["expressionStyle"] == "concise"
+            sys1 = captured_systems[-1]
+            assert "</lesson_markdown_context>" in sys1
+            assert sys1.index("</lesson_markdown_context>") < sys1.index("当前表达偏好：只看重点（concise）")
+
+            # 2) Direct + deep -> deep preset AFTER dynamic context, NO old 5-item overloaded direct policy
+            assert client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": True,
+                    "expressionStyle": "deep",
+                },
+            ).status_code == 200
+            r2 = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "step": "messages",
+                    "teachingStyle": "direct",
+                    "question": "直接解释一下为什么消息列表需要 role 字段？",
+                },
+            )
+            assert r2.status_code == 200, r2.text
+            assert outcome(client, r2.json()["runId"])[0]["status"] == "completed"
+            assert starts[-1]["expressionStyle"] == "deep"
+            sys2 = captured_systems[-1]
+            assert sys2.index("</lesson_markdown_context>") < sys2.index("当前表达偏好：深入原理（deep）")
+            assert "核心原理、关键边界与排查结论，并给出简短可直接对照的代码示例或核对清单" not in sys2
+
+            # 3) Guided exercise + deep -> preserves strict anti-leak priority
+            r3 = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "step": "tools",
+                    "teachingStyle": "guided",
+                    "coachAction": "locate",
+                    "testSummary": "本步测试未通过（通过 0/2）；失败用例「识别未知工具」",
+                    "question": "再给一点提示",
+                },
+            )
+            assert r3.status_code == 200, r3.text
+            assert outcome(client, r3.json()["runId"])[0]["status"] == "completed"
+            sys3 = captured_systems[-1]
+            assert "只给当前一级的线索" in sys3
+            assert "优先级边界" in sys3
+            assert "不得提前泄露完整答案" in sys3
+            assert 'return f"unknown_tool:{name}"' not in sys3
+
+            # 4) Skill disabled + plain -> still injects unified expression rules & plain preset on node Q&A
+            assert client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": False,
+                    "expressionStyle": "plain",
+                },
+            ).status_code == 200
+            r4 = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "node": {"packId": "agent-development", "nodeId": "loop"},
+                    "question": "Agent Loop 解决什么问题？",
+                },
+            )
+            assert r4.status_code == 200, r4.text
+            assert outcome(client, r4.json()["runId"])[0]["status"] == "completed"
+            assert starts[-1]["expressionStyle"] == "plain"
+            assert "skillVersion" not in starts[-1]
+            sys4 = captured_systems[-1]
+            assert sys4.index("</knowledge_node_context>") < sys4.index("当前表达偏好：通俗易懂（plain）")
+
+            # 4b) Graph free Q&A also receives expressionStyle
+            r4b = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "graph": {"packId": "agent-development", "nodeId": "loop"},
+                    "question": "Agent Loop 和工具调用是什么关系？",
+                },
+            )
+            assert r4b.status_code == 200, r4b.text
+            assert outcome(client, r4b.json()["runId"])[0]["status"] == "completed"
+            assert starts[-1]["expressionStyle"] == "plain"
+            sys4b = captured_systems[-1]
+            assert sys4b.index("</knowledge_graph_context>") < sys4b.index("当前表达偏好：通俗易懂（plain）")
+
+            # 5) Self-check & Author review MUST NOT receive or inject expressionStyle (even when deep is saved)
+            assert client.post(
+                CONFIG,
+                json={
+                    "provider": "custom",
+                    "baseUrl": stub_base,
+                    "modelId": "stub-expr",
+                    "contextWindow": 32768,
+                    "skillEnabled": True,
+                    "expressionStyle": "deep",
+                },
+            ).status_code == 200
+            r_sc = client.post(
+                "/api/runs",
+                json={
+                    "key": str(uuid.uuid4()),
+                    "mode": "real",
+                    "coachAction": "node_check_ask",
+                    "node": {"packId": "agent-development", "nodeId": "loop"},
+                },
+            )
+            assert r_sc.status_code == 200, r_sc.text
+            assert outcome(client, r_sc.json()["runId"])[0]["status"] == "completed"
+            assert "expressionStyle" not in starts[-1]
+            assert "## 表达与排版规范" not in captured_systems[-1]
+            assert "当前表达偏好" not in captured_systems[-1]
+
+            draft = client.post("/api/author/drafts", json={}).json()
+            draft_id = draft["id"]
+            doc = draft["document"]
+            ch = doc["chapters"][0]
+            ch.update(title="循环回填", objective="说明工具回填机制", markdown="每轮循环都要把工具结果回填给模型。")
+            assert client.post(f"/api/author/drafts/{draft_id}", json={"revision": 1, "document": doc}).status_code == 200
+            r_author = client.post(
+                f"/api/author/drafts/{draft_id}/tasks",
+                json={"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2},
+            )
+            assert r_author.status_code == 200, r_author.text
+            assert outcome(client, r_author.json()["runId"])[0]["status"] == "completed"
+            assert "expressionStyle" not in starts[-1]
+            assert "## 表达与排版规范" not in captured_systems[-1]
+            assert "当前表达偏好" not in captured_systems[-1]
+
+        # Persistence across restart: "deep" stays persisted
+        with TestClient(app, base_url=BASE) as client2:
+            pair(client2)
+            assert client2.get(CONFIG).json()["preferences"]["expressionStyle"] == "deep"
+    finally:
+        server.shutdown()
+        server.server_close()
 

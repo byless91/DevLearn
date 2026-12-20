@@ -2379,6 +2379,12 @@ export interface components {
              * @default true
              */
             skillEnabled: boolean;
+            /**
+             * Expressionstyle
+             * @default plain
+             * @enum {string}
+             */
+            expressionStyle: "plain" | "concise" | "deep";
         };
         /** PreferencesUpdate */
         PreferencesUpdate: {
@@ -2408,6 +2414,12 @@ export interface components {
              * @default true
              */
             skillEnabled: boolean;
+            /**
+             * Expressionstyle
+             * @default plain
+             * @enum {string}
+             */
+            expressionStyle: "plain" | "concise" | "deep";
             /** Apikey */
             apiKey?: string | null;
             /**

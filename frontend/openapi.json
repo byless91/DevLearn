@@ -6747,6 +6747,16 @@
             "type": "boolean",
             "title": "Skillenabled",
             "default": true
+          },
+          "expressionStyle": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "concise",
+              "deep"
+            ],
+            "title": "Expressionstyle",
+            "default": "plain"
           }
         },
         "additionalProperties": false,
@@ -6790,6 +6800,16 @@
             "type": "boolean",
             "title": "Skillenabled",
             "default": true
+          },
+          "expressionStyle": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "concise",
+              "deep"
+            ],
+            "title": "Expressionstyle",
+            "default": "plain"
           },
           "apiKey": {
             "anyOf": [

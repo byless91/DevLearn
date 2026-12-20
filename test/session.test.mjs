@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   authorAssist,
+  authorReviewPolicyFor,
   buildDynamicContextBlocks,
   buildDynamicSystemPrompt,
+  buildExpressionGuidance,
   buildSelfCheckPrompt,
   buildSelfCheckSystemPrompt,
   buildTeachingPrompt,
@@ -12,7 +14,9 @@ import {
   createProviderRuntime,
   createSelfCheckSession,
   createTeachingSession,
+  EXPRESSION_STYLE_POLICIES,
   formatDisplaySourceRef,
+  GUIDED_HINTS_SKILL_VERSION,
   LEARNING_COMPACTION_INSTRUCTIONS,
   MAX_DYNAMIC_CONTEXT_CHARS,
   resolveProviderAddresses,
@@ -2515,4 +2519,165 @@ test("P34-A: createSelfCheckSession uses isolated in-memory session with empty t
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("P34-B: buildDynamicSystemPrompt injects unified expression rules & presets AFTER dynamic.text, keeps anti-leak priority & session keys unchanged", async () => {
+  assert.equal(GUIDED_HINTS_SKILL_VERSION, "1.1.0");
+
+  const longLesson = "教材说明段落。".repeat(450);
+  const baseCmd = {
+    v: 1,
+    type: "start",
+    runId: "p34b-1",
+    requestId: "req-p34b-1",
+    mode: "real",
+    exercise: false,
+    stepIndex: 2,
+    question: "模型为什么不记得我的名字？",
+    learnerContext: "本课已完成章节：消息与单次调用",
+    lessonContext: {
+      stepId: "loop",
+      title: "Agent Loop",
+      markdown: "## 机制\n\n" + longLesson,
+      truncated: false,
+    },
+    context: {
+      project: "mini-agent",
+      packVersion: "1.0.0",
+      workspace: "practice-a",
+      step: "loop",
+      title: "Agent Loop",
+      objective: "理解多轮循环与消息传递",
+      file: "starter/loop.py",
+      selection: "",
+      version: 1,
+    },
+  };
+
+  // 1. Default omitted expressionStyle falls back to plain; plain/concise/deep emit distinct rules AFTER dynamic.text
+  // across guided+skill, guided without skill, and direct modes.
+  const skillFixture = "# 分级提示（1.1.0）\n\n- 每次只给一条可动手验证的线索";
+  for (const modeConfig of [
+    { label: "guided+skill", teachingStyle: "guided", skillVersion: "1.1.0", skillBody: skillFixture },
+    { label: "guided+noskill", teachingStyle: "guided", skillVersion: undefined, skillBody: undefined },
+    { label: "direct+noskill", teachingStyle: "direct", skillVersion: undefined, skillBody: undefined },
+  ]) {
+    const promptsByPreset = {};
+    for (const preset of [undefined, "plain", "concise", "deep"]) {
+      const cmd = {
+        ...baseCmd,
+        teachingStyle: modeConfig.teachingStyle,
+        skillVersion: modeConfig.skillVersion,
+        ...(preset ? { expressionStyle: preset } : {}),
+      };
+      const expectedPreset = preset ?? "plain";
+      const sys = buildDynamicSystemPrompt(cmd, modeConfig.skillBody);
+      const dynEndIdx = sys.indexOf("</lesson_markdown_context>");
+      const exprHeadIdx = sys.indexOf("## 表达与排版规范（窄侧栏阅读）");
+      const presetIdx = sys.indexOf(EXPRESSION_STYLE_POLICIES[expectedPreset]);
+      assert.ok(dynEndIdx > 0, `${modeConfig.label}/${expectedPreset}: dynamic block missing`);
+      assert.ok(
+        exprHeadIdx > dynEndIdx,
+        `${modeConfig.label}/${expectedPreset}: expression rules MUST appear AFTER dynamic.text`,
+      );
+      assert.ok(
+        presetIdx > exprHeadIdx,
+        `${modeConfig.label}/${expectedPreset}: preset guidance MUST appear after common expression heading`,
+      );
+      assert.ok(sys.includes("优先级边界"), "Must declare strict priority boundary");
+      assert.ok(sys.includes("首句争取可独立理解"), "Must include narrow-sidebar first-sentence rule");
+      assert.ok(sys.includes("简单问题一句就能结束"), "Must include short-answer rule");
+      assert.ok(!sys.includes("核心原理、关键边界与排查结论，并给出简短可直接对照的代码示例或核对清单"));
+      promptsByPreset[preset ?? "default"] = sys;
+    }
+    assert.equal(promptsByPreset.default, promptsByPreset.plain);
+    assert.notEqual(promptsByPreset.plain, promptsByPreset.concise);
+    assert.notEqual(promptsByPreset.plain, promptsByPreset.deep);
+    assert.notEqual(promptsByPreset.concise, promptsByPreset.deep);
+  }
+
+  // 2. Direct user prompt also eliminates old overloaded styleNote wording while retaining "教学风格：直接讲解".
+  const directUserPrompt = buildTeachingPrompt({
+    ...baseCmd,
+    teachingStyle: "direct",
+    expressionStyle: "concise",
+  });
+  assert.ok(directUserPrompt.includes("教学风格：直接讲解"));
+  assert.ok(!directUserPrompt.includes("直接讲清核心原理并给出简洁可直接对照的示例或排查要点"));
+
+  // 3. Deep mode + guided exercise/transfer strictly keeps anti-leak priority over expressionStyle.
+  const deepGuidedLocate = buildDynamicSystemPrompt(
+    {
+      ...baseCmd,
+      teachingStyle: "guided",
+      skillVersion: "1.1.0",
+      expressionStyle: "deep",
+      coachAction: "locate",
+      testSummary: "本步测试未通过（通过 0/2）；失败用例「识别未知工具」",
+      context: { ...baseCmd.context, step: "tools" },
+    },
+    skillFixture,
+  );
+  assert.ok(deepGuidedLocate.includes("只给当前一级的线索"));
+  assert.ok(deepGuidedLocate.includes("优先级边界"));
+  assert.ok(deepGuidedLocate.includes("不得提前泄露完整答案"));
+  assert.ok(!deepGuidedLocate.includes('return f"unknown_tool:{name}"'));
+
+  const deepTransfer = buildDynamicSystemPrompt(
+    {
+      ...baseCmd,
+      teachingStyle: "direct",
+      expressionStyle: "deep",
+      coachAction: "transfer",
+      context: { ...baseCmd.context, step: "tools" },
+    },
+  );
+  assert.ok(deepTransfer.includes("只提出下面这一道预测题，不给答案"));
+  assert.ok(deepTransfer.includes("出题轮不使用结论前置"));
+  assert.ok(!deepTransfer.includes("unknown_tool:convert"));
+
+  // 4. Self-check and author review prompts remain untouched by expressionStyle.
+  const selfCheckPrompt = buildSelfCheckSystemPrompt({
+    ...baseCmd,
+    coachAction: "node_check_ask",
+    expressionStyle: "deep",
+    nodeContext: {
+      packId: "agent-development",
+      packTitle: "Agent 开发",
+      nodeId: "loop",
+      title: "Agent Loop",
+      type: "pattern",
+      summary: "循环执行工具并回填结果。",
+      markdown: "每轮收到工具请求后执行工具并把结果写回消息列表。",
+    },
+    selfCheckContext: { action: "ask" },
+  });
+  assert.ok(!selfCheckPrompt.includes("## 表达与排版规范（窄侧栏阅读）"));
+  assert.ok(!selfCheckPrompt.includes(EXPRESSION_STYLE_POLICIES.deep));
+  const authorPrompt = authorReviewPolicyFor({
+    kind: "draft",
+    exerciseKind: "short_answer",
+    title: "测试",
+    objective: "目标",
+    material: "材料",
+    knowledge: [],
+    intent: "",
+  });
+  assert.ok(!authorPrompt.includes("## 表达与排版规范（窄侧栏阅读）"));
+
+  // 5. learningSession hash key stays completely identical regardless of expressionStyle.
+  const root = await mkdtemp(join(tmpdir(), "devlearn-p34b-session-key-"));
+  const s1 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.1.0",
+  });
+  s1.appendMessage({ role: "user", content: "plain turn", timestamp: Date.now() });
+  const s2 = await learningSession(root, "mini-agent", "practice-a", "1.0.0", undefined, {
+    scope: "course:mini-agent:1.0.0:practice-a",
+    epoch: 0,
+    skillVersion: "1.1.0",
+  });
+  assert.equal(s1.getSessionId(), s2.getSessionId());
+  assert.equal(buildExpressionGuidance({ expressionStyle: "invalid" }).includes(EXPRESSION_STYLE_POLICIES.plain), true);
 });

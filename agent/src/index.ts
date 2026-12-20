@@ -130,6 +130,8 @@ export interface ProviderConfig {
   requiresApiKey: boolean;
 }
 
+export type ExpressionStyle = "plain" | "concise" | "deep";
+
 export interface Start {
   v: 1;
   type: "start";
@@ -146,6 +148,7 @@ export interface Start {
   sessionScope?: string;
   sessionEpoch?: number;
   teachingStyle?: "guided" | "direct";
+  expressionStyle?: ExpressionStyle;
   coachAction?:
     | "diagnose"
     | "locate"

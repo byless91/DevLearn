@@ -5,7 +5,30 @@ import type { components } from "./schema";
 type TutorSettings = components["schemas"]["TutorSettings"];
 type Preferences = components["schemas"]["Preferences"];
 type ProviderId = Preferences["provider"];
+type ExpressionStyle = NonNullable<Preferences["expressionStyle"]>;
 type ConnectionTestResult = components["schemas"]["TutorConnectionTestResult"];
+
+const EXPRESSION_STYLE_OPTIONS: readonly {
+  value: ExpressionStyle;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "plain",
+    label: "通俗易懂（默认）",
+    description: "先用大白话和当前教材里的具体例子建立直觉，再引出术语。",
+  },
+  {
+    value: "concise",
+    label: "只看重点",
+    description: "先给结论再用 2–3 条短要点列出关键事实或检查项，省去铺垫与类比。",
+  },
+  {
+    value: "deep",
+    label: "深入原理",
+    description: "在清晰分段的前提下补充底层机理与边界条件（练习与自检仍严格防泄题）。",
+  },
+];
 
 export interface TutorSettingsDialogProps {
   open: boolean;
@@ -208,6 +231,9 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
   if (!open) return null;
 
   const activePreset = settings?.presets.find((item) => item.id === draft?.provider);
+  const activeExpression =
+    EXPRESSION_STYLE_OPTIONS.find((item) => item.value === (draft?.expressionStyle ?? "plain"))
+    ?? EXPRESSION_STYLE_OPTIONS[0];
   const sameProviderAsSaved = Boolean(settings && draft && settings.preferences.provider === draft.provider && settings.preferences.baseUrl === draft.baseUrl);
   const badge = settings ? credentialBadgeText(settings) : null;
   const locked = busy || clearing || testing;
@@ -383,6 +409,43 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
               </div>
             </fieldset>}
 
+            <div className="settings-expression-section">
+              <label>
+                表达偏好
+                <select
+                  value={draft.expressionStyle ?? "plain"}
+                  disabled={locked}
+                  onChange={(event) =>
+                    setDraft({ ...draft, expressionStyle: event.target.value as ExpressionStyle })
+                  }
+                >
+                  {EXPRESSION_STYLE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small className="settings-skill-meta">
+                {activeExpression.description} 与「分级引导 / 直接讲解」互不影响，保存后下轮生效，不清空当前对话。
+              </small>
+            </div>
+
+            <div className="settings-skill-section">
+              <label className="skill-toggle">
+                <input
+                  type="checkbox"
+                  checked={draft.skillEnabled}
+                  disabled={locked}
+                  onChange={(event) => setDraft({ ...draft, skillEnabled: event.target.checked })}
+                />
+                启用{settings.skill.name} Skill
+              </label>
+              <small className="settings-skill-meta">
+                版本 {settings.skill.version} · {settings.skill.purpose}
+              </small>
+            </div>
+
             <div className="actions settings-primary-actions">
               <button type="submit" className="primary" disabled={locked}>
                 {busy ? "正在保存…" : "保存导师设置"}
@@ -419,21 +482,6 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
                 )}
               </div>
             )}
-
-            <div className="settings-skill-section">
-              <label className="skill-toggle">
-                <input
-                  type="checkbox"
-                  checked={draft.skillEnabled}
-                  disabled={locked}
-                  onChange={(event) => setDraft({ ...draft, skillEnabled: event.target.checked })}
-                />
-                启用{settings.skill.name} Skill
-              </label>
-              <small className="settings-skill-meta">
-                版本 {settings.skill.version} · {settings.skill.purpose}
-              </small>
-            </div>
           </form>
         ) : (
           <div className="actions">

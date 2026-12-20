@@ -1,6 +1,6 @@
 # P34 知识点自检与导师表达
 
-**已批准实施**。2026-12-20，起点为 `main` 的 `d85551b`（衔接原规划基线 `06e0795`）。用户已签核 [P33](P33_TASKS.md)，并于 2026-12-20 明确批准启动 P34（含第六节补充确认的 3 项执行细节），分两次交付：先 P34-A，再 P34-B。目标是让学习者能独立尝试一道题，知道自己的理解差在哪里，并在窄栏里一眼找到导师回答的重点。沿用 [D-05、D-06、D-08、D-09、D-11](DECISIONS.md)。
+**已复验待用户签核**。2026-12-20，起点为 `main` 的 `d85551b`（衔接原规划基线 `06e0795`）。用户已签核 [P33](P33_TASKS.md)，并于 2026-12-20 明确批准启动 P34（含第六节补充确认的 3 项执行细节），分两次交付：先 P34-A，再 P34-B。目标是让学习者能独立尝试一道题，知道自己的理解差在哪里，并在窄栏里一眼找到导师回答的重点。沿用 [D-05、D-06、D-08、D-09、D-11](DECISIONS.md)。
 
 ## 一、调研与取舍
 
@@ -67,3 +67,34 @@
 1. **A · 再答一次附带最近 1 轮本题线索**：在严格隔离普通节点聊天、私人笔记与外部项目源码的前提下，针对同一 `questionRunId` 点击「再答一次」时，后端从既有运行记录仅补充附带该题最近 1 轮“上次作答 + 导师反馈”，避免多轮纠偏时重复线索或误判简短补充回答。
 2. **B · 表达规则与偏好后置注入**：在 `agent/src/session.ts` 中，将「首句点题 + 三档表达偏好」规则拼在 `dynamic.text` 之后（且优先级明确低于自检、迁移题、防泄题与安全规则），避免被最长 8000 字动态上下文冲淡。
 3. **A · 空教材前置提醒与交互收口**：无已保存教材或材料不足以出题时，在进入「准备状态」时即给出「补充教材」引导而不发起无效请求；离线演示自检模板沿用不可存为个人笔记的保护；单题结束后除「退出自检」外提供一键「再出一道」。
+
+## 七、交付与独立复验记录（2026-12-20）
+
+P34-A 与 P34-B 均由独立执行子代理分批落地，主会话按 [AGENTS.md](../AGENTS.md) 独立完成代码审阅、构建、契约核对、离线全矩阵与桌面截图复核，**零新增 SQLite 表、零新路由、零新增运行依赖**，`guided-hints 1.1.0` 与现有会话目录哈希保持不变，[有效决策](DECISIONS.md) 全部有效边界未发生突破。
+
+### 7.1 交付摘要与调用链
+
+- **P34-A（提交 `4f93a42`，已推 `origin/main`）· AI 知识点自检**：
+  - 后端与契约：[contracts.py](../backend/app/contracts.py) 增加 `SelfCheckMeta(action, questionRunId, materialDigest)` 及可选 `State.selfCheck`；[knowledge_notes.py](../backend/app/knowledge_notes.py) 提供单源 `node_material_digest` / `is_self_check_material_sufficient` 并在 `NodeStudyView` 暴露 `materialDigest` 与 `selfCheckReady`；[runs.py](../backend/app/runs.py) 扩展 `node_check_ask` / `node_check_answer` / `node_check_explain` 与 `selfCheckQuestionRunId`，服务端核验题源 `runId`、同专区/节点/会话代次/完成态与教材摘要（教材变更返回 `409`），空教材或不足 20 字拦截 `422`，严格排除私人笔记、项目源码、选区、引用与学习画像，「再答一次」仅从本题记录补带最近 1 轮作答与导师反馈（≤800 字），不修改 `progress` 与 `node_mastery`。
+  - Worker：[agent/src/index.ts](../agent/src/index.ts) 与 [agent/src/session.ts](../agent/src/session.ts) 新增 `SelfCheckContext`、`createSelfCheckSession`（独立内存会话 `SessionManager.inMemory`、空工具集、零 `.jsonl` 落盘）与 `simulateNodeSelfCheck`（标明 `[离线演示模板]`，不给伪造个性化评价）。
+  - 前端：[NodeStudy.tsx](../frontend/src/NodeStudy.tsx) 顶部操作区新增次要按钮「让导师考考我」并接通「补充教材」直达编辑；[selfCheck.ts](../frontend/src/selfCheck.ts)（纯状态恢复与退出保护模块，避免继续膨胀主组件）与 [Tutor.tsx](../frontend/src/Tutor.tsx) / [TutorThread.tsx](../frontend/src/TutorThread.tsx) 实现准备态零自动请求、草稿与 `@` 引用保护、作答/重试/看讲解/再出一道/退出闭环、离线自检禁存笔记、教材更新过期提示与刷新恢复（退出后不自动恢复）。复核时同步修正了窄侧栏 `.tutor-card-head` 徽标换行挤压。
+- **P34-B（本提交）· AI 导师表达优化与三档偏好**：
+  - 后端与契约：[tutor_settings.py](../backend/app/tutor_settings.py) 在现有 `tutor_preferences` 单行 JSON 新增 `ExpressionStyle = Literal["plain", "concise", "deep"]`（默认 `"plain"`，旧库无缝回退，非法值 `422`，不改会话代次与密钥）；[runs.py](../backend/app/runs.py) 仅在普通教学提问透传 `expressionStyle`，不影响自检、磁盘检查与编课。
+  - Worker：[agent/src/index.ts](../agent/src/index.ts) 与 [agent/src/session.ts](../agent/src/session.ts) 移除臃肿的旧 `directTeachingPolicy` 并精简 `styleNote`，将统一窄侧栏表达规范（首句点题、1–3 短段、分场景规则、当轮覆盖）与 `EXPRESSION_STYLE_POLICIES` 后置拼在 `dynamic.text` 之后，明确任务专项防泄题与安全边界优先级高于表达偏好。
+  - 前端与文档：[TutorSettingsDialog.tsx](../frontend/src/TutorSettingsDialog.tsx) 新增「表达偏好」下拉框（`通俗易懂（默认）` / `只看重点` / `深入原理`）及动态说明；[Tutor.tsx](../frontend/src/Tutor.tsx) 通过 `lastSkillEnabledRef` 确保保存表达偏好不重置当前「分级引导 / 直接讲解」；[TutorThread.tsx](../frontend/src/TutorThread.tsx) 在直接讲解模式下将首个普通快捷追问替换为「换个说法」；同步更新 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [README.md](../README.md)。
+
+### 7.2 独立离线复验结果（100% 离线，零外网调用）
+
+| 层级 | 实际命令与结果 |
+|---|---|
+| 生产构建与契约 | `pnpm.cmd build` 通过；`backend\.venv\Scripts\python.exe scripts/export_api.py` 导出一致；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` 通过。 |
+| Node 单元与离线评测 | 8 个测试文件 `node --test ...` **59/59 通过**；`node test/eval/run_eval.mjs` **16/16 通过**（含 6 段学习向压缩校验）。 |
+| 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs` **145 passed, 2 skipped, 0 failed**（含本机 `127.0.0.1` 桩实测自检隔离、再答一次附带 1 轮线索、表达偏好后置注入、防泄题优先级与旧库兼容）。 |
+| 串行 Edge 桌面端与截图 | 隔离端口依次通过 `--p34-a`、`--p34-b`、`--p26`、`--p33`、`--p30`、`--p22`，覆盖 1440 / 1280 / 原生 125% 缩放、零横向溢出、300 px 侧栏长代码横向滚动、键盘焦点、自建空教材引导、刷新恢复与过期提示；本机截图留存于 `test-results/p34-a/` 与 `test-results/p34-b/` 并已逐张人工核对。 |
+| 链接与隐私扫描 | 文档相对链接全量校验通过（`ALL_DOC_LINKS_OK`）；暂存差异隐私扫描 0 命中（无用户名、绝对盘符路径、私钥或 `sk-` 密钥）。 |
+
+### 7.3 未测项、边界与签核建议
+
+- **常规未测项**：按 [AGENTS.md](../AGENTS.md) 隔离 `127.0.0.1:8765` 日常运行实例，跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；未做移动端专项验收；未打新版本标签或发布维护包。
+- **真实模型可读性说明**：上述全部验证均在 100% 离线及本机 `127.0.0.1` OpenAI 兼容桩下完成，证明协议、上下文隔离、提示词后置顺序、交互与回归闭环正确，但**尚未执行外部真实模型抽检**（按第五节第 4 条，若需对真实模型做改前/改后可读性与自检反馈抽样对比，须另获用户明确单独授权）。
+- **独立复核建议**：**建议签核 P34（A + B）**，或先授权一次小规模真实模型对照抽检后再签核。

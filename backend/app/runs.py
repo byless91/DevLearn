@@ -1716,6 +1716,7 @@ class Manager:
                 exercise=body.exercise,
                 **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None and not is_node_check else {}),
                 **({"teachingStyle": effective_style} if not relation and not checking and not is_node_check else {}),
+                **({"expressionStyle": selected.expressionStyle} if not checking and not is_node_check else {}),
                 **({"stepIndex": step_index} if step_index is not None else {}),
                 **({"referencedContext": referenced_context} if referenced_context else {}),
                 **({"learnerContext": learner_context} if learner_context else {}),

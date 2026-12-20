@@ -35,7 +35,8 @@ export function referenceOptionKey(item: Pick<TutorReferenceOption, "kind" | "id
 type QuickPromptIntent = "breakdown" | "pitfall" | "walkthrough";
 type QuickPromptItem = { text: string; intent: QuickPromptIntent };
 
-const FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+const GUIDED_FOLLOWUP_CHIPS = ["再给一点提示", "举个具体例子"] as const;
+const DIRECT_FOLLOWUP_CHIPS = ["换个说法", "举个具体例子"] as const;
 const SELF_CHECK_ACTION_LABELS: Record<"ask" | "answer" | "explain", string> = {
   ask: "自检出题",
   answer: "自检点评",
@@ -379,6 +380,7 @@ export interface TutorThreadProps {
   busy: boolean;
   canSend: boolean;
   selfCheckActive?: boolean;
+  teachingStyle?: "guided" | "direct";
   labels: Record<TutorReply["status"], string>;
   failures: Record<string, string>;
   coaching?: React.ReactNode;
@@ -468,6 +470,7 @@ export function TutorThread({
   busy,
   canSend,
   selfCheckActive,
+  teachingStyle,
   labels,
   failures,
   coaching,
@@ -864,7 +867,7 @@ export function TutorThread({
         </div>
         {isLatest && (coaching || (!selfCheckActive && visible.status === "completed")) && !busy && canSend && (
           <div className="tutor-followups" aria-label="快捷追问">
-            {coaching ?? FOLLOWUP_CHIPS.map((chip) => (
+            {coaching ?? (teachingStyle === "direct" ? DIRECT_FOLLOWUP_CHIPS : GUIDED_FOLLOWUP_CHIPS).map((chip) => (
               <button
                 key={chip}
                 type="button"
