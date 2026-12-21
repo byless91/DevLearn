@@ -23,6 +23,7 @@
 - **追溯早期 P0 技术选型或历史愿景**：按需查阅 [历史总指导书 V1.2（已归档）](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)、[P0 调研](docs/P0_RESEARCH.md) 或 [P0 验收](docs/P0_ACCEPTANCE.md)；历史文档与现行有效决策冲突时，一律以 [DECISIONS.md](docs/DECISIONS.md)、[ARCHITECTURE.md](docs/ARCHITECTURE.md) 及最新已签核阶段任务书为准。
 - **查阅 P0–P20 历史阶段交付与签核档案**：见 [阶段档案总索引](docs/PHASE_INDEX.md)。
 - **面向对象为人类读者的功能与使用说明**：见 [README.md](README.md)。
+- **开发课程与学习专区**：从[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md)选择网页或本地制作路径，样章与素材见[创作样例](docs/CONTENT_AUTHORING.md)。
 
 ---
 
