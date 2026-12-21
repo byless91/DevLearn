@@ -9,11 +9,15 @@ process.env.PI_OFFLINE = "1";
 const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
 const {
   authorAssist,
+  authorChapterAssistPolicy,
   authorGraphExtractPolicy,
+  authorNodeMaterialPolicy,
   authorReviewPolicyFor,
   createAuthorSession,
   runAuthorPrompt,
+  simulateChapterAssist,
   simulateGraphExtract,
+  simulateNodeMaterial,
 } = await import("../agent/dist/session.js");
 import { createServer } from "node:http";
 
@@ -557,6 +561,212 @@ test("P37-B: graph_extract offline mode returns insufficient with zero fake node
     await assert.rejects(
       authorAssist(
         { ...baseCmd, runId: "run-p37b-cancel", requestId: "req-p37b-2" },
+        cancelCtrl.signal,
+        async (type, payload) => {
+          cancelFrames.push([type, payload]);
+          if (type === "delta") {
+            cancelCtrl.abort();
+            releaseHang?.();
+          }
+        },
+      ),
+      /cancelled/,
+    );
+    assert.ok(cancelFrames.some(([t]) => t === "delta"));
+  } finally {
+    releaseHang?.();
+    process.chdir(prevCwd);
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("P37-C: chapter_assist & node_material offline insufficient (D-05) and real local 127.0.0.1 stub streaming + cancellation", async () => {
+  const chQuote = "先圈出第一行开头的 GET，再核对请求目标与 Host 首部。";
+  const chapterPrompt = {
+    kind: "chapter_assist",
+    title: "先找方法和目标",
+    currentObjective: "",
+    material: `读取 HTTP 请求时，${chQuote}`,
+    availableNodes: [
+      { id: "request-line", title: "请求行", type: "concept", summary: "标出请求方法、目标与版本。" },
+      { id: "status-code", title: "响应状态码", type: "concept", summary: "表示服务端处理结果。" },
+    ],
+    existingKnowledgeIds: [],
+    intent: "提炼可观察目标并匹配请求行",
+  };
+
+  // D-05: offline chapter_assist MUST return insufficient with empty objective, links, and missingConcepts.
+  for (const variant of [chapterPrompt, { ...chapterPrompt, material: "   " }]) {
+    const offline = simulateChapterAssist(variant);
+    assert.equal(offline.kind, "insufficient");
+    assert.equal(offline.objective, "");
+    assert.deepEqual(offline.knowledgeLinks, []);
+    assert.deepEqual(offline.missingConcepts, []);
+    assert.match(offline.feedback, /离线演示模式/);
+    assert.match(offline.feedback, /配置模型/);
+  }
+  assert.match(authorChapterAssistPolicy, /严禁编造不在 availableNodes 中的 nodeId/);
+  assert.match(authorChapterAssistPolicy, /quote.*逐字连续复制/);
+  assert.match(authorChapterAssistPolicy, /不可信待分析数据/);
+
+  const nodeQuote = "请求行依次包含方法 GET、请求目标 /guide?lang=zh 与协议版本 HTTP/1.1。";
+  const nodePrompt = {
+    kind: "node_material",
+    packTitle: "HTTP 请求入门",
+    nodeTitle: "请求行",
+    nodeType: "concept",
+    nodeSummary: "标出请求的方法、目标和 HTTP 版本。",
+    neighbors: [{ direction: "outgoing", edgeLabel: "关联", title: "请求首部" }],
+    material: `核心材料：${nodeQuote}`,
+    intent: "突出查询字符串与 Host 配合",
+  };
+
+  // D-05: offline node_material MUST return insufficient with empty markdown and null quote.
+  for (const variant of [nodePrompt, { ...nodePrompt, material: "" }]) {
+    const offline = simulateNodeMaterial(variant);
+    assert.equal(offline.kind, "insufficient");
+    assert.equal(offline.quote, null);
+    assert.equal(offline.markdown, "");
+    assert.deepEqual(offline.gaps, []);
+    assert.match(offline.feedback, /离线演示模式/);
+    assert.match(offline.feedback, /配置模型/);
+  }
+  assert.match(authorNodeMaterialPolicy, /250-600 字/);
+  assert.match(authorNodeMaterialPolicy, /严禁编造材料外事实/);
+  assert.match(authorNodeMaterialPolicy, /quote.*逐字连续复制/);
+
+  const seenBodies = [];
+  let nextReply = "";
+  let hangMode = false;
+  let releaseHang;
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", async () => {
+      seenBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+      });
+      const reply = nextReply;
+      const chunk1 = {
+        id: "chatcmpl-p37c",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37c",
+        choices: [{ index: 0, delta: { role: "assistant", content: reply.slice(0, 20) }, finish_reason: null }],
+      };
+      res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+      if (hangMode) {
+        await new Promise((resolve) => {
+          releaseHang = resolve;
+          req.on("close", resolve);
+        });
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      const chunk2 = {
+        id: "chatcmpl-p37c",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37c",
+        choices: [{ index: 0, delta: { content: reply.slice(20) }, finish_reason: null }],
+      };
+      const chunk3 = {
+        id: "chatcmpl-p37c",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37c",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: { prompt_tokens: 48, completion_tokens: 32, total_tokens: 80 },
+      };
+      res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
+      res.write(`data: ${JSON.stringify(chunk3)}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const prevCwd = process.cwd();
+  const tempRoot = await mkdtemp(join(tmpdir(), "devlearn-p37c-author-"));
+  try {
+    process.chdir(tempRoot);
+    const makeCmd = (runId, step, author) => ({
+      v: 1,
+      type: "start",
+      runId,
+      requestId: `req-${runId}`,
+      mode: "real",
+      question: "",
+      exercise: false,
+      context: {
+        project: "http-workshop",
+        workspace: "practice-a",
+        step,
+        objective: "",
+        file: "",
+        selection: "",
+        version: 1,
+      },
+      providerConfig: {
+        provider: "custom",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        modelId: "stub-p37c",
+        contextWindow: 32768,
+        requiresApiKey: true,
+      },
+      runtimeKey: "p37c-local-stub-secret-key",
+      author,
+    });
+
+    // 1. chapter_assist real streaming via local stub
+    nextReply = JSON.stringify({
+      kind: "suggestion",
+      feedback: "已根据正文提炼目标并匹配请求行节点。",
+      objective: "能够从 HTTP/1.1 请求中标出方法、请求目标与 Host 首部。",
+      knowledgeLinks: [
+        { nodeId: "request-line", reason: "正文直接讲解识别请求行的方法与目标。", quote: chQuote },
+      ],
+      missingConcepts: [
+        { title: "Host 首部", reason: "正文提到核对 Host 首部，但当前图谱未单独建节点。" },
+      ],
+    });
+    const chFrames = [];
+    await authorAssist(makeCmd("run-p37c-ch", "chapter-1", chapterPrompt), new AbortController().signal, async (t, p) => {
+      chFrames.push([t, p]);
+    });
+    const chText = chFrames.filter(([t]) => t === "delta").map(([, p]) => p.text).join("");
+    const chParsed = JSON.parse(chText);
+    assert.equal(chParsed.kind, "suggestion");
+    assert.equal(chParsed.knowledgeLinks[0].nodeId, "request-line");
+    assert.doesNotMatch(JSON.stringify(seenBodies[0]), /p37c-local-stub-secret-key/);
+
+    // 2. node_material real streaming via local stub
+    nextReply = JSON.stringify({
+      kind: "suggestion",
+      feedback: "已基于提供材料整理请求行微课。",
+      quote: nodeQuote,
+      markdown: "## 核心含义\n\n请求行位于 HTTP 请求第一行，包含方法、目标与版本。\n\n## 关键边界\n\n目标仅含路径与查询串时需结合 Host 首部确定完整主机。",
+      gaps: ["材料尚未列出 POST 请求体示例"],
+    });
+    const nmFrames = [];
+    await authorAssist(makeCmd("run-p37c-nm", "node_material", nodePrompt), new AbortController().signal, async (t, p) => {
+      nmFrames.push([t, p]);
+    });
+    const nmText = nmFrames.filter(([t]) => t === "delta").map(([, p]) => p.text).join("");
+    const nmParsed = JSON.parse(nmText);
+    assert.equal(nmParsed.kind, "suggestion");
+    assert.match(nmParsed.markdown, /核心含义/);
+    assert.doesNotMatch(JSON.stringify(seenBodies[1]), /p37c-local-stub-secret-key/);
+
+    // 3. Cancellation mid-stream for node_material
+    hangMode = true;
+    const cancelCtrl = new AbortController();
+    const cancelFrames = [];
+    await assert.rejects(
+      authorAssist(
+        makeCmd("run-p37c-cancel", "node_material", nodePrompt),
         cancelCtrl.signal,
         async (type, payload) => {
           cancelFrames.push([type, payload]);

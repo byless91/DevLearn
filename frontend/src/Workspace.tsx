@@ -2402,6 +2402,8 @@ export function Workspace() {
               setPanel("导师");
               tutor.current?.startNodeSelfCheck();
             }}
+            settingsVersion={settingsVersion}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
         <div className="workbench-chapter" hidden={graphVisible || nodeStudyActive} data-tab={tab}>

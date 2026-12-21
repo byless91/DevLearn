@@ -11,6 +11,7 @@ import {
   AuthorChatPanel, AuthorModeControl, formatAuthorMetrics, taskError, useAuthorTask,
   type AssistantMode, type AuthorReply, type AuthorTutorConfig, type ChatEntry, type ReviewInput, type ReviewRequest,
 } from "./AuthorAssistant";
+import { ChapterAiAssist } from "./ChapterAiAssist";
 import { ReadingMaterial, useAuthorPanel, useChapterMarker } from "./AuthorPresentation";
 import "./author.css";
 
@@ -305,6 +306,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
   const [reviewPending, setReviewPending] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chapterAiOpen, setChapterAiOpen] = useState(false);
   const [materialExpanded, setMaterialExpanded] = useState(() => Boolean(initial.document.material.trim()));
   const [selectionLen, setSelectionLen] = useState(0);
   const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
@@ -930,6 +932,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
       editScroll.current = { pane: chapterPane.current?.scrollTop ?? 0, win: window.scrollY };
       if (chatOpen) toggleChat(false);
       if (settingsOpen) setSettingsOpen(false);
+      if (chapterAiOpen) setChapterAiOpen(false);
       setConfirmDeleteChapter(false);
       setConfirmDeleteDraft(false);
       setPicking(undefined);
@@ -1175,8 +1178,54 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             onClick={() => { setSettingsOpen(false); setSearch(""); setPicking(chapter.knowledgeIds ?? []); }}>
             <span aria-hidden="true">+</span> 编辑关联
           </button>}
+          {!trial && <button
+            type="button"
+            className={"author-tags-edit author-ai-assist-toggle" + (chapterAiOpen ? " is-active" : "")}
+            aria-expanded={chapterAiOpen}
+            disabled={!knowledge || busy}
+            onClick={() => setChapterAiOpen((open) => !open)}
+          >
+            <span aria-hidden="true">✧</span> AI 补目标与关联
+          </button>}
           {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
         </section>
+        {!trial && chapterAiOpen && knowledge && (
+          <ChapterAiAssist
+            draftId={saved.id}
+            revision={saved.revision}
+            chapterId={active}
+            chapterMarkdown={chapter.markdown}
+            currentObjective={chapter.objective}
+            existingKnowledgeIds={chapter.knowledgeIds ?? []}
+            dirty={dirty}
+            saving={saving}
+            externalBusy={busy || Boolean(assistant.pending)}
+            mode={assistantMode}
+            onModeChange={chooseAssistantMode}
+            tutorConfig={tutorConfig}
+            onOpenSettings={onOpenSettings}
+            getSelectionExcerpt={() => {
+              const el = materialInput.current;
+              if (!el || el.selectionEnd <= el.selectionStart) return "";
+              return chapter.markdown.slice(el.selectionStart, el.selectionEnd);
+            }}
+            onSaveDraft={() => persist()}
+            onApply={({ objective, addKnowledgeIds }) => {
+              const patchData: Partial<Chapter> = {};
+              if (objective !== undefined) patchData.objective = objective;
+              if (addKnowledgeIds.length > 0) {
+                patchData.knowledgeIds = Array.from(
+                  new Set([...(chapter.knowledgeIds ?? []), ...addKnowledgeIds]),
+                ).slice(0, 30);
+              }
+              if (Object.keys(patchData).length > 0) {
+                edit(patchData);
+                setNotice("已填入 AI 建议（正文未改动），请核对后保存草稿。");
+              }
+            }}
+            onClose={() => setChapterAiOpen(false)}
+          />
+        )}
         {trial ? (
           ([...(chapter.resources ?? []), ...(document.resources ?? [])].length > 0 && (
             <div className="resource-strip" role="region" aria-label="外部参考资源">

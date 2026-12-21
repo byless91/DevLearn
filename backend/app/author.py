@@ -186,7 +186,64 @@ class AuthorReview(DraftRevision):
         return self
 
 
-AuthorTask = Annotated[AuthorChat | AuthorReview, Field(discriminator="kind")]
+class AuthorChapterAssist(DraftRevision):
+    kind: Literal["chapter_assist"]
+    mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
+    chapterId: StepId
+    excerpt: str = Field(default="", max_length=4000)
+    intent: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def no_null_in_chapter_assist(self):
+        for value in (self.excerpt, self.intent):
+            if "\0" in value:
+                raise ValueError("章节辅助参数不能包含空字符")
+        return self
+
+
+AuthorTask = Annotated[AuthorChat | AuthorReview | AuthorChapterAssist, Field(discriminator="kind")]
+
+
+class ChapterAssistAvailableNode(AuthorModel):
+    id: ContentId
+    title: str
+    type: str
+    summary: str
+
+
+class ChapterAssistInput(AuthorModel):
+    kind: Literal["chapter_assist"] = "chapter_assist"
+    title: str
+    currentObjective: str
+    material: str
+    availableNodes: list[ChapterAssistAvailableNode]
+    existingKnowledgeIds: list[ContentId]
+    intent: str = ""
+
+
+class ChapterAssistLink(AuthorModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    nodeId: ContentId
+    title: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=1, max_length=200)
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class ChapterAssistMissingConcept(AuthorModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class ChapterAssistResult(AuthorModel):
+    kind: Literal["suggestion", "insufficient"]
+    feedback: str = Field(min_length=1, max_length=1000)
+    objective: str = Field(default="", max_length=200)
+    knowledgeLinks: list[ChapterAssistLink] = Field(default_factory=list, max_length=12)
+    missingConcepts: list[ChapterAssistMissingConcept] = Field(default_factory=list, max_length=6)
+    filteredCount: int = Field(default=0, ge=0)
 
 
 class ReviewInput(AuthorModel):
@@ -218,6 +275,7 @@ class ReviewResult(AuthorModel):
 
 class AuthorRunView(State):
     result: ReviewResult | None = None
+    chapterAssistResult: ChapterAssistResult | None = None
 
 
 class Adoption(DraftRevision):
@@ -536,6 +594,183 @@ def checked_review(text, data):
     return result
 
 
+def chapter_assist_input(manager, draft_id: ContentId, body: AuthorChapterAssist) -> ChapterAssistInput:
+    draft = current_revision(manager.history.db, draft_id, body.revision)
+    chapter = next((entry for entry in draft.document.chapters if entry.id == body.chapterId), None)
+    if chapter is None:
+        raise HTTPException(404, "章节不存在")
+    normalized_chapter = chapter.markdown.replace("\r\n", "\n")
+    if body.excerpt and body.excerpt.replace("\r\n", "\n") not in normalized_chapter:
+        raise HTTPException(422, "选区与已保存的本章正文不一致")
+    material = (body.excerpt or chapter.markdown).replace("\r\n", "\n")
+    if not material.strip():
+        raise HTTPException(422, "请先补充并保存本章正文后再生成建议")
+    if len(material) > 4000:
+        raise HTTPException(422, "本章材料超过 4000 字，请在正文中选取一段后重试")
+    validate_knowledge(manager, draft.document)
+    pack = knowledge_pack_for(manager, draft.document.knowledgePack)
+    available_nodes = [
+        ChapterAssistAvailableNode(
+            id=node.id,
+            title=node.title,
+            type=node.type,
+            summary=node.summary,
+        )
+        for node in pack.nodes
+    ]
+    return ChapterAssistInput(
+        kind="chapter_assist",
+        title=chapter.title,
+        currentObjective=chapter.objective,
+        material=material,
+        availableNodes=available_nodes,
+        existingKnowledgeIds=list(chapter.knowledgeIds),
+        intent=body.intent.strip(),
+    )
+
+
+def checked_chapter_assist(text: str, data: ChapterAssistInput) -> ChapterAssistResult:
+    raw = extract_json_object(text)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("模型输出不是合法 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("模型输出必须是 JSON 对象")
+    allowed_keys = {"kind", "feedback", "objective", "knowledgeLinks", "missingConcepts"}
+    if set(parsed.keys()) - allowed_keys:
+        raise ValueError("模型输出包含未预期字段")
+
+    kind = parsed.get("kind")
+    if kind not in ("suggestion", "insufficient"):
+        raise ValueError("无效的章节辅助结果类型")
+
+    raw_feedback = parsed.get("feedback")
+    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
+        raise ValueError("缺少有效反馈说明")
+    feedback = raw_feedback.strip()
+    if not feedback or len(feedback) > 1000:
+        raise ValueError("反馈说明长度无效")
+
+    if kind == "insufficient":
+        return ChapterAssistResult(kind="insufficient", feedback=feedback)
+
+    raw_objective = parsed.get("objective", "")
+    if raw_objective is None:
+        raw_objective = ""
+    if not isinstance(raw_objective, str) or "\0" in raw_objective:
+        raise ValueError("学习目标格式无效")
+    objective = raw_objective.strip()
+    if len(objective) > 200:
+        raise ValueError("学习目标超过 200 字上限")
+
+    raw_links = parsed.get("knowledgeLinks", [])
+    if raw_links is None:
+        raw_links = []
+    if not isinstance(raw_links, list):
+        raise ValueError("knowledgeLinks 字段必须是数组")
+
+    raw_missing = parsed.get("missingConcepts", [])
+    if raw_missing is None:
+        raw_missing = []
+    if not isinstance(raw_missing, list):
+        raise ValueError("missingConcepts 字段必须是数组")
+
+    normalized_material = data.material.replace("\r\n", "\n")
+    nodes_by_id = {node.id: node for node in data.availableNodes}
+    existing_norm_titles = {" ".join(node.title.strip().lower().split()) for node in data.availableNodes}
+
+    accepted_links: list[ChapterAssistLink] = []
+    seen_node_ids: set[str] = set()
+    filtered_count = 0
+
+    for item in raw_links:
+        if not isinstance(item, dict):
+            filtered_count += 1
+            continue
+        node_id = item.get("nodeId")
+        reason = item.get("reason")
+        quote = item.get("quote")
+        if (
+            not isinstance(node_id, str)
+            or not isinstance(reason, str)
+            or not isinstance(quote, str)
+            or any("\0" in val for val in (node_id, reason, quote))
+        ):
+            filtered_count += 1
+            continue
+        node_id = node_id.strip()
+        reason = reason.strip()
+        quote = quote.strip()
+        node = nodes_by_id.get(node_id)
+        if (
+            node is None
+            or node_id in seen_node_ids
+            or not reason
+            or len(reason) > 200
+            or not quote
+            or len(quote) > 500
+            or quote.replace("\r\n", "\n") not in normalized_material
+            or len(accepted_links) >= 12
+        ):
+            filtered_count += 1
+            continue
+        seen_node_ids.add(node_id)
+        accepted_links.append(
+            ChapterAssistLink(
+                nodeId=node.id,
+                title=node.title,
+                reason=reason,
+                quote=quote,
+            )
+        )
+
+    accepted_missing: list[ChapterAssistMissingConcept] = []
+    seen_missing_titles: set[str] = set()
+    for item in raw_missing:
+        if not isinstance(item, dict):
+            filtered_count += 1
+            continue
+        m_title = item.get("title")
+        m_reason = item.get("reason")
+        if (
+            not isinstance(m_title, str)
+            or not isinstance(m_reason, str)
+            or "\0" in m_title
+            or "\0" in m_reason
+        ):
+            filtered_count += 1
+            continue
+        m_title = m_title.strip()
+        m_reason = m_reason.strip()
+        norm_title = " ".join(m_title.lower().split())
+        if (
+            not m_title
+            or len(m_title) > 64
+            or not m_reason
+            or len(m_reason) > 200
+            or norm_title in seen_missing_titles
+            or norm_title in existing_norm_titles
+            or len(accepted_missing) >= 6
+        ):
+            filtered_count += 1
+            continue
+        seen_missing_titles.add(norm_title)
+        accepted_missing.append(ChapterAssistMissingConcept(title=m_title, reason=m_reason))
+
+    if not objective and not accepted_links and not accepted_missing:
+        raise ValueError("模型未返回有效的学习目标、知识点关联或缺失概念建议")
+
+    return ChapterAssistResult(
+        kind="suggestion",
+        feedback=feedback,
+        objective=objective,
+        knowledgeLinks=accepted_links,
+        missingConcepts=accepted_missing,
+        filteredCount=filtered_count,
+    )
+
+
 @router.get("", response_model=list[DraftView])
 async def list_drafts(request: Request):
     db = request.app.state.manager.history.db
@@ -751,6 +986,12 @@ def author_run(request, draft_id, run_id):
     return run
 
 
+def _author_run_view(run) -> AuthorRunView:
+    if isinstance(run.author_result, ChapterAssistResult):
+        return AuthorRunView(**run.view(), chapterAssistResult=run.author_result)
+    return AuthorRunView(**run.view(), result=run.author_result)
+
+
 @router.post("/{draft_id}/tasks", response_model=AuthorRunView)
 async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
     manager = request.app.state.manager
@@ -761,6 +1002,13 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
         payload = body.model_dump(exclude={"mode"})
         run = await manager.start_author(request.cookies["devlearn"], draft_id, "chat", 1,
                                          lambda: (payload, None), mode=body.mode)
+    elif isinstance(body, AuthorChapterAssist):
+        def prepare_assist():
+            data = chapter_assist_input(manager, draft_id, body)
+            return data.model_dump(), lambda text: checked_chapter_assist(text, data)
+
+        run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision,
+                                         prepare_assist, mode=body.mode)
     else:
         def prepare():
             data = review_input(manager, draft_id, body)
@@ -768,13 +1016,13 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
 
         run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision,
                                          prepare, mode=body.mode)
-    return AuthorRunView(**run.view(), result=run.author_result)
+    return _author_run_view(run)
 
 
 @router.get("/{draft_id}/tasks/{run_id}", response_model=AuthorRunView)
 async def get_task(draft_id: ContentId, run_id: str, request: Request):
     run = author_run(request, draft_id, run_id)
-    return AuthorRunView(**run.view(), result=run.author_result)
+    return _author_run_view(run)
 
 
 @router.post("/{draft_id}/adopt", response_model=DraftView)
@@ -783,8 +1031,8 @@ async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
     run = author_run(request, draft_id, body.runId)
     current = current_revision(manager.history.db, draft_id, body.revision)
     result = run.author_result
-    if (run.status != "completed" or not result or not result.exercise or run.context["step"] != body.chapterId
-            or run.context["version"] != body.revision):
+    if (run.status != "completed" or not isinstance(result, ReviewResult) or not result.exercise
+            or run.context["step"] != body.chapterId or run.context["version"] != body.revision):
         raise HTTPException(409, "建议与当前章节或草稿修订不符，请重新拟题")
     document = current.document
     for chapter in document.chapters:

@@ -981,6 +981,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/ai/draft-material": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Node Material Draft */
+        post: operations["start_node_material_draft_api_knowledge_nodes__pack_id___node_id__ai_draft_material_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge/nodes/{pack_id}/{node_id}/ai/tasks/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Node Material Draft Task */
+        get: operations["get_node_material_draft_task_api_knowledge_nodes__pack_id___node_id__ai_tasks__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -1257,6 +1291,33 @@ export interface components {
             /** Allow */
             allow: boolean;
         };
+        /** AuthorChapterAssist */
+        AuthorChapterAssist: {
+            /** Revision */
+            revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "chapter_assist";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode?: "simulated" | "real";
+            /** Chapterid */
+            chapterId: string;
+            /**
+             * Excerpt
+             * @default
+             */
+            excerpt: string;
+            /**
+             * Intent
+             * @default
+             */
+            intent: string;
+        };
         /** AuthorChat */
         AuthorChat: {
             /**
@@ -1361,6 +1422,7 @@ export interface components {
             compacted?: boolean | null;
             selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
             result?: components["schemas"]["ReviewResult"] | null;
+            chapterAssistResult?: components["schemas"]["ChapterAssistResult"] | null;
         };
         /** AuthorTurn */
         AuthorTurn: {
@@ -1440,6 +1502,48 @@ export interface components {
             after: string;
             /** Reviewstatus */
             reviewStatus?: ("applied" | "undone" | "outdated") | null;
+        };
+        /** ChapterAssistLink */
+        ChapterAssistLink: {
+            /** Nodeid */
+            nodeId: string;
+            /** Title */
+            title: string;
+            /** Reason */
+            reason: string;
+            /** Quote */
+            quote: string;
+        };
+        /** ChapterAssistMissingConcept */
+        ChapterAssistMissingConcept: {
+            /** Title */
+            title: string;
+            /** Reason */
+            reason: string;
+        };
+        /** ChapterAssistResult */
+        ChapterAssistResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "suggestion" | "insufficient";
+            /** Feedback */
+            feedback: string;
+            /**
+             * Objective
+             * @default
+             */
+            objective: string;
+            /** Knowledgelinks */
+            knowledgeLinks?: components["schemas"]["ChapterAssistLink"][];
+            /** Missingconcepts */
+            missingConcepts?: components["schemas"]["ChapterAssistMissingConcept"][];
+            /**
+             * Filteredcount
+             * @default 0
+             */
+            filteredCount: number;
         };
         /** CheckBrief */
         CheckBrief: {
@@ -2227,6 +2331,103 @@ export interface components {
         NodeMasteryUpdate: {
             /** Mastered */
             mastered: boolean;
+        };
+        /** NodeMaterialDraftRequest */
+        NodeMaterialDraftRequest: {
+            /**
+             * Mode
+             * @default simulated
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            /** Lessonrefs */
+            lessonRefs?: components["schemas"]["NodeMaterialLessonRef"][];
+            /**
+             * Material
+             * @default
+             */
+            material: string;
+            /**
+             * Intent
+             * @default
+             */
+            intent: string;
+        };
+        /** NodeMaterialDraftResult */
+        NodeMaterialDraftResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "suggestion" | "insufficient";
+            /** Feedback */
+            feedback: string;
+            /** Quote */
+            quote?: string | null;
+            /**
+             * Markdown
+             * @default
+             */
+            markdown: string;
+            /** Gaps */
+            gaps?: string[];
+        };
+        /** NodeMaterialDraftRunView */
+        NodeMaterialDraftRunView: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            context: components["schemas"]["Context"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
+            metrics: components["schemas"]["Metrics"];
+            /** Pending */
+            pending: string | null;
+            /** Tool */
+            tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Pisession */
+            piSession: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Proposal */
+            proposal?: string | null;
+            checkResult?: components["schemas"]["CheckResult"] | null;
+            execution?: components["schemas"]["Execution"] | null;
+            /** Question */
+            question?: string | null;
+            /** Sessionepoch */
+            sessionEpoch?: number | null;
+            /** Scope */
+            scope?: string | null;
+            /** Steptitle */
+            stepTitle?: string | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Compacted */
+            compacted?: boolean | null;
+            selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            result?: components["schemas"]["NodeMaterialDraftResult"] | null;
+        };
+        /** NodeMaterialLessonRef */
+        NodeMaterialLessonRef: {
+            /** Project */
+            project: string;
+            /** Step */
+            step: string;
         };
         /** NodeNeighbor */
         NodeNeighbor: {
@@ -4819,7 +5020,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AuthorChat"] | components["schemas"]["AuthorReview"];
+                "application/json": components["schemas"]["AuthorChat"] | components["schemas"]["AuthorReview"] | components["schemas"]["AuthorChapterAssist"];
             };
         };
         responses: {
@@ -5835,6 +6036,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDigestView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_node_material_draft_api_knowledge_nodes__pack_id___node_id__ai_draft_material_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeMaterialDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeMaterialDraftRunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_material_draft_task_api_knowledge_nodes__pack_id___node_id__ai_tasks__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeMaterialDraftRunView"];
                 };
             };
             /** @description Validation Error */

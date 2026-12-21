@@ -9,9 +9,11 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .course import ContentId, CourseResource
+from .author import extract_json_object
+from .contracts import State
+from .course import ContentId, CourseResource, StepId
 from .knowledge import EdgeKind, LessonLink, NodeId, NodeType, RELATION_LABELS, graph_for
 from .project_sources import (
     ProjectDigestRemoved,
@@ -28,6 +30,9 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 RESOURCES_COMMENT_RE = re.compile(r"^\s*<!--\s*devlearn-resources:\s*(\[[\s\S]*?\])\s*-->\s*\r?\n?")
 MAX_DOC_BYTES = 32_768
 SELF_CHECK_MIN_MATERIAL_CHARS = 20
+MAX_NODE_DRAFT_MATERIAL = 6000
+MAX_NODE_DRAFT_MARKDOWN_CHARS = 6000
+MAX_NODE_DRAFT_MARKDOWN_BYTES = 24 * 1024
 
 
 class NodeNeighbor(BaseModel):
@@ -121,6 +126,63 @@ class NodeMasteryUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mastered: bool
+
+
+class NodeMaterialLessonRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: ContentId
+    step: StepId
+
+
+class NodeMaterialDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["simulated", "real"] = "simulated"
+    lessonRefs: list[NodeMaterialLessonRef] = Field(default_factory=list, max_length=4)
+    material: str = Field(default="", max_length=MAX_NODE_DRAFT_MATERIAL)
+    intent: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def validate_draft_request(self):
+        if "\0" in self.material or "\0" in self.intent:
+            raise ValueError("参考材料或编写侧重不能包含空字符")
+        seen: set[tuple[str, str]] = set()
+        deduped: list[NodeMaterialLessonRef] = []
+        for ref in self.lessonRefs:
+            key = (ref.project, ref.step)
+            if key not in seen:
+                seen.add(key)
+                deduped.append(ref)
+        self.lessonRefs = deduped
+        return self
+
+
+class NodeMaterialDraftResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["suggestion", "insufficient"]
+    feedback: str = Field(min_length=1, max_length=1000)
+    quote: str | None = Field(default=None, min_length=1, max_length=500)
+    markdown: str = Field(default="", max_length=MAX_NODE_DRAFT_MARKDOWN_CHARS)
+    gaps: list[str] = Field(default_factory=list, max_length=8)
+
+
+class NodeMaterialDraftRunView(State):
+    result: NodeMaterialDraftResult | None = None
+
+
+class NodeMaterialDraftInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["node_material"] = "node_material"
+    packTitle: str
+    nodeTitle: str
+    nodeType: NodeType
+    nodeSummary: str
+    neighbors: list[dict]
+    material: str
+    intent: str = ""
 
 
 def node_digest_scope(pack_id: str, node_id: str) -> str:
@@ -443,3 +505,194 @@ async def apply_node(pack_id: ContentId, node_id: NodeId, body: ApplyRead, reque
 async def delete_node_digest(pack_id: ContentId, node_id: NodeId, request: Request, body: ClearDigest):
     _require_node(request.app.state.manager, pack_id, node_id)
     return clear_digest(request, node_digest_scope(pack_id, node_id), body)
+
+
+def node_material_draft_input(
+    manager,
+    pack_id: ContentId,
+    node_id: NodeId,
+    body: NodeMaterialDraftRequest,
+) -> NodeMaterialDraftInput:
+    from .zones import _assemble_extract_material
+
+    graph, node = _require_node(manager, pack_id, node_id)
+    sections: list[str] = []
+
+    # Whitelist selected courses/steps strictly belonging to pack_id; NEVER read knowledge_notes.
+    for ref in body.lessonRefs:
+        try:
+            course = manager.packs.course(ref.project)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise HTTPException(422, f"所选课程 {ref.project} 不存在") from exc
+            raise
+        if course.manifest.knowledgePack != pack_id:
+            raise HTTPException(422, f"课程 {ref.project} 不属于当前专区")
+        lesson = next((entry for entry in course.lessons if entry.id == ref.step), None)
+        if lesson is None:
+            raise HTTPException(422, f"章节 {ref.step} 不存在于课程 {ref.project}")
+        lines = [f"# 课程：{course.manifest.title} · 章节：{lesson.title}"]
+        if lesson.objective.strip():
+            lines.append(f"章节目标：{lesson.objective.strip()}")
+        lesson_md = lesson.markdown.replace("\r\n", "\n").strip()
+        if lesson_md:
+            lines.append(lesson_md)
+        sections.append("\n\n".join(lines))
+
+    pasted = body.material.replace("\r\n", "\n").strip()
+    if pasted:
+        sections.append(pasted)
+
+    assembled = _assemble_extract_material(sections, MAX_NODE_DRAFT_MATERIAL)
+    if not assembled:
+        raise HTTPException(422, "请至少勾选一节本专区关联章节，或粘贴一段参考材料")
+
+    nodes_by_id = {entry.id: entry for entry in graph.nodes}
+    neighbors: list[dict] = []
+    for edge in graph.edges:
+        if len(neighbors) >= 12:
+            break
+        if edge.source == node_id and edge.target in nodes_by_id:
+            neighbors.append({
+                "direction": "outgoing",
+                "edgeLabel": RELATION_LABELS[edge.kind],
+                "title": nodes_by_id[edge.target].title,
+            })
+        elif edge.target == node_id and edge.source in nodes_by_id:
+            neighbors.append({
+                "direction": "incoming",
+                "edgeLabel": RELATION_LABELS[edge.kind],
+                "title": nodes_by_id[edge.source].title,
+            })
+
+    return NodeMaterialDraftInput(
+        kind="node_material",
+        packTitle=graph.title,
+        nodeTitle=node.title,
+        nodeType=node.type,
+        nodeSummary=node.summary,
+        neighbors=neighbors,
+        material=assembled,
+        intent=body.intent.strip(),
+    )
+
+
+def checked_node_material(text: str, data: NodeMaterialDraftInput) -> NodeMaterialDraftResult:
+    raw = extract_json_object(text)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("模型输出不是合法 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("模型输出必须是 JSON 对象")
+    allowed_keys = {"kind", "feedback", "quote", "markdown", "gaps"}
+    if set(parsed.keys()) - allowed_keys:
+        raise ValueError("模型输出包含未预期字段")
+
+    kind = parsed.get("kind")
+    if kind not in ("suggestion", "insufficient"):
+        raise ValueError("无效的微课起草结果类型")
+
+    raw_feedback = parsed.get("feedback")
+    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
+        raise ValueError("缺少有效反馈说明")
+    feedback = raw_feedback.strip()
+    if not feedback or len(feedback) > 1000:
+        raise ValueError("反馈说明长度无效")
+
+    raw_gaps = parsed.get("gaps", [])
+    if raw_gaps is None:
+        raw_gaps = []
+    if not isinstance(raw_gaps, list):
+        raise ValueError("gaps 字段必须是数组")
+    gaps: list[str] = []
+    for item in raw_gaps:
+        if isinstance(item, str) and "\0" not in item:
+            cleaned_gap = item.strip()
+            if cleaned_gap and len(gaps) < 8:
+                gaps.append(cleaned_gap[:240])
+
+    if kind == "insufficient":
+        return NodeMaterialDraftResult(
+            kind="insufficient",
+            feedback=feedback,
+            quote=None,
+            markdown="",
+            gaps=gaps,
+        )
+
+    raw_quote = parsed.get("quote")
+    if not isinstance(raw_quote, str) or "\0" in raw_quote:
+        raise ValueError("缺少有效原文依据")
+    quote = raw_quote.strip()
+    if not quote or len(quote) > 500:
+        raise ValueError("原文依据长度无效")
+    normalized_material = data.material.replace("\r\n", "\n")
+    if quote.replace("\r\n", "\n") not in normalized_material:
+        raise ValueError("原文依据不存在于所提供的参考材料")
+
+    raw_markdown = parsed.get("markdown")
+    if not isinstance(raw_markdown, str) or "\0" in raw_markdown:
+        raise ValueError("缺少有效微课 Markdown 正文")
+    markdown = raw_markdown.replace("\r\n", "\n").strip()
+    if (
+        not markdown
+        or len(markdown) > MAX_NODE_DRAFT_MARKDOWN_CHARS
+        or len(markdown.encode("utf-8")) > MAX_NODE_DRAFT_MARKDOWN_BYTES
+    ):
+        raise ValueError("微课正文为空或超过容量上限")
+
+    return NodeMaterialDraftResult(
+        kind="suggestion",
+        feedback=feedback,
+        quote=quote,
+        markdown=markdown,
+        gaps=gaps,
+    )
+
+
+def _node_material_run(request: Request, pack_id: ContentId, node_id: NodeId, run_id: str):
+    run = request.app.state.manager.runs.get(run_id)
+    if (
+        not run
+        or run.author_kind != "node_material"
+        or run.context.get("project") != node_digest_scope(pack_id, node_id)
+        or run.owner != request.cookies.get("devlearn")
+    ):
+        raise HTTPException(404, "微课起草任务不存在")
+    return run
+
+
+@router.post("/{pack_id}/{node_id}/ai/draft-material", response_model=NodeMaterialDraftRunView)
+async def start_node_material_draft(
+    pack_id: ContentId,
+    node_id: NodeId,
+    body: NodeMaterialDraftRequest,
+    request: Request,
+):
+    manager = request.app.state.manager
+
+    def prepare():
+        data = node_material_draft_input(manager, pack_id, node_id, body)
+        return data.model_dump(), lambda text: checked_node_material(text, data)
+
+    run = await manager.start_author(
+        request.cookies["devlearn"],
+        node_digest_scope(pack_id, node_id),
+        "node_material",
+        1,
+        prepare,
+        mode=body.mode,
+    )
+    return NodeMaterialDraftRunView(**run.view(), result=run.author_result)
+
+
+@router.get("/{pack_id}/{node_id}/ai/tasks/{run_id}", response_model=NodeMaterialDraftRunView)
+async def get_node_material_draft_task(
+    pack_id: ContentId,
+    node_id: NodeId,
+    run_id: str,
+    request: Request,
+):
+    run = _node_material_run(request, pack_id, node_id, run_id)
+    return NodeMaterialDraftRunView(**run.view(), result=run.author_result)

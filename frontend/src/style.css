@@ -7829,3 +7829,275 @@ button.node-selfcheck-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* P37-C: Knowledge node material AI drafting panel */
+.node-study-editor-bar-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+}
+button.node-ai-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--field-line));
+  background: var(--surface);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+button.node-ai-toggle-btn:hover:not(:disabled),
+button.node-ai-toggle-btn.is-active {
+  background: var(--selection);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.node-ai-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 15px;
+  background: var(--canvas);
+  border: 1px solid var(--control-hover-line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-panel);
+}
+.node-ai-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.node-ai-head h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.node-ai-close {
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.node-ai-source-group {
+  margin: 0;
+  padding: 9px 11px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.node-ai-source-group legend {
+  padding: 0 5px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+}
+.node-ai-check-list {
+  display: grid;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.node-ai-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.node-ai-check-row input {
+  margin-top: 3px;
+  flex: none;
+}
+.node-ai-check-row.is-muted {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.node-ai-lesson-course {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.node-ai-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--detail);
+}
+.node-ai-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.node-ai-counter {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.node-ai-field textarea,
+.node-ai-field input {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+}
+.node-ai-field textarea {
+  resize: vertical;
+}
+.node-ai-privacy,
+.node-ai-status {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.node-ai-privacy {
+  padding: 6px 9px;
+  background: var(--panel-tint);
+  border-radius: var(--radius-control);
+}
+.node-ai-status {
+  color: var(--accent-strong);
+}
+.node-ai-error {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--danger);
+  background: var(--danger-surface);
+  border: 1px solid rgba(190, 18, 60, 0.25);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.node-ai-result {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.node-ai-result.is-insufficient {
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.node-ai-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.node-ai-result-head strong {
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.node-ai-feedback {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.node-ai-preview-md {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-sm);
+  line-height: 1.72;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.node-ai-preview-md > :first-child { margin-top: 0; }
+.node-ai-preview-md > :last-child { margin-bottom: 0; }
+.node-ai-preview-md h2,
+.node-ai-preview-md h3,
+.node-ai-preview-md h4 {
+  margin: 12px 0 6px;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.node-ai-preview-md p { margin: 0 0 8px; }
+.node-ai-preview-md :is(ul, ol) { margin: 6px 0 8px; padding-inline-start: 1.4rem; }
+.node-ai-preview-md ul { list-style: disc; }
+.node-ai-preview-md ol { list-style: decimal; }
+.node-ai-preview-md pre {
+  margin: 8px 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.node-ai-preview-md :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--panel-tint);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.node-ai-quote {
+  margin: 0;
+  padding: 6px 9px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--surface);
+  border-inline-start: 2px solid var(--control-hover-line);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  overflow-wrap: anywhere;
+}
+.node-ai-block {
+  display: grid;
+  gap: 5px;
+}
+.node-ai-block h4 {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--detail);
+}
+.node-ai-gaps {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--muted);
+}
+.node-ai-replace-confirm {
+  margin: 0;
+}
+.node-ai-actions,
+.node-ai-applybar {
+  margin: 0;
+}
+.node-ai-panel :is(button, input, select, textarea):focus-visible,
+button.node-ai-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

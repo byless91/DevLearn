@@ -638,3 +638,290 @@ def test_note_compare_and_save(tmp_path, monkeypatch):
         assert changed.status_code == 200 and changed.json()["revision"] != result.json()["revision"]
         reset = client.request("DELETE", path, json={"target": "material", "revision": changed.json()["revision"]})
         assert reset.json()["revision"] == initial["revision"]
+
+
+def test_p37_c_checked_node_material_validation():
+    import pytest
+
+    quote = "请求行依次包含方法 GET、请求目标 /guide?lang=zh 与协议版本 HTTP/1.1。"
+    data = knowledge_notes.NodeMaterialDraftInput(
+        packTitle="HTTP 请求入门",
+        nodeTitle="请求行",
+        nodeType="concept",
+        nodeSummary="标出请求方法、目标与版本。",
+        neighbors=[],
+        material=f"课程正文：{quote}\r\nHost 首部补充主机名。",
+        intent="",
+    )
+
+    valid_json = json.dumps(
+        {
+            "kind": "suggestion",
+            "feedback": "已基于提供章节起草微课。",
+            "quote": quote,
+            "markdown": "## 核心含义\n\n请求行位于请求首行，标明方法、目标与协议版本。\n\n## 适用边界\n\n相对路径目标须结合 Host 首部判断主机。",
+            "gaps": ["尚未包含 POST 示例"],
+        },
+        ensure_ascii=False,
+    )
+    res = knowledge_notes.checked_node_material(f"```json\n{valid_json}\n```", data)
+    assert res.kind == "suggestion"
+    assert res.quote == quote
+    assert "核心含义" in res.markdown
+    assert res.gaps == ["尚未包含 POST 示例"]
+
+    # Reject fabricated quote
+    with pytest.raises(ValueError):
+        knowledge_notes.checked_node_material(
+            json.dumps(
+                {
+                    "kind": "suggestion",
+                    "feedback": "伪造引文",
+                    "quote": "材料里不存在的伪造引文",
+                    "markdown": "## 核心含义\n\n内容",
+                    "gaps": [],
+                },
+                ensure_ascii=False,
+            ),
+            data,
+        )
+
+    # Reject empty or oversized markdown
+    with pytest.raises(ValueError):
+        knowledge_notes.checked_node_material(
+            json.dumps({"kind": "suggestion", "feedback": "空正文", "quote": quote, "markdown": "   ", "gaps": []}),
+            data,
+        )
+    with pytest.raises(ValueError):
+        knowledge_notes.checked_node_material(
+            json.dumps(
+                {"kind": "suggestion", "feedback": "超长", "quote": quote, "markdown": "中" * 9000, "gaps": []}
+            ),
+            data,
+        )
+
+
+def test_p37_c_node_material_ai_draft_privacy_whitelist_and_stub(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    import time
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+
+    seen_requests: list[dict] = []
+    stub_state = {"reply": ""}
+    stub_secret = "local-stub-p37c-node-key-88"
+    private_secret = "PRIVATE_NOTE_MUST_NEVER_LEAK_P37C_999"
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            if self.path != "/v1/chat/completions":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            seen_requests.append(body)
+            content = stub_state["reply"]
+            chunk1 = {
+                "id": "chatcmpl-p37c-nm",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37c",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p37c-nm",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37c",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 52, "completion_tokens": 44, "total_tokens": 96},
+            }
+            payload = (
+                f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n"
+                f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def wait_node_task(client, pack_id, node_id, run_id):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            res = client.get(f"/api/knowledge/nodes/{pack_id}/{node_id}/ai/tasks/{run_id}")
+            assert res.status_code == 200, res.text
+            view = res.json()
+            if view["status"] in ("completed", "failed", "cancelled"):
+                return view
+            time.sleep(0.05)
+        raise AssertionError("node_material task timed out")
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            # Unauthorized blocked
+            assert client.post(
+                "/api/knowledge/nodes/agent-development/tools/ai/draft-material",
+                json={"mode": "simulated", "material": "测试"},
+                headers={"Origin": BASE},
+            ).status_code == 403
+            pair(client)
+
+            # Create custom zone & publish an in-zone course with a lesson linked to root
+            zone = client.post("/api/zones", json={"title": "HTTP 微课测试区", "summary": "HTTP 核心机制"}).json()
+            zone_id = zone["packId"]
+            lesson_quote = "状态行 HTTP/1.1 404 Not Found 表示服务端未找到目标资源。"
+            draft = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": zone_id,
+                    "title": "HTTP 报文阅读课",
+                    "chapters": [
+                        {
+                            "title": "核对状态行",
+                            "objective": "识别 404 状态码并回查请求路径",
+                            "markdown": f"本节核对响应状态行。\n{lesson_quote}",
+                        }
+                    ],
+                },
+            ).json()
+            ch_id = draft["document"]["chapters"][0]["id"]
+            doc = draft["document"]
+            doc["chapters"][0]["knowledgeIds"] = ["root"]
+            saved = client.post(
+                f"/api/author/drafts/{draft['id']}",
+                json={"revision": draft["revision"], "document": doc},
+            ).json()
+            pub_prev = client.post(
+                f"/api/author/drafts/{draft['id']}/publication",
+                json={"revision": saved["revision"]},
+            ).json()
+            pub = client.post(
+                f"/api/author/drafts/{draft['id']}/publish",
+                json={"revision": saved["revision"], "token": pub_prev["token"]},
+            ).json()
+            course_id = pub["publishedId"]
+
+            # Write distinctive private note on (zone_id, root) — MUST NEVER be sent to model
+            node_view = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
+            assert client.put(
+                f"/api/knowledge/nodes/{zone_id}/root",
+                json={
+                    "target": "personal",
+                    "revision": node_view["personal"]["revision"],
+                    "markdown": f"## 我的私密笔记\n\n{private_secret}",
+                    "resources": [],
+                },
+            ).status_code == 200
+
+            # 1. Validation rejections: cross-zone lessonRef (mini-agent belongs to agent-development), missing step, empty material
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": "mini-agent", "step": "tools"}]},
+            ).status_code == 422
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": "nonexistent-step"}]},
+            ).status_code == 422
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [], "material": "   "},
+            ).status_code == 422
+
+            # 2. Offline simulated mode returns insufficient with empty markdown (D-05)
+            sim_start = client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": ch_id}]},
+            )
+            assert sim_start.status_code == 200, sim_start.text
+            sim_view = wait_node_task(client, zone_id, "root", sim_start.json()["runId"])
+            assert sim_view["status"] == "completed"
+            assert sim_view["result"]["kind"] == "insufficient"
+            assert sim_view["result"]["markdown"] == ""
+            assert sim_view["result"]["quote"] is None
+
+            # 3. Configure local 127.0.0.1 OpenAI stub
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p37c",
+                    "apiKey": stub_secret,
+                },
+            ).status_code == 200
+
+            # 4. Real mode via local stub: valid suggestion drafted from linked lesson; assert zero private note & zero credential in stub payload
+            stub_state["reply"] = json.dumps(
+                {
+                    "kind": "suggestion",
+                    "feedback": "已根据关联章节起草概念微课。",
+                    "quote": lesson_quote,
+                    "markdown": "## 核心含义\n\nHTTP 响应状态行使用 404 Not Found 表示未找到目标资源。\n\n## 常见误区\n\n仅凭 404 状态码不能直接判断服务端内部路由细节，需先回查请求路径与 Host。",
+                    "gaps": ["尚未覆盖 500 服务端错误"],
+                },
+                ensure_ascii=False,
+            )
+            real_start = client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={
+                    "mode": "real",
+                    "lessonRefs": [{"project": course_id, "step": ch_id}],
+                    "intent": "突出常见误区",
+                },
+            )
+            assert real_start.status_code == 200, real_start.text
+            real_view = wait_node_task(client, zone_id, "root", real_start.json()["runId"])
+            assert real_view["status"] == "completed", real_view
+            assert real_view["result"]["kind"] == "suggestion"
+            assert real_view["result"]["quote"] == lesson_quote
+            assert "核心含义" in real_view["result"]["markdown"]
+            assert real_view["result"]["gaps"] == ["尚未覆盖 500 服务端错误"]
+
+            # CRITICAL PRIVACY ASSERTION: request body sent to local stub must NEVER contain private note or API key
+            assert len(seen_requests) == 1
+            serialized_req = json.dumps(seen_requests[0], ensure_ascii=False)
+            assert lesson_quote in serialized_req
+            assert private_secret not in serialized_req
+            assert "我的私密笔记" not in serialized_req
+            assert stub_secret not in serialized_req
+
+            # 5. Fabricated quote from model triggers invalid_author_result
+            stub_state["reply"] = json.dumps(
+                {
+                    "kind": "suggestion",
+                    "feedback": "伪造引文测试",
+                    "quote": "这段文字在原课程里根本不存在",
+                    "markdown": "## 假微课\n\n不应通过校验。",
+                    "gaps": [],
+                },
+                ensure_ascii=False,
+            )
+            bad_start = client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "real", "lessonRefs": [{"project": course_id, "step": ch_id}]},
+            )
+            assert bad_start.status_code == 200
+            bad_view = wait_node_task(client, zone_id, "root", bad_start.json()["runId"])
+            assert bad_view["status"] == "failed"
+            assert bad_view["reason"] == "invalid_author_result"
+            assert bad_view["result"] is None
+
+            # Cross-node task lookup rejected with 404
+            assert client.get(
+                f"/api/knowledge/nodes/agent-development/tools/ai/tasks/{real_start.json()['runId']}"
+            ).status_code == 404
+    finally:
+        server.shutdown()
+        server.server_close()

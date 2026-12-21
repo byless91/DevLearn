@@ -213,10 +213,33 @@ export type AuthorGraphExtractPrompt = {
   intent: string;
 };
 
+export type AuthorChapterAssistPrompt = {
+  kind: "chapter_assist";
+  title: string;
+  currentObjective: string;
+  material: string;
+  availableNodes: { id: string; title: string; type: string; summary: string }[];
+  existingKnowledgeIds: string[];
+  intent: string;
+};
+
+export type AuthorNodeMaterialPrompt = {
+  kind: "node_material";
+  packTitle: string;
+  nodeTitle: string;
+  nodeType: string;
+  nodeSummary: string;
+  neighbors: { direction: string; edgeLabel: string; title: string }[];
+  material: string;
+  intent: string;
+};
+
 export type AuthorPrompt =
   | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
   | AuthorReviewPrompt
-  | AuthorGraphExtractPrompt;
+  | AuthorGraphExtractPrompt
+  | AuthorChapterAssistPrompt
+  | AuthorNodeMaterialPrompt;
 
 function simulateReview(prompt: AuthorReviewPrompt) {
   const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
@@ -267,6 +290,14 @@ async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: P
     const { simulateGraphExtract } = await import("./session.js");
     await delay(120, undefined, { signal });
     await emit("delta", { text: JSON.stringify(simulateGraphExtract(prompt)) });
+  } else if (prompt.kind === "chapter_assist") {
+    const { simulateChapterAssist } = await import("./session.js");
+    await delay(120, undefined, { signal });
+    await emit("delta", { text: JSON.stringify(simulateChapterAssist(prompt)) });
+  } else if (prompt.kind === "node_material") {
+    const { simulateNodeMaterial } = await import("./session.js");
+    await delay(120, undefined, { signal });
+    await emit("delta", { text: JSON.stringify(simulateNodeMaterial(prompt)) });
   } else {
     await delay(150, undefined, { signal });
     await emit("delta", { text: JSON.stringify(simulateReview(prompt)) });

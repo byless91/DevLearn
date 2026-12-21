@@ -3,6 +3,7 @@ import { useUnsavedEdits, type EditGuard } from "./useHashRoute";
 import { api, ApiError } from "./api";
 import { ActionMenu } from "./ActionMenu";
 import { LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
+import { NodeMaterialAiAssist } from "./NodeMaterialAiAssist";
 import {
   ProjectResourcesPanel,
   ResourceLinksEditor,
@@ -144,6 +145,8 @@ export interface NodeStudyMainProps {
   onStartSelfCheck?: () => void;
   restoreNotes?: boolean;
   onNotesTabChange?: (isNotes: boolean) => void;
+  settingsVersion?: number;
+  onOpenSettings?: () => void;
 }
 
 export function NodeStudyMain({
@@ -166,6 +169,8 @@ export function NodeStudyMain({
   onStartSelfCheck,
   restoreNotes,
   onNotesTabChange,
+  settingsVersion = 0,
+  onOpenSettings,
 }: NodeStudyMainProps) {
   const [activeTab, chooseTab] = useState<"material" | "notes">(restoreNotes ? "notes" : "material");
   function setActiveTab(tab: "material" | "notes") {
@@ -184,6 +189,7 @@ export function NodeStudyMain({
   const [confirmingReset, setConfirmingReset] = useState<string>();
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const [aiDraftOpen, setAiDraftOpen] = useState(false);
   const [noticeHovered, setNoticeHovered] = useState(false);
   const [noticeFocused, setNoticeFocused] = useState(false);
   const editMaterial = useRef<HTMLButtonElement>(null);
@@ -220,6 +226,7 @@ export function NodeStudyMain({
     setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
+    setAiDraftOpen(false);
     setNotesHighlighted(false);
     const pendingFocus = focusNotesRef.current;
     const matchesPendingFocus = Boolean(
@@ -334,6 +341,7 @@ export function NodeStudyMain({
     setConfirmingReset(undefined);
     setSaveError("");
     setNotice("");
+    setAiDraftOpen(false);
     setConflict(false);
     setBase(source);
   }
@@ -352,6 +360,7 @@ export function NodeStudyMain({
       );
       onUpdated(updated);
       setBase(undefined);
+      setAiDraftOpen(false);
       setNotice(personal ? "笔记已保存。" : "教材已保存。");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "保存知识点内容失败，请重试";
@@ -450,7 +459,7 @@ export function NodeStudyMain({
                 <button type="button" className="primary" disabled={busy || Boolean(sizeError)} onClick={() => void saveEdit()}>
                   {busy ? "正在保存…" : personal ? "保存笔记" : "保存教材"}
                 </button>
-                <button type="button" disabled={busy} onClick={() => { setBase(undefined); setSaveError(""); }}>
+                <button type="button" disabled={busy} onClick={() => { setBase(undefined); setAiDraftOpen(false); setSaveError(""); }}>
                   {dirty ? "放弃修改" : "取消"}
                 </button>
               </>
@@ -566,8 +575,45 @@ export function NodeStudyMain({
         <div className="node-study-editor">
           <div className="node-study-editor-bar">
             <span>{personal ? "我的笔记 · 不随专区导出" : "教材 · 可随专区分享"}</span>
-            <small><span>{chars} / 32000 字符</span><span>UTF-8 {bytes} / 32768 字节</span></small>
+            <div className="node-study-editor-bar-right">
+              {!personal && (
+                <button
+                  type="button"
+                  className={"node-ai-toggle-btn" + (aiDraftOpen ? " is-active" : "")}
+                  aria-expanded={aiDraftOpen}
+                  disabled={busy}
+                  onClick={() => setAiDraftOpen((open) => !open)}
+                >
+                  <span aria-hidden="true">✧</span> AI 起草微课
+                </button>
+              )}
+              <small><span>{chars} / 32000 字符</span><span>UTF-8 {bytes} / 32768 字节</span></small>
+            </div>
           </div>
+          {!personal && aiDraftOpen && (
+            <NodeMaterialAiAssist
+              node={node}
+              currentMarkdown={draftMarkdown}
+              disabled={busy}
+              settingsVersion={settingsVersion}
+              onOpenSettings={onOpenSettings}
+              onApply={(action, drafted) => {
+                setDraftMarkdown((previous) => {
+                  if (action === "append" && previous.trim()) {
+                    return `${previous.trimEnd()}\n\n${drafted.trim()}`;
+                  }
+                  return drafted.trim();
+                });
+                setSaveError("");
+                setNotice(
+                  action === "append"
+                    ? "已将 AI 微课追加到教材编辑框末尾，请审校后点击「保存教材」。"
+                    : "已将 AI 微课填入教材编辑框，请审校后点击「保存教材」。",
+                );
+              }}
+              onClose={() => setAiDraftOpen(false)}
+            />
+          )}
           {sizeError && <p role="alert">{sizeError}</p>}
           <textarea
             autoFocus

@@ -1406,6 +1406,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/AuthorReview"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AuthorChapterAssist"
                   }
                 ],
                 "discriminator": {
@@ -1415,7 +1418,8 @@
                     "draft": "#/components/schemas/AuthorReview",
                     "review": "#/components/schemas/AuthorReview",
                     "add_tests": "#/components/schemas/AuthorReview",
-                    "fix_code": "#/components/schemas/AuthorReview"
+                    "fix_code": "#/components/schemas/AuthorReview",
+                    "chapter_assist": "#/components/schemas/AuthorChapterAssist"
                   }
                 },
                 "title": "Body"
@@ -2928,6 +2932,125 @@
         }
       }
     },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/ai/draft-material": {
+      "post": {
+        "summary": "Start Node Material Draft",
+        "operationId": "start_node_material_draft_api_knowledge_nodes__pack_id___node_id__ai_draft_material_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeMaterialDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMaterialDraftRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/knowledge/nodes/{pack_id}/{node_id}/ai/tasks/{run_id}": {
+      "get": {
+        "summary": "Get Node Material Draft Task",
+        "operationId": "get_node_material_draft_task_api_knowledge_nodes__pack_id___node_id__ai_tasks__run_id__get",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMaterialDraftRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -3687,6 +3810,53 @@
         ],
         "title": "ApprovalRequest"
       },
+      "AuthorChapterAssist": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "chapter_assist",
+            "title": "Kind"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Excerpt",
+            "default": ""
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Intent",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "kind",
+          "chapterId"
+        ],
+        "title": "AuthorChapterAssist"
+      },
       "AuthorChat": {
         "properties": {
           "kind": {
@@ -3996,6 +4166,16 @@
                 "type": "null"
               }
             ]
+          },
+          "chapterAssistResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChapterAssistResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -4226,6 +4406,118 @@
           "after"
         ],
         "title": "ChangeView"
+      },
+      "ChapterAssistLink": {
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Nodeid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nodeId",
+          "title",
+          "reason",
+          "quote"
+        ],
+        "title": "ChapterAssistLink"
+      },
+      "ChapterAssistMissingConcept": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "reason"
+        ],
+        "title": "ChapterAssistMissingConcept"
+      },
+      "ChapterAssistResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "suggestion",
+              "insufficient"
+            ],
+            "title": "Kind"
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Objective",
+            "default": ""
+          },
+          "knowledgeLinks": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterAssistLink"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Knowledgelinks"
+          },
+          "missingConcepts": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterAssistMissingConcept"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Missingconcepts"
+          },
+          "filteredCount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Filteredcount",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "feedback"
+        ],
+        "title": "ChapterAssistResult"
       },
       "CheckBrief": {
         "properties": {
@@ -6378,6 +6670,338 @@
           "mastered"
         ],
         "title": "NodeMasteryUpdate"
+      },
+      "NodeMaterialDraftRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode",
+            "default": "simulated"
+          },
+          "lessonRefs": {
+            "items": {
+              "$ref": "#/components/schemas/NodeMaterialLessonRef"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Lessonrefs"
+          },
+          "material": {
+            "type": "string",
+            "maxLength": 6000,
+            "title": "Material",
+            "default": ""
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Intent",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NodeMaterialDraftRequest"
+      },
+      "NodeMaterialDraftResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "suggestion",
+              "insufficient"
+            ],
+            "title": "Kind"
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "markdown": {
+            "type": "string",
+            "maxLength": 6000,
+            "title": "Markdown",
+            "default": ""
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Gaps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "feedback"
+        ],
+        "title": "NodeMaterialDraftResult"
+      },
+      "NodeMaterialDraftRunView": {
+        "properties": {
+          "runId": {
+            "type": "string",
+            "title": "Runid"
+          },
+          "sessionId": {
+            "type": "string",
+            "title": "Sessionid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Context"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "running",
+              "cancelling",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "piSession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pisession"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "checkResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Execution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sessionEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionepoch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "stepTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steptitle"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
+          },
+          "selfCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfCheckMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeMaterialDraftResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "runId",
+          "sessionId",
+          "mode",
+          "context",
+          "status",
+          "seq",
+          "text",
+          "metrics",
+          "pending",
+          "tool",
+          "piSession",
+          "reason"
+        ],
+        "title": "NodeMaterialDraftRunView"
+      },
+      "NodeMaterialLessonRef": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Project"
+          },
+          "step": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project",
+          "step"
+        ],
+        "title": "NodeMaterialLessonRef"
       },
       "NodeNeighbor": {
         "properties": {

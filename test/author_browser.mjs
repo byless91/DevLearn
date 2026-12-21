@@ -7420,10 +7420,414 @@ async function verifyP37_B(service) {
   }
 }
 
+async function verifyP37_C(service) {
+  const p37cDir = resolve("test-results", "p37-c");
+  await mkdir(p37cDir, { recursive: true });
+  const stubKey = "p37c-browser-stub-key-42";
+  const privateNoteSecret = "PRIVATE_NOTE_P37C_DO_NOT_SEND";
+  const ch1Quote = "先圈出第一行开头的 GET，再核对请求目标 /guide?lang=zh 与 Host 首部。";
+  const ch1Body = `读取一次 HTTP 请求时，${ch1Quote}\n\n如果服务端返回 404，请先核对路径拼写。`;
+  const ch2Body = "第二章讨论如何读取响应头与 Content-Length。";
+  const lessonQuote = "请求行依次包含方法 GET、请求目标 /guide?lang=zh 与协议版本 HTTP/1.1。";
+
+  const seenPayloads = [];
+  let stubPhase = "normal";
+  let lateChapterReceivedResolve;
+  let lateChapterReceived = new Promise((r) => { lateChapterReceivedResolve = r; });
+  let lateChapterReleaseResolve;
+  let lateChapterRelease = new Promise((r) => { lateChapterReleaseResolve = r; });
+
+  let lateNodeReceivedResolve;
+  let lateNodeReceived = new Promise((r) => { lateNodeReceivedResolve = r; });
+  let lateNodeReleaseResolve;
+  let lateNodeRelease = new Promise((r) => { lateNodeReleaseResolve = r; });
+
+  const stub = await startOpenAIStubServer(stubKey, (userText, body) => {
+    const serialized = JSON.stringify(body);
+    seenPayloads.push(serialized);
+    const systemText = JSON.stringify(body.messages?.find((m) => m.role === "system")?.content ?? "");
+    const isNodeMaterial = systemText.includes("微课教材编写助手");
+
+    if (isNodeMaterial) {
+      if (stubPhase === "late-node") {
+        lateNodeReceivedResolve?.();
+        return {
+          beforeFinish: { promise: lateNodeRelease },
+          replyText: JSON.stringify({
+            kind: "suggestion",
+            feedback: "迟到的节点微课草稿",
+            quote: lessonQuote,
+            markdown: "## 迟到微课\n\n绝不应出现在已切换的节点上。",
+            gaps: [],
+          }),
+        };
+      }
+      return {
+        replyText: JSON.stringify({
+          kind: "suggestion",
+          feedback: "已基于关联章节起草「请求行」概念微课，结构便于知识点自检。",
+          quote: lessonQuote,
+          markdown: [
+            "## 核心含义",
+            "",
+            "请求行位于 HTTP/1.1 请求的第一行，依次声明方法、请求目标与协议版本。",
+            "",
+            "## 关键机制与边界",
+            "",
+            "当请求目标仅包含路径与查询串（如 `/guide?lang=zh`）时，需要结合 `Host` 首部才能定位完整主机。",
+            "",
+            "## 常见误区",
+            "",
+            "不要把查询字符串 `?lang=zh` 误当成独立首部，它属于请求目标的一部分。",
+          ].join("\n"),
+          gaps: ["所选章节尚未展开 POST 请求体结构"],
+        }),
+      };
+    }
+
+    if (stubPhase === "late-chapter") {
+      lateChapterReceivedResolve?.();
+      return {
+        beforeFinish: { promise: lateChapterRelease },
+        replyText: JSON.stringify({
+          kind: "suggestion",
+          feedback: "迟到的第一章建议",
+          objective: "迟到目标：绝不应覆盖第二章",
+          knowledgeLinks: [
+            { nodeId: "request-line", reason: "迟到关联", quote: ch1Quote },
+          ],
+          missingConcepts: [],
+        }),
+      };
+    }
+
+    return {
+      replyText: JSON.stringify({
+        kind: "suggestion",
+        feedback: "已根据正文提炼可观察目标，推荐补充关联「请求行」，并过滤无效节点。",
+        objective: "能够从 HTTP/1.1 请求中标出方法、请求目标路径与 Host 首部。",
+        knowledgeLinks: [
+          { nodeId: "request-line", reason: "正文直接拆解请求行中的方法与请求目标。", quote: ch1Quote },
+          { nodeId: "status-code", reason: "正文提及 404 状态码排错。", quote: "如果服务端返回 404，请先核对路径拼写。" },
+          { nodeId: "nonexistent-node-id", reason: "编造节点应被后端过滤。", quote: ch1Quote },
+        ],
+        missingConcepts: [
+          { title: "Host 首部", reason: "正文提到核对 Host 首部，但当前图谱暂未建立该节点。" },
+        ],
+      }),
+    };
+  });
+
+  const page = await pair(service, true);
+  page.setDefaultTimeout(15000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Seed custom zone (3 nodes), published course linked to request-line, private note on request-line, and 2-chapter draft.
+    const seeded = await page.evaluate(async ({ secret, body1, body2, lQuote }) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const apiReq = async (path, body, method = "POST") => {
+        const resp = await fetch("/api" + path, {
+          method,
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(`${method} ${path} failed: ${resp.status} ${await resp.text()}`);
+        return resp.json();
+      };
+      const zone = await apiReq("/zones", { title: "HTTP 创作闭环区", summary: "演示 P37-C 章节与微课 AI 辅助" });
+      const zid = zone.packId;
+      await apiReq(`/zones/${zid}`, {
+        revision: zone.revision,
+        title: zone.title,
+        summary: zone.summary,
+        sources: {},
+        nodes: [
+          ...zone.nodes,
+          { id: "request-line", title: "请求行", type: "concept", summary: "标出方法、目标与版本。", evidence: [], projectId: null },
+          { id: "status-code", title: "响应状态码", type: "concept", summary: "表示服务端响应状态。", evidence: [], projectId: null },
+        ],
+        edges: [
+          { id: "root.contains.request-line", source: "root", target: "request-line", kind: "contains", reason: "HTTP 请求由请求行起始。", evidence: [] },
+          { id: "request-line.related_to.status-code", source: "request-line", target: "status-code", kind: "related_to", reason: "请求目标与响应状态码成对核对。", evidence: [] },
+        ],
+      }, "PUT");
+
+      // Publish a course linked to request-line so NodeStudy shows it as a selectable lesson reference.
+      const pubDraft = await apiReq("/author/drafts", {
+        knowledgePack: zid,
+        title: "HTTP 报文入门课",
+        chapters: [
+          { title: "拆解请求行", objective: "读出请求行三个位置", markdown: `核心要点：${lQuote}` },
+        ],
+      });
+      pubDraft.document.chapters[0].knowledgeIds = ["request-line"];
+      const pubSaved = await apiReq(`/author/drafts/${pubDraft.id}`, { revision: pubDraft.revision, document: pubDraft.document });
+      const pubPrev = await apiReq(`/author/drafts/${pubDraft.id}/publication`, { revision: pubSaved.revision });
+      await apiReq(`/author/drafts/${pubDraft.id}/publish`, { revision: pubSaved.revision, token: pubPrev.token });
+
+      // Write private note on request-line (MUST NEVER be sent to model!)
+      const reqNode = await (await fetch(`/api/knowledge/nodes/${zid}/request-line`)).json();
+      await apiReq(`/knowledge/nodes/${zid}/request-line`, {
+        target: "personal",
+        revision: reqNode.personal.revision,
+        markdown: `## 私人备忘\n\n${secret}`,
+        resources: [],
+      }, "PUT");
+
+      // Create working 2-chapter draft for C1 testing
+      const workDraft = await apiReq("/author/drafts", {
+        knowledgePack: zid,
+        title: "HTTP 排错实战草稿",
+        chapters: [
+          { title: "先找方法和目标", objective: "旧手写目标：先读第一行", markdown: body1 },
+          { title: "核对响应头", objective: "原有第二章目标", markdown: body2 },
+        ],
+      });
+      workDraft.document.chapters[0].knowledgeIds = ["status-code"];
+      const workSaved = await apiReq(`/author/drafts/${workDraft.id}`, { revision: workDraft.revision, document: workDraft.document });
+      return { zoneId: zid, draftId: workSaved.id };
+    }, { secret: privateNoteSecret, body1: ch1Body, body2: ch2Body, lQuote: lessonQuote });
+
+    // ==================== Part C1: Author page ChapterAiAssist ====================
+    await page.goto(`${service.base}/#/author/${seeded.draftId}`);
+    await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+
+    await button(page, "AI 补目标与关联").click();
+    const chAi = page.getByRole("region", { name: "AI 补目标与知识点关联" });
+    await chAi.waitFor();
+
+    // 1. Offline mode (D-05): returns insufficient with zero adoptable objective/links.
+    await button(chAi, "生成目标与关联建议").click();
+    await chAi.locator(".chapter-ai-result.is-insufficient").waitFor();
+    await chAi.locator(".chapter-ai-result.is-insufficient").getByText(/离线演示模式/).waitFor();
+    assert.equal(await button(chAi, "填入本章草稿").count(), 0, "Offline mode must not allow adopting suggestions");
+
+    // 2. Configure local 127.0.0.1 OpenAI stub via "配置模型"
+    await chAi.locator(".chapter-ai-result.is-insufficient").getByRole("button", { name: "配置模型" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "导师设置" });
+    await settingsDialog.waitFor();
+    await settingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await settingsDialog.getByLabel("Base URL").fill(stub.baseUrl);
+    await settingsDialog.getByLabel("模型名称").fill("stub-local-1");
+    await settingsDialog.getByLabel("API Key").fill(stubKey);
+    await button(settingsDialog, "保存导师设置").click();
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    await page.keyboard.press("Escape");
+    await settingsDialog.waitFor({ state: "hidden" });
+
+    // 3. Unsaved dirty guard: editing chapter title prompts to save first, and inline "立即保存草稿" resolves it.
+    await page.getByLabel("章节名称").fill("先找方法和目标（修订）");
+    await chAi.getByText(/请先保存草稿再生成建议/).waitFor();
+    assert.equal(await button(chAi, "生成目标与关联建议").isDisabled(), true);
+    await button(chAi, "立即保存草稿").click();
+    await waitDraftSaved(page);
+    assert.equal(await button(chAi, "生成目标与关联建议").isDisabled(), false);
+
+    // 4. Switch to real mode & generate suggestions
+    await chAi.getByLabel("调用方式").selectOption("real");
+    await button(chAi, "生成目标与关联建议").click();
+    await chAi.getByRole("list", { name: "推荐知识点列表" }).waitFor();
+
+    // Verify existing vs suggested objective diff (unchecked by default so never silently overwrites)
+    const diffBox = chAi.getByRole("group", { name: "学习目标对比" });
+    await diffBox.waitFor();
+    await diffBox.getByText("旧手写目标：先读第一行").waitFor();
+    await diffBox.getByText("能够从 HTTP/1.1 请求中标出方法、请求目标路径与 Host 首部。").waitFor();
+    const adoptObjBox = chAi.getByLabel("采纳建议学习目标");
+    assert.equal(await adoptObjBox.isChecked(), false, "Existing hand-written objective must not be pre-checked for overwrite");
+
+    // Verify already-linked node marked 「已关联」 & disabled, unlinked node checked, ghost node filtered, missing concept shown
+    const reqLinkCheck = chAi.getByLabel("勾选推荐知识点 请求行");
+    const statusLinkCheck = chAi.getByLabel("勾选推荐知识点 响应状态码");
+    assert.equal(await reqLinkCheck.isChecked(), true);
+    assert.equal(await statusLinkCheck.isDisabled(), true);
+    assert.equal(await statusLinkCheck.isChecked(), false);
+    assert.equal(await chAi.getByText("nonexistent-node-id").count(), 0);
+    await chAi.getByText(/后端已自动过滤 1 条/).waitFor();
+    await chAi.getByRole("note", { name: "建议前往图谱补充的新概念" }).getByText("Host 首部").waitFor();
+
+    const chOverflow1440 = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert.equal(chOverflow1440, true, "P37-C Author 1440px must have zero horizontal overflow");
+    await page.screenshot({ path: join(p37cDir, "p37c-chapter-assist-1440.png") });
+
+    // 5. Opt in to objective + apply to draft -> updates objective & links WITHOUT modifying body!
+    const bodyBeforeApply = await page.getByLabel("本章正文").inputValue();
+    await adoptObjBox.check();
+    await button(chAi, "填入本章草稿").click();
+    assert.equal(
+      await page.getByLabel("本章目标", { exact: true }).inputValue(),
+      "能够从 HTTP/1.1 请求中标出方法、请求目标路径与 Host 首部。",
+    );
+    assert.equal(
+      await page.getByLabel("本章正文").inputValue(),
+      bodyBeforeApply,
+      "Applying ChapterAiAssist must NEVER mutate chapter markdown body",
+    );
+    const chapterTags = page.getByRole("region", { name: "本章知识点" });
+    await chapterTags.getByText("请求行", { exact: true }).waitFor();
+    await chapterTags.getByText("响应状态码", { exact: true }).waitFor();
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+
+    // 6. Late-response protection: start chapter_assist on Ch 1, switch to Ch 2 before stub returns -> Ch 2 untouched!
+    stubPhase = "late-chapter";
+    await button(chAi, "生成目标与关联建议").click();
+    await lateChapterReceived;
+    await button(page, "02　核对响应头").click();
+    await page.getByRole("heading", { name: /第 2 章/ }).waitFor();
+    lateChapterReleaseResolve?.();
+    await sleep(350);
+    assert.equal(await page.getByText("迟到目标：绝不应覆盖第二章").count(), 0, "Late chapter_assist response must be discarded after switching chapters");
+    assert.equal(await page.getByLabel("本章目标", { exact: true }).inputValue(), "原有第二章目标");
+    stubPhase = "normal";
+
+    // ==================== Part C2: NodeStudy page NodeMaterialAiAssist ====================
+    await page.goto(`${service.base}/#/zone/${seeded.zoneId}/node/${seeded.zoneId}/request-line`);
+    const nodeRegion = page.getByRole("region", { name: "知识点学习：请求行" });
+    await nodeRegion.waitFor();
+
+    // Confirm private note exists before entering edit mode
+    await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await nodeRegion.getByText(privateNoteSecret).waitFor();
+    await nodeRegion.getByRole("tab", { name: "教材", exact: true }).click();
+
+    await button(nodeRegion, "编辑教材").click();
+    await button(nodeRegion, "AI 起草微课").click();
+    const nodeAi = nodeRegion.getByRole("region", { name: "AI 起草微课教材" });
+    await nodeAi.waitFor();
+    await nodeAi.getByText("仅发送所选课程章节与粘贴材料，绝不读取私人笔记。").waitFor();
+
+    // 7. Offline mode (D-05): switch to simulated -> returns insufficient with zero draft preview.
+    await nodeAi.getByLabel("调用方式").selectOption("simulated");
+    await button(nodeAi, "开始起草微课").click();
+    await nodeAi.locator(".node-ai-result.is-insufficient").waitFor();
+    await nodeAi.locator(".node-ai-result.is-insufficient").getByText(/离线演示模式/).waitFor();
+    assert.equal(await nodeAi.locator(".node-ai-preview-md").count(), 0);
+
+    // 8. Real mode via local stub: select linked chapter, generate preview, verify privacy & safe Markdown preview!
+    await nodeAi.getByLabel("调用方式").selectOption("real");
+    await button(nodeAi, "开始起草微课").click();
+    const previewMd = nodeAi.locator(".node-ai-preview-md");
+    await previewMd.waitFor();
+    await previewMd.getByRole("heading", { name: "核心含义" }).waitFor();
+    await nodeAi.getByText(`原文依据：「${lessonQuote}」`).waitFor();
+    await nodeAi.getByText("所选章节尚未展开 POST 请求体结构").waitFor();
+
+    // CRITICAL PRIVACY CHECK across every request sent to local stub
+    assert.ok(seenPayloads.length >= 2);
+    const lastNodePayload = seenPayloads.at(-1);
+    assert.ok(lastNodePayload.includes(lessonQuote), "Stub payload must include selected linked lesson text");
+    for (const payload of seenPayloads) {
+      assert.equal(payload.includes(privateNoteSecret), false, "Stub payload must NEVER contain knowledge_notes private note");
+      assert.equal(payload.includes("私人备忘"), false, "Stub payload must NEVER contain personal note heading");
+      assert.equal(payload.includes(stubKey), false, "Stub payload must NEVER leak API key in body");
+    }
+
+    const nodeOverflow1440 = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert.equal(nodeOverflow1440, true, "P37-C NodeStudy 1440px must have zero horizontal overflow");
+    await page.screenshot({ path: join(p37cDir, "p37c-node-material-preview-1440.png") });
+
+    // 9. Empty editor -> direct fill via 「填入教材编辑框」 (no extra confirm)
+    const editorTextarea = nodeRegion.getByLabel("知识点正文");
+    await editorTextarea.fill("");
+    await button(nodeAi, "填入教材编辑框").click();
+    assert.match(await editorTextarea.inputValue(), /## 核心含义/);
+
+    // 10. Non-empty editor -> 「追加到末尾」 preserves existing text; 「替换当前内容」 requires inline double-confirm!
+    await editorTextarea.fill("## 原有手写内容\n\n请保留这段手写说明。");
+    await button(nodeAi, "追加到末尾").click();
+    const appendedVal = await editorTextarea.inputValue();
+    assert.ok(appendedVal.includes("原有手写内容"), "Append must keep existing content");
+    assert.ok(appendedVal.includes("## 核心含义"), "Append must add drafted micro-lesson");
+
+    await editorTextarea.fill("## 原有手写内容\n\n请保留这段手写说明。");
+    await button(nodeAi, "替换当前内容").click();
+    const replaceConfirm = nodeAi.getByRole("group", { name: "确认替换当前教材内容" });
+    await replaceConfirm.waitFor();
+    // Before confirming, original content MUST still be intact
+    assert.match(await editorTextarea.inputValue(), /原有手写内容/);
+    await button(replaceConfirm, "取消").click();
+    await replaceConfirm.waitFor({ state: "hidden" });
+    assert.match(await editorTextarea.inputValue(), /原有手写内容/);
+
+    // Trigger replace confirm again at 1280px, capture screenshot, then confirm replace
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await button(nodeAi, "替换当前内容").click();
+    await replaceConfirm.waitFor();
+    const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert.equal(overflow1280, true, "P37-C 1280px must have zero horizontal overflow");
+    await page.screenshot({ path: join(p37cDir, "p37c-node-replace-confirm-1280.png") });
+    await button(replaceConfirm, "确认替换当前编辑内容").click();
+    const replacedVal = await editorTextarea.inputValue();
+    assert.equal(replacedVal.includes("原有手写内容"), false, "Confirmed replace must replace existing editor content");
+    assert.match(replacedVal, /## 核心含义/);
+
+    // Save material -> reading view displays new micro-lesson & private note stays untouched!
+    await button(nodeRegion, "保存教材").click();
+    await nodeRegion.getByText("教材已保存。", { exact: true }).waitFor();
+    await nodeRegion.locator(".node-study-reading").getByRole("heading", { name: "核心含义" }).waitFor();
+    await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await nodeRegion.getByText(privateNoteSecret).waitFor();
+    await nodeRegion.getByRole("tab", { name: "教材", exact: true }).click();
+
+    // 11. Late-response protection on NodeStudy: start drafting on request-line, switch node to status-code before stub returns -> discarded!
+    stubPhase = "late-node";
+    await button(nodeRegion, "编辑教材").click();
+    await button(nodeRegion, "AI 起草微课").click();
+    await nodeAi.waitFor();
+    await button(nodeAi, "开始起草微课").click();
+    await lateNodeReceived;
+    // Switch to neighbor node "响应状态码" via left rail
+    await page.locator(".node-rail").getByRole("button", { name: /响应状态码/ }).click();
+    await page.getByRole("region", { name: "知识点学习：响应状态码" }).waitFor();
+    lateNodeReleaseResolve?.();
+    await sleep(350);
+    assert.equal(await page.getByText("迟到微课").count(), 0, "Late node_material response must be discarded after switching nodes");
+
+    // 12. Native 125% zoom check (plus screenshot of NodeMaterialAiAssist under 125% zoom)
+    const zoomPage = await page.context().newPage();
+    try {
+      await zoomPage.setViewportSize({ width: 1440, height: 900 });
+      await zoomPage.goto(`${service.base}/#/zone/${seeded.zoneId}/node/${seeded.zoneId}/request-line`);
+      const zoomNodeRegion = zoomPage.getByRole("region", { name: "知识点学习：请求行" });
+      await zoomNodeRegion.waitFor();
+      await button(zoomNodeRegion, "编辑教材").click();
+      await button(zoomNodeRegion, "AI 起草微课").click();
+      await zoomNodeRegion.getByRole("region", { name: "AI 起草微课教材" }).waitFor();
+      const cdp = await zoomPage.context().newCDPSession(zoomPage);
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.25 });
+      await sleep(150);
+      assert.equal(
+        await zoomPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+        true,
+        "P37-C NodeMaterialAiAssist at 125% scale must not cause horizontal overflow",
+      );
+      await zoomPage.screenshot({ path: join(p37cDir, "p37c-node-ai-zoom125.png") });
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    } finally {
+      await zoomPage.close();
+    }
+    await verifyNativeZoom(page, service);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+    console.log("P37-C Chapter AI assist + Node material AI draft, privacy, non-destructive apply, late-response guard & 1440/1280/125% passed", service.base);
+  } finally {
+    lateChapterReleaseResolve?.();
+    lateNodeReleaseResolve?.();
+    await page.context().close();
+    await stub.close();
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p37-b")) await verifyP37_B(service);
+  if (process.argv.includes("--p37-c")) await verifyP37_C(service);
+  else if (process.argv.includes("--p37-b")) await verifyP37_B(service);
   else if (process.argv.includes("--p37-a")) await verifyP37_A(service);
   else if (process.argv.includes("--p37-0")) await verifyP37_0(service);
   else if (process.argv.includes("--p34-b")) await verifyP34B(service);

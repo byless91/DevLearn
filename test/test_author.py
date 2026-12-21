@@ -893,3 +893,249 @@ def test_author_draft_create_with_initial_chapters_and_rejections(tmp_path, monk
 
         after_ids = [item["id"] for item in client.get(DRAFTS).json()]
         assert after_ids == before_ids, "Rejected draft creations must leave zero residual drafts"
+
+
+def test_p37_c_checked_chapter_assist_validation_and_filtering():
+    import pytest
+    from backend.app import author
+
+    q1 = "先圈出第一行开头的 GET，再核对请求目标 /guide?lang=zh。"
+    q2 = "响应状态码 404 表示服务端未找到目标资源。"
+    data = author.ChapterAssistInput(
+        title="先找方法和目标",
+        currentObjective="",
+        material=f"{q1}\r\n{q2}",
+        availableNodes=[
+            author.ChapterAssistAvailableNode(id="request-line", title="请求行", type="concept", summary="请求第一行"),
+            author.ChapterAssistAvailableNode(id="status-code", title="响应状态码", type="concept", summary="响应状态"),
+        ],
+        existingKnowledgeIds=["status-code"],
+        intent="补齐目标与关联",
+    )
+
+    mixed = {
+        "kind": "suggestion",
+        "feedback": "已结合正文提炼目标并推荐关联。",
+        "objective": "从 HTTP 请求中辨认方法与请求目标，并识别 404 状态码。",
+        "knowledgeLinks": [
+            {"nodeId": "request-line", "reason": "正文直接拆解请求行组成。", "quote": q1},
+            {"nodeId": "request-line", "reason": "重复 nodeId 应过滤。", "quote": q1},
+            {"nodeId": "nonexistent-node", "reason": "编造节点应过滤。", "quote": q1},
+            {"nodeId": "status-code", "reason": "伪造引文应过滤。", "quote": "不存在于正文中的伪造引文"},
+        ],
+        "missingConcepts": [
+            {"title": "Host 首部", "reason": "正文涉及主机头但图谱暂缺。"},
+            {"title": "host 首部", "reason": "大小写重复应去重。"},
+            {"title": "请求行", "reason": "已存在于图谱中的概念应过滤。"},
+            *[
+                {"title": f"新概念{i}", "reason": f"理由{i}"}
+                for i in range(1, 9)
+            ],
+        ],
+    }
+    res = author.checked_chapter_assist(f"```json\n{json.dumps(mixed, ensure_ascii=False)}\n```", data)
+    assert res.kind == "suggestion"
+    assert res.objective.startswith("从 HTTP 请求中辨认")
+    assert [(item.nodeId, item.title) for item in res.knowledgeLinks] == [("request-line", "请求行")]
+    assert len(res.missingConcepts) == 6
+    assert res.missingConcepts[0].title == "Host 首部"
+    assert res.filteredCount >= 5
+
+    # Reject empty suggestion when objective, valid links, and missingConcepts are all empty
+    empty_suggestion = {
+        "kind": "suggestion",
+        "feedback": "无有效内容",
+        "objective": "",
+        "knowledgeLinks": [
+            {"nodeId": "ghost-id", "reason": "非法", "quote": q1},
+            {"nodeId": "request-line", "reason": "伪造引文", "quote": "完全不在原文里"},
+        ],
+        "missingConcepts": [],
+    }
+    with pytest.raises(ValueError):
+        author.checked_chapter_assist(json.dumps(empty_suggestion, ensure_ascii=False), data)
+
+    # Reject unexpected top-level keys and overlong objective
+    with pytest.raises(ValueError):
+        author.checked_chapter_assist(json.dumps({"kind": "insufficient", "feedback": "缺材料", "extra": 1}), data)
+    with pytest.raises(ValueError):
+        author.checked_chapter_assist(
+            json.dumps({"kind": "suggestion", "feedback": "超长目标", "objective": "目" * 201}),
+            data,
+        )
+
+
+def test_p37_c_chapter_assist_api_offline_stub_and_revision_guard(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    import time
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+
+    seen_requests: list[dict] = []
+    stub_state = {"reply": ""}
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            if self.path != "/v1/chat/completions":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            seen_requests.append(body)
+            content = stub_state["reply"]
+            chunk1 = {
+                "id": "chatcmpl-p37c-ch",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37c",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p37c-ch",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37c",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 25, "total_tokens": 65},
+            }
+            payload = (
+                f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n"
+                f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def wait_author_task(client, draft_id, run_id):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            res = client.get(f"{DRAFTS}/{draft_id}/tasks/{run_id}")
+            assert res.status_code == 200, res.text
+            view = res.json()
+            if view["status"] in ("completed", "failed", "cancelled"):
+                return view
+            time.sleep(0.05)
+        raise AssertionError("chapter_assist task timed out")
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            quote = "先圈出第一行开头的 GET，再核对请求目标 /guide?lang=zh 与 Host 首部。"
+            created = client.post(
+                DRAFTS,
+                json={
+                    "knowledgePack": "agent-development",
+                    "title": "AI 补目标与关联测试课",
+                    "chapters": [
+                        {
+                            "title": "工具调用观察",
+                            "markdown": f"本节演示如何核对工具调用请求与结果。\n{quote}",
+                        }
+                    ],
+                },
+            )
+            assert created.status_code == 200, created.text
+            draft = created.json()
+            draft_id = draft["id"]
+            ch_id = draft["document"]["chapters"][0]["id"]
+
+            # 1. Stale revision -> 409; mismatched excerpt -> 422
+            assert client.post(
+                f"{DRAFTS}/{draft_id}/tasks",
+                json={"kind": "chapter_assist", "revision": 99, "mode": "simulated", "chapterId": ch_id},
+            ).status_code == 409
+            assert client.post(
+                f"{DRAFTS}/{draft_id}/tasks",
+                json={
+                    "kind": "chapter_assist",
+                    "revision": 1,
+                    "mode": "simulated",
+                    "chapterId": ch_id,
+                    "excerpt": "不在已保存正文里的选区",
+                },
+            ).status_code == 422
+
+            # 2. Offline simulated mode returns insufficient with empty suggestions (D-05)
+            sim_start = client.post(
+                f"{DRAFTS}/{draft_id}/tasks",
+                json={"kind": "chapter_assist", "revision": 1, "mode": "simulated", "chapterId": ch_id},
+            )
+            assert sim_start.status_code == 200, sim_start.text
+            sim_view = wait_author_task(client, draft_id, sim_start.json()["runId"])
+            assert sim_view["status"] == "completed"
+            assert sim_view["result"] is None
+            ca = sim_view["chapterAssistResult"]
+            assert ca["kind"] == "insufficient"
+            assert ca["objective"] == ""
+            assert ca["knowledgeLinks"] == []
+            assert ca["missingConcepts"] == []
+
+            # 3. Configure local 127.0.0.1 OpenAI stub
+            cfg = client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p37c",
+                    "apiKey": "local-stub-p37c-secret",
+                },
+            )
+            assert cfg.status_code == 200, cfg.text
+
+            # 4. Real mode via local stub: returns valid objective + valid link + missing concept, filters fake nodeId & fake quote
+            stub_state["reply"] = json.dumps(
+                {
+                    "kind": "suggestion",
+                    "feedback": "已提炼章节目标并匹配内置工具调用节点。",
+                    "objective": "能够核对工具调用请求与返回结果并定位关键字段。",
+                    "knowledgeLinks": [
+                        {"nodeId": "tools", "reason": "本章核心涉及工具调用请求与结果。", "quote": quote},
+                        {"nodeId": "fake-node-id", "reason": "非法节点应过滤。", "quote": quote},
+                        {"nodeId": "loop", "reason": "伪造引文应过滤。", "quote": "伪造不存在的句子"},
+                    ],
+                    "missingConcepts": [
+                        {"title": "Host 首部", "reason": "正文涉及 Host 首部但图谱中未建此节点。"},
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            real_start = client.post(
+                f"{DRAFTS}/{draft_id}/tasks",
+                json={
+                    "kind": "chapter_assist",
+                    "revision": 1,
+                    "mode": "real",
+                    "chapterId": ch_id,
+                    "intent": "聚焦核心概念",
+                },
+            )
+            assert real_start.status_code == 200, real_start.text
+            real_view = wait_author_task(client, draft_id, real_start.json()["runId"])
+            assert real_view["status"] == "completed", real_view
+            assert real_view["result"] is None
+            res = real_view["chapterAssistResult"]
+            assert res["kind"] == "suggestion"
+            assert res["objective"] == "能够核对工具调用请求与返回结果并定位关键字段。"
+            assert len(res["knowledgeLinks"]) == 1
+            assert res["knowledgeLinks"][0]["nodeId"] == "tools"
+            assert res["knowledgeLinks"][0]["title"] == "工具调用"
+            assert res["filteredCount"] == 2
+            assert res["missingConcepts"] == [{"title": "Host 首部", "reason": "正文涉及 Host 首部但图谱中未建此节点。"}]
+            assert len(seen_requests) == 1
+            assert "local-stub-p37c-secret" not in json.dumps(seen_requests[0], ensure_ascii=False)
+    finally:
+        server.shutdown()
+        server.server_close()
