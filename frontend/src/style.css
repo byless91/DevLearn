@@ -8101,3 +8101,64 @@ button.node-ai-toggle-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* P37 supplementary revision: chapter source tree, over-budget trim confirm, preamble inline confirm */
+.md-import-preamble-confirm {
+  margin: 10px 0 0;
+}
+.graph-ai-source-tree {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.graph-ai-group-row {
+  font-weight: var(--fw-medium);
+}
+.graph-ai-chapter-children {
+  display: grid;
+  gap: 4px;
+  padding-inline-start: 20px;
+  border-inline-start: 2px solid var(--line);
+  margin-inline-start: 6px;
+}
+.graph-ai-check-row.is-child {
+  font-size: var(--fs-xs);
+  color: var(--detail);
+}
+.graph-ai-chapter-meta {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-normal);
+}
+.graph-ai-budget,
+.node-ai-budget {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+.graph-ai-budget.is-over,
+.node-ai-budget.is-over {
+  color: var(--warning);
+  font-weight: var(--fw-semibold);
+}
+.graph-ai-trim-confirm,
+.node-ai-trim-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 9px 11px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: var(--radius-control);
+}
+.graph-ai-trim-confirm .graph-ai-warn,
+.node-ai-trim-confirm .node-ai-warn {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

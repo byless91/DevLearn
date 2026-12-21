@@ -268,20 +268,26 @@ export function GraphEditor({
   function handleApplyAiDraft(payload: GraphAiApplyPayload): string | null {
     const normTitle = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
     const existingIds = new Set(nodes.map((item) => item.id));
-    const existingTitleToId = new Map(nodes.map((item) => [normTitle(item.title), item.id]));
+    const existingTitleGroups = new Map<string, string[]>();
+    for (const item of nodes) {
+      const nt = normTitle(item.title);
+      const group = existingTitleGroups.get(nt) ?? [];
+      group.push(item.id);
+      existingTitleGroups.set(nt, group);
+    }
     const candKeyToId = new Map<string, string>();
     const addedNodes: EditableNode[] = [];
 
     for (const cand of payload.nodes) {
       const nt = normTitle(cand.title);
-      const matchedExisting = existingTitleToId.get(nt);
-      if (matchedExisting) {
-        candKeyToId.set(cand.key, matchedExisting);
+      const matchedGroup = existingTitleGroups.get(nt);
+      if (matchedGroup && matchedGroup.length === 1) {
+        candKeyToId.set(cand.key, matchedGroup[0]);
         continue;
       }
       const id = allocateSlug(cand.title, existingIds, "node");
       existingIds.add(id);
-      existingTitleToId.set(nt, id);
+      existingTitleGroups.set(nt, [...(matchedGroup ?? []), id]);
       candKeyToId.set(cand.key, id);
       addedNodes.push({
         id,

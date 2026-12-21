@@ -17,13 +17,40 @@ type EditableNode = components["schemas"]["FlexibleNode"];
 type NodeType = EditableNode["type"];
 type EdgeKind = components["schemas"]["FlexibleEdge"]["kind"];
 type DraftView = components["schemas"]["DraftView"];
+type CourseView = components["schemas"]["CourseView"];
 type ExtractRunView = components["schemas"]["ZoneGraphExtractRunView"];
 type ExtractResult = components["schemas"]["GraphExtractResult"];
 
 const MAX_MATERIAL_CHARS = 6000;
 const MAX_INTENT_CHARS = 300;
-const MAX_SELECT_COURSES = 4;
-const MAX_SELECT_DRAFTS = 4;
+const MAX_SELECT_CHAPTERS = 12;
+
+type SourceChapterItem = {
+  key: string;
+  parentId: string;
+  chapterId: string;
+  title: string;
+  sectionChars: number;
+};
+
+type SourceGroup = {
+  id: string;
+  title: string;
+  chapters: SourceChapterItem[];
+};
+
+function chapterKey(parentId: string, chapterId: string): string {
+  return `${parentId}::${chapterId}`;
+}
+
+function estimateSectionChars(prefix: string, title: string, chapterTitle: string, objective: string, markdown: string): number {
+  const lines = [`# ${prefix}：${title} · 章节：${chapterTitle}`];
+  const obj = objective.trim();
+  if (obj) lines.push(`目标：${obj}`);
+  const body = markdown.replace(/\r\n/g, "\n").trim();
+  if (body) lines.push(body);
+  return lines.join("\n\n").length;
+}
 
 const nodeTypeOptions: [NodeType, string][] = [
   ["domain", "领域"],
@@ -128,12 +155,16 @@ export function GraphAiAssist({
     credentialConfigured: null,
   });
 
-  const [zoneDrafts, setZoneDrafts] = useState<{ id: string; title: string }[]>([]);
+  const [courseGroups, setCourseGroups] = useState<SourceGroup[]>([]);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [draftGroups, setDraftGroups] = useState<SourceGroup[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
-  const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
-  const [selectedDrafts, setSelectedDrafts] = useState<string[]>([]);
+  const [selectedCourseChapters, setSelectedCourseChapters] = useState<string[]>([]);
+  const [selectedDraftChapters, setSelectedDraftChapters] = useState<string[]>([]);
   const [material, setMaterial] = useState("");
   const [intent, setIntent] = useState("");
+  const [confirmTrim, setConfirmTrim] = useState(false);
+  const [serverOverLimit, setServerOverLimit] = useState(false);
 
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -142,6 +173,7 @@ export function GraphAiAssist({
   const [result, setResult] = useState<ExtractResult | null>(null);
   const [candidateNodes, setCandidateNodes] = useState<CandidateNodeDraft[]>([]);
   const [candidateEdges, setCandidateEdges] = useState<CandidateEdgeDraft[]>([]);
+  const [ambiguousInfo, setAmbiguousInfo] = useState<{ count: number; titles: string[] } | null>(null);
 
   function chooseMode(next: AssistantMode) {
     assistantModeTouched.current = true;
@@ -171,21 +203,92 @@ export function GraphAiAssist({
     return () => { active = false; };
   }, [settingsVersion]);
 
+  const zoneCourseIdsKey = useMemo(() => zoneCourses.map((c) => c.id).join(","), [zoneCourses]);
+
+  useEffect(() => {
+    let active = true;
+    setSelectedCourseChapters([]);
+    setConfirmTrim(false);
+    setServerOverLimit(false);
+    if (zoneCourses.length === 0) {
+      setCourseGroups([]);
+      setCoursesLoading(false);
+      return () => { active = false; };
+    }
+    setCoursesLoading(true);
+    void Promise.all(
+      zoneCourses.map(async (course): Promise<SourceGroup> => {
+        try {
+          const loaded: CourseView = await api(`/projects/${encodeURIComponent(course.id)}?workspace=practice-a`);
+          return {
+            id: course.id,
+            title: loaded.title || course.title,
+            chapters: loaded.lessons.map((lesson, idx) => ({
+              key: chapterKey(course.id, lesson.id),
+              parentId: course.id,
+              chapterId: lesson.id,
+              title: lesson.title || `第 ${idx + 1} 章`,
+              sectionChars: estimateSectionChars(
+                "课程",
+                loaded.title || course.title,
+                lesson.title || `第 ${idx + 1} 章`,
+                lesson.objective || "",
+                lesson.markdown || "",
+              ),
+            })),
+          };
+        } catch {
+          return { id: course.id, title: course.title, chapters: [] };
+        }
+      }),
+    )
+      .then((groups) => {
+        if (active) setCourseGroups(groups);
+      })
+      .finally(() => {
+        if (active) setCoursesLoading(false);
+      });
+    return () => { active = false; };
+  }, [data.packId, zoneCourseIdsKey]);
+
   useEffect(() => {
     let active = true;
     setDraftsLoading(true);
-    setSelectedCourses([]);
-    setSelectedDrafts([]);
+    setSelectedDraftChapters([]);
+    setConfirmTrim(false);
+    setServerOverLimit(false);
     void api("/author/drafts")
       .then((loaded: DraftView[]) => {
         if (!active) return;
-        const matched = loaded
+        const matched: SourceGroup[] = loaded
           .filter((item) => item.document.knowledgePack === data.packId)
-          .map((item) => ({ id: item.id, title: item.document.title.trim() || "未命名草稿" }));
-        setZoneDrafts(matched);
+          .map((item) => {
+            const draftTitle = item.document.title.trim() || "未命名草稿";
+            return {
+              id: item.id,
+              title: draftTitle,
+              chapters: item.document.chapters.map((ch, idx) => {
+                const chTitle = ch.title.trim() || `第 ${idx + 1} 章`;
+                return {
+                  key: chapterKey(item.id, ch.id),
+                  parentId: item.id,
+                  chapterId: ch.id,
+                  title: chTitle,
+                  sectionChars: estimateSectionChars(
+                    "草稿",
+                    draftTitle,
+                    chTitle,
+                    ch.objective || "",
+                    ch.markdown || "",
+                  ),
+                };
+              }),
+            };
+          });
+        setDraftGroups(matched);
       })
       .catch(() => {
-        if (active) setZoneDrafts([]);
+        if (active) setDraftGroups([]);
       })
       .finally(() => {
         if (active) setDraftsLoading(false);
@@ -199,6 +302,7 @@ export function GraphAiAssist({
     setResult(null);
     setCandidateNodes([]);
     setCandidateEdges([]);
+    setAmbiguousInfo(null);
     setError("");
     setApplyError("");
     setReplyMeta(undefined);
@@ -261,26 +365,48 @@ export function GraphAiAssist({
       quote: item.quote,
     }));
     const candByNorm = new Map(nextNodes.map((item) => [normTitle(item.originalTitle), item.key]));
-    const existingByNorm = new Map(baseNodes.map((item) => [normTitle(item.title), item]));
+    const existingGroups = new Map<string, EditableNode[]>();
+    for (const item of baseNodes) {
+      const nt = normTitle(item.title);
+      const group = existingGroups.get(nt) ?? [];
+      group.push(item);
+      existingGroups.set(nt, group);
+    }
 
-    const resolveRef = (rawTitle: string): GraphAiEndpointRef | null => {
-      const key = candByNorm.get(normTitle(rawTitle));
-      if (key) return { kind: "candidate", key };
-      const existing = existingByNorm.get(normTitle(rawTitle));
-      if (existing) return { kind: "existing", id: existing.id, fallbackTitle: existing.title };
-      return null;
+    const ambiguousTitleSet = new Set<string>();
+    const resolveRef = (rawTitle: string): { ref: GraphAiEndpointRef | null; ambiguous: boolean } => {
+      const nt = normTitle(rawTitle);
+      const key = candByNorm.get(nt);
+      if (key) return { ref: { kind: "candidate", key }, ambiguous: false };
+      const existing = existingGroups.get(nt);
+      if (existing && existing.length > 1) {
+        ambiguousTitleSet.add(existing[0].title);
+        return { ref: null, ambiguous: true };
+      }
+      if (existing && existing.length === 1) {
+        return {
+          ref: { kind: "existing", id: existing[0].id, fallbackTitle: existing[0].title },
+          ambiguous: false,
+        };
+      }
+      return { ref: null, ambiguous: false };
     };
 
     const nextEdges: CandidateEdgeDraft[] = [];
+    let ambiguousCount = 0;
     (extracted.edges ?? []).forEach((item, idx) => {
-      const source = resolveRef(item.sourceTitle);
-      const target = resolveRef(item.targetTitle);
-      if (!source || !target) return;
+      const sourceRes = resolveRef(item.sourceTitle);
+      const targetRes = resolveRef(item.targetTitle);
+      if (sourceRes.ambiguous || targetRes.ambiguous) {
+        ambiguousCount += 1;
+        return;
+      }
+      if (!sourceRes.ref || !targetRes.ref) return;
       nextEdges.push({
         key: `edge-${idx}`,
         checked: true,
-        source,
-        target,
+        source: sourceRes.ref,
+        target: targetRes.ref,
         kind: item.kind,
         reason: item.reason,
         quote: item.quote,
@@ -288,33 +414,120 @@ export function GraphAiAssist({
     });
     setCandidateNodes(nextNodes);
     setCandidateEdges(nextEdges);
+    setAmbiguousInfo(
+      ambiguousCount > 0 ? { count: ambiguousCount, titles: Array.from(ambiguousTitleSet) } : null,
+    );
   }
 
-  function toggleCourse(id: string) {
-    setSelectedCourses((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= MAX_SELECT_COURSES) return prev;
-      return [...prev, id];
-    });
+  function resetTrimConfirmation() {
+    setConfirmTrim(false);
+    setServerOverLimit(false);
     setError("");
   }
 
-  function toggleDraft(id: string) {
-    setSelectedDrafts((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= MAX_SELECT_DRAFTS) return prev;
-      return [...prev, id];
+  function toggleCourseChapter(key: string) {
+    setSelectedCourseChapters((prev) => {
+      if (prev.includes(key)) return prev.filter((item) => item !== key);
+      if (prev.length >= MAX_SELECT_CHAPTERS) return prev;
+      return [...prev, key];
     });
-    setError("");
+    resetTrimConfirmation();
   }
 
-  const hasMaterialInput = selectedCourses.length > 0 || selectedDrafts.length > 0 || Boolean(material.trim());
+  function toggleCourseGroup(group: SourceGroup) {
+    const keys = group.chapters.map((ch) => ch.key);
+    if (keys.length === 0) return;
+    setSelectedCourseChapters((prev) => {
+      const allSelected = keys.every((k) => prev.includes(k));
+      if (allSelected) {
+        return prev.filter((k) => !keys.includes(k));
+      }
+      const next = [...prev];
+      for (const k of keys) {
+        if (!next.includes(k) && next.length < MAX_SELECT_CHAPTERS) {
+          next.push(k);
+        }
+      }
+      return next;
+    });
+    resetTrimConfirmation();
+  }
+
+  function toggleDraftChapter(key: string) {
+    setSelectedDraftChapters((prev) => {
+      if (prev.includes(key)) return prev.filter((item) => item !== key);
+      if (prev.length >= MAX_SELECT_CHAPTERS) return prev;
+      return [...prev, key];
+    });
+    resetTrimConfirmation();
+  }
+
+  function toggleDraftGroup(group: SourceGroup) {
+    const keys = group.chapters.map((ch) => ch.key);
+    if (keys.length === 0) return;
+    setSelectedDraftChapters((prev) => {
+      const allSelected = keys.every((k) => prev.includes(k));
+      if (allSelected) {
+        return prev.filter((k) => !keys.includes(k));
+      }
+      const next = [...prev];
+      for (const k of keys) {
+        if (!next.includes(k) && next.length < MAX_SELECT_CHAPTERS) {
+          next.push(k);
+        }
+      }
+      return next;
+    });
+    resetTrimConfirmation();
+  }
+
+  const courseChapterLookup = useMemo(() => {
+    const map = new Map<string, SourceChapterItem>();
+    for (const group of courseGroups) {
+      for (const ch of group.chapters) map.set(ch.key, ch);
+    }
+    return map;
+  }, [courseGroups]);
+
+  const draftChapterLookup = useMemo(() => {
+    const map = new Map<string, SourceChapterItem>();
+    for (const group of draftGroups) {
+      for (const ch of group.chapters) map.set(ch.key, ch);
+    }
+    return map;
+  }, [draftGroups]);
+
+  const estimatedTotalChars = useMemo(() => {
+    const lens: number[] = [];
+    for (const key of selectedCourseChapters) {
+      const item = courseChapterLookup.get(key);
+      if (item && item.sectionChars > 0) lens.push(item.sectionChars);
+    }
+    for (const key of selectedDraftChapters) {
+      const item = draftChapterLookup.get(key);
+      if (item && item.sectionChars > 0) lens.push(item.sectionChars);
+    }
+    const pasted = material.replace(/\r\n/g, "\n").trim();
+    if (pasted) lens.push(pasted.length);
+    if (lens.length === 0) return 0;
+    return lens.reduce((acc, n) => acc + n, 0) + 7 * (lens.length - 1);
+  }, [selectedCourseChapters, selectedDraftChapters, courseChapterLookup, draftChapterLookup, material]);
+
+  const overBudget = estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit;
+  const hasMaterialInput =
+    selectedCourseChapters.length > 0
+    || selectedDraftChapters.length > 0
+    || Boolean(material.trim());
   const realBlocked = mode === "real" && tutorConfig.credentialConfigured !== true;
 
   async function runExtract() {
     if (running || !data.revision) return;
     if (!hasMaterialInput) {
-      setError("请至少勾选一门本专区课程/草稿，或在下方粘贴一段提取材料。");
+      setError("请至少勾选一节本专区课程/草稿章节，或在下方粘贴一段提取材料。");
+      return;
+    }
+    if (overBudget && !confirmTrim) {
+      setError(`当前所选材料合计约 ${estimatedTotalChars.toLocaleString("en-US")} 字，超过 6,000 字上限；请减少勾选章节、精简粘贴内容，或勾选下方确认按各来源均衡截取后继续。`);
       return;
     }
     const startScope = scopeKeyRef.current;
@@ -326,14 +539,28 @@ export function GraphAiAssist({
     setResult(null);
     setCandidateNodes([]);
     setCandidateEdges([]);
+    setAmbiguousInfo(null);
     setReplyMeta(undefined);
+
+    const courseChapters = selectedCourseChapters
+      .map((key) => courseChapterLookup.get(key))
+      .filter((item): item is SourceChapterItem => Boolean(item))
+      .map((item) => ({ courseId: item.parentId, stepId: item.chapterId }));
+
+    const draftChapters = selectedDraftChapters
+      .map((key) => draftChapterLookup.get(key))
+      .filter((item): item is SourceChapterItem => Boolean(item))
+      .map((item) => ({ draftId: item.parentId, chapterId: item.chapterId }));
 
     const requestBody: components["schemas"]["ZoneGraphExtractRequest"] = {
       revision: data.revision,
       mode,
       material,
-      courseIds: selectedCourses,
-      draftIds: selectedDrafts,
+      courseIds: [],
+      draftIds: [],
+      courseChapters,
+      draftChapters,
+      confirmTrim,
       intent: intent.trim(),
     };
 
@@ -368,7 +595,11 @@ export function GraphAiAssist({
       if (requestSeqRef.current !== reqSeq || scopeKeyRef.current !== startScope) {
         return;
       }
-      setError(cause instanceof Error ? cause.message : "图谱提取失败，请重试。");
+      const message = cause instanceof Error ? cause.message : "图谱提取失败，请重试。";
+      if (message.includes("6,000 字上限") || message.includes("均衡截取")) {
+        setServerOverLimit(true);
+      }
+      setError(message);
     } finally {
       if (requestSeqRef.current === reqSeq && scopeKeyRef.current === startScope) {
         runningRef.current = false;
@@ -451,51 +682,122 @@ export function GraphAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动生成节点或关系"
+        realNote="将发送所选章节正文、粘贴材料、聚焦方向与当前专区图谱结构（专区名、简介及已有节点/关系），绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
-      {zoneCourses.length > 0 && (
+      {(coursesLoading || courseGroups.length > 0) && (
         <fieldset className="graph-ai-source-group" disabled={running}>
-          <legend>本专区课程（已选 {selectedCourses.length} / {MAX_SELECT_COURSES}）</legend>
-          <div className="graph-ai-check-list">
-            {zoneCourses.map((course) => {
-              const checked = selectedCourses.includes(course.id);
-              const limitReached = !checked && selectedCourses.length >= MAX_SELECT_COURSES;
-              return (
-                <label key={course.id} className={"graph-ai-check-row" + (limitReached ? " is-muted" : "")}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={limitReached}
-                    onChange={() => toggleCourse(course.id)}
-                  />
-                  <span>{course.title}</span>
-                </label>
-              );
-            })}
-          </div>
+          <legend>本专区课程章节（已选 {selectedCourseChapters.length} / {MAX_SELECT_CHAPTERS}）</legend>
+          {coursesLoading ? (
+            <p className="graph-ai-hint">正在读取本专区课程章节…</p>
+          ) : (
+            <div className="graph-ai-check-list">
+              {courseGroups.map((group) => {
+                const keys = group.chapters.map((ch) => ch.key);
+                const selectedInGroup = keys.filter((k) => selectedCourseChapters.includes(k)).length;
+                const allSelected = keys.length > 0 && selectedInGroup === keys.length;
+                const groupDisabled =
+                  keys.length === 0
+                  || (!allSelected && selectedCourseChapters.length >= MAX_SELECT_CHAPTERS);
+                return (
+                  <div key={group.id} className="graph-ai-source-tree" role="group" aria-label={`${group.title} 章节列表`}>
+                    <label className={"graph-ai-check-row graph-ai-group-row" + (groupDisabled ? " is-muted" : "")}>
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        disabled={groupDisabled}
+                        aria-label={group.title}
+                        onChange={() => toggleCourseGroup(group)}
+                      />
+                      <span>
+                        <strong>{group.title}</strong>
+                        <small className="graph-ai-chapter-meta" aria-hidden="true">（{selectedInGroup}/{keys.length} 章）</small>
+                      </span>
+                    </label>
+                    {group.chapters.length > 0 && (
+                      <div className="graph-ai-chapter-children">
+                        {group.chapters.map((chapter, idx) => {
+                          const checked = selectedCourseChapters.includes(chapter.key);
+                          const limitReached = !checked && selectedCourseChapters.length >= MAX_SELECT_CHAPTERS;
+                          return (
+                            <label key={chapter.key} className={"graph-ai-check-row is-child" + (limitReached ? " is-muted" : "")}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={limitReached}
+                                aria-label={`选择章节 ${chapter.title}`}
+                                onChange={() => toggleCourseChapter(chapter.key)}
+                              />
+                              <span>
+                                {String(idx + 1).padStart(2, "0")} {chapter.title}
+                                <small className="graph-ai-chapter-meta"> · {chapter.sectionChars.toLocaleString("en-US")} 字</small>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </fieldset>
       )}
 
-      {(draftsLoading || zoneDrafts.length > 0) && (
+      {(draftsLoading || draftGroups.length > 0) && (
         <fieldset className="graph-ai-source-group" disabled={running}>
-          <legend>本专区编课草稿（已选 {selectedDrafts.length} / {MAX_SELECT_DRAFTS}）</legend>
+          <legend>本专区编课草稿章节（已选 {selectedDraftChapters.length} / {MAX_SELECT_CHAPTERS}）</legend>
           {draftsLoading ? (
             <p className="graph-ai-hint">正在读取本专区草稿…</p>
           ) : (
             <div className="graph-ai-check-list">
-              {zoneDrafts.map((draft) => {
-                const checked = selectedDrafts.includes(draft.id);
-                const limitReached = !checked && selectedDrafts.length >= MAX_SELECT_DRAFTS;
+              {draftGroups.map((group) => {
+                const keys = group.chapters.map((ch) => ch.key);
+                const selectedInGroup = keys.filter((k) => selectedDraftChapters.includes(k)).length;
+                const allSelected = keys.length > 0 && selectedInGroup === keys.length;
+                const groupDisabled =
+                  keys.length === 0
+                  || (!allSelected && selectedDraftChapters.length >= MAX_SELECT_CHAPTERS);
                 return (
-                  <label key={draft.id} className={"graph-ai-check-row" + (limitReached ? " is-muted" : "")}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={limitReached}
-                      onChange={() => toggleDraft(draft.id)}
-                    />
-                    <span>{draft.title}</span>
-                  </label>
+                  <div key={group.id} className="graph-ai-source-tree" role="group" aria-label={`${group.title} 章节列表`}>
+                    <label className={"graph-ai-check-row graph-ai-group-row" + (groupDisabled ? " is-muted" : "")}>
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        disabled={groupDisabled}
+                        aria-label={group.title}
+                        onChange={() => toggleDraftGroup(group)}
+                      />
+                      <span>
+                        <strong>{group.title}</strong>
+                        <small className="graph-ai-chapter-meta" aria-hidden="true">（{selectedInGroup}/{keys.length} 章）</small>
+                      </span>
+                    </label>
+                    {group.chapters.length > 0 && (
+                      <div className="graph-ai-chapter-children">
+                        {group.chapters.map((chapter, idx) => {
+                          const checked = selectedDraftChapters.includes(chapter.key);
+                          const limitReached = !checked && selectedDraftChapters.length >= MAX_SELECT_CHAPTERS;
+                          return (
+                            <label key={chapter.key} className={"graph-ai-check-row is-child" + (limitReached ? " is-muted" : "")}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={limitReached}
+                                aria-label={`选择章节 ${chapter.title}`}
+                                onChange={() => toggleDraftChapter(chapter.key)}
+                              />
+                              <span>
+                                {String(idx + 1).padStart(2, "0")} {chapter.title}
+                                <small className="graph-ai-chapter-meta"> · {chapter.sectionChars.toLocaleString("en-US")} 字</small>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -514,7 +816,7 @@ export function GraphAiAssist({
           disabled={running}
           value={material}
           placeholder="可直接粘贴课程大纲、文档章节或知识点说明（总材料预算 6,000 字）"
-          onChange={(event) => { setMaterial(event.target.value); setError(""); }}
+          onChange={(event) => { setMaterial(event.target.value); resetTrimConfirmation(); }}
         />
       </label>
 
@@ -529,15 +831,38 @@ export function GraphAiAssist({
         />
       </label>
 
+      {hasMaterialInput && (
+        <p className={"graph-ai-budget" + (overBudget ? " is-over" : "")} role="status">
+          当前已选材料合计约 {estimatedTotalChars.toLocaleString("en-US")} / {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字
+        </p>
+      )}
+
+      {overBudget && (
+        <div className="graph-ai-trim-confirm" role="group" aria-label="材料超限确认">
+          <p className="graph-ai-warn">
+            当前所选材料合计约 {estimatedTotalChars.toLocaleString("en-US")} 字，超过 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字上限。建议减少勾选章节或精简粘贴内容；如仍需继续，系统将按各来源均衡截取后发送（不静默丢弃任一来源）。
+          </p>
+          <label className="graph-ai-check-row">
+            <input
+              type="checkbox"
+              checked={confirmTrim}
+              disabled={running}
+              onChange={(event) => { setConfirmTrim(event.target.checked); setError(""); }}
+            />
+            <span>我已知晓超限，确认按各来源均衡截取至 6,000 字后发送</span>
+          </label>
+        </div>
+      )}
+
       <p className="graph-ai-privacy" role="note">
-        仅发送所选课程/草稿正文与粘贴内容，绝不读取私人笔记。
+        将发送所选章节正文、粘贴材料、聚焦方向及当前专区图谱结构（专区名称、简介与已有节点/关系），绝不读取私人笔记与学习进度。
       </p>
 
       <div className="actions graph-ai-actions">
         <button
           type="button"
           className="primary"
-          disabled={running || !hasMaterialInput || realBlocked || !data.revision}
+          disabled={running || !hasMaterialInput || realBlocked || !data.revision || (overBudget && !confirmTrim)}
           onClick={() => void runExtract()}
         >
           {running ? "正在提取…" : "开始提取"}
@@ -592,6 +917,11 @@ export function GraphAiAssist({
           {(result.existingMatches?.length ?? 0) > 0 && (
             <p className="graph-ai-note">
               已跳过与当前图谱同名的节点：{result.existingMatches!.join("、")}
+            </p>
+          )}
+          {ambiguousInfo && (
+            <p className="graph-ai-warn" role="status">
+              当前图谱存在同名已有节点（{ambiguousInfo.titles.join("、")}），已自动跳过 {ambiguousInfo.count} 条存在歧义的候选关系，如需关联请在图谱编辑器中按具体节点手动添加。
             </p>
           )}
           {(result.filteredCount ?? 0) > 0 && (
@@ -750,6 +1080,7 @@ export function GraphAiAssist({
                 setResult(null);
                 setCandidateNodes([]);
                 setCandidateEdges([]);
+                setAmbiguousInfo(null);
                 setApplyError("");
                 setReplyMeta(undefined);
               }}

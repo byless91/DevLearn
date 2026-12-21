@@ -207,7 +207,7 @@ export type AuthorGraphExtractPrompt = {
   kind: "graph_extract";
   zoneTitle: string;
   zoneSummary: string;
-  existingNodes: { id: string; title: string; type: string; locked?: boolean }[];
+  existingNodes: { id?: string; title: string; type: string; locked?: boolean }[];
   existingEdges: { sourceTitle: string; kind: string; targetTitle: string }[];
   material: string;
   intent: string;

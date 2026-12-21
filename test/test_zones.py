@@ -1063,3 +1063,231 @@ def test_p37_b_zone_ai_extract_security_offline_and_local_stub(tmp_path, monkeyp
         server.server_close()
 
 
+def test_p37_rev_assemble_waterfill_per_chapter_selection_and_overlimit(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    import threading
+    from backend.app.zones import _assemble_extract_material
+
+    # 1. Direct water-filling test: 5000 / 4800 / 4700 chars under 6000 budget must NEVER drop any source to 0.
+    sec_a = "A" * 5000
+    sec_b = "B" * 4800
+    sec_c = "C" * 4700
+    assembled = _assemble_extract_material([sec_a, sec_b, sec_c], 6000)
+    assert len(assembled) <= 6000
+    parts = assembled.split("\n\n---\n\n")
+    assert len(parts) == 3
+    counts = [len(p) for p in parts]
+    assert all(c >= 1900 for c in counts), f"Every large source must keep fair share, got {counts}"
+    assert parts[0].startswith("AAA") and parts[1].startswith("BBB") and parts[2].startswith("CCC")
+
+    # Mixed short + long sources: short source kept 100%, remaining budget split evenly between long sources.
+    mixed = _assemble_extract_material(["S" * 400, "L" * 5000, "M" * 5000], 6000)
+    mixed_parts = mixed.split("\n\n---\n\n")
+    assert len(mixed_parts) == 3
+    assert mixed_parts[0] == "S" * 400
+    assert len(mixed_parts[1]) >= 2700 and len(mixed_parts[2]) >= 2700
+
+    # 2. End-to-end API tests: per-chapter selection, unselected chapter excluded, over-6000 422 vs confirmTrim=True, no node id in payload.
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    stub_secret = "stub-local-p37-rev-zones"
+    seen_requests: list[dict] = []
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            body = json.loads(raw)
+            seen_requests.append(body)
+            content = json.dumps(
+                {
+                    "kind": "insufficient",
+                    "feedback": "桩已完成载荷接收校验。",
+                    "nodes": [],
+                    "edges": [],
+                    "gaps": [],
+                },
+                ensure_ascii=False,
+            )
+            chunk1 = {
+                "id": "chatcmpl-p37rev-z",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37rev",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p37rev-z",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37rev",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50},
+            }
+            payload = (
+                f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n"
+                f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            z1 = client.post("/api/zones", json={"title": "按章提取测试区", "summary": "测试按章与超限"}).json()
+            z1_id = z1["packId"]
+            z2 = client.post("/api/zones", json={"title": "其他分区", "summary": "隔离"}).json()
+            z2_id = z2["packId"]
+
+            # 2-chapter draft in z1 + 1-chapter draft in z2
+            d1 = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z1_id,
+                    "title": "两章排错草稿",
+                    "chapters": [
+                        {"title": "未选第一章", "markdown": "UNSELECTED_CH1_MARKER_P37REV"},
+                        {"title": "已选第二章", "markdown": "SELECTED_CH2_MARKER_P37REV"},
+                    ],
+                },
+            ).json()
+            ch1_id = d1["document"]["chapters"][0]["id"]
+            ch2_id = d1["document"]["chapters"][1]["id"]
+
+            d2 = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z2_id,
+                    "title": "跨区草稿",
+                    "chapters": [{"title": "他区章", "markdown": "OTHER_ZONE_SECRET"}],
+                },
+            ).json()
+            d2_ch_id = d2["document"]["chapters"][0]["id"]
+
+            # Publish a 2-chapter long course in z1 to test over-6000 blocking and confirmTrim=True
+            long_draft = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z1_id,
+                    "title": "长篇课程",
+                    "chapters": [
+                        {"title": "长章甲", "markdown": "LONG_CHAPTER_ALPHA_START " + ("甲" * 4500)},
+                        {"title": "长章乙", "markdown": "LONG_CHAPTER_BETA_START " + ("乙" * 4500)},
+                    ],
+                },
+            ).json()
+            lch1_id = long_draft["document"]["chapters"][0]["id"]
+            lch2_id = long_draft["document"]["chapters"][1]["id"]
+            pub_prev = client.post(
+                f"/api/author/drafts/{long_draft['id']}/publication",
+                json={"revision": long_draft["revision"]},
+            ).json()
+            assert client.post(
+                f"/api/author/drafts/{long_draft['id']}/publish",
+                json={"revision": long_draft["revision"], "token": pub_prev["token"]},
+            ).status_code == 200
+            long_course_id = long_draft["id"]
+
+            # Ownership checks for chapter refs -> 422
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "draftChapters": [{"draftId": d2["id"], "chapterId": d2_ch_id}]},
+            ).status_code == 422
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "draftChapters": [{"draftId": d1["id"], "chapterId": "missing-ch"}]},
+            ).status_code == 422
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "courseChapters": [{"courseId": "mini-agent", "stepId": "messages"}]},
+            ).status_code == 422
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "courseChapters": [{"courseId": long_course_id, "stepId": "missing-step"}]},
+            ).status_code == 422
+
+            # Over 6000 chars without confirmTrim -> 422 (no silent truncation!)
+            over_resp = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={
+                    "revision": 1,
+                    "mode": "simulated",
+                    "courseChapters": [
+                        {"courseId": long_course_id, "stepId": lch1_id},
+                        {"courseId": long_course_id, "stepId": lch2_id},
+                    ],
+                },
+            )
+            assert over_resp.status_code == 422
+            assert "6,000 字上限" in over_resp.json()["detail"]
+
+            # Configure local stub
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p37rev",
+                    "apiKey": stub_secret,
+                },
+            ).status_code == 200
+
+            # Select ONLY ch2 of d1 -> stub payload MUST contain ch2, MUST NOT contain ch1, and existingNodes MUST omit internal id!
+            sel_resp = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={
+                    "revision": 1,
+                    "mode": "real",
+                    "draftChapters": [{"draftId": d1["id"], "chapterId": ch2_id}],
+                },
+            )
+            assert sel_resp.status_code == 200, sel_resp.text
+            sel_state, _ = outcome(client, sel_resp.json()["runId"])
+            assert sel_state["status"] == "completed"
+            assert len(seen_requests) == 1
+            payload_1 = json.dumps(seen_requests[0], ensure_ascii=False)
+            assert "SELECTED_CH2_MARKER_P37REV" in payload_1
+            assert "UNSELECTED_CH1_MARKER_P37REV" not in payload_1
+            assert '"id":"root"' not in payload_1 and '"id": "root"' not in payload_1
+
+            # Over 6000 chars WITH confirmTrim=True -> BOTH long chapters + pasted text appear (none silently dropped to 0!)
+            trim_resp = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={
+                    "revision": 1,
+                    "mode": "real",
+                    "courseChapters": [
+                        {"courseId": long_course_id, "stepId": lch1_id},
+                        {"courseId": long_course_id, "stepId": lch2_id},
+                    ],
+                    "material": "PASTED_SOURCE_START " + ("丙" * 4500),
+                    "confirmTrim": True,
+                },
+            )
+            assert trim_resp.status_code == 200, trim_resp.text
+            trim_state, _ = outcome(client, trim_resp.json()["runId"])
+            assert trim_state["status"] == "completed"
+            assert len(seen_requests) == 2
+            payload_2 = json.dumps(seen_requests[1], ensure_ascii=False)
+            assert "LONG_CHAPTER_ALPHA_START" in payload_2
+            assert "LONG_CHAPTER_BETA_START" in payload_2
+            assert "PASTED_SOURCE_START" in payload_2
+            assert ch1_id not in payload_2
+    finally:
+        server.shutdown()
+        server.server_close()
+
+

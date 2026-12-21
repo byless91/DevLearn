@@ -19,6 +19,7 @@ import {
 import type { components } from "./schema";
 
 type NodeStudyData = components["schemas"]["NodeStudyView"];
+type CourseView = components["schemas"]["CourseView"];
 type NodeMaterialDraftRunView = components["schemas"]["NodeMaterialDraftRunView"];
 type NodeMaterialDraftResult = components["schemas"]["NodeMaterialDraftResult"];
 type NodeMaterialDraftRequest = components["schemas"]["NodeMaterialDraftRequest"];
@@ -29,6 +30,15 @@ const MAX_INTENT_CHARS = 300;
 
 function lessonKey(project: string, step: string): string {
   return `${project}::${step}`;
+}
+
+function estimateLessonSectionChars(courseTitle: string, lessonTitle: string, objective: string, markdown: string): number {
+  const lines = [`# 课程：${courseTitle} · 章节：${lessonTitle}`];
+  const obj = objective.trim();
+  if (obj) lines.push(`章节目标：${obj}`);
+  const body = markdown.replace(/\r\n/g, "\n").trim();
+  if (body) lines.push(body);
+  return lines.join("\n\n").length;
 }
 
 export interface NodeMaterialAiAssistProps {
@@ -86,8 +96,11 @@ export function NodeMaterialAiAssist({
   const [selectedLessons, setSelectedLessons] = useState<string[]>(() =>
     uniqueLessons.slice(0, 2).map((item) => item.key),
   );
+  const [lessonCharCounts, setLessonCharCounts] = useState<Record<string, number>>({});
   const [material, setMaterial] = useState("");
   const [intent, setIntent] = useState("");
+  const [confirmTrim, setConfirmTrim] = useState(false);
+  const [serverOverLimit, setServerOverLimit] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [replyMeta, setReplyMeta] = useState<string | undefined>(undefined);
@@ -122,10 +135,47 @@ export function NodeMaterialAiAssist({
     return () => { active = false; };
   }, [settingsVersion]);
 
+  const uniqueLessonProjectsKey = useMemo(
+    () => Array.from(new Set(uniqueLessons.map((item) => item.project))).sort().join(","),
+    [uniqueLessons],
+  );
+
+  useEffect(() => {
+    let active = true;
+    const projects = uniqueLessonProjectsKey ? uniqueLessonProjectsKey.split(",") : [];
+    if (projects.length === 0) {
+      setLessonCharCounts({});
+      return () => { active = false; };
+    }
+    void Promise.all(
+      projects.map(async (project) => {
+        try {
+          const loaded: CourseView = await api(`/projects/${encodeURIComponent(project)}?workspace=practice-a`);
+          return loaded.lessons.map((lesson) => [
+            lessonKey(project, lesson.id),
+            estimateLessonSectionChars(loaded.title, lesson.title, lesson.objective || "", lesson.markdown || ""),
+          ] as const);
+        } catch {
+          return [] as const;
+        }
+      }),
+    ).then((batches) => {
+      if (!active) return;
+      const next: Record<string, number> = {};
+      for (const batch of batches) {
+        for (const [k, count] of batch) next[k] = count;
+      }
+      setLessonCharCounts(next);
+    });
+    return () => { active = false; };
+  }, [uniqueLessonProjectsKey]);
+
   // Strictly bind to (node.packId, node.nodeId): cancel in-flight & discard stale preview when node changes.
   useEffect(() => {
     requestSeqRef.current += 1;
     setSelectedLessons(uniqueLessons.slice(0, 2).map((item) => item.key));
+    setConfirmTrim(false);
+    setServerOverLimit(false);
     setResult(null);
     setError("");
     setReplyMeta(undefined);
@@ -148,15 +198,34 @@ export function NodeMaterialAiAssist({
     };
   }, []);
 
+  function resetTrimConfirmation() {
+    setConfirmTrim(false);
+    setServerOverLimit(false);
+    setError("");
+  }
+
   function toggleLesson(key: string) {
     setSelectedLessons((prev) => {
       if (prev.includes(key)) return prev.filter((item) => item !== key);
       if (prev.length >= MAX_SELECT_LESSONS) return prev;
       return [...prev, key];
     });
-    setError("");
+    resetTrimConfirmation();
   }
 
+  const estimatedTotalChars = useMemo(() => {
+    const lens: number[] = [];
+    for (const key of selectedLessons) {
+      const count = lessonCharCounts[key];
+      if (typeof count === "number" && count > 0) lens.push(count);
+    }
+    const pasted = material.replace(/\r\n/g, "\n").trim();
+    if (pasted) lens.push(pasted.length);
+    if (lens.length === 0) return 0;
+    return lens.reduce((acc, n) => acc + n, 0) + 7 * (lens.length - 1);
+  }, [selectedLessons, lessonCharCounts, material]);
+
+  const overBudget = estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit;
   const hasMaterialInput = selectedLessons.length > 0 || Boolean(material.trim());
   const realBlocked = mode === "real" && tutorConfig.credentialConfigured !== true;
   const hasExistingEditorContent = Boolean(currentMarkdown.trim());
@@ -165,6 +234,10 @@ export function NodeMaterialAiAssist({
     if (running || disabled) return;
     if (!hasMaterialInput) {
       setError("请至少勾选一节本节点关联课程章节，或在下方粘贴一段参考材料。");
+      return;
+    }
+    if (overBudget && !confirmTrim) {
+      setError(`当前所选参考材料合计约 ${estimatedTotalChars.toLocaleString("en-US")} 字，超过 6,000 字上限；请减少勾选章节、精简粘贴材料，或勾选下方确认按各来源均衡截取后继续。`);
       return;
     }
 
@@ -186,6 +259,7 @@ export function NodeMaterialAiAssist({
       mode,
       lessonRefs,
       material,
+      confirmTrim,
       intent: intent.trim(),
     };
 
@@ -217,7 +291,11 @@ export function NodeMaterialAiAssist({
       if (requestSeqRef.current !== reqSeq || scopeKeyRef.current !== startScope) {
         return;
       }
-      setError(cause instanceof Error ? cause.message : "微课起草失败，请重试。");
+      const message = cause instanceof Error ? cause.message : "微课起草失败，请重试。";
+      if (message.includes("6,000 字上限") || message.includes("均衡截取")) {
+        setServerOverLimit(true);
+      }
+      setError(message);
     } finally {
       if (requestSeqRef.current === reqSeq && scopeKeyRef.current === startScope) {
         runningRef.current = false;
@@ -257,6 +335,7 @@ export function NodeMaterialAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动起草可采纳的微课教材"
+        realNote="将发送所选关联章节正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
       {uniqueLessons.length > 0 && (
@@ -266,6 +345,7 @@ export function NodeMaterialAiAssist({
             {uniqueLessons.map((lesson) => {
               const checked = selectedLessons.includes(lesson.key);
               const limitReached = !checked && selectedLessons.length >= MAX_SELECT_LESSONS;
+              const charCount = lessonCharCounts[lesson.key];
               return (
                 <label key={lesson.key} className={"node-ai-check-row" + (limitReached ? " is-muted" : "")}>
                   <input
@@ -276,7 +356,9 @@ export function NodeMaterialAiAssist({
                   />
                   <span>
                     {lesson.title}
-                    <small className="node-ai-lesson-course">（{lesson.projectTitle}）</small>
+                    <small className="node-ai-lesson-course">
+                      （{lesson.projectTitle}{typeof charCount === "number" ? ` · ${charCount.toLocaleString("en-US")} 字` : ""}）
+                    </small>
                   </span>
                 </label>
               );
@@ -296,7 +378,7 @@ export function NodeMaterialAiAssist({
           disabled={running || disabled}
           value={material}
           placeholder="可粘贴教程段落、规范摘录或示例说明（与所选章节合计上限 6,000 字）"
-          onChange={(event) => { setMaterial(event.target.value); setError(""); }}
+          onChange={(event) => { setMaterial(event.target.value); resetTrimConfirmation(); }}
         />
       </label>
 
@@ -311,15 +393,38 @@ export function NodeMaterialAiAssist({
         />
       </label>
 
+      {hasMaterialInput && estimatedTotalChars > 0 && (
+        <p className={"node-ai-budget" + (overBudget ? " is-over" : "")} role="status">
+          当前已选材料合计约 {estimatedTotalChars.toLocaleString("en-US")} / {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字
+        </p>
+      )}
+
+      {overBudget && (
+        <div className="node-ai-trim-confirm" role="group" aria-label="参考材料超限确认">
+          <p className="node-ai-warn">
+            当前所选参考材料合计约 {estimatedTotalChars.toLocaleString("en-US")} 字，超过 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字上限。建议减少勾选章节或精简粘贴内容；如仍需继续，系统将按各来源均衡截取后发送（不静默丢弃任一来源）。
+          </p>
+          <label className="node-ai-check-row">
+            <input
+              type="checkbox"
+              checked={confirmTrim}
+              disabled={running || disabled}
+              onChange={(event) => { setConfirmTrim(event.target.checked); setError(""); }}
+            />
+            <span>我已知晓超限，确认按各来源均衡截取至 6,000 字后发送</span>
+          </label>
+        </div>
+      )}
+
       <p className="node-ai-privacy" role="note">
-        仅发送所选课程章节与粘贴材料，绝不读取私人笔记。
+        将发送所选关联章节正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），绝不读取私人笔记与学习进度。
       </p>
 
       <div className="actions node-ai-actions">
         <button
           type="button"
           className="primary"
-          disabled={running || disabled || !hasMaterialInput || realBlocked}
+          disabled={running || disabled || !hasMaterialInput || realBlocked || (overBudget && !confirmTrim)}
           onClick={() => void runDraft()}
         >
           {running ? "正在起草微课…" : "开始起草微课"}

@@ -925,3 +925,262 @@ def test_p37_c_node_material_ai_draft_privacy_whitelist_and_stub(tmp_path, monke
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_p37_rev_node_material_zero_notes_sql_linkage_version_and_overlimit(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    import time
+
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    stub_secret = "stub-local-p37rev-nm"
+    seen_requests: list[dict] = []
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            body = json.loads(raw)
+            seen_requests.append(body)
+            content = json.dumps(
+                {
+                    "kind": "insufficient",
+                    "feedback": "桩校验完成。",
+                    "quote": None,
+                    "markdown": "",
+                    "gaps": [],
+                },
+                ensure_ascii=False,
+            )
+            chunk1 = {
+                "id": "chatcmpl-p37rev-nm",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37rev",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p37rev-nm",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37rev",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60},
+            }
+            payload = (
+                f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n"
+                f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def wait_node_task(client, pack_id, node_id, run_id):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            res = client.get(f"/api/knowledge/nodes/{pack_id}/{node_id}/ai/tasks/{run_id}")
+            assert res.status_code == 200, res.text
+            view = res.json()
+            if view["status"] in ("completed", "failed", "cancelled"):
+                return view
+            time.sleep(0.05)
+        raise AssertionError("node_material task timed out")
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            zone = client.post("/api/zones", json={"title": "微课边界校验区", "summary": "检验归属与零查询"}).json()
+            zone_id = zone["packId"]
+
+            # Add a second node `other-node`
+            upd = client.put(
+                f"/api/zones/{zone_id}",
+                json={
+                    "revision": zone["revision"],
+                    "title": zone["title"],
+                    "summary": zone["summary"],
+                    "sources": {},
+                    "nodes": [
+                        *zone["nodes"],
+                        {"id": "other-node", "title": "其他概念", "type": "concept", "summary": "另一个节点", "evidence": [], "projectId": None},
+                    ],
+                    "edges": [],
+                },
+            )
+            assert upd.status_code == 200, upd.text
+
+            # Publish a course with 3 chapters: ch1 linked to root, ch2 unlinked in same zone, ch3 linked to root (long)
+            draft = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": zone_id,
+                    "title": "微课检验课程",
+                    "chapters": [
+                        {"title": "已关联长章一", "markdown": "LINKED_ALPHA_START " + ("甲" * 4500)},
+                        {"title": "未关联同区章", "markdown": "UNLINKED_SAME_ZONE_SECRET"},
+                        {"title": "已关联长章二", "markdown": "LINKED_BETA_START " + ("乙" * 4500)},
+                    ],
+                },
+            ).json()
+            ch1_id = draft["document"]["chapters"][0]["id"]
+            ch2_id = draft["document"]["chapters"][1]["id"]
+            ch3_id = draft["document"]["chapters"][2]["id"]
+            doc = draft["document"]
+            doc["chapters"][0]["knowledgeIds"] = ["root"]
+            doc["chapters"][1]["knowledgeIds"] = []
+            doc["chapters"][2]["knowledgeIds"] = ["root"]
+            saved = client.post(
+                f"/api/author/drafts/{draft['id']}",
+                json={"revision": draft["revision"], "document": doc},
+            ).json()
+            pub_prev = client.post(
+                f"/api/author/drafts/{draft['id']}/publication",
+                json={"revision": saved["revision"]},
+            ).json()
+            pub = client.post(
+                f"/api/author/drafts/{draft['id']}/publish",
+                json={"revision": saved["revision"], "token": pub_prev["token"]},
+            ).json()
+            course_id = pub["publishedId"]
+
+            # Write private note on root
+            root_view = client.get(f"/api/knowledge/nodes/{zone_id}/root").json()
+            assert client.put(
+                f"/api/knowledge/nodes/{zone_id}/root",
+                json={
+                    "target": "personal",
+                    "revision": root_view["personal"]["revision"],
+                    "markdown": "PRIVATE_NOTE_ZERO_SQL_SECRET",
+                    "resources": [],
+                },
+            ).status_code == 200
+
+            # 1. Unlinked chapter in same zone MUST be rejected with 422!
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": ch2_id}]},
+            ).status_code == 422
+
+            # Chapter linked to root MUST be rejected when drafting for other-node!
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/other-node/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": ch1_id}]},
+            ).status_code == 422
+
+            # 2. Over 6000 chars without confirmTrim -> 422 (no silent truncation!)
+            over_resp = client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={
+                    "mode": "simulated",
+                    "lessonRefs": [
+                        {"project": course_id, "step": ch1_id},
+                        {"project": course_id, "step": ch3_id},
+                    ],
+                },
+            )
+            assert over_resp.status_code == 422
+            assert "6,000 字上限" in over_resp.json()["detail"]
+
+            # 3. Configure local stub & trace SQLite statements during draft-material!
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p37rev",
+                    "apiKey": stub_secret,
+                },
+            ).status_code == 200
+
+            traced_sql: list[str] = []
+
+            def install_trace():
+                app.state.manager.history.db.set_trace_callback(traced_sql.append)
+
+            def clear_trace():
+                app.state.manager.history.db.set_trace_callback(None)
+
+            client.portal.call(install_trace)
+            try:
+                ok_resp = client.post(
+                    f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                    json={
+                        "mode": "real",
+                        "lessonRefs": [
+                            {"project": course_id, "step": ch1_id},
+                            {"project": course_id, "step": ch3_id},
+                        ],
+                        "material": "PASTED_MICRO_START " + ("丙" * 4500),
+                        "confirmTrim": True,
+                    },
+                )
+                assert ok_resp.status_code == 200, ok_resp.text
+                ok_view = wait_node_task(client, zone_id, "root", ok_resp.json()["runId"])
+                assert ok_view["status"] == "completed"
+            finally:
+                client.portal.call(clear_trace)
+
+            # CRITICAL SQL TRACE ASSERTION: ZERO queries touching knowledge_notes, node_mastery, or progress!
+            forbidden_sql = [
+                stmt for stmt in traced_sql
+                if any(tbl in stmt.lower() for tbl in ("knowledge_notes", "node_mastery", "from progress"))
+            ]
+            assert forbidden_sql == [], f"draft-material must NEVER query personal tables, saw: {forbidden_sql}"
+
+            # CRITICAL PAYLOAD ASSERTION: all 3 sources preserved (none dropped to 0), zero private notes
+            assert len(seen_requests) == 1
+            payload_str = json.dumps(seen_requests[0], ensure_ascii=False)
+            assert "LINKED_ALPHA_START" in payload_str
+            assert "LINKED_BETA_START" in payload_str
+            assert "PASTED_MICRO_START" in payload_str
+            assert "PRIVATE_NOTE_ZERO_SQL_SECRET" not in payload_str
+            assert "UNLINKED_SAME_ZONE_SECRET" not in payload_str
+
+            # 4. Unlink ch1 from root and republish -> previously valid ref MUST now be rejected with 422!
+            doc["chapters"][0]["knowledgeIds"] = []
+            saved2 = client.post(
+                f"/api/author/drafts/{draft['id']}",
+                json={"revision": saved["revision"], "document": doc},
+            ).json()
+            pub_prev2 = client.post(
+                f"/api/author/drafts/{draft['id']}/publication",
+                json={"revision": saved2["revision"]},
+            ).json()
+            assert client.post(
+                f"/api/author/drafts/{draft['id']}/publish",
+                json={"revision": saved2["revision"], "token": pub_prev2["token"]},
+            ).status_code == 200
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": ch1_id}]},
+            ).status_code == 422
+
+            # 5. Version mismatch: bump zone pack version in custom_zones -> course published against 1.0.0 is now rejected with 422!
+            def bump_zone_version():
+                db = app.state.manager.history.db
+                row = db.execute("SELECT document FROM custom_zones WHERE id=?", (zone_id,)).fetchone()
+                zdoc = json.loads(row[0])
+                zdoc["version"] = "2.0.0"
+                with db:
+                    db.execute("UPDATE custom_zones SET document=? WHERE id=?", (json.dumps(zdoc, ensure_ascii=False), zone_id))
+
+            client.portal.call(bump_zone_version)
+            assert client.post(
+                f"/api/knowledge/nodes/{zone_id}/root/ai/draft-material",
+                json={"mode": "simulated", "lessonRefs": [{"project": course_id, "step": ch3_id}]},
+            ).status_code == 422
+    finally:
+        server.shutdown()
+        server.server_close()

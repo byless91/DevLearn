@@ -11,11 +11,13 @@ import {
   MAX_TITLE_CHARS,
   mergeChapterWithPrevious,
   parseMarkdownSource,
+  planPreambleModeSwitch,
   removeChapterAt,
   summarizeMarkdownExcerpt,
   validateSplitDraft,
   type ParsedMarkdown,
   type PreambleMode,
+  type PreambleSwitchPlan,
   type SplitDraft,
 } from "./markdownSplit";
 import type { components } from "./schema";
@@ -50,6 +52,10 @@ export function MarkdownImportDialog({
   const [parsed, setParsed] = useState<ParsedMarkdown | null>(null);
   const [draft, setDraft] = useState<SplitDraft | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [pendingPreambleSwitch, setPendingPreambleSwitch] = useState<{
+    mode: PreambleMode;
+    plan: PreambleSwitchPlan;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
@@ -72,6 +78,7 @@ export function MarkdownImportDialog({
     setParsed(null);
     setDraft(null);
     setExpandedKeys({});
+    setPendingPreambleSwitch(null);
     setSubmitting(false);
     setSubmitError("");
     submitLockRef.current = false;
@@ -148,15 +155,37 @@ export function MarkdownImportDialog({
     setParsed(nextParsed);
     setDraft(nextDraft);
     setExpandedKeys({});
+    setPendingPreambleSwitch(null);
     setStep("preview");
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
   }
 
+  function applyPreambleSwitch(plan: PreambleSwitchPlan) {
+    const survivingKeys = new Set(plan.nextDraft.chapters.map((chapter) => chapter.key));
+    setDraft(plan.nextDraft);
+    setExpandedKeys((previous) => {
+      const next: Record<string, boolean> = {};
+      for (const [key, isOpen] of Object.entries(previous)) {
+        if (isOpen && survivingKeys.has(key)) next[key] = true;
+      }
+      return next;
+    });
+    setPendingPreambleSwitch(null);
+  }
+
   function handlePreambleModeChange(nextMode: PreambleMode) {
     if (!parsed || !draft || submitting) return;
+    if (draft.preambleMode === nextMode) {
+      setPendingPreambleSwitch(null);
+      return;
+    }
     setSubmitError("");
-    setDraft(buildSplitDraft(parsed, nextMode, draft.title));
-    setExpandedKeys({});
+    const plan = planPreambleModeSwitch(parsed, draft, nextMode);
+    if (plan.needsConfirm) {
+      setPendingPreambleSwitch({ mode: nextMode, plan });
+      return;
+    }
+    applyPreambleSwitch(plan);
   }
 
   function updateCourseTitle(nextTitle: string) {
@@ -166,6 +195,7 @@ export function MarkdownImportDialog({
 
   function updateCourseObjective(nextObjective: string) {
     setSubmitError("");
+    setPendingPreambleSwitch(null);
     setDraft((previous) =>
       previous
         ? {
@@ -179,6 +209,7 @@ export function MarkdownImportDialog({
 
   function updateChapterField(index: number, field: "title" | "markdown", value: string) {
     setSubmitError("");
+    setPendingPreambleSwitch(null);
     setDraft((previous) => {
       if (!previous) return previous;
       const chapters = previous.chapters.map((chapter, itemIndex) =>
@@ -191,6 +222,7 @@ export function MarkdownImportDialog({
   function handleMergeWithPrevious(index: number) {
     if (submitting) return;
     setSubmitError("");
+    setPendingPreambleSwitch(null);
     setDraft((previous) =>
       previous
         ? { ...previous, chapters: mergeChapterWithPrevious(previous.chapters, index) }
@@ -201,6 +233,7 @@ export function MarkdownImportDialog({
   function handleRemoveChapter(index: number) {
     if (submitting) return;
     setSubmitError("");
+    setPendingPreambleSwitch(null);
     setDraft((previous) =>
       previous
         ? { ...previous, chapters: removeChapterAt(previous.chapters, index) }
@@ -386,6 +419,28 @@ export function MarkdownImportDialog({
                       </label>
                     ))}
                   </div>
+                  {pendingPreambleSwitch && (
+                    <div className="inline-confirm md-import-preamble-confirm" role="group" aria-label="确认切换导语处理方式">
+                      <p>{pendingPreambleSwitch.plan.impactMessage}</p>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={submitting}
+                          onClick={() => applyPreambleSwitch(pendingPreambleSwitch.plan)}
+                        >
+                          确认切换
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => setPendingPreambleSwitch(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </fieldset>
               )}
 
@@ -566,6 +621,7 @@ export function MarkdownImportDialog({
                 disabled={submitting}
                 onClick={() => {
                   setSubmitError("");
+                  setPendingPreambleSwitch(null);
                   setStep("input");
                   requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
                 }}

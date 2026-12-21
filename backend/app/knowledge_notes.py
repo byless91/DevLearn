@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .author import extract_json_object
 from .contracts import State
 from .course import ContentId, CourseResource, StepId
-from .knowledge import EdgeKind, LessonLink, NodeId, NodeType, RELATION_LABELS, graph_for
+from .knowledge import EdgeKind, LessonLink, NodeId, NodeType, RELATION_LABELS, graph_for, knowledge_pack_for
 from .project_sources import (
     ProjectDigestRemoved,
     ProjectDigestSync,
@@ -141,6 +141,7 @@ class NodeMaterialDraftRequest(BaseModel):
     mode: Literal["simulated", "real"] = "simulated"
     lessonRefs: list[NodeMaterialLessonRef] = Field(default_factory=list, max_length=4)
     material: str = Field(default="", max_length=MAX_NODE_DRAFT_MATERIAL)
+    confirmTrim: bool = False
     intent: str = Field(default="", max_length=300)
 
     @model_validator(mode="after")
@@ -513,12 +514,16 @@ def node_material_draft_input(
     node_id: NodeId,
     body: NodeMaterialDraftRequest,
 ) -> NodeMaterialDraftInput:
-    from .zones import _assemble_extract_material
+    from .zones import _assemble_extract_material, _raw_extract_material_length
 
-    graph, node = _require_node(manager, pack_id, node_id)
+    # Resolve pack structure directly without querying knowledge_notes / node_mastery / progress.
+    pack = knowledge_pack_for(manager, pack_id)
+    node = next((entry for entry in pack.nodes if entry.id == node_id), None)
+    if node is None:
+        raise HTTPException(404, "知识点不存在")
     sections: list[str] = []
 
-    # Whitelist selected courses/steps strictly belonging to pack_id; NEVER read knowledge_notes.
+    # Whitelist selected courses/steps strictly belonging to pack_id and linked to node_id; NEVER read knowledge_notes.
     for ref in body.lessonRefs:
         try:
             course = manager.packs.course(ref.project)
@@ -531,6 +536,16 @@ def node_material_draft_input(
         lesson = next((entry for entry in course.lessons if entry.id == ref.step), None)
         if lesson is None:
             raise HTTPException(422, f"章节 {ref.step} 不存在于课程 {ref.project}")
+        bound_project = node.projectId == course.manifest.id
+        linked_lesson = (
+            course.manifest.knowledgeVersion == pack.version
+            and node_id in lesson.knowledgeIds
+        )
+        if not (bound_project or linked_lesson):
+            raise HTTPException(
+                422,
+                f"章节 {ref.step} 未关联当前知识点或课程知识包版本与当前专区不一致",
+            )
         lines = [f"# 课程：{course.manifest.title} · 章节：{lesson.title}"]
         if lesson.objective.strip():
             lines.append(f"章节目标：{lesson.objective.strip()}")
@@ -543,13 +558,22 @@ def node_material_draft_input(
     if pasted:
         sections.append(pasted)
 
+    raw_len = _raw_extract_material_length(sections)
+    if raw_len == 0:
+        raise HTTPException(422, "请至少勾选一节本专区关联章节，或粘贴一段参考材料")
+    if raw_len > MAX_NODE_DRAFT_MATERIAL and not body.confirmTrim:
+        raise HTTPException(
+            422,
+            f"当前所选参考材料合计约 {raw_len:,} 字，超过 {MAX_NODE_DRAFT_MATERIAL:,} 字上限；请减少勾选章节、精简粘贴材料，或勾选确认按各来源均衡截取至 {MAX_NODE_DRAFT_MATERIAL:,} 字后再发送。",
+        )
+
     assembled = _assemble_extract_material(sections, MAX_NODE_DRAFT_MATERIAL)
     if not assembled:
         raise HTTPException(422, "请至少勾选一节本专区关联章节，或粘贴一段参考材料")
 
-    nodes_by_id = {entry.id: entry for entry in graph.nodes}
+    nodes_by_id = {entry.id: entry for entry in pack.nodes}
     neighbors: list[dict] = []
-    for edge in graph.edges:
+    for edge in pack.edges:
         if len(neighbors) >= 12:
             break
         if edge.source == node_id and edge.target in nodes_by_id:
@@ -567,7 +591,7 @@ def node_material_draft_input(
 
     return NodeMaterialDraftInput(
         kind="node_material",
-        packTitle=graph.title,
+        packTitle=pack.title,
         nodeTitle=node.title,
         nodeType=node.type,
         nodeSummary=node.summary,

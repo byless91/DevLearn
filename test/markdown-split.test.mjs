@@ -8,6 +8,7 @@ import {
   MAX_TITLE_CHARS,
   mergeChapterWithPrevious,
   parseMarkdownSource,
+  planPreambleModeSwitch,
   removeChapterAt,
   splitMarkdownToDraft,
   summarizeMarkdownExcerpt,
@@ -226,4 +227,94 @@ test("detects total UTF-8 byte overflow and null bytes", () => {
 
   assert.equal(summarizeMarkdownExcerpt("第一行\n\n第二行", 10), "第一行 第二行");
   assert.equal(summarizeMarkdownExcerpt("a".repeat(20), 10), "aaaaaaaaaa…");
+});
+
+test("planPreambleModeSwitch preserves unrelated chapter edits, merges, and deletions and warns only when affected preamble content was modified", () => {
+  const md = [
+    "# HTTP 排错课",
+    "",
+    "这是原始导语段落。",
+    "",
+    "## 第一章",
+    "",
+    "第一章原始正文。",
+    "",
+    "## 第二章",
+    "",
+    "第二章原始正文。",
+    "",
+    "## 第三章",
+    "",
+    "第三章原始正文。",
+  ].join("\n");
+  const parsed = parseMarkdownSource(md);
+  const initial = buildSplitDraft(parsed, "merge_first");
+  assert.equal(initial.chapters.length, 3);
+
+  // 1. Edit Ch2 title & body, delete Ch3, then switch merge_first -> as_chapter -> zero confirmation needed, Ch2 edits & Ch3 deletion preserved!
+  const edited = {
+    ...initial,
+    title: "手改课名",
+    chapters: removeChapterAt(initial.chapters, 2).map((ch, idx) =>
+      idx === 1 ? { ...ch, title: "手改的新章名", markdown: "这是作者改过的第二章。" } : ch,
+    ),
+  };
+  const plan1 = planPreambleModeSwitch(parsed, edited, "as_chapter");
+  assert.equal(plan1.needsConfirm, false);
+  assert.equal(plan1.nextDraft.title, "手改课名");
+  assert.equal(plan1.nextDraft.chapters.length, 3);
+  assert.equal(plan1.nextDraft.chapters[0].title, "导语");
+  assert.equal(plan1.nextDraft.chapters[0].markdown, "这是原始导语段落。");
+  assert.equal(plan1.nextDraft.chapters[1].title, "第一章");
+  assert.equal(plan1.nextDraft.chapters[1].markdown, "第一章原始正文。");
+  assert.equal(plan1.nextDraft.chapters[2].title, "手改的新章名");
+  assert.equal(plan1.nextDraft.chapters[2].markdown, "这是作者改过的第二章。");
+
+  // 2. Merge Ch2 into Ch1 in merge_first, then switch to as_chapter -> preamble stripped cleanly, merged content preserved!
+  const mergedCh1 = {
+    ...initial,
+    chapters: mergeChapterWithPrevious(initial.chapters, 1),
+  };
+  const planMerge = planPreambleModeSwitch(parsed, mergedCh1, "as_chapter");
+  assert.equal(planMerge.needsConfirm, false);
+  assert.equal(planMerge.nextDraft.chapters.length, 3);
+  assert.equal(planMerge.nextDraft.chapters[0].title, "导语");
+  assert.match(planMerge.nextDraft.chapters[1].markdown, /第一章原始正文。/);
+  assert.match(planMerge.nextDraft.chapters[1].markdown, /### 第二章/);
+  assert.equal(planMerge.nextDraft.chapters[2].title, "第三章");
+
+  // 3. Edit inside preamble of Ch1 in merge_first -> needsConfirm = true, unrelated Ch2 edit STILL preserved!
+  const editedPreambleInCh1 = {
+    ...edited,
+    chapters: edited.chapters.map((ch, idx) =>
+      idx === 0 ? { ...ch, title: "手改第一章名", markdown: "我改坏了开头导语\n\n第一章原始正文。" } : ch,
+    ),
+  };
+  const planDirtyCh1 = planPreambleModeSwitch(parsed, editedPreambleInCh1, "as_chapter");
+  assert.equal(planDirtyCh1.needsConfirm, true);
+  assert.match(planDirtyCh1.impactMessage, /第 1 章/);
+  assert.equal(planDirtyCh1.nextDraft.chapters[1].title, "手改第一章名");
+  assert.equal(planDirtyCh1.nextDraft.chapters[2].title, "手改的新章名");
+  assert.equal(planDirtyCh1.nextDraft.chapters[2].markdown, "这是作者改过的第二章。");
+
+  // 4. Merge Ch1 into ch-preamble while in as_chapter -> switching away sets needsConfirm = true & preserves Ch2 edit!
+  const mergedIntoPreamble = {
+    ...plan1.nextDraft,
+    chapters: mergeChapterWithPrevious(plan1.nextDraft.chapters, 1),
+  };
+  const planDirtyPreamble = planPreambleModeSwitch(parsed, mergedIntoPreamble, "as_objective");
+  assert.equal(planDirtyPreamble.needsConfirm, true);
+  assert.match(planDirtyPreamble.impactMessage, /导语/);
+  assert.equal(planDirtyPreamble.nextDraft.chapters.length, 1);
+  assert.equal(planDirtyPreamble.nextDraft.chapters[0].title, "手改的新章名");
+  assert.equal(planDirtyPreamble.nextDraft.chapters[0].markdown, "这是作者改过的第二章。");
+
+  // 5. Manually edit objective in as_objective -> switching away sets needsConfirm = true & preserves chapters!
+  const asObj = planPreambleModeSwitch(parsed, plan1.nextDraft, "as_objective").nextDraft;
+  const editedObj = { ...asObj, objective: "作者自己重写过的课程目标" };
+  const planDirtyObj = planPreambleModeSwitch(parsed, editedObj, "merge_first");
+  assert.equal(planDirtyObj.needsConfirm, true);
+  assert.match(planDirtyObj.impactMessage, /课程目标/);
+  assert.equal(planDirtyObj.nextDraft.chapters[1].title, "手改的新章名");
+  assert.equal(planDirtyObj.nextDraft.chapters[1].markdown, "这是作者改过的第二章。");
 });

@@ -2348,6 +2348,11 @@ export interface components {
              */
             material: string;
             /**
+             * Confirmtrim
+             * @default false
+             */
+            confirmTrim: boolean;
+            /**
              * Intent
              * @default
              */
@@ -3573,6 +3578,13 @@ export interface components {
             /** Removednotes */
             removedNotes: string[];
         };
+        /** ZoneCourseChapterRef */
+        ZoneCourseChapterRef: {
+            /** Courseid */
+            courseId: string;
+            /** Stepid */
+            stepId: string;
+        };
         /** ZoneCreate */
         ZoneCreate: {
             /** Title */
@@ -3584,6 +3596,13 @@ export interface components {
             summary: string;
             /** Clonefrom */
             cloneFrom?: string | null;
+        };
+        /** ZoneDraftChapterRef */
+        ZoneDraftChapterRef: {
+            /** Draftid */
+            draftId: string;
+            /** Chapterid */
+            chapterId: string;
         };
         /** ZoneGraphExtractRequest */
         ZoneGraphExtractRequest: {
@@ -3604,6 +3623,15 @@ export interface components {
             courseIds?: string[];
             /** Draftids */
             draftIds?: string[];
+            /** Coursechapters */
+            courseChapters?: components["schemas"]["ZoneCourseChapterRef"][];
+            /** Draftchapters */
+            draftChapters?: components["schemas"]["ZoneDraftChapterRef"][];
+            /**
+             * Confirmtrim
+             * @default false
+             */
+            confirmTrim: boolean;
             /**
              * Intent
              * @default

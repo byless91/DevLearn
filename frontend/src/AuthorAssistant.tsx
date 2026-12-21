@@ -40,9 +40,20 @@ type StreamState = Pick<components["schemas"]["State"], "runId" | "status" | "se
 export function useAuthorStream() {
   const current = useRef<string | null>(null);
   const cancelRequested = useRef(false);
+  const cancelSentFor = useRef<string | null>(null);
   const stream = useRef<EventSource | null>(null);
   const cancelWait = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
+
+  async function sendCancelOnce(runId: string) {
+    if (cancelSentFor.current === runId) return;
+    cancelSentFor.current = runId;
+    try {
+      await api(`/runs/${runId}/cancel`, {});
+    } catch {
+      // Best-effort cancellation; backend terminal state is authoritative.
+    }
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -50,6 +61,13 @@ export function useAuthorStream() {
       mounted.current = false;
       stream.current?.close();
       cancelWait.current?.();
+      const activeId = current.current;
+      if (activeId === "starting") {
+        cancelRequested.current = true;
+      } else if (activeId) {
+        cancelRequested.current = true;
+        void sendCancelOnce(activeId);
+      }
     };
   }, []);
 
@@ -68,12 +86,15 @@ export function useAuthorStream() {
     }
     current.current = "starting";
     cancelRequested.current = false;
+    cancelSentFor.current = null;
     try {
       const reply: T = await api(startPath, body);
-      if (!mounted.current) throw new Error(options?.unmountedMessage ?? "已离开当前页面");
       current.current = reply.runId;
+      if ((!mounted.current || cancelRequested.current) && !terminal(reply.status)) {
+        await sendCancelOnce(reply.runId);
+      }
+      if (!mounted.current) throw new Error(options?.unmountedMessage ?? "已离开当前页面");
       if (terminal(reply.status)) return reply;
-      if (cancelRequested.current) await api(`/runs/${reply.runId}/cancel`, {});
       options?.append?.(reply.text);
       await new Promise<void>((resolve) => {
         const source = new EventSource(`/api/runs/${reply.runId}/events?after=${reply.seq}`);
@@ -110,9 +131,12 @@ export function useAuthorStream() {
   }
 
   async function cancel() {
-    if (!current.current) return;
-    if (current.current === "starting") cancelRequested.current = true;
-    else await api(`/runs/${current.current}/cancel`, {});
+    const activeId = current.current;
+    if (!activeId) return;
+    cancelRequested.current = true;
+    if (activeId !== "starting") {
+      await sendCancelOnce(activeId);
+    }
   }
 
   return { start, cancel };
@@ -197,6 +221,7 @@ export function AuthorModeControl({
   onOpenSettings,
   showOfflineHint = false,
   offlineNote,
+  realNote,
 }: {
   mode: AssistantMode;
   setMode: (next: AssistantMode) => void;
@@ -205,6 +230,7 @@ export function AuthorModeControl({
   onOpenSettings?: () => void;
   showOfflineHint?: boolean;
   offlineNote?: string;
+  realNote?: string;
 }) {
   const providerSummary = `${config.providerLabel} · ${config.modelId}`;
   return <div className="author-mode">
@@ -230,7 +256,9 @@ export function AuthorModeControl({
         )}
       </div>
     ) : config.credentialConfigured === true ? (
-      <p className="author-mode-hint">真实调用（{providerSummary}）· 仅发送当前问答或下方可见材料，首字可能需要 10–30 秒，可随时取消。</p>
+      <p className="author-mode-hint">
+        真实调用（{providerSummary}）· {realNote ?? "仅发送当前问答或下方可见材料，首字可能需要 10–30 秒，可随时取消。"}
+      </p>
     ) : config.credentialConfigured === false ? (
       <div className="author-mode-warning" role="status">
         <span>服务端尚未配置 {config.providerLabel} 凭据，请先配置模型或切回离线演示。</span>

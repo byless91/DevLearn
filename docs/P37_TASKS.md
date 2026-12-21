@@ -236,4 +236,30 @@
 
 **真实运行观察**：
 - 上游接口在首次尝试 `L1-B1` 时出现 1 次超 120 s 无响应的偶发网络/服务商抖动，重跑后 5/5 全部一次通过；复杂结构化输出在带隐式推理的模型上首字约 12–24 s、总计 25–35 s，界面现有等待提示与随时「取消」机制匹配真实体验。
-- 5/5 用例均通过严格引文、白名单、隐私与材料不足边界校验，**维持「建议用户签核 P37」结论，无需追加提示词或代码返工**。
+- **范围说明**：以上结果仅表明**重跑后五个抽检场景符合预期**（含结构化校验、原文依据核对、材料不足判定与私人笔记隔离；其中 `L1-B1` 曾出现 1 次关系类型需人工调整），不外推为首次成功率 100%、全部事实绝对正确或后端链路从不查询 `knowledge_notes` 表（后者已于下方 P37 补充修订 `P37-R4` 中彻底整改）。
+
+---
+
+## 九、P37 补充修订（2026-12-21，签核前复核整改）
+
+基于 2026-12-21 另一位独立复核者在 `ac7369b` 上提交的补充审查（本地记录于 `test-results/p37-check-221427/P37_REVIEW.md`），主代理已逐条对照真实源码与复现截图完成独立核实，确认全部 4 项规格/边界缺陷与 2 项静态风险均真实存在。按用户指令纳入原 P37 补充修订（不另开新阶段，不新增运行依赖、不新增 SQLite 表、不新增源码文件，遵循 [D-08](DECISIONS.md#d-08个人可维护单仓库克制增量与渐进式抽离) 最小有效修复，且无需额外调用真实模型）：
+
+| 编号 | 对应复核项 | 独立核实根因 | 最小有效修复与回归验收要点 |
+|---|---|---|---|
+| **P37-R1** | `C1` 手写目标被替换 + 29 条上限计数偏差 + 保存期填入竞态 | `ChapterAiAssist.tsx` 在异步返回回调中读取了过期闭包 `currentObjective`、`useEffect` 未监听 `currentObjective` 变更、`handleApply` 未阻止 `saving` 中填入；`Author.tsx` `slice(0, 30)` 截断后提示数量仍按未截断勾选数展示 | 1. 维护最新 `currentObjectiveRef`、`lastObjectiveRef` 与勾选快照 `objectiveCheckedAtRef`：结果返回按最新值决定是否默认勾选；`currentObjective` 任意变更立即取消默认勾选；填入时再次核对最新值（仅当作者未在勾选后改写目标时才替换），允许只采纳知识点；支持作者重新显式勾选后替换；保存中禁用填入。2. 按剩余名额（`30 - existingKnowledgeIds.length`）限制可勾选数，并由 `onApply` 返回真实新增数，保证提示数量与实际新增一致。补测等待期手写、返回后手写、作者重新显式勾选、保存期保护与 29+2 上限。 |
+| **P37-R2** | `M1` 切换导语处理丢失手工修订 | `MarkdownImportDialog.tsx:158` 直接调用 `buildSplitDraft(parsed, nextMode, draft.title)` 全量重建章节并清空 `expandedKeys`，导致无关章节改名、改正文、删章与合并全部丢失 | 在既有 `frontend/src/markdownSplit.ts` 新增纯函数 `planPreambleModeSwitch(parsed, current, nextMode)`：优先就地剥离/切换未改动的导语相关项并完整保留所有无关章节编辑、删除、合并与展开态；仅当旧模式导语受影响项（已编辑/合并的「导语」章、已改动的第 1 章导语段或已手改的课程目标）确需重置时，在弹窗内联告知具体影响并允许「确认切换 / 取消」。补测 `markdown-split.test.mjs` 与 Edge 回归（覆盖编辑、删除、合并后切换与取消）。 |
+| **P37-R3** | `P37-B §二` / `G1` 缺少按章选择与超限提示、共享裁剪静默丢弃来源 | `GraphAiAssist.tsx` 仅支持选整课/整稿；`zones.py:_assemble_extract_material` 水位裁剪未限制步长至次长项，输入 `5000 / 4800 / 4700` 会将首来源裁为 `0`（静默丢弃），微课复用同一函数同样受影响 | 1. 修复 `zones.py:_assemble_extract_material` 为精确升序水位分配，确保任一非空来源绝不被裁为 0。2. `ZoneGraphExtractRequest` 兼容保留 `courseIds`/`draftIds`，新增 `courseChapters`、`draftChapters`（后端严格校验归属当前专区与章节存在）与 `confirmTrim: bool = False`；`NodeMaterialDraftRequest` 同步增加 `confirmTrim: bool = False`。3. 两处后端总字数超过 6,000 且未显式确认 `confirmTrim=True` 时返回 422 拒绝静默裁剪；前端 `GraphAiAssist.tsx` 支持按课程/草稿展开按章勾选（复用既有 `GET /api/projects/{id}?workspace=practice-a` 与 `GET /api/author/drafts`，零新路由），`GraphAiAssist.tsx` 与 `NodeMaterialAiAssist.tsx` 均实时展示字数并在超 6,000 字时先提示缩减或显式确认均衡截取。补测单元、后端 422/确认截取、未选章节不入桩载荷与 Edge 回归。 |
+| **P37-R4** | `G3` / `C2` 发送提示不符、微课输入校验缺口与 `knowledge_notes` 零查询约定 | `knowledge_notes.py:518` 调用 `_require_node → graph_for → noted_nodes` 触发 `SELECT node_id FROM knowledge_notes`；`node_material_draft_input` 未核对所选章节是否实际关联当前节点及版本一致；前端发送提示未列明随附的图谱/节点上下文 | 1. `node_material_draft_input` 改用 `knowledge_pack_for`（零查询 `knowledge_notes` / `node_mastery` / `progress`），并严格核验每条 `lessonRef` 满足当前节点 `projectId == course.manifest.id` 或 `knowledgePack == pack_id && knowledgeVersion == pack.version && node_id in lesson.knowledgeIds`，否则 422 拒绝。2. 最小化 `GraphExtractInput.existingNodes`（去除无用内部 `id` 字段），同步修正 `GraphAiAssist.tsx`、`NodeMaterialAiAssist.tsx`、`ChapterAiAssist.tsx` 与 `AuthorModeControl` 的发送范围提示与实际载荷完全一致。补测解除关联、同区无关章节、版本不匹配、SQL 追踪（零 `knowledge_notes` 查询）与本地桩载荷断言。 |
+| **P37-R5** | 静态风险：`useAuthorStream` 首次 POST 返回前卸载未发取消 | `AuthorAssistant.tsx:73` 在收到 `runId` 后先因 `!mounted.current` 抛错而跳过 `/runs/{runId}/cancel`，导致单任务槽遗留未取消运行 | `useAuthorStream` 在 POST 返回 `runId` 后，只要 `!mounted.current \|\| cancelRequested.current` 且任务未终态，先尽力 `await api('/runs/{runId}/cancel', {})` 再按卸载状态抛错；去重取消请求并在卸载时清理。补测延迟 POST 响应下关闭面板后取消请求发出、任务终态与下一任务可立即启动。 |
+| **P37-R6** | 静态风险：图谱同名已有节点歧义关系静默映射 | `GraphAiAssist.tsx:264` 与 `GraphEditor.tsx:271` 用单值 `Map` 按标题映射已有节点，同名节点存在时静默绑定到最后一个 | `GraphAiAssist.tsx` 按规范标题分组计数，命中多个同名已有节点的候选关系自动跳过并在预览区明确提示作者手动连线；`GraphEditor.tsx` 仅在同名已有节点唯一时复用，多同名时分配新 ID。补测同名已有节点场景。 |
+
+- `2026-12-21` · 主代理独立核实 `P37_REVIEW.md` 全部问题，登记 `P37-R1`–`P37-R6` 补充修订方案并派发子代理实施。
+- `2026-12-21` · **P37 补充修订（`P37-R1`–`P37-R6`）独立复验通过**：
+  - **实施范围与克制核查**：零新增源码文件、零新增运行依赖、零新增 SQLite 表（保持 `v14`）、零新增后端 GET 路由；涉及 `agent/src/index.ts`、`backend/app/{zones,knowledge_notes}.py`、`frontend/src/{Author,AuthorAssistant,ChapterAiAssist,markdownSplit,MarkdownImportDialog,GraphAiAssist,GraphEditor,NodeMaterialAiAssist,style.css,schema.d.ts}`、`frontend/openapi.json` 及对应测试（前端设计沿用 `~/.gemini/config/skills/frontend-design/SKILL.md` 与暖纸白 D-06 规范）。
+  - **独立离线实测证据（100% 离线，未触碰 8765，无需额外真实模型调用）**：
+    - 生产构建与 OpenAPI 契约：`pnpm.cmd build` + `scripts/export_api.py` + `openapi-typescript --check` 通过（零漂移）；
+    - Node 单元测试（9 文件）：**69/69 通过**（含 `planPreambleModeSwitch` 编辑/合并/删除/确认分支）；
+    - 离线教学评测：`node test/eval/run_eval.mjs` **16/16 通过**；
+    - 后端全量离线 `pytest`（`--ignore=test/test_launcher.py`）：**157 passed, 2 skipped (explicit live), 0 failed**（含 `_assemble_extract_material` `5000/4800/4700` 均衡水位分配、按章选择归属与桩载荷不含未选章节、超 6,000 字 422 与 `confirmTrim=True`、微课未关联/解除关联/版本不匹配 422、`set_trace_callback` 零查询 `knowledge_notes`/`node_mastery`/`progress`、`existingNodes` 去除内部 `id`）；
+    - 串行隔离端口 Playwright Edge 回归（5 套件）：`--p37-a`、`--p37-b`、`--p37-c`、`--p37-0`、`--p27` **5/5 全部通过**（覆盖等待期与返回后手写目标保护、保存期禁用填入、作者显式重勾生效、29+2 上限精确计数 1 条、Markdown 编辑后切换导语保留与内联确认/取消、图谱按章选择与超限确认、同名已有节点跳过歧义关系提示、延迟 POST 卸载自动取消并释放单任务槽、微课超限确认与准确隐私披露、1440px/1280px/125% 缩放零横向溢出），并完成 5 张更新截图目视核对。
+  - **更新验收建议**：原 `P37-0`、`P37-A`、`P37-B`、`P37-C` 与本次补充修订 `P37-R1`–`P37-R6` 均已独立复验通过，**建议用户签核 P37**（状态维持 `已复验待用户签核`，等待用户正式签核）。

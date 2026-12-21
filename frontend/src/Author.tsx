@@ -1212,16 +1212,25 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             onSaveDraft={() => persist()}
             onApply={({ objective, addKnowledgeIds }) => {
               const patchData: Partial<Chapter> = {};
-              if (objective !== undefined) patchData.objective = objective;
+              let objectiveApplied = false;
+              if (objective !== undefined) {
+                patchData.objective = objective;
+                objectiveApplied = true;
+              }
+              const existing = chapter.knowledgeIds ?? [];
+              let addedKnowledgeCount = 0;
               if (addKnowledgeIds.length > 0) {
-                patchData.knowledgeIds = Array.from(
-                  new Set([...(chapter.knowledgeIds ?? []), ...addKnowledgeIds]),
-                ).slice(0, 30);
+                const merged = Array.from(new Set([...existing, ...addKnowledgeIds])).slice(0, 30);
+                addedKnowledgeCount = Math.max(0, merged.length - existing.length);
+                if (addedKnowledgeCount > 0) {
+                  patchData.knowledgeIds = merged;
+                }
               }
               if (Object.keys(patchData).length > 0) {
                 edit(patchData);
                 setNotice("已填入 AI 建议（正文未改动），请核对后保存草稿。");
               }
+              return { objectiveApplied, addedKnowledgeCount };
             }}
             onClose={() => setChapterAiOpen(false)}
           />

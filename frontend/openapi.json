@@ -6696,6 +6696,11 @@
             "title": "Material",
             "default": ""
           },
+          "confirmTrim": {
+            "type": "boolean",
+            "title": "Confirmtrim",
+            "default": false
+          },
           "intent": {
             "type": "string",
             "maxLength": 300,
@@ -10187,6 +10192,27 @@
         ],
         "title": "ZoneBundlePreview"
       },
+      "ZoneCourseChapterRef": {
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Courseid"
+          },
+          "stepId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Stepid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "courseId",
+          "stepId"
+        ],
+        "title": "ZoneCourseChapterRef"
+      },
       "ZoneCreate": {
         "properties": {
           "title": {
@@ -10224,6 +10250,27 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ZoneCreate"
+      },
+      "ZoneDraftChapterRef": {
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Draftid"
+          },
+          "chapterId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Chapterid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "draftId",
+          "chapterId"
+        ],
+        "title": "ZoneDraftChapterRef"
       },
       "ZoneGraphExtractRequest": {
         "properties": {
@@ -10264,6 +10311,27 @@
             "type": "array",
             "maxItems": 4,
             "title": "Draftids"
+          },
+          "courseChapters": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneCourseChapterRef"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Coursechapters"
+          },
+          "draftChapters": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneDraftChapterRef"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Draftchapters"
+          },
+          "confirmTrim": {
+            "type": "boolean",
+            "title": "Confirmtrim",
+            "default": false
           },
           "intent": {
             "type": "string",

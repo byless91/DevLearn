@@ -301,6 +301,128 @@ export function buildSplitDraft(
   };
 }
 
+export interface PreambleSwitchPlan {
+  nextDraft: SplitDraft;
+  needsConfirm: boolean;
+  impactMessage: string;
+}
+
+function stripUnmodifiedPreamblePrefix(
+  markdown: string,
+  preamble: string,
+  originalFirstBody: string,
+): { matched: boolean; stripped: string } {
+  if (!preamble) return { matched: true, stripped: markdown };
+  if (markdown.startsWith(`${preamble}\n\n`)) {
+    return { matched: true, stripped: markdown.slice(preamble.length + 2) };
+  }
+  if (markdown === preamble && originalFirstBody === "") {
+    return { matched: true, stripped: "" };
+  }
+  return { matched: false, stripped: markdown };
+}
+
+export function planPreambleModeSwitch(
+  parsed: ParsedMarkdown,
+  current: SplitDraft,
+  nextMode: PreambleMode,
+): PreambleSwitchPlan {
+  if (!current.hasPreamble || !parsed.preamble || current.preambleMode === nextMode) {
+    return { nextDraft: current, needsConfirm: false, impactMessage: "" };
+  }
+
+  let chapters = current.chapters.map((chapter) => ({ ...chapter }));
+  let objective = current.objective;
+  let preambleTruncatedChars = 0;
+  let needsConfirm = false;
+  let impactMessage = "";
+
+  if (current.preambleMode === "as_chapter") {
+    const idx = chapters.findIndex((chapter) => chapter.key === "ch-preamble");
+    if (idx !== -1) {
+      const preambleChapter = chapters[idx];
+      const untouched =
+        preambleChapter.title === "导语"
+        && preambleChapter.markdown === parsed.preamble
+        && preambleChapter.objective === "";
+      if (!untouched) {
+        needsConfirm = true;
+        impactMessage = "「导语」章已被编辑或合并，切换后该章改动将被移除（其余章节的编辑、合并与删除会保留）。确定切换吗？";
+      }
+      chapters = [...chapters.slice(0, idx), ...chapters.slice(idx + 1)];
+    }
+  } else if (current.preambleMode === "merge_first") {
+    const idx = chapters.findIndex((chapter) => chapter.key === "ch-1");
+    if (idx !== -1) {
+      const first = chapters[idx];
+      const originalFirstBody = parsed.sections[0]?.markdown ?? "";
+      const stripped = stripUnmodifiedPreamblePrefix(first.markdown, parsed.preamble, originalFirstBody);
+      if (stripped.matched) {
+        chapters[idx] = { ...first, markdown: stripped.stripped };
+      } else {
+        needsConfirm = true;
+        impactMessage = "第 1 章开头的导语内容已被修改，切换后将重置第 1 章正文以拆分导语（第 1 章标题及其他章节的编辑、合并与删除会保留）。确定切换吗？";
+        chapters[idx] = { ...first, markdown: originalFirstBody };
+      }
+    }
+  } else if (current.preambleMode === "as_objective") {
+    const expectedObjective = parsed.preamble.length > MAX_OBJECTIVE_CHARS
+      ? parsed.preamble.slice(0, MAX_OBJECTIVE_CHARS)
+      : parsed.preamble;
+    if (current.objective && current.objective !== expectedObjective) {
+      needsConfirm = true;
+      impactMessage = "课程目标已被手工修改，切换后将清空当前课程目标（各章节的编辑、合并与删除会保留）。确定切换吗？";
+    }
+    objective = "";
+  }
+
+  if (nextMode === "as_chapter") {
+    chapters = [
+      {
+        key: "ch-preamble",
+        title: "导语",
+        objective: "",
+        markdown: parsed.preamble,
+      },
+      ...chapters,
+    ];
+  } else if (nextMode === "merge_first") {
+    if (chapters.length > 0) {
+      const first = chapters[0];
+      chapters[0] = {
+        ...first,
+        markdown: first.markdown ? `${parsed.preamble}\n\n${first.markdown}` : parsed.preamble,
+      };
+    } else {
+      chapters = [
+        {
+          key: "ch-1",
+          title: parsed.sections[0]?.title || "导语",
+          objective: "",
+          markdown: parsed.preamble,
+        },
+      ];
+    }
+  } else if (nextMode === "as_objective") {
+    preambleTruncatedChars = Math.max(0, parsed.preamble.length - MAX_OBJECTIVE_CHARS);
+    objective = preambleTruncatedChars > 0
+      ? parsed.preamble.slice(0, MAX_OBJECTIVE_CHARS)
+      : parsed.preamble;
+  }
+
+  return {
+    nextDraft: {
+      ...current,
+      objective,
+      chapters,
+      preambleMode: nextMode,
+      preambleTruncatedChars,
+    },
+    needsConfirm,
+    impactMessage,
+  };
+}
+
 export function splitMarkdownToDraft(raw: string, preambleMode?: PreambleMode): SplitDraft {
   return buildSplitDraft(parseMarkdownSource(raw), preambleMode);
 }

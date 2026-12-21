@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .author import DraftDocument, extract_json_object
 from .contracts import State
-from .course import BUILTIN_PROJECTS, ContentId
+from .course import BUILTIN_PROJECTS, ContentId, StepId
 from .knowledge import (
     BUILTIN_GRAPH_META,
     BUILTIN_GRAPHS,
@@ -95,12 +95,25 @@ class ZoneRemoved(ZoneModel):
     removedDraftIds: list[str] = Field(default_factory=list)
 
 
+class ZoneCourseChapterRef(ZoneModel):
+    courseId: ContentId
+    stepId: StepId
+
+
+class ZoneDraftChapterRef(ZoneModel):
+    draftId: ContentId
+    chapterId: StepId
+
+
 class ZoneGraphExtractRequest(ZoneModel):
     revision: int = Field(ge=1)
     mode: Literal["simulated", "real"] = "simulated"
     material: str = Field(default="", max_length=MAX_GRAPH_EXTRACT_MATERIAL)
     courseIds: list[ContentId] = Field(default_factory=list, max_length=4)
     draftIds: list[ContentId] = Field(default_factory=list, max_length=4)
+    courseChapters: list[ZoneCourseChapterRef] = Field(default_factory=list, max_length=12)
+    draftChapters: list[ZoneDraftChapterRef] = Field(default_factory=list, max_length=12)
+    confirmTrim: bool = False
     intent: str = Field(default="", max_length=300)
 
     @model_validator(mode="after")
@@ -109,6 +122,22 @@ class ZoneGraphExtractRequest(ZoneModel):
             raise ValueError("提取材料或聚焦提示不能包含空字符")
         self.courseIds = list(dict.fromkeys(self.courseIds))
         self.draftIds = list(dict.fromkeys(self.draftIds))
+        seen_course_chapters: set[tuple[str, str]] = set()
+        deduped_course_chapters: list[ZoneCourseChapterRef] = []
+        for ref in self.courseChapters:
+            key = (ref.courseId, ref.stepId)
+            if key not in seen_course_chapters:
+                seen_course_chapters.add(key)
+                deduped_course_chapters.append(ref)
+        self.courseChapters = deduped_course_chapters
+        seen_draft_chapters: set[tuple[str, str]] = set()
+        deduped_draft_chapters: list[ZoneDraftChapterRef] = []
+        for ref in self.draftChapters:
+            key = (ref.draftId, ref.chapterId)
+            if key not in seen_draft_chapters:
+                seen_draft_chapters.add(key)
+                deduped_draft_chapters.append(ref)
+        self.draftChapters = deduped_draft_chapters
         return self
 
 
@@ -666,6 +695,14 @@ def _trim_section_to_budget(text: str, limit: int) -> str:
     return cut.rstrip()
 
 
+def _raw_extract_material_length(sections: list[str]) -> int:
+    cleaned = [section.replace("\r\n", "\n").strip() for section in sections if section and section.strip()]
+    if not cleaned:
+        return 0
+    sep = "\n\n---\n\n"
+    return sum(len(item) for item in cleaned) + len(sep) * (len(cleaned) - 1)
+
+
 def _assemble_extract_material(sections: list[str], max_chars: int = MAX_GRAPH_EXTRACT_MATERIAL) -> str:
     cleaned = [section.replace("\r\n", "\n").strip() for section in sections if section and section.strip()]
     if not cleaned:
@@ -676,18 +713,31 @@ def _assemble_extract_material(sections: list[str], max_chars: int = MAX_GRAPH_E
         return joined
     total_sep = len(sep) * (len(cleaned) - 1)
     available = max(0, max_chars - total_sep)
-    budgets = [len(item) for item in cleaned]
-    while sum(budgets) > available:
-        overflow = sum(budgets) - available
-        longest = max(budgets)
-        if longest <= 0:
+    if available <= 0:
+        return ""
+
+    # Exact ascending water-filling: preserve shorter sources in full and divide remaining budget evenly.
+    order = sorted(range(len(cleaned)), key=lambda idx: len(cleaned[idx]))
+    budgets = [0] * len(cleaned)
+    remaining = available
+    truncated_indices: list[int] = []
+    for pos, idx in enumerate(order):
+        left = len(order) - pos
+        fair = remaining // left
+        sec_len = len(cleaned[idx])
+        alloc = min(sec_len, fair)
+        budgets[idx] = alloc
+        remaining -= alloc
+        if alloc < sec_len:
+            truncated_indices.append(idx)
+
+    for idx in truncated_indices:
+        if remaining <= 0:
             break
-        indices = [idx for idx, size in enumerate(budgets) if size == longest]
-        step = max(1, min(longest, (overflow + len(indices) - 1) // len(indices)))
-        for idx in indices:
-            if sum(budgets) <= available:
-                break
-            budgets[idx] = max(0, budgets[idx] - step)
+        if budgets[idx] < len(cleaned[idx]):
+            budgets[idx] += 1
+            remaining -= 1
+
     trimmed = [
         _trim_section_to_budget(section, budget)
         for section, budget in zip(cleaned, budgets)
@@ -706,9 +756,14 @@ def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractReque
         raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试")
 
     sections: list[str] = []
+    included_course_steps: set[tuple[str, str]] = set()
+    included_draft_chapters: set[tuple[str, str]] = set()
+    course_cache: dict[str, object] = {}
+    draft_cache: dict[str, DraftDocument] = {}
 
-    # Whitelist selected published/built-in courses strictly belonging to zone_id.
-    for course_id in body.courseIds:
+    def load_zone_course(course_id: str):
+        if course_id in course_cache:
+            return course_cache[course_id]
         try:
             course = manager.packs.course(course_id)
         except HTTPException as exc:
@@ -717,8 +772,27 @@ def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractReque
             raise
         if course.manifest.knowledgePack != zone_id:
             raise HTTPException(422, f"课程 {course_id} 不属于当前专区")
+        course_cache[course_id] = course
+        return course
+
+    def load_zone_draft(draft_id: str) -> DraftDocument:
+        if draft_id in draft_cache:
+            return draft_cache[draft_id]
+        row = db.execute("SELECT document FROM course_drafts WHERE id=?", (draft_id,)).fetchone()
+        if row is None:
+            raise HTTPException(422, f"所选草稿 {draft_id} 不存在")
+        doc = DraftDocument.model_validate_json(row[0])
+        if doc.knowledgePack != zone_id:
+            raise HTTPException(422, f"草稿 {draft_id} 不属于当前专区")
+        draft_cache[draft_id] = doc
+        return doc
+
+    # Whitelist selected published/built-in courses strictly belonging to zone_id.
+    for course_id in body.courseIds:
+        course = load_zone_course(course_id)
         course_lines = [f"# 课程：{course.manifest.title}"]
         for idx, lesson in enumerate(course.lessons, 1):
+            included_course_steps.add((course_id, lesson.id))
             header = f"## 第 {idx} 章：{lesson.title}"
             if lesson.objective.strip():
                 header += f"\n目标：{lesson.objective.strip()}"
@@ -726,19 +800,32 @@ def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractReque
             course_lines.append(f"{header}\n{lesson_md}" if lesson_md else header)
         sections.append("\n\n".join(course_lines))
 
+    for ref in body.courseChapters:
+        course = load_zone_course(ref.courseId)
+        lesson = next((entry for entry in course.lessons if entry.id == ref.stepId), None)
+        if lesson is None:
+            raise HTTPException(422, f"章节 {ref.stepId} 不存在于课程 {ref.courseId}")
+        key = (ref.courseId, ref.stepId)
+        if key in included_course_steps:
+            continue
+        included_course_steps.add(key)
+        lines = [f"# 课程：{course.manifest.title} · 章节：{lesson.title}"]
+        if lesson.objective.strip():
+            lines.append(f"目标：{lesson.objective.strip()}")
+        lesson_md = lesson.markdown.replace("\r\n", "\n").strip()
+        if lesson_md:
+            lines.append(lesson_md)
+        sections.append("\n\n".join(lines))
+
     # Whitelist selected course drafts strictly belonging to zone_id (never read knowledge_notes).
     for draft_id in body.draftIds:
-        row = db.execute("SELECT document FROM course_drafts WHERE id=?", (draft_id,)).fetchone()
-        if row is None:
-            raise HTTPException(422, f"所选草稿 {draft_id} 不存在")
-        doc = DraftDocument.model_validate_json(row[0])
-        if doc.knowledgePack != zone_id:
-            raise HTTPException(422, f"草稿 {draft_id} 不属于当前专区")
+        doc = load_zone_draft(draft_id)
         draft_title = doc.title.strip() or "未命名草稿"
         draft_lines = [f"# 草稿：{draft_title}"]
         if doc.objective.strip():
             draft_lines.append(f"课程目标：{doc.objective.strip()}")
         for idx, chapter in enumerate(doc.chapters, 1):
+            included_draft_chapters.add((draft_id, chapter.id))
             ch_title = chapter.title.strip() or f"第 {idx} 章"
             header = f"## 第 {idx} 章：{ch_title}"
             if chapter.objective.strip():
@@ -747,19 +834,46 @@ def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractReque
             draft_lines.append(f"{header}\n{ch_md}" if ch_md else header)
         sections.append("\n\n".join(draft_lines))
 
+    for ref in body.draftChapters:
+        doc = load_zone_draft(ref.draftId)
+        chapter = next((entry for entry in doc.chapters if entry.id == ref.chapterId), None)
+        if chapter is None:
+            raise HTTPException(422, f"章节 {ref.chapterId} 不存在于草稿 {ref.draftId}")
+        key = (ref.draftId, ref.chapterId)
+        if key in included_draft_chapters:
+            continue
+        included_draft_chapters.add(key)
+        draft_title = doc.title.strip() or "未命名草稿"
+        ch_title = chapter.title.strip() or ref.chapterId
+        lines = [f"# 草稿：{draft_title} · 章节：{ch_title}"]
+        if chapter.objective.strip():
+            lines.append(f"目标：{chapter.objective.strip()}")
+        ch_md = chapter.markdown.replace("\r\n", "\n").strip()
+        if ch_md:
+            lines.append(ch_md)
+        sections.append("\n\n".join(lines))
+
     pasted = body.material.replace("\r\n", "\n").strip()
     if pasted:
         sections.append(pasted)
 
+    raw_len = _raw_extract_material_length(sections)
+    if raw_len == 0:
+        raise HTTPException(422, "请至少选择一门本专区课程/章节或草稿，或粘贴一段提取材料")
+    if raw_len > MAX_GRAPH_EXTRACT_MATERIAL and not body.confirmTrim:
+        raise HTTPException(
+            422,
+            f"当前所选材料合计约 {raw_len:,} 字，超过 {MAX_GRAPH_EXTRACT_MATERIAL:,} 字上限；请减少勾选章节、精简内容，或勾选确认按各来源均衡截取至 {MAX_GRAPH_EXTRACT_MATERIAL:,} 字后再发送。",
+        )
+
     assembled = _assemble_extract_material(sections, MAX_GRAPH_EXTRACT_MATERIAL)
     if not assembled:
-        raise HTTPException(422, "请至少选择一门本专区课程或草稿，或粘贴一段提取材料")
+        raise HTTPException(422, "请至少选择一门本专区课程/章节或草稿，或粘贴一段提取材料")
 
     locked_set = set(locked_node_ids)
     titles_by_id = {node.id: node.title for node in pack.nodes}
     existing_nodes = [
         {
-            "id": node.id,
             "title": node.title,
             "type": node.type,
             **({"locked": True} if node.id in locked_set else {}),

@@ -15,10 +15,16 @@ type ChapterAssistRequest = components["schemas"]["AuthorChapterAssist"];
 
 const MAX_EXCERPT_CHARS = 4000;
 const MAX_INTENT_CHARS = 300;
+const MAX_CHAPTER_KNOWLEDGE_LINKS = 30;
 
 export interface ChapterAiApplyPayload {
   objective?: string;
   addKnowledgeIds: string[];
+}
+
+export interface ChapterAiApplyResult {
+  objectiveApplied: boolean;
+  addedKnowledgeCount: number;
 }
 
 export interface ChapterAiAssistProps {
@@ -37,7 +43,7 @@ export interface ChapterAiAssistProps {
   onOpenSettings?: () => void;
   getSelectionExcerpt?: () => string;
   onSaveDraft: () => Promise<string | void>;
-  onApply: (payload: ChapterAiApplyPayload) => void;
+  onApply: (payload: ChapterAiApplyPayload) => ChapterAiApplyResult;
   onClose: () => void;
 }
 
@@ -65,6 +71,12 @@ export function ChapterAiAssist({
   scopeKeyRef.current = scopeKey;
   const markdownRef = useRef(chapterMarkdown);
   markdownRef.current = chapterMarkdown;
+  const currentObjectiveRef = useRef(currentObjective);
+  currentObjectiveRef.current = currentObjective;
+  const lastObjectiveRef = useRef(currentObjective);
+  const objectiveCheckedAtRef = useRef<string | null>(null);
+  const existingKnowledgeIdsRef = useRef(existingKnowledgeIds);
+  existingKnowledgeIdsRef.current = existingKnowledgeIds;
   const requestSeqRef = useRef(0);
   const runningRef = useRef(false);
   const stream = useAuthorStream();
@@ -84,6 +96,8 @@ export function ChapterAiAssist({
     requestSeqRef.current += 1;
     setResult(null);
     setAdoptObjective(false);
+    objectiveCheckedAtRef.current = null;
+    lastObjectiveRef.current = currentObjectiveRef.current;
     setSelectedNodeIds([]);
     setError("");
     setReplyMeta(undefined);
@@ -94,6 +108,15 @@ export function ChapterAiAssist({
       void stream.cancel();
     }
   }, [scopeKey, chapterMarkdown]);
+
+  // Any manual edit to currentObjective immediately clears objective adoption so hand-written goals are never silently overwritten.
+  useEffect(() => {
+    if (currentObjective !== lastObjectiveRef.current) {
+      lastObjectiveRef.current = currentObjective;
+      setAdoptObjective(false);
+      objectiveCheckedAtRef.current = null;
+    }
+  }, [currentObjective]);
 
   // Cancel any in-flight request if panel closes or unmounts.
   useEffect(() => {
@@ -107,16 +130,28 @@ export function ChapterAiAssist({
   }, []);
 
   const existingSet = useMemo(() => new Set(existingKnowledgeIds), [existingKnowledgeIds]);
+  const remainingLinkSlots = Math.max(0, MAX_CHAPTER_KNOWLEDGE_LINKS - existingSet.size);
   const realBlocked = mode === "real" && tutorConfig.credentialConfigured !== true;
   const hasBody = Boolean(chapterMarkdown.trim());
 
+  // Keep selectedNodeIds strictly within available remaining slots and exclude newly linked items.
+  useEffect(() => {
+    setSelectedNodeIds((prev) => {
+      const next = prev.filter((id) => !existingSet.has(id)).slice(0, remainingLinkSlots);
+      return next.length === prev.length && next.every((id, idx) => id === prev[idx]) ? prev : next;
+    });
+  }, [existingSet, remainingLinkSlots]);
+
   const newSelectedNodeIds = useMemo(
-    () => selectedNodeIds.filter((id) => !existingSet.has(id)),
-    [selectedNodeIds, existingSet],
+    () => selectedNodeIds.filter((id) => !existingSet.has(id)).slice(0, remainingLinkSlots),
+    [selectedNodeIds, existingSet, remainingLinkSlots],
   );
 
   const canApply = Boolean(
-    result
+    !saving
+    && !running
+    && !externalBusy
+    && result
     && result.kind === "suggestion"
     && ((adoptObjective && Boolean(result.objective?.trim())) || newSelectedNodeIds.length > 0),
   );
@@ -151,6 +186,7 @@ export function ChapterAiAssist({
     setAppliedNotice("");
     setResult(null);
     setAdoptObjective(false);
+    objectiveCheckedAtRef.current = null;
     setSelectedNodeIds([]);
     setReplyMeta(undefined);
 
@@ -194,11 +230,17 @@ export function ChapterAiAssist({
       setResult(assistResult);
       if (assistResult.kind === "suggestion") {
         const hasSuggestedObjective = Boolean(assistResult.objective?.trim());
-        // Never silently overwrite an existing hand-written objective: pre-check only when empty.
-        setAdoptObjective(hasSuggestedObjective && !currentObjective.trim());
+        const latestObjective = currentObjectiveRef.current;
+        // Never silently overwrite an existing hand-written objective: inspect latest ref, pre-check only when empty.
+        const shouldAdoptObjective = hasSuggestedObjective && !latestObjective.trim();
+        setAdoptObjective(shouldAdoptObjective);
+        objectiveCheckedAtRef.current = shouldAdoptObjective ? latestObjective : null;
+        const latestExisting = new Set(existingKnowledgeIdsRef.current);
+        const latestSlots = Math.max(0, MAX_CHAPTER_KNOWLEDGE_LINKS - latestExisting.size);
         const initialNewIds = (assistResult.knowledgeLinks ?? [])
-          .filter((link) => !existingSet.has(link.nodeId))
-          .map((link) => link.nodeId);
+          .filter((link) => !latestExisting.has(link.nodeId))
+          .map((link) => link.nodeId)
+          .slice(0, latestSlots);
         setSelectedNodeIds(initialNewIds);
       }
     } catch (cause) {
@@ -229,26 +271,42 @@ export function ChapterAiAssist({
 
   function toggleNode(nodeId: string) {
     if (existingSet.has(nodeId)) return;
-    setSelectedNodeIds((prev) =>
-      prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId],
-    );
+    setSelectedNodeIds((prev) => {
+      const valid = prev.filter((id) => !existingSet.has(id));
+      if (valid.includes(nodeId)) return valid.filter((id) => id !== nodeId);
+      if (valid.length >= remainingLinkSlots) return valid;
+      return [...valid, nodeId];
+    });
   }
 
   function handleApply() {
-    if (!result || result.kind !== "suggestion" || !canApply) return;
-    const objectiveToApply = adoptObjective && result.objective?.trim()
-      ? result.objective.trim()
-      : undefined;
-    const addedCount = newSelectedNodeIds.length;
-    onApply({
+    if (saving || running || externalBusy || !result || result.kind !== "suggestion") return;
+    const objectiveMatchesCheckSnapshot = Boolean(
+      adoptObjective
+      && result.objective?.trim()
+      && objectiveCheckedAtRef.current !== null
+      && currentObjectiveRef.current === objectiveCheckedAtRef.current,
+    );
+    if (adoptObjective && !objectiveMatchesCheckSnapshot) {
+      setAdoptObjective(false);
+      objectiveCheckedAtRef.current = null;
+    }
+    const objectiveToApply = objectiveMatchesCheckSnapshot ? result.objective!.trim() : undefined;
+    const idsToAdd = newSelectedNodeIds.slice(0, remainingLinkSlots);
+    if (!objectiveToApply && idsToAdd.length === 0) return;
+
+    const applied = onApply({
       objective: objectiveToApply,
-      addKnowledgeIds: newSelectedNodeIds,
+      addKnowledgeIds: idsToAdd,
     });
     const parts: string[] = [];
-    if (objectiveToApply) parts.push("已更新本章目标");
-    if (addedCount > 0) parts.push(`已补充 ${addedCount} 个知识点关联`);
-    setAppliedNotice(`${parts.join("，")}（正文未改动），请核对后点击「保存草稿」。`);
+    if (applied.objectiveApplied) parts.push("已更新本章目标");
+    if (applied.addedKnowledgeCount > 0) parts.push(`已补充 ${applied.addedKnowledgeCount} 个知识点关联`);
+    if (parts.length > 0) {
+      setAppliedNotice(`${parts.join("，")}（正文未改动），请核对后点击「保存草稿」。`);
+    }
     setAdoptObjective(false);
+    objectiveCheckedAtRef.current = null;
     setSelectedNodeIds([]);
   }
 
@@ -271,6 +329,7 @@ export function ChapterAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动生成目标或知识点关联"
+        realNote="将发送本章正文（或所选片段）、当前学习目标、聚焦方向与目标专区已有知识点列表，绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
       {dirty && (
@@ -358,7 +417,11 @@ export function ChapterAiAssist({
                 <input
                   type="checkbox"
                   checked={adoptObjective}
-                  onChange={(event) => setAdoptObjective(event.target.checked)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setAdoptObjective(checked);
+                    objectiveCheckedAtRef.current = checked ? currentObjectiveRef.current : null;
+                  }}
                 />
                 <span>采纳建议学习目标</span>
               </label>
@@ -379,40 +442,52 @@ export function ChapterAiAssist({
             </div>
           )}
 
-          {(result.knowledgeLinks?.length ?? 0) > 0 && (
-            <div className="chapter-ai-block">
-              <h4>推荐关联知识点（{result.knowledgeLinks!.length}）</h4>
-              <ul className="chapter-ai-links" aria-label="推荐知识点列表">
-                {result.knowledgeLinks!.map((link) => {
-                  const alreadyLinked = existingSet.has(link.nodeId);
-                  const checked = !alreadyLinked && selectedNodeIds.includes(link.nodeId);
-                  return (
-                    <li
-                      key={link.nodeId}
-                      className={"chapter-ai-link-item" + (alreadyLinked ? " is-linked" : "")}
-                      data-already-linked={alreadyLinked ? "true" : undefined}
-                    >
-                      <label className="chapter-ai-link-toggle">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={alreadyLinked}
-                          aria-label={`勾选推荐知识点 ${link.title}`}
-                          onChange={() => toggleNode(link.nodeId)}
-                        />
-                        <span className="chapter-ai-link-title">{link.title}</span>
-                        <span className={"chapter-ai-badge" + (alreadyLinked ? " is-linked" : "")}>
-                          {alreadyLinked ? "已关联" : "待关联"}
-                        </span>
-                      </label>
-                      <p className="chapter-ai-link-reason">{link.reason}</p>
-                      <p className="chapter-ai-quote">原文依据：「{link.quote}」</p>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+          {(result.knowledgeLinks?.length ?? 0) > 0 && (() => {
+            const unlinkedCount = result.knowledgeLinks!.filter((link) => !existingSet.has(link.nodeId)).length;
+            const showSlotNote = remainingLinkSlots === 0 || unlinkedCount > remainingLinkSlots;
+            return (
+              <div className="chapter-ai-block">
+                <h4>推荐关联知识点（{result.knowledgeLinks!.length}）</h4>
+                {showSlotNote && (
+                  <p className="chapter-ai-note" role="status">
+                    {remainingLinkSlots === 0
+                      ? `本章已达 ${MAX_CHAPTER_KNOWLEDGE_LINKS} 个关联知识点上限，无法继续新增。`
+                      : `本章最多关联 ${MAX_CHAPTER_KNOWLEDGE_LINKS} 个知识点，当前最多还可新增 ${remainingLinkSlots} 个。`}
+                  </p>
+                )}
+                <ul className="chapter-ai-links" aria-label="推荐知识点列表">
+                  {result.knowledgeLinks!.map((link) => {
+                    const alreadyLinked = existingSet.has(link.nodeId);
+                    const checked = !alreadyLinked && newSelectedNodeIds.includes(link.nodeId);
+                    const slotDisabled = !alreadyLinked && !checked && newSelectedNodeIds.length >= remainingLinkSlots;
+                    return (
+                      <li
+                        key={link.nodeId}
+                        className={"chapter-ai-link-item" + (alreadyLinked || slotDisabled ? " is-linked" : "")}
+                        data-already-linked={alreadyLinked ? "true" : undefined}
+                      >
+                        <label className="chapter-ai-link-toggle">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={alreadyLinked || slotDisabled}
+                            aria-label={`勾选推荐知识点 ${link.title}`}
+                            onChange={() => toggleNode(link.nodeId)}
+                          />
+                          <span className="chapter-ai-link-title">{link.title}</span>
+                          <span className={"chapter-ai-badge" + (alreadyLinked ? " is-linked" : "")}>
+                            {alreadyLinked ? "已关联" : slotDisabled ? "名额已满" : "待关联"}
+                          </span>
+                        </label>
+                        <p className="chapter-ai-link-reason">{link.reason}</p>
+                        <p className="chapter-ai-quote">原文依据：「{link.quote}」</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })()}
 
           {(result.missingConcepts?.length ?? 0) > 0 && (
             <div className="chapter-ai-missing" role="note" aria-label="建议前往图谱补充的新概念">
@@ -441,6 +516,7 @@ export function ChapterAiAssist({
               onClick={() => {
                 setResult(null);
                 setAdoptObjective(false);
+                objectiveCheckedAtRef.current = null;
                 setSelectedNodeIds([]);
                 setReplyMeta(undefined);
                 setAppliedNotice("");

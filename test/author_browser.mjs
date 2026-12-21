@@ -6916,22 +6916,51 @@ async function verifyP37_A(service) {
     await dialog.locator(".md-import-file-hint").getByText(/已载入：http-sample\.md/).waitFor();
     await button(dialog, "预览拆章").click();
 
-    // Verify 2 chapters, fenced # / ## not split, preamble options work cleanly without losing text.
+    // Verify 2 chapters, fenced # / ## not split, preamble options preserve manual chapter edits & confirm only when preamble content modified.
     assert.equal(await dialog.locator(".md-import-chapter").count(), 2);
     assert.equal(await dialog.getByLabel("课程名称").inputValue(), "如何读懂一次 HTTP 请求");
     assert.equal(await dialog.getByLabel("第 1 章标题").inputValue(), "先找方法和目标");
     assert.equal(await dialog.getByLabel("第 2 章标题").inputValue(), "用状态码决定下一步");
 
+    // P37-R2: Edit Ch2 title & body (expanded), switch merge_first -> as_chapter -> Ch2 moves to Ch3 with edits & expanded state intact!
+    await dialog.getByLabel("第 2 章标题").fill("手改的新章名");
+    await dialog.locator(".md-import-chapter").nth(1).getByRole("button", { name: "展开编辑" }).click();
+    await dialog.getByLabel("第 2 章正文").fill("这是作者改过的第二章。");
     await dialog.getByRole("radio", { name: /作为独立「导语」章/ }).check();
     assert.equal(await dialog.locator(".md-import-chapter").count(), 3);
     assert.equal(await dialog.getByLabel("第 1 章标题").inputValue(), "导语");
+    assert.equal(await dialog.getByLabel("第 3 章标题").inputValue(), "手改的新章名");
+    assert.equal(await dialog.getByLabel("第 3 章正文").inputValue(), "这是作者改过的第二章。");
 
-    await dialog.getByRole("radio", { name: /填入课程目标/ }).check();
+    // Edit 「导语」章 -> switching to as_objective shows inline confirm; cancel preserves edits; confirm switches while keeping Ch3 edits!
+    await dialog.locator(".md-import-chapter").first().getByRole("button", { name: "展开编辑" }).click();
+    await dialog.getByLabel("第 1 章正文", { exact: true }).fill("作者改过的导语章正文。");
+    await dialog.getByRole("radio", { name: /填入课程目标/ }).click();
+    const preambleConfirm = dialog.getByRole("group", { name: "确认切换导语处理方式" });
+    await preambleConfirm.waitFor();
+    await button(preambleConfirm, "取消").click();
+    await preambleConfirm.waitFor({ state: "hidden" });
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 3);
+    assert.equal(await dialog.getByLabel("第 1 章正文", { exact: true }).inputValue(), "作者改过的导语章正文。");
+
+    await dialog.getByRole("radio", { name: /填入课程目标/ }).click();
+    await preambleConfirm.waitFor();
+    await button(preambleConfirm, "确认切换").click();
+    await preambleConfirm.waitFor({ state: "hidden" });
     assert.equal(await dialog.locator(".md-import-chapter").count(), 2);
     assert.equal(
       await dialog.getByRole("textbox", { name: /课程目标/ }).inputValue(),
       "受众是第一次看到浏览器网络记录的学习者。",
     );
+    assert.equal(await dialog.getByLabel("第 2 章标题").inputValue(), "手改的新章名");
+    assert.equal(await dialog.getByLabel("第 2 章正文").inputValue(), "这是作者改过的第二章。");
+
+    // Restore Ch2 title/body back to original sample for subsequent M3 assertions.
+    await dialog.getByLabel("第 2 章标题").fill("用状态码决定下一步");
+    await dialog.getByLabel("第 2 章正文").fill(
+      "~~~text\n## 波浪线围栏里的标题也不应拆章\nHTTP/1.1 404 Not Found\n~~~\n\n状态行 `HTTP/1.1 404 Not Found` 中的 `404` 表示服务端未找到目标资源的当前表示。",
+    );
+    await dialog.locator(".md-import-chapter").nth(1).getByRole("button", { name: "收起正文" }).click();
 
     // Capture preview screenshots at 1440px and 1280px.
     assert.equal(await fits(), true);
@@ -7254,7 +7283,10 @@ async function verifyP37_B(service) {
       const draft = await post("/author/drafts", {
         knowledgePack: zone.packId,
         title: "HTTP 报文草稿",
-        chapters: [{ title: "请求头基础", markdown: headerQuote }],
+        chapters: [
+          { title: "请求头基础", markdown: headerQuote },
+          { title: "未勾选草稿章", markdown: "UNSELECTED_DRAFT_CH_MARKER_P37B" },
+        ],
       });
       return { zoneId: zone.packId, draftId: draft.id };
     }, { secret: privateNoteSecret, headerQuote: quoteHeader });
@@ -7270,6 +7302,9 @@ async function verifyP37_B(service) {
     await button(editor, "AI 提取节点与关系").click();
     const aiPanel = editor.locator(".graph-ai-panel");
     await aiPanel.waitFor();
+
+    // P37-R4: Verify accurate privacy & context scope notice
+    await aiPanel.getByText(/将发送所选章节正文、粘贴材料、聚焦方向及当前专区图谱结构/).waitFor();
 
     // 1. G2: Offline mode returns insufficient with zero fake nodes/edges.
     await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
@@ -7293,17 +7328,22 @@ async function verifyP37_B(service) {
     await page.keyboard.press("Escape");
     await settingsDialog.waitFor({ state: "hidden" });
 
-    // 3. G1 + G3: Switch to real mode, select zone draft + pasted material, extract!
+    // 3. G1 + G3 + P37-R3: Switch to real mode, select ONLY chapter 1 of zone draft (not chapter 2) + pasted material, extract!
     await aiPanel.getByLabel("调用方式").selectOption("real");
-    await aiPanel.getByLabel("HTTP 报文草稿").check();
+    await aiPanel.getByLabel("选择章节 请求头基础").check();
     await button(aiPanel, "开始提取").click();
     await aiPanel.getByRole("list", { name: "候选知识点列表" }).waitFor();
 
-    // Verify stub received zero private notes and zero API keys in prompt payload
+    // Verify stub received zero private notes, zero API keys, zero unselected draft chapter, and zero internal node id
     assert.equal(seenPayloads.length, 1);
     assert.equal(seenPayloads[0].includes(privateNoteSecret), false, "Stub payload must never include private notes");
     assert.equal(seenPayloads[0].includes(stubKey), false, "Stub payload must never include API key");
-    assert.ok(seenPayloads[0].includes("HTTP 请求头负责传递"), "Stub payload must include selected zone draft");
+    assert.ok(seenPayloads[0].includes("HTTP 请求头负责传递"), "Stub payload must include selected draft chapter");
+    assert.equal(
+      seenPayloads[0].includes("UNSELECTED_DRAFT_CH_MARKER_P37B"),
+      false,
+      "Unselected draft chapter must NEVER appear in stub payload",
+    );
 
     // Verify backend filtered ghost node & recorded existing match
     assert.equal(await aiPanel.getByText("幽灵概念").count(), 0, "Invalid-quote ghost node must be filtered by backend");
@@ -7362,7 +7402,7 @@ async function verifyP37_B(service) {
     await editor.waitFor();
     await button(editor, "AI 提取节点与关系").click();
     await aiPanel.waitFor();
-    await aiPanel.getByLabel("HTTP 报文草稿").check();
+    await aiPanel.getByRole("checkbox", { name: "HTTP 报文草稿", exact: true }).check();
     await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
     await button(aiPanel, "开始提取").click();
     await aiPanel.getByRole("list", { name: "候选知识点列表" }).waitFor();
@@ -7407,6 +7447,120 @@ async function verifyP37_B(service) {
     const afterLate = await page.evaluate(async (zid) => (await fetch(`/api/knowledge/graph?pack=${zid}`)).json(), seeded.zoneId);
     assert.equal(afterLate.revision, 3);
     assert.ok(afterLate.nodes.some((n) => n.title === "手动优先节点"));
+
+    // 7b. P37-R5: Unmount while initial POST /ai/extract response is delayed -> must still send /cancel so next run can start immediately!
+    lateMode = false;
+    let releaseDelayedPost;
+    const delayedPostGate = new Promise((r) => { releaseDelayedPost = r; });
+    const cancelledRunIds = [];
+    let delayedRunId = "";
+    const delayStartRoute = async (route) => {
+      if (route.request().method() === "POST" && route.request().url().endsWith("/ai/extract")) {
+        const resp = await route.fetch();
+        const bodyText = await resp.text();
+        try { delayedRunId = JSON.parse(bodyText).runId || ""; } catch {}
+        await delayedPostGate;
+        await route.fulfill({ response: resp, body: bodyText });
+        return;
+      }
+      await route.continue();
+    };
+    const cancelSpy = (req) => {
+      const m = req.url().match(/\/api\/runs\/([^/]+)\/cancel$/);
+      if (m && req.method() === "POST") cancelledRunIds.push(m[1]);
+    };
+    page.on("request", cancelSpy);
+    await page.route(`**/api/zones/${seeded.zoneId}/ai/extract`, delayStartRoute);
+    try {
+      lateMode = true;
+      lateReceived = new Promise((r) => { lateReceivedResolve = r; });
+      lateFinish = new Promise((r) => { lateFinishResolve = r; });
+      await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
+      await button(aiPanel, "开始提取").click();
+      await lateReceived;
+      // Close (unmount) panel BEFORE the initial POST response arrives at the browser!
+      await button(aiPanel, "收起").click();
+      await aiPanel.waitFor({ state: "hidden" });
+      // Release delayed POST response -> useAuthorStream MUST send /cancel for delayedRunId!
+      releaseDelayedPost();
+      lateFinishResolve?.();
+      await page.waitForFunction(
+        () => true,
+      );
+      await sleep(350);
+    } finally {
+      releaseDelayedPost?.();
+      lateFinishResolve?.();
+      await page.unroute(`**/api/zones/${seeded.zoneId}/ai/extract`, delayStartRoute);
+      page.off("request", cancelSpy);
+      lateMode = false;
+    }
+    assert.ok(delayedRunId, "Expected delayed POST to yield a real runId");
+    assert.ok(cancelledRunIds.includes(delayedRunId), `Unmount before POST reply must cancel run ${delayedRunId}, saw: ${cancelledRunIds.join(",")}`);
+    // Verify backend run reached terminal state AND a new task can start immediately!
+    const cancelledState = await page.evaluate(
+      async ({ zid, rid }) => (await fetch(`/api/zones/${zid}/ai/tasks/${rid}`)).json(),
+      { zid: seeded.zoneId, rid: delayedRunId },
+    );
+    assert.ok(["cancelled", "completed", "failed"].includes(cancelledState.status), `Expected terminal status, got ${cancelledState.status}`);
+
+    // 7c. P37-R3 + P37-R6: Over-6000 warning + confirmTrim AND duplicate existing node title skips ambiguous edge cleanly!
+    await page.evaluate(async (zid) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const post = async (path, body, method = "POST") => {
+        const resp = await fetch("/api" + path, {
+          method,
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(`${method} ${path} failed: ${resp.status} ${await resp.text()}`);
+        return resp.json();
+      };
+      const cur = await (await fetch(`/api/knowledge/graph?pack=${zid}`)).json();
+      // Add a duplicate-titled existing node "HTTP 协议" to test P37-R6 ambiguous edge handling
+      await post(`/zones/${zid}`, {
+        revision: cur.revision,
+        title: cur.title,
+        summary: cur.summary,
+        sources: cur.sources,
+        nodes: [
+          ...cur.nodes,
+          { id: "http-dup", title: "HTTP 协议", type: "concept", summary: "同名对照节点", evidence: [], projectId: null },
+        ],
+        edges: cur.edges,
+      }, "PUT");
+      // Create a 2-chapter long draft (> 6000 chars total) in same zone
+      await post("/author/drafts", {
+        knowledgePack: zid,
+        title: "超长排错草稿",
+        chapters: [
+          { title: "超长甲", markdown: `超长甲起始：${"甲".repeat(3600)}` },
+          { title: "超长乙", markdown: `超长乙起始：${"乙".repeat(3600)}` },
+        ],
+      });
+    }, seeded.zoneId);
+    await page.reload();
+    await button(page, "专区操作").click();
+    await page.getByRole("menuitem", { name: "编辑图谱" }).click();
+    await editor.waitFor();
+    await button(editor, "AI 提取节点与关系").click();
+    await aiPanel.waitFor();
+
+    // Check both long chapters -> over-6000 warning shown & 开始提取 disabled until confirm checkbox checked!
+    await aiPanel.getByRole("checkbox", { name: "超长排错草稿", exact: true }).check();
+    const trimBox = aiPanel.getByRole("group", { name: "材料超限确认" });
+    await trimBox.waitFor();
+    assert.equal(await button(aiPanel, "开始提取").isDisabled(), true, "Over-6000 must disable extract until explicitly confirmed");
+    await trimBox.getByRole("checkbox").check();
+    assert.equal(await button(aiPanel, "开始提取").isDisabled(), false);
+
+    // Uncheck long draft, paste material & extract -> duplicate existing title "HTTP 协议" causes edge 1 to be skipped with clear notice!
+    await aiPanel.getByRole("checkbox", { name: "超长排错草稿", exact: true }).uncheck();
+    await aiPanel.getByLabel("选择章节 请求头基础").check();
+    await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
+    await button(aiPanel, "开始提取").click();
+    await aiPanel.getByRole("list", { name: "候选知识点列表" }).waitFor();
+    await aiPanel.getByText(/当前图谱存在同名已有节点（HTTP 协议），已自动跳过 1 条存在歧义的候选关系/).waitFor();
 
     // 8. Native 125% zoom check
     await verifyNativeZoom(page, service);
@@ -7673,7 +7827,104 @@ async function verifyP37_C(service) {
     await button(page, "保存草稿").click();
     await waitDraftSaved(page);
 
-    // 6. Late-response protection: start chapter_assist on Ch 1, switch to Ch 2 before stub returns -> Ch 2 untouched!
+    // 6. Late-response protection + P37-R1 hand-written objective protection (both timings, explicit re-check, saving guard, 29+2 cap)!
+    // 6a. Timing A: Empty objective -> save -> start delayed suggestion -> type hand-written objective while waiting -> suggestion arrives -> NOT pre-checked, clicking 填入 keeps hand-written objective!
+    await page.getByLabel("本章目标", { exact: true }).fill("");
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+    // Remove request-line link so suggestion can apply it even without objective
+    await button(page, "编辑关联").click();
+    const linkPicker = page.getByRole("complementary", { name: "选择知识点" });
+    await linkPicker.waitFor();
+    await linkPicker.getByRole("checkbox", { name: "请求行", exact: true }).uncheck();
+    await button(linkPicker, "应用到本章（1）").click();
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+
+    stubPhase = "late-chapter";
+    await button(chAi, "生成目标与关联建议").click();
+    await lateChapterReceived;
+    await page.getByLabel("本章目标", { exact: true }).fill("等待时手写的目标，需保留");
+    lateChapterReleaseResolve?.();
+    await chAi.getByRole("list", { name: "推荐知识点列表" }).waitFor();
+    assert.equal(
+      await chAi.getByLabel("采纳建议学习目标").isChecked(),
+      false,
+      "P37-R1 Timing A: objective typed while waiting MUST NOT be pre-checked",
+    );
+    await button(chAi, "填入本章草稿").click();
+    assert.equal(
+      await page.getByLabel("本章目标", { exact: true }).inputValue(),
+      "等待时手写的目标，需保留",
+      "P37-R1 Timing A: clicking apply MUST preserve hand-written objective typed while waiting",
+    );
+    await page.getByRole("region", { name: "本章知识点" }).getByText("请求行", { exact: true }).waitFor();
+
+    // 6b. Timing B: Empty objective -> suggestion returns first (pre-checked) -> author edits objective -> auto-unchecks -> clicking apply preserves hand-written objective; then explicit re-check DOES apply!
+    stubPhase = "normal";
+    await page.getByLabel("本章目标", { exact: true }).fill("");
+    await button(page, "编辑关联").click();
+    await linkPicker.waitFor();
+    await linkPicker.getByRole("checkbox", { name: "请求行", exact: true }).uncheck();
+    await button(linkPicker, "应用到本章（1）").click();
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+
+    await button(chAi, "生成目标与关联建议").click();
+    await chAi.getByRole("list", { name: "推荐知识点列表" }).waitFor();
+    assert.equal(await chAi.getByLabel("采纳建议学习目标").isChecked(), true, "Empty objective should be pre-checked initially");
+    await page.getByLabel("本章目标", { exact: true }).fill("返回后手写的新目标");
+    assert.equal(
+      await chAi.getByLabel("采纳建议学习目标").isChecked(),
+      false,
+      "P37-R1 Timing B: editing objective after suggestion returns MUST auto-uncheck objective adoption",
+    );
+    await button(chAi, "填入本章草稿").click();
+    assert.equal(
+      await page.getByLabel("本章目标", { exact: true }).inputValue(),
+      "返回后手写的新目标",
+      "P37-R1 Timing B: clicking apply MUST preserve hand-written objective and only apply knowledge link",
+    );
+    // Now author explicitly re-checks objective -> apply DOES update objective!
+    await chAi.getByLabel("采纳建议学习目标").check();
+    // Verify saving-in-progress disables 填入本章草稿!
+    let releaseSaveGate;
+    const saveGate = new Promise((r) => { releaseSaveGate = r; });
+    const slowSaveRoute = async (route) => {
+      if (route.request().method() === "POST" && route.request().url().endsWith(`/api/author/drafts/${seeded.draftId}`)) {
+        await saveGate;
+      }
+      await route.continue();
+    };
+    await page.route(`**/api/author/drafts/${seeded.draftId}`, slowSaveRoute);
+    try {
+      await button(page, "保存草稿").click();
+      await page.waitForFunction(() => {
+        const btns = Array.from(document.querySelectorAll(".chapter-ai-applybar button.primary"));
+        return btns.length > 0 && btns[0].disabled === true;
+      });
+      releaseSaveGate();
+      await waitDraftSaved(page);
+    } finally {
+      releaseSaveGate?.();
+      await page.unroute(`**/api/author/drafts/${seeded.draftId}`, slowSaveRoute);
+    }
+    // Saving bumped revision -> regenerate & explicitly re-check after editing objective
+    await button(chAi, "生成目标与关联建议").click();
+    await chAi.getByRole("list", { name: "推荐知识点列表" }).waitFor();
+    await chAi.getByLabel("采纳建议学习目标").check();
+    await button(chAi, "填入本章草稿").click();
+    assert.equal(
+      await page.getByLabel("本章目标", { exact: true }).inputValue(),
+      "能够从 HTTP/1.1 请求中标出方法、请求目标路径与 Host 首部。",
+      "P37-R1: explicit re-check must apply suggested objective",
+    );
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+
+    // 6c. Late-response protection when switching chapters
+    lateChapterReceived = new Promise((r) => { lateChapterReceivedResolve = r; });
+    lateChapterRelease = new Promise((r) => { lateChapterReleaseResolve = r; });
     stubPhase = "late-chapter";
     await button(chAi, "生成目标与关联建议").click();
     await lateChapterReceived;
@@ -7684,6 +7935,66 @@ async function verifyP37_C(service) {
     assert.equal(await page.getByText("迟到目标：绝不应覆盖第二章").count(), 0, "Late chapter_assist response must be discarded after switching chapters");
     assert.equal(await page.getByLabel("本章目标", { exact: true }).inputValue(), "原有第二章目标");
     stubPhase = "normal";
+
+    // 6d. P37-R1 29-link cap count consistency: zone with 31 nodes, chapter has 29 links, AI recommends 2 new -> only 1 selectable & notice says 1!
+    const capDraftId = await page.evaluate(async ({ body1 }) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const apiReq = async (path, body, method = "POST") => {
+        const resp = await fetch("/api" + path, {
+          method,
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(`${method} ${path} failed: ${resp.status} ${await resp.text()}`);
+        return resp.json();
+      };
+      const z = await apiReq("/zones", { title: "三十关联上限测试区", summary: "测试 29+2 计数一致" });
+      const extraNodes = Array.from({ length: 28 }, (_, i) => ({
+        id: `n-${i + 1}`,
+        title: `概念 ${i + 1}`,
+        type: "concept",
+        summary: `说明 ${i + 1}`,
+        evidence: [],
+        projectId: null,
+      }));
+      await apiReq(`/zones/${z.packId}`, {
+        revision: z.revision,
+        title: z.title,
+        summary: z.summary,
+        sources: {},
+        nodes: [
+          ...z.nodes,
+          ...extraNodes,
+          { id: "request-line", title: "请求行", type: "concept", summary: "请求行", evidence: [], projectId: null },
+          { id: "status-code", title: "响应状态码", type: "concept", summary: "状态码", evidence: [], projectId: null },
+        ],
+        edges: [],
+      }, "PUT");
+      const d = await apiReq("/author/drafts", {
+        knowledgePack: z.packId,
+        title: "上限草稿",
+        chapters: [{ title: "上限章", objective: "保持目标", markdown: body1 }],
+      });
+      d.document.chapters[0].knowledgeIds = ["root", ...extraNodes.map((n) => n.id)];
+      await apiReq(`/author/drafts/${d.id}`, { revision: d.revision, document: d.document });
+      return d.id;
+    }, { body1: ch1Body });
+    await page.goto(`${service.base}/#/author/${capDraftId}`);
+    await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+    await button(page, "AI 补目标与关联").click();
+    const capAi = page.getByRole("region", { name: "AI 补目标与知识点关联" });
+    await capAi.waitFor();
+    await capAi.getByLabel("调用方式").selectOption("real");
+    await button(capAi, "生成目标与关联建议").click();
+    await capAi.getByRole("list", { name: "推荐知识点列表" }).waitFor();
+    await capAi.getByText(/当前最多还可新增 1 个/).waitFor();
+    assert.equal(await capAi.getByLabel("勾选推荐知识点 请求行").isChecked(), true);
+    assert.equal(await capAi.getByLabel("勾选推荐知识点 响应状态码").isDisabled(), true);
+    await button(capAi, "填入本章草稿").click();
+    await capAi.getByText(/已补充 1 个知识点关联/).waitFor();
+    assert.equal(await capAi.getByText(/已补充 2 个知识点关联/).count(), 0);
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
 
     // ==================== Part C2: NodeStudy page NodeMaterialAiAssist ====================
     await page.goto(`${service.base}/#/zone/${seeded.zoneId}/node/${seeded.zoneId}/request-line`);
@@ -7699,7 +8010,17 @@ async function verifyP37_C(service) {
     await button(nodeRegion, "AI 起草微课").click();
     const nodeAi = nodeRegion.getByRole("region", { name: "AI 起草微课教材" });
     await nodeAi.waitFor();
-    await nodeAi.getByText("仅发送所选课程章节与粘贴材料，绝不读取私人笔记。").waitFor();
+    await nodeAi.locator(".node-ai-privacy").getByText(/将发送所选关联章节正文、粘贴材料、编写侧重及当前知识点上下文.*绝不读取私人笔记与学习进度/).waitFor();
+
+    // P37-R3: Over-6000 warning & explicit confirm checkbox on NodeMaterialAiAssist
+    await nodeAi.getByLabel(/补充参考材料/).fill("补".repeat(5995));
+    const nodeTrimConfirm = nodeAi.getByRole("group", { name: "参考材料超限确认" });
+    await nodeTrimConfirm.waitFor();
+    assert.equal(await button(nodeAi, "开始起草微课").isDisabled(), true);
+    await nodeTrimConfirm.getByRole("checkbox").check();
+    assert.equal(await button(nodeAi, "开始起草微课").isDisabled(), false);
+    await nodeAi.getByLabel(/补充参考材料/).fill("");
+    await nodeTrimConfirm.waitFor({ state: "hidden" });
 
     // 7. Offline mode (D-05): switch to simulated -> returns insufficient with zero draft preview.
     await nodeAi.getByLabel("调用方式").selectOption("simulated");
