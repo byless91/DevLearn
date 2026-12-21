@@ -19,7 +19,7 @@
 
 仅当任务进入对应分支时再加载以下资料，避免无关上下文污染当前窗口：
 
-- **UI、样式、布局或交互改动**：先盘点并通读当前环境实际安装的 `frontend-design`（或等效前端设计）技能 `SKILL.md`，记录所用技能名与脱敏路径（如 `~/.gemini/...` 或 `~/.codex/...`）；对照 [工作台参考](docs/DevLearn-guide-V1.2/assets/workspace.jpg)、[图谱参考](docs/DevLearn-guide-V1.2/assets/graph.jpg) 及 [D-06](docs/DECISIONS.md#d-06全站统一浅色暖纸白与桌面端优先覆盖总指导书-91-深色默认) 确定结构、交互与状态后再编码；实现后必须检查截图、中文排版、键盘焦点、125% 缩放、溢出与异常状态。技能缺失时先提示用户。
+- **UI、样式、布局或交互改动**　先盘点并通读当前环境实际安装的 `frontend-design`（或等效前端设计）技能 `SKILL.md`，记录技能名与脱敏路径。以最新已签核版本的实际浅色页面、用户确认的设计和 [D-06](docs/DECISIONS.md) 为依据。历史指导书中的工作台、图谱两张黑底图仅归档，后续设计与验收均不再参考。实现后检查截图、中文排版、键盘焦点、125% 缩放、溢出与异常状态。技能缺失时先提示用户。
 - **追溯早期 P0 技术选型或历史愿景**：按需查阅 [历史总指导书 V1.2（已归档）](docs/DevLearn-guide-V1.2/MASTER_GUIDE.md)、[P0 调研](docs/P0_RESEARCH.md) 或 [P0 验收](docs/P0_ACCEPTANCE.md)；历史文档与现行有效决策冲突时，一律以 [DECISIONS.md](docs/DECISIONS.md)、[ARCHITECTURE.md](docs/ARCHITECTURE.md) 及最新已签核阶段任务书为准。
 - **查阅 P0–P20 历史阶段交付与签核档案**：见 [阶段档案总索引](docs/PHASE_INDEX.md)。
 - **面向对象为人类读者的功能与使用说明**：见 [README.md](README.md)。
@@ -93,5 +93,6 @@
 | P35 全项目健康检查、体验收尾与 v1.2.0 发布准备 | 用户已签核 | [P35 签核与发布记录](docs/P35_TASKS.md) |
 | P36 创作者工具与 AI 辅助内容生产 | 用户已签核 | [P36 签核记录](docs/P36_TASKS.md) · [规划交接](docs/P36_HANDOFF.md) |
 | P37 升级同步修复、Markdown 拆章建课与 AI 创作闭环 | 用户已签核 | [P37 交付、复验与签核记录](docs/P37_TASKS.md) |
+| P38 创作者引导与创作流程优化 | 方案待批准 | [P38 方案与验收条件](docs/P38_TASKS.md) |
 
-**P0–P37 均已签核，当前无未签核活跃阶段**。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)。
+**P0–P37 均已签核，P38 等待用户批准实施**。后续候选见[阶段索引](docs/PHASE_INDEX.md)。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)。
