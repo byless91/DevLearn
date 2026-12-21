@@ -1,6 +1,6 @@
 # P37 升级同步修复、Markdown 拆章建课与 AI 创作闭环
 
-**已批准实施** · 2026-12-21 · 起始提交 `4185636` · 兼容基线为已发布的 v1.2.0（SQLite `v14`，`guided-hints 1.1.0`）。
+**已复验待用户签核** · 2026-12-21 · 起始提交 `4185636` · 规划基线 `9810402` · 兼容基线为已发布的 v1.2.0（SQLite `v14`，`guided-hints 1.1.0`）。
 
 本阶段沿用 [P36 规划交接书](P36_HANDOFF.md) 的问题线索并结合最新源码独立评估，采用 **选项 A（全闭环分批交付）**：先独立修复 P36 遗留的专区包升级缓存缺陷（`P37-0`），再按「本地确定性拆章（`P37-A`）→ AI 辅助建专区图谱（`P37-B`）→ AI 补章节目标/关联与起草节点微课（`P37-C`）」三批依次交付与独立复验。
 
@@ -177,3 +177,45 @@
 - `2026-12-21` · **P37-0 独立复验通过（`R1`–`R2`）**：主代理独立审查 `ZoneBundleImportPanel.tsx` / `LocalContent.tsx` / `Workspace.tsx` / `CONTENT_AUTHORING.md` / `author_browser.mjs`，确认已根治 `views` 缓存失效、旧 `linkVersion` 残留、`nodeStudy` 刷新分支丢弃新 `material` 与迟到请求覆盖；独立运行 `pnpm.cmd build`、`openapi-typescript --check`、60/60 Node 单测及串行 Edge `--p37-0` 全部通过（同版本/升版本升级、取消、500 失败、迟到旧请求拦截、微课教材更新与第 1 章进度/私人笔记保留均核对通过），独立提交后进入 `P37-A`。
 - `2026-12-21` · **P37-A 独立复验通过（`M1`–`M3`）**：主代理独立审查 `backend/app/author.py`、`frontend/src/markdownSplit.ts`、`frontend/src/MarkdownImportDialog.tsx`、`frontend/src/LocalContent.tsx`、`frontend/src/style.css` 及测试，确认零新依赖、零新表、围栏代码块/导语 3 策略/逐章与容量拦截/防双击与原子创建完整；独立实测 `pnpm.cmd build`、`openapi-typescript --check`、66/66 Node 单测（含 `test/markdown-split.test.mjs`）、`pytest test/test_author.py`（9/9）及串行 Edge `--p37-a`（含原生 125% 缩放、双标签冲突、原地再发布与含/不含教材双 ZIP 隐私核对）全部通过，目视核验 1440px/125% 缩放截图无溢出无裁切，提交后进入 `P37-B`。
 - `2026-12-21` · **P37-B 独立复验通过（`G1`–`G3`）**：主代理独立审查 `agent/src/{index,session}.ts`、`backend/app/{author,zones}.py`、`frontend/src/{AuthorAssistant,GraphAiAssist,GraphEditor,Graph,Workspace}.tsx`、`style.css` 及测试，确认复用 `start_author`/`createAuthorSession`/`useAuthorStream` 零新表零新依赖，白名单防跨专区读取、零读取 `knowledge_notes`、逐条 `quote` 子串校验、过滤自环/悬空/锁定冲突、取消节点联动灰显依赖边与非破坏式填入编辑态均达标；独立实测 `pnpm.cmd build`、`openapi-typescript --check`、67/67 Node 单测、`pytest test/test_zones.py test/test_author.py`（15/15）及串行 Edge `--p37-b`（含原生 125% 缩放）全部通过，目视核验 4 张截图无溢出与高对比正常，提交后进入 `P37-C`。
+- `2026-12-21` · **P37-C 与全量独立复验通过（`C1`–`C3`）**：主代理完成源码审查、截图核验与全量离线回归（提交 `7170062`），状态更新为 `已复验待用户签核`。
+
+---
+
+## 七、独立复验与验收建议（2026-12-21）
+
+### 7.1 交付提交清单（基于 `4185636`）
+
+| 批次 | 提交号 | 交付摘要 |
+|---|---|---|
+| 规划基线 | `9810402` | 落盘已批准 P37 方案并登记索引 |
+| **P37-0**（独立小修） | `f4c4cba` | 专区包/本机包升级后精准失效课程 `views` 缓存、清理旧 `linkVersion`、完整重载 `nodeStudy` 教材并防迟到请求覆盖；清理 `CONTENT_AUTHORING.md` 临时刷新提示（`R1`–`R2`） |
+| **P37-A** | `44b24b7` | 纯 TS 围栏感知 Markdown 拆章（`markdownSplit.ts`）、两步预览弹窗（`MarkdownImportDialog.tsx`）与 `POST /api/author/drafts` 多章原子建稿（`M1`–`M3`） |
+| **P37-B** | `6d51535` | 专区图谱「AI 提取节点与关系」（`GraphAiAssist.tsx`、`POST/GET /api/zones/{zone_id}/ai/...`、共享 `useAuthorStream` 与 `extract_json_object`，`G1`–`G3`） |
+| **P37-C** | `7170062` | 编课「AI 补目标与知识点关联」（`ChapterAiAssist.tsx`，零新增草稿路由复用 `/author/drafts/{id}/tasks`）+ 知识点页「AI 起草微课教材」（`NodeMaterialAiAssist.tsx`、`POST/GET /api/knowledge/nodes/{pack_id}/{node_id}/ai/...`）+ 同步更新 `ARCHITECTURE.md`、`CONTENT_AUTHORING.md`、`README.md`（`C1`–`C3`） |
+
+### 7.2 架构克制与安全核查结果
+
+- **零依赖、零新表实锤**：`git diff 4185636 -- package.json agent/package.json frontend/package.json pyproject.toml backend/app/storage.py` 输出为空（SQLite 保持 `user_version = 14`，`guided-hints 1.1.0` 与 Pi 会话键未改动）。
+- **无过度设计与重复造轮子**：三项 AI 创作全部复用既有 `manager.start_author` 单任务槽、空工具集 `createAuthorSession`、共享 `extract_json_object` 与前端共享 `useAuthorStream` / `AuthorModeControl`；新增 UI 全部下沉至高内聚独立组件，未向 `Author.tsx` / `GraphEditor.tsx` / `NodeStudy.tsx` 硬塞大段流式逻辑。
+- **隐私与安全底线**：跨专区课程/草稿/章节均做严格白名单归属校验；全链路零读取 `knowledge_notes` 私人笔记与凭据（均已由本机回环桩载荷断言验证）；离线演示模式严守 D-05 零假节点/假关联/假微课；暂存隐私扫描 0 命中。
+
+### 7.3 主代理独立实测命令与结果（100% 离线，零触碰 8765）
+
+| 验证项 | 独立实测命令 | 结果 |
+|---|---|---|
+| 生产构建与契约 | `pnpm.cmd build`；`backend\.venv\Scripts\python.exe scripts/export_api.py`；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | **通过**（Worker `tsc` + 前端 `tsc --noEmit && vite build` 通过，OpenAPI 零漂移） |
+| Node 单元与协议（9 文件） | `node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | **68/68 通过** |
+| 离线教学质量契约评测 | `node test/eval/run_eval.mjs` | **16/16 通过**（100% 离线） |
+| 后端全量离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs` | **155 passed, 2 skipped (explicit live), 0 failed** |
+| 串行隔离端口 Edge 回归（7 套件） | 严格依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p37-c`、`--p37-b`、`--p37-a`、`--p37-0`、`--p34-a`、`--p33`、`--p27` | **7/7 全部通过**（含 1440px / 1280px / Edge 原生 125% 缩放、迟到请求竞态与键盘焦点核对，零 `pageerror`，零横向溢出） |
+| 视觉截图独立目视核对 | 人工逐张核验 `test-results/p37-0/`（3 张）、`test-results/p37-a/`（4 张）、`test-results/p37-b/`（4 张）、`test-results/p37-c/`（4 张）共 15 张截图 | **全部通过**（暖纸白配色统一、中文排版与高对比控件清晰、无裁切溢出） |
+
+### 7.4 未测项与残余风险
+
+- 按本机验证约定跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（保留日常 `127.0.0.1:8765` 实例）；未运行其余早期历史 Edge 套件及移动端专项（沿用桌面端优先决策 D-06）。
+- 本轮验证严格 100% 离线，通过本机 `127.0.0.1` OpenAI 兼容桩验证真实协议链路与结构化/引文/隐私校验，**尚未执行外网真实模型创作质量抽检（`L1`）**，真实模型在长教程下的图谱提炼、目标关联与微课中文质量仍有待单独授权抽检或真人实操观察。
+- 未重新构建 Windows 便携发行包或发布新版本标签（仍保留 `v1.2.0`）。
+
+### 7.5 验收建议
+
+- **结论**：`P37-0`、`P37-A`、`P37-B`、`P37-C` 全部满足验收条件 `R1`–`R2`、`M1`–`M3`、`G1`–`G3`、`C1`–`C3`，**建议用户签核 P37**；如希望实测真实模型的图谱提取、章节关联与微课起草质量，可另行单独授权执行 `L1` 小规模真实模型抽检后再签核。
