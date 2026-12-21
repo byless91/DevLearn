@@ -188,7 +188,7 @@ try {
         "1. 启动方式：直接双击 DevLearn.cmd，稍候会自动在系统默认浏览器中打开并完成配对。"
         "2. 浏览器兼容：支持任意现代桌面浏览器（Chrome / Edge / Firefox 等），无需安装特定浏览器。"
         "3. 目录完整：请保持整个 DevLearn 文件夹完整，不要将 DevLearn.cmd 单独移出（可右键创建快捷方式）。"
-        "4. 离线与模型：默认以本机离线演示模式启动；可在右上角「导师设置」中接入 OpenAI / DeepSeek / Ollama 等兼容模型。"
+        "4. 离线与模型：默认以本机离线演示模式启动；可在左下角「导师设置」（或导师栏顶部「离线演示 / 设置」入口）中接入 OpenAI / DeepSeek / Ollama 等兼容模型。"
         "5. 数据位置：学习进度、个人笔记和自建课程默认保存在 %USERPROFILE%\.devlearn，可由 DEVLEARN_DATA_DIR 覆盖。"
         "6. 更新和试用：先在「课程与内容」导出学习库备份（不含 API 密钥），再将新包解压到新目录。"
         '   如需用独立数据试用，先在 PowerShell 设置 $env:DEVLEARN_DATA_DIR = (Join-Path $env:TEMP "DevLearn-候选测试")，并换用新的空目录名。'
@@ -317,7 +317,7 @@ try {
     # Deploy devlearn-agent using relative target path (avoids pnpm v10 Windows cross-drive hoisted bug)
     Push-Location $RepoRoot
     try {
-        & $PnpmCmd --filter devlearn-agent deploy --prod --legacy --config.node-linker=hoisted $AgentDeployRel
+        & $PnpmCmd --filter devlearn-agent deploy --prod --config.inject-workspace-packages=true --config.node-linker=hoisted --prefer-offline $AgentDeployRel
         if ($LASTEXITCODE -ne 0) {
             throw "pnpm deploy devlearn-agent 失败（退出码 $LASTEXITCODE）。"
         }

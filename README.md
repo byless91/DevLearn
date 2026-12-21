@@ -72,7 +72,7 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 如需在本地打包绿色便携 `.zip`（输出到 `dist/`，含 `.sha256`）：
 
 ```powershell
-.\scripts\package_portable.ps1 -Version "v1.0.0"
+.\scripts\package_portable.ps1 -Version "v1.2.0"
 ```
 
 <details>
@@ -106,7 +106,7 @@ pnpm.cmd build
 
 - **做题与纠偏**：在 `Mini Agent` 编辑代码并运行测试；遇到失败点「问导师排查」可获得分级引导（默认启用 `guided-hints 1.1.0`，前两轮不直接剧透完整代码）；全部通过后可点「换个情境试试」，直接在输入框写出你的预测和理由，导师会顺着你的误解反问纠偏，而不是直接抛答案。
 - **知识点自检与表达偏好**：在知识点教材页点击「让导师考考我」进入单题自检（仅基于当前已保存教材，隔离私人笔记与项目源码，不自动打分或改「已学」状态）；在「导师设置 → 表达偏好」可按需选择「通俗易懂（默认）」「只看重点」或「深入原理」，保存后下一轮生效并保留当前对话与教学方式。
-- **笔记与分享隔离**：知识点微课中「编辑教材」用于可分享的正文和链接；下方「我的笔记」独立存放你的私密笔记、个人链接与导师摘记。直接提问、 `@` 引用和导出专区包默认只读取教材与摘要，不带私人笔记与已学标记（导出专区包默认甚至不带微课正文，需手动勾选）。
+- **笔记与分享隔离**：知识点微课中「编辑教材」用于可分享的正文和链接；「我的笔记」标签页独立存放你的私密笔记、个人链接与导师摘记。直接提问、 `@` 引用和导出专区包默认只读取教材与摘要，不带私人笔记与已学标记（导出专区包默认甚至不带微课正文，需手动勾选）。
 - **课程与内容**：用「我的课程」「编课草稿」「学习专区」「数据备份」切换任务。课程和草稿可查看当前专区或全部专区。已完成的课程显示「复习课程」，复习会保留进度。点「返回学习位置」回到原章节、知识点或图谱。
 - **章节进度与知识点**：在章末用「标记完成」或「取消完成」。取消后，仅当前课程版本和练习目录中的这一章回到学习中，测试、代码、笔记和导师记录仍保留。图谱把有已完成关联章节的知识点标为「已接触」。只有在知识点页手动标记后才显示「已学」，且可随时取消。旧版仅因课程达成而自动点亮的节点会显示为「已接触」，手动标记会保留。
 - **自编课程**：在「课程与内容」点「新建阅读课」，填写课程名、章节名与 Markdown 正文即可发布。源草稿仍可从「编课草稿」继续编辑，原地再发布会保留已有学习进度。
@@ -123,7 +123,7 @@ pnpm.cmd build
 
 如果希望在真实磁盘目录里跟写 `Mini Agent` 并使用受控 Python 检查器：
 
-1. 在本机固定 NTFS 磁盘新建空目录，在课程页点「配置练习目录 → 进阶：本机目录练习」，选「在空目录初始化练习」并依次预览、确认，工作台会生成 `loop.py`（已有非空目录默认只读接入，不覆盖已有文件）。
+1. 在本机固定 NTFS 磁盘新建空目录，在课程页打开代码编辑视图，点「进阶：本机目录练习」，选「在空目录初始化练习」并依次预览、确认，工作台会生成 `loop.py`（已有非空目录默认只读接入，不覆盖已有文件）。
 2. 在「编辑」中手写代码或用导师 `Assist` 生成候选补丁，在「修改对比（Diff）」核对后确认原子落盘；支持单步撤销。
 3. 在「测试」中依次点「预览本步测试 → 确认运行测试」验证通过后手动标记章节完成。
 
@@ -198,6 +198,10 @@ node test/author_browser.mjs frontend/dist --p23
 node test/author_browser.mjs frontend/dist --p26
 node test/author_browser.mjs frontend/dist --p27
 node test/author_browser.mjs frontend/dist --p28
+node test/author_browser.mjs frontend/dist --p30
+node test/author_browser.mjs frontend/dist --p32
+node test/author_browser.mjs frontend/dist --p33
+node test/author_browser.mjs frontend/dist --p33-supplement
 node test/author_browser.mjs frontend/dist --p34-a
 node test/author_browser.mjs frontend/dist --p34-b
 node test/author_browser.mjs frontend/dist --workbench-visual
@@ -213,5 +217,5 @@ node test/course_browser.mjs frontend/dist
 ## 文档导航与开源许可
 
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P29）](docs/PHASE_INDEX.md) · 最近阶段：[P28 工作台效率收敛、读码按需选文件与上手/备份发行体验](docs/P28_TASKS.md) · [P29 Windows 绿色便携发行包、双击启动与浏览器说明纠偏](docs/P29_TASKS.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P35）](docs/PHASE_INDEX.md) · 最近阶段：[P33 阅读空间与课程管理](docs/P33_TASKS.md) · [P34 知识点自检与导师表达](docs/P34_TASKS.md) · [P35 全项目健康检查、体验收尾与 v1.2.0 发布准备](docs/P35_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

@@ -85,7 +85,7 @@ type RelationRef = components["schemas"]["RelationRef"];
 type HistoryView = components["schemas"]["HistoryView"];
 type SessionResetResponse = components["schemas"]["SessionResetResponse"];
 
-export type ProjectFileAttachResult = "added" | "exists" | "full" | "unavailable";
+export type ProjectFileAttachResult = "added" | "exists" | "full" | "self_check" | "unavailable";
 
 export interface TutorControls {
   explain: (relation: RelationRef) => void;
@@ -93,6 +93,8 @@ export interface TutorControls {
   ask: (result: CheckResult, item: CheckCase) => void;
   reviewSelfTest: (attempt: string) => void;
   startNodeSelfCheck: () => void;
+  isSelfCheckActive: () => boolean;
+  notifySelfCheckNotice: (message: string) => void;
   focusInput: () => void;
   attachProjectFile: (filePath: string) => ProjectFileAttachResult;
 }
@@ -180,6 +182,7 @@ export function Tutor(props: TutorProps) {
   const [selfCheckByScope, setSelfCheckByScope] = useState<Record<string, SelfCheckScopeState>>({});
   const [selfCheckDrafts, setSelfCheckDrafts] = useState<Partial<Record<string, string>>>({});
   const [confirmingNewQuestion, setConfirmingNewQuestion] = useState(false);
+  const [selfCheckNotice, setSelfCheckNotice] = useState<{ scope: string; message: string }>();
   const [selectedRefsByScope, setSelectedRefsByScope] = useState<Record<string, TutorReferenceOption[]>>({});
   const [refPicker, setRefPicker] = useState<
     | null
@@ -244,6 +247,7 @@ export function Tutor(props: TutorProps) {
   currentProviderKeyRef.current = currentProviderKey;
   const prompt = drafts[canonicalScope] ?? "";
   const error = failure?.scope === canonicalScope ? failure.message : "";
+  const activeSelfCheckNotice = selfCheckNotice?.scope === canonicalScope ? selfCheckNotice.message : "";
   const trimmedSelection = props.showingGraph ? "" : props.selection.trim();
   const selectionChars = trimmedSelection ? [...props.selection].length : 0;
   const selectionLines = trimmedSelection ? props.selection.split(/\r?\n/).length : 0;
@@ -378,6 +382,7 @@ export function Tutor(props: TutorProps) {
 
   useEffect(() => {
     setConfirmingNewQuestion(false);
+    setSelfCheckNotice(undefined);
   }, [canonicalScope, selfCheckState.phase]);
 
   useEffect(() => {
@@ -443,6 +448,7 @@ export function Tutor(props: TutorProps) {
     setSelfCheckByScope({});
     setSelfCheckDrafts({});
     setConfirmingNewQuestion(false);
+    setSelfCheckNotice(undefined);
     clearAllExitedSelfCheck();
     setSelectedRefsByScope({});
     setRefPicker(null);
@@ -1019,6 +1025,7 @@ export function Tutor(props: TutorProps) {
     if (!props.nodeContext) return;
     setRefPicker(null);
     setConfirmingNewQuestion(false);
+    setSelfCheckNotice(undefined);
     fail("");
     const existing = selfCheckByScope[canonicalScope];
     const stayAnswering = existing?.phase === "answering" || existing?.phase === "feedback";
@@ -1047,6 +1054,7 @@ export function Tutor(props: TutorProps) {
     }
     setSelfCheckByScope((previous) => ({ ...previous, [canonicalScope]: { phase: "idle" } }));
     setConfirmingNewQuestion(false);
+    setSelfCheckNotice(undefined);
     setRefPicker(null);
     fail("");
     requestAnimationFrame(() => textareaRef.current?.focus());
@@ -1082,6 +1090,7 @@ export function Tutor(props: TutorProps) {
     }
     selfCheckInFlightRef.current = true;
     setConfirmingNewQuestion(false);
+    setSelfCheckNotice(undefined);
     setBusy(true);
     setRefPicker(null);
     fail("", submittedScope);
@@ -1110,12 +1119,34 @@ export function Tutor(props: TutorProps) {
           if ((scopeEpochs.current[submittedScope] ?? 0) !== submittedEpoch) return;
           const meta = finalRun.selfCheck;
           if (!meta) return;
+          const replyProviderKey = selfCheckReplyProviderKey(finalRun);
+          const currentDigest = canonicalScopeRef.current === submittedScope ? nodeDigestRef.current : undefined;
+          const materialDrifted = Boolean(
+            currentDigest && meta.materialDigest && currentDigest !== meta.materialDigest,
+          );
+          const modeDrifted = Boolean(
+            currentProviderKeyRef.current && currentProviderKeyRef.current !== replyProviderKey,
+          );
           if (action === "node_check_ask" && meta.action === "ask") {
             if (meta.status === "insufficient" || !finalRun.text.trim()) {
               setSelfCheckByScope((previous) => ({
                 ...previous,
+                [submittedScope]: materialDrifted
+                  ? { phase: "prep" }
+                  : {
+                      phase: "insufficient",
+                      questionRunId: meta.questionRunId,
+                      materialDigest: meta.materialDigest,
+                    },
+              }));
+              return;
+            }
+            if (materialDrifted || modeDrifted) {
+              setSelfCheckByScope((previous) => ({
+                ...previous,
                 [submittedScope]: {
-                  phase: "insufficient",
+                  phase: "expired",
+                  reason: materialDrifted ? "material" : "mode",
                   questionRunId: meta.questionRunId,
                   materialDigest: meta.materialDigest,
                 },
@@ -1129,7 +1160,7 @@ export function Tutor(props: TutorProps) {
                 questionRunId: meta.questionRunId,
                 materialDigest: meta.materialDigest,
                 mode: finalRun.mode,
-                providerKey: selfCheckReplyProviderKey(finalRun),
+                providerKey: replyProviderKey,
               },
             }));
             setSelfCheckDrafts((previous) => ({ ...previous, [submittedScope]: "" }));
@@ -1137,6 +1168,18 @@ export function Tutor(props: TutorProps) {
               requestAnimationFrame(() => textareaRef.current?.focus());
             }
           } else if (action === "node_check_answer" && meta.action === "answer") {
+            if (materialDrifted || modeDrifted) {
+              setSelfCheckByScope((previous) => ({
+                ...previous,
+                [submittedScope]: {
+                  phase: "expired",
+                  reason: materialDrifted ? "material" : "mode",
+                  questionRunId: meta.questionRunId,
+                  materialDigest: meta.materialDigest,
+                },
+              }));
+              return;
+            }
             setSelfCheckByScope((previous) => ({
               ...previous,
               [submittedScope]: {
@@ -1144,7 +1187,7 @@ export function Tutor(props: TutorProps) {
                 questionRunId: meta.questionRunId,
                 materialDigest: meta.materialDigest,
                 mode: finalRun.mode,
-                providerKey: selfCheckReplyProviderKey(finalRun),
+                providerKey: replyProviderKey,
               },
             }));
             if (canonicalScopeRef.current === submittedScope) {
@@ -1201,6 +1244,9 @@ export function Tutor(props: TutorProps) {
   }
 
   function attachProjectFile(filePath: string): ProjectFileAttachResult {
+    if (selfCheckActive) {
+      return "self_check";
+    }
     const matchedFile = props.projectDigest?.files.find((item) => item.path === filePath);
     if (props.showingGraph || diskAssist || !props.projectDigest || !matchedFile || !validProjectFilePaths.has(filePath)) {
       return "unavailable";
@@ -1255,6 +1301,11 @@ export function Tutor(props: TutorProps) {
       if (cleaned) void send(undefined, undefined, undefined, undefined, cleaned);
     },
     startNodeSelfCheck,
+    isSelfCheckActive: () => selfCheckActive,
+    notifySelfCheckNotice: (message: string) => {
+      if (!selfCheckActive) return;
+      setSelfCheckNotice({ scope: canonicalScope, message });
+    },
     focusInput: () => { textareaRef.current?.focus(); },
     attachProjectFile,
   }));
@@ -1311,6 +1362,7 @@ export function Tutor(props: TutorProps) {
               data-live={liveModelActive}
               aria-label="调用方式"
               title={liveModelActive ? providerSummary : "离线演示使用本地模板"}
+              disabled={busy}
               value={actualMode}
               onChange={(event) => {
                 const next = event.target.value === "real" ? "real" : "simulated";
@@ -1426,6 +1478,19 @@ export function Tutor(props: TutorProps) {
       >
         {selfCheckActive && props.nodeContext ? (
           <div className="tutor-selfcheck-area" data-phase={selfCheckState.phase}>
+            {activeSelfCheckNotice && (
+              <div className="tutor-selfcheck-notice" role="status">
+                <span>{activeSelfCheckNotice}</span>
+                <button
+                  type="button"
+                  className="tutor-selfcheck-notice-close"
+                  aria-label="关闭自检提示"
+                  onClick={() => setSelfCheckNotice(undefined)}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             {selfCheckState.phase === "prep" && (
               <section className="tutor-selfcheck-card" aria-label="知识点自检准备">
                 <div className="tutor-selfcheck-card-head">
@@ -1624,7 +1689,7 @@ export function Tutor(props: TutorProps) {
                       }
                     }}
                   >
-                    继续编辑
+                    {selfCheckAnswerPhase ? "继续编辑" : "暂不换题"}
                   </button>
                 </div>
               </div>

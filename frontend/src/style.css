@@ -6394,7 +6394,20 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   color: var(--detail);
 }
 .bundle-import-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
   justify-self: start;
+}
+.bundle-import-tabs button {
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+}
+.bundle-import-tabs button[aria-pressed="true"] {
+  background: var(--selection);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  font-weight: var(--fw-semibold);
 }
 .bundle-import-source-box {
   display: grid;
@@ -7005,4 +7018,38 @@ button.node-selfcheck-btn:focus-visible {
   margin: 0;
   padding: 2px 9px;
   font-size: var(--fs-xs);
+}
+.tutor-selfcheck-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tutor .tutor-selfcheck-notice-close {
+  flex-shrink: 0;
+  margin: -1px -2px 0 0;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.2;
+}
+.tutor .tutor-selfcheck-notice-close:hover:not(:disabled) {
+  background: rgba(146, 64, 14, 0.08);
+  border-color: transparent;
+}
+.tutor .tutor-selfcheck-notice-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

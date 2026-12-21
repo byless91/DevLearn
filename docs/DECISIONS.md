@@ -1,6 +1,6 @@
-# DevLearn 有效决策记录（P0–P29）
+# DevLearn 有效决策记录（P0–P34）
 
-> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P29），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
+> 本文档汇总当前仍在生效的核心架构、安全与产品决策（覆盖至 P34），是所有 Agent 与开发者核对边界的单一真相源。若历史 [V1.2 总指导书](DevLearn-guide-V1.2/MASTER_GUIDE.md) 与本文档或最新已签核阶段任务书存在差异，**一律以本文档及最新已签核阶段任务书为准**。
 
 ---
 
@@ -79,7 +79,7 @@
 - **决定**：课程与知识点微课共用的外部资料读取（公开 GitHub 仓库/文件、本机只读目录，上限 12 个核心文件 / 64 KiB，自动过滤 `.env` 与私钥等敏感文件；**P25 新增静态 HTTPS 参考文档直读**，强制 `https://` + 443 端口 + 全量 DNS 公网 IP 与逐跳重定向防 SSRF 校验 + 响应头白名单 + 512 KiB 原始上限 + Python 标准库 `html.parser` 提取 `<main>`/`<article>`/`<body>` 正文 ≤ 32 KiB，空壳 JS 页返 422 引导）统一走 `preview → cancel / apply` 两阶段保护协议：选源、填路径或在「参考资源」点击「读入」均不自动发起扫描；读取中支持收起与取消；读取成功后仅暂存候选（每进程最多 4 个暂存项、120 秒 TTL）并在预览卡展示真实清单与替换影响（**P28-A 支持多文件项目预览按需勾选子集 `selectedPaths`**，空选或越界路径返 422 且保留预览，裁剪子集时清 `target` 防重同步静默恢复）；只有点击「使用此项目 / 使用此文档」并核对会话、范围、一次性令牌与旧版本后才原子更新 `project_digests`，旧同步入口不可绕过覆盖。换源后默认仅附带索引并清除旧文件引用；「项目读码」与导师栏「+ 引用」保持各自独立，通过已读清单「引用提问」或单文档应用引导条「引用此文档提问」无缝衔接；正文/代码选区统一在导师输入框正上方以常驻引用预览条呈现并支持一键清除。
 - **关联源码与任务书**：[project_sources.py](../backend/app/project_sources.py)、[knowledge_notes.py](../backend/app/knowledge_notes.py)、[ResourceLinks.tsx](../frontend/src/ResourceLinks.tsx)、[Tutor.tsx](../frontend/src/Tutor.tsx)、[P23 任务与签核](P23_TASKS.md)、[P25 任务与签核](P25_TASKS.md)
 
-## D-11：轻量教学辅导、跨专区泛化与无画像评测边界（P22/P24/P27）
+## D-11：轻量教学辅导、跨专区泛化、知识状态与隔离自检边界（P22/P24/P27/P33/P34）
 
-- **决定**：导师教学增强坚持零新表、零长期画像库、零常驻新面板。`runs.py` 仅汇总当前会话的只读 `progress`、`node_mastery` 与前端附带的非过期 `PracticeState` 生成 ≤ 400 字 `learnerContext` 动态注入（不落入 Pi `.jsonl`，移除测试附带时同步排除 `practiceState`，不同失败用例不混用 `failedLabel`/`streak`）；页面练习的逐级求助与迁移题资格（`diagnose` / `locate` / `example` / `suggest` / `transfer` / `transfer_answer` / `explain`）同时覆盖内置 `Mini Agent` 与**任意专区的自编 Python 代码题**（均由 FastAPI 进程内存 `page_passes` 与 `transfer_issued` 核验，`python_code.answer` 绝不注入动态上下文以防 Guided 泄密）；阅读课简答自测支持「请导师点评」（`coachAction: "self_test_review"`，后端安全注入内部参考答案作核对要点，不直接背诵答案）。查看提示、作答迁移题、查看解释与自测点评均不自动标记章节完成或点亮已学徽章。教学技能 `guided-hints`（`1.1.0`，≤ 4 KiB）通过 Pi 会话键 `[scope, epoch, skillVersion]` 自然隔离旧版本会话；冗余 `current_lesson` 工具已移除，保留 `exercise_feedback` 授权往返。
-- **关联源码与任务书**：[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[agent/src/tools.ts](../agent/src/tools.ts)、[SKILL.md](../content/skills/guided-hints/SKILL.md)、[P22 任务与签核](P22_TASKS.md)、[P24 任务与签核](P24_TASKS.md)、[P27 任务与签核](P27_TASKS.md)
+- **决定**：导师教学增强坚持零新表、零长期画像库、零常驻新面板。`runs.py` 仅汇总当前会话的只读 `progress`、`node_mastery` 与前端附带的非过期 `PracticeState` 生成 ≤ 400 字 `learnerContext` 动态注入（不落入 Pi `.jsonl`，移除测试附带时同步排除 `practiceState`，不同失败用例不混用 `failedLabel`/`streak`）；页面练习的逐级求助与迁移题资格（`diagnose` / `locate` / `example` / `suggest` / `transfer` / `transfer_answer` / `explain`）同时覆盖内置 `Mini Agent` 与**任意专区的自编 Python 代码题**（均由 FastAPI 进程内存 `page_passes` 与 `transfer_issued` 核验，`python_code.answer` 绝不注入动态上下文以防 Guided 泄密）；阅读课简答自测支持「请导师点评」（`coachAction: "self_test_review"`，后端安全注入内部参考答案作核对要点，不直接背诵答案）。查看提示、作答迁移题、查看解释与自测点评均不自动标记章节完成或点亮已学徽章。教学技能 `guided-hints`（`1.1.0`，≤ 4 KiB）通过 Pi 会话键 `[scope, epoch, skillVersion]` 自然隔离旧版本会话；冗余 `current_lesson` 工具已移除，保留 `exercise_feedback` 授权往返。P33 支持章节进度可逆（「取消完成」仅回退当前课程版本与练习目录该章，不伤笔记、代码与导师记录），并明确分离 `node_mastery` 手动「已学」与关联章节自动「已接触」语义。P34 新增知识点隔离自检（`node_check_ask` / `node_check_answer` / `node_check_explain`，采用进程内存空工具会话，仅基于当前已保存教材，隔离私人笔记、项目源码及跨模式/服务商续答，支持教材依据不足识别，且不自动打分或改「已学」状态），以及后置注入的窄侧栏表达规范与 `plain` / `concise` / `deep` 三档表达偏好（默认 `plain`，保存后下一轮生效）。
+- **关联源码与任务书**：[runs.py](../backend/app/runs.py)、[agent/src/session.ts](../agent/src/session.ts)、[agent/src/tools.ts](../agent/src/tools.ts)、[SKILL.md](../content/skills/guided-hints/SKILL.md)、[P22 任务与签核](P22_TASKS.md)、[P24 任务与签核](P24_TASKS.md)、[P27 任务与签核](P27_TASKS.md)、[P33 任务与签核](P33_TASKS.md)、[P34 任务与签核](P34_TASKS.md)

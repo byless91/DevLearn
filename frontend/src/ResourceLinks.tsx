@@ -232,7 +232,7 @@ export interface ProjectResourcesPanelProps {
   fileAction?: ReactNode;
   onDigestChange: (digest: ProjectDigest | null) => void;
   onFocusTutor?: () => void;
-  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
+  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "self_check" | "unavailable";
 }
 
 export function ProjectResourcesPanel({
@@ -493,6 +493,8 @@ export function ProjectResourcesPanel({
       setNotice(`已引用 ${filePath}，光标已定位到右侧导师输入框。`);
     } else if (result === "full") {
       setNotice("右侧导师本轮已达 3 项引用上限，请先移除一项再添加。");
+    } else if (result === "self_check") {
+      setNotice("当前处于知识点自检，请先退出自检后再引用资料提问。");
     }
   }
 

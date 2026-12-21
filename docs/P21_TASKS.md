@@ -10,7 +10,7 @@
 
 本机基线为 `test-results/p20-review/D/upgrade.png` 和 `test-results/p20/final/` 下的 `desktop-first-lesson.png`、`mobile-first-lesson.png`、`p12b-inline-test-fail.png`、`mobile-tutor.png`、`graph-desktop.png`、`graph-mobile.png`。截图来自桌面浏览器，窄屏为模拟视口。
 
-按 [有效决策](DECISIONS.md) D-06、D-08 和 `C:/Users/34036/.codex/skills/frontend-design/SKILL.md`，沿用工作台参考图的导航、学习区、导师栏分工和图谱参考图的选中点、近邻、详情层次。保留现有中文无衬线字体，标题、正文、辅助说明沿用原字号层级，代码用等宽字体。沿用暖白底 `#faf9f7`、白色内容区 `#ffffff`、浅灰分隔 `#f3f2ee`、墨色文字 `#18181b`、深青主操作 `#0f766e` 和浅青选中态 `#e6f4f1`。仅编辑器和差异视图保留深色。
+按 [有效决策](DECISIONS.md) D-06、D-08 和 `~/.codex/skills/frontend-design/SKILL.md`，沿用工作台参考图的导航、学习区、导师栏分工和图谱参考图的选中点、近邻、详情层次。保留现有中文无衬线字体，标题、正文、辅助说明沿用原字号层级，代码用等宽字体。沿用暖白底 `#faf9f7`、白色内容区 `#ffffff`、浅灰分隔 `#f3f2ee`、墨色文字 `#18181b`、深青主操作 `#0f766e` 和浅青选中态 `#e6f4f1`。仅编辑器和差异视图保留深色。
 
 复用 React 现有状态、CSS 和 Cytoscape。以下文件均按需修改，前端路径相对 `frontend/src/`。预计不新增运行依赖、页面、服务、数据库字段或持久化状态。不改变测试执行、进度规则、模型请求范围和课程内容。本阶段不涉及教学策略、自动推荐或全站换肤。
 

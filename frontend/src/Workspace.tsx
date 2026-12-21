@@ -263,6 +263,8 @@ export function Workspace() {
   const graphHeading = useRef<HTMLHeadingElement>(null);
   const graphTrigger = useRef<HTMLElement | null>(null);
   const graphNavButton = useRef<HTMLButtonElement>(null);
+  const unknownRouteRefreshedRef = useRef<{ key: string; state: "loading" | "done" } | null>(null);
+  const [unknownRouteCheckTick, setUnknownRouteCheckTick] = useState(0);
   const tutor = useRef<TutorControls>(null);
   const [tutorBusy, setTutorBusy] = useState(false);
   const [tutorUnread, setTutorUnread] = useState(false);
@@ -549,6 +551,50 @@ export function Workspace() {
       return;
     }
 
+    let unknownRouteKey: string | null = null;
+    if (route.kind === "node") {
+      const validPack =
+        zones.some((item) => item.id === route.packId)
+        || packs.some((item) => item.kind === "knowledge" && item.id === route.packId);
+      const validZone = !route.zoneId || zones.some((item) => item.id === route.zoneId);
+      if (!validPack || !validZone) {
+        unknownRouteKey = `node:${route.zoneId ?? ""}:${route.packId}`;
+      }
+    } else if (route.kind === "graph" && route.zoneId) {
+      const known =
+        zones.some((item) => item.id === route.zoneId)
+        || packs.some((item) => item.kind === "knowledge" && item.id === route.zoneId);
+      if (!known) {
+        unknownRouteKey = `graph:${route.zoneId}`;
+      }
+    } else if (route.kind === "content" && route.zoneId) {
+      if (!zones.some((item) => item.id === route.zoneId)) {
+        unknownRouteKey = `content:${route.zoneId}`;
+      }
+    }
+
+    if (unknownRouteKey) {
+      const tracked = unknownRouteRefreshedRef.current;
+      if (!tracked || tracked.key !== unknownRouteKey) {
+        const keyToCheck = unknownRouteKey;
+        unknownRouteRefreshedRef.current = { key: keyToCheck, state: "loading" };
+        void refreshPacks()
+          .catch(() => undefined)
+          .finally(() => {
+            if (unknownRouteRefreshedRef.current?.key === keyToCheck) {
+              unknownRouteRefreshedRef.current = { key: keyToCheck, state: "done" };
+              setUnknownRouteCheckTick((tick) => tick + 1);
+            }
+          });
+        return;
+      }
+      if (tracked.state === "loading") {
+        return;
+      }
+    } else if (unknownRouteRefreshedRef.current) {
+      unknownRouteRefreshedRef.current = null;
+    }
+
     const resolveZone = (candidate?: string) => {
       if (candidate && zones.some((item) => item.id === candidate)) return candidate;
       if (zones.some((item) => item.id === defaultZone)) return defaultZone;
@@ -727,7 +773,7 @@ export function Workspace() {
     if (!sameHashRoute(route, normalized) || !liveHashRoute) {
       navigate(normalized, { replace: true });
     }
-  }, [route, packsLoaded, packs, zones, navigate, restoringPosition, storedCourseAvailable, initialZone]);
+  }, [route, packsLoaded, packs, zones, navigate, restoringPosition, storedCourseAvailable, initialZone, unknownRouteCheckTick]);
 
   const handleGraphContextChange = useCallback((ctx?: GraphMentorContext) => {
     setGraphContext(ctx);
@@ -1847,6 +1893,12 @@ export function Workspace() {
   function quoteToTutor(snippet: string) {
     const trimmed = snippet.trim().slice(0, 1200);
     if (!trimmed) return;
+    if (tutor.current?.isSelfCheckActive()) {
+      if (tutorRailApplicable) setRightCollapsed(false);
+      setPanel("导师");
+      tutor.current.notifySelfCheckNotice("当前处于知识点自检，请先退出自检后再引用正文提问。");
+      return;
+    }
     setSelected({
       key: selectionScopeKey,
       selection: trimmed,
@@ -1867,7 +1919,7 @@ export function Workspace() {
 
   function referenceProjectFile(filePath: string): ProjectFileAttachResult {
     const result = tutor.current?.attachProjectFile(filePath) ?? "unavailable";
-    if (result !== "unavailable") {
+    if (result !== "unavailable" && result !== "self_check") {
       if (tutorRailApplicable) setRightCollapsed(false);
       setPanel("导师");
     }

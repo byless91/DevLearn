@@ -135,7 +135,7 @@ export interface NodeStudyMainProps {
   includeFullProjectDigest?: boolean;
   onIncludeFullProjectDigestChange?: (include: boolean) => void;
   onFocusTutor?: () => void;
-  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
+  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "self_check" | "unavailable";
   onQuoteToTutor?: (snippet: string) => void;
   focusNotesRequest?: FocusNotesRequest | null;
   onConsumeFocusNotes?: (tick: number) => void;

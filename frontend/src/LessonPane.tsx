@@ -256,7 +256,7 @@ export interface LessonPaneProps {
   onReviewSelfTest?: (attempt: string) => void;
   onAskTutor: (result: CheckResult, item: CheckCase) => void;
   onFocusTutor?: () => void;
-  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "unavailable";
+  onReferenceProjectFile?: (filePath: string) => "added" | "exists" | "full" | "self_check" | "unavailable";
   onQuoteToTutor?: (snippet: string) => void;
   onChooseWorkspace: (id: string) => void;
   onOpenBindingDialog: () => void;

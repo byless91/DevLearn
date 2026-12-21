@@ -52,7 +52,7 @@
 ## 依赖、改动位置与交付
 
 - 按 [有效决策](DECISIONS.md) 复用 React、FastAPI、现有 Pi Worker 和单一导师会话。按 A → B → C → D 交付，A 先复现、再修复。零新增运行依赖，优先使用原文件，不另建服务、数据表或通用教学框架。
-- 前端按需修改 `frontend/src/` 下的 `LessonPane.tsx`、`ExercisePanel.tsx`、`Workspace.tsx`、`Tutor.tsx`、`TutorThread.tsx` 和 `style.css`。沿用 P21 的任务区、结果卡、导师栏、手机面板和最多两个快捷追问位置。按 `C:/Users/34036/.codex/skills/frontend-design/SKILL.md` 复核键盘、中文换行、窄屏和焦点，不增加常驻面板。
+- 前端按需修改 `frontend/src/` 下的 `LessonPane.tsx`、`ExercisePanel.tsx`、`Workspace.tsx`、`Tutor.tsx`、`TutorThread.tsx` 和 `style.css`。沿用 P21 的任务区、结果卡、导师栏、手机面板和最多两个快捷追问位置。按 `~/.codex/skills/frontend-design/SKILL.md` 复核键盘、中文换行、窄屏和焦点，不增加常驻面板。
 - 教学逻辑集中在 `agent/src/session.ts`。优先复用问题、摘要和教学风格。若需区分固定教学动作，最多增加一个可选枚举字段，由 `backend/app/runs.py` 校验，沿用 `agent/src/index.ts` 的 `Start` 传递，同步 OpenAPI 与前端声明。禁止靠解析任意中文问题决定权限。旧请求不受影响。新字段不承载源码或完整历史，不能授予执行、写盘或读取反馈权限。
 - 复用 `test/session.test.mjs`、`test/teaching-settings.test.mjs`、`test/test_runs.py`、`test/test_page_exercises.py` 和 `test/author_browser.mjs`。交付运行 `pnpm.cmd build`、上述 Node 单测及 pytest、工作台和 P21-C 浏览器回归。有契约改动时同步检查 OpenAPI、RunEvent 和 TypeScript 声明。使用临时库和随机端口，检查 360、390、1280、1440 px 与桌面 125% 缩放。
 - 每组记录提交、远端状态、实际命令、失败与恢复。用同一失败用例保留改前改后的问题、脱敏请求、导师回复和下一步操作，另附迁移题与复盘截图。区分离线模板、受控模型输入和真人学习效果。外部模型调用另行确认，未获授权前不测真实模型。独立复验后再请用户签核。

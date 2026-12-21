@@ -4972,6 +4972,40 @@ async function verifyP28(service) {
   await writeFile(join(screenshots, "restore-command.ps1"), restoreCommand);
   await shot("p32-restore-command");
 
+  // P35 H1: ZoneBundleImportPanel tabs keep inline-flex layout, pressed styling, and zero overflow at 1440/1280.
+  await button(page, "导入内容").click();
+  const importPanel = page.getByRole("region", { name: "导入专区包" });
+  await importPanel.waitFor();
+  const importTabs = importPanel.locator(".bundle-import-tabs");
+  const tabStyle = await importTabs.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const buttons = Array.from(el.querySelectorAll("button"));
+    const active = buttons.find((b) => b.getAttribute("aria-pressed") === "true");
+    const activeStyle = active ? getComputedStyle(active) : null;
+    return {
+      display: cs.display,
+      gap: cs.gap,
+      hasDeadClass: el.classList.contains("content-scope-toggle"),
+      buttonCount: buttons.length,
+      sameRow: buttons.length === 2 && Math.abs(buttons[0].getBoundingClientRect().top - buttons[1].getBoundingClientRect().top) <= 2,
+      activeFontWeight: activeStyle ? Number(activeStyle.fontWeight) : 0,
+    };
+  });
+  assert.ok(tabStyle.display === "flex" || tabStyle.display === "inline-flex", `Expected flex layout on .bundle-import-tabs, got ${tabStyle.display}`);
+  assert.equal(tabStyle.gap, "6px");
+  assert.equal(tabStyle.hasDeadClass, false);
+  assert.equal(tabStyle.buttonCount, 2);
+  assert.equal(tabStyle.sameRow, true);
+  assert.ok(tabStyle.activeFontWeight >= 600, `Expected pressed tab font-weight >= 600, got ${tabStyle.activeFontWeight}`);
+  await shot("p35-bundle-import-tabs-1440");
+  await button(importTabs, "粘贴 GitHub 链接").click();
+  assert.equal(await button(importTabs, "粘贴 GitHub 链接").getAttribute("aria-pressed"), "true");
+  assert.equal(await button(importTabs, "上传 .zip 专区包").getAttribute("aria-pressed"), "false");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot("p35-bundle-import-tabs-1280");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(importPanel, "收起").click();
+
   await verifyNativeZoom(page, service);
   await page.context().close();
   console.log("P28-A/B full browser E2E passed", service.base);
@@ -5838,6 +5872,60 @@ async function verifyP34A(service) {
   await answerInput.waitFor();
   await page.screenshot({ path: join(p34Dir, "p34a-answering-1440.png") });
 
+  // P35 H3: Reading selection quote & project file 「引用提问」 must warn cleanly without mutating self-check or normal Q&A
+  await answerInput.fill("自检期间草稿不应被引用操作清空");
+  await answerInput.blur();
+  await page.evaluate(() => {
+    const root = document.querySelector(".node-study-reading");
+    if (!root) throw new Error("Missing .node-study-reading");
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest("button, pre, code")) continue;
+      const text = (node.textContent ?? "").trim();
+      if (text.length >= 8) {
+        const range = new Range();
+        const start = node.textContent.indexOf(text);
+        range.setStart(node, start);
+        range.setEnd(node, Math.min(node.textContent.length, start + 12));
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return;
+      }
+    }
+    throw new Error("No selectable text in .node-study-reading");
+  });
+  const nodeQuotePopover = page.locator(".node-study-reading .reading-ask-popover");
+  await nodeQuotePopover.waitFor();
+  await nodeQuotePopover.click();
+  await nodeQuotePopover.waitFor({ state: "hidden" });
+  const selfCheckNotice = tutor.locator(".tutor-selfcheck-notice");
+  await selfCheckNotice.getByText(/当前处于知识点自检，请先退出自检后再引用正文提问/).waitFor();
+  assert.equal(await answerInput.inputValue(), "自检期间草稿不应被引用操作清空");
+  assert.equal(await answerInput.evaluate((el) => el === document.activeElement), false, "Blocked quote must not focus self-check textarea");
+  await button(selfCheckNotice, "关闭自检提示").click();
+  await selfCheckNotice.waitFor({ state: "hidden" });
+
+  // Project file 「引用提问」 during self-check warns locally and does NOT add to normal Q&A refs
+  const nodeDigestPanel = page.locator(".project-resources-area");
+  await button(nodeDigestPanel, "项目读码").click();
+  await button(nodeDigestPanel, "本机目录").click();
+  await nodeDigestPanel.getByLabel("本机只读目录路径").fill(resolve("test/fixtures/p4-course"));
+  await button(nodeDigestPanel, "确认读取").click();
+  await button(nodeDigestPanel, "使用此项目").waitFor();
+  await button(nodeDigestPanel, "使用此项目").click();
+  const digestDetails = nodeDigestPanel.locator(".project-digest-details");
+  await digestDetails.locator(":scope > summary").click();
+  await digestDetails.locator(".project-digest-ref-btn").first().click();
+  await nodeDigestPanel.getByRole("status").filter({ hasText: /当前处于知识点自检，请先退出自检后再引用资料提问/ }).waitFor();
+  assert.equal(await answerInput.inputValue(), "自检期间草稿不应被引用操作清空");
+  assert.equal(await answerInput.evaluate((el) => el === document.activeElement), false, "Blocked project file ref must not focus self-check textarea");
+  await button(nodeDigestPanel, "项目读码").click();
+
   // Failure retry keeps learner answer draft intact
   await page.route("**/api/runs", (route) => route.fulfill({
     status: 503,
@@ -5886,9 +5974,12 @@ async function verifyP34A(service) {
   await tutor.getByText("自检已讲解", { exact: true }).waitFor();
   await button(tutor, "再出一道").waitFor();
 
-  // Exit self-check -> normal Q&A returns, does NOT auto-resume on refresh
+  // Exit self-check -> normal Q&A returns, does NOT auto-resume on refresh, and H3 left normal Q&A refs/selection untouched
   await button(tutor, "退出自检").click();
   await tutor.getByLabel("导师问题").waitFor();
+  assert.equal(await tutor.locator(".tutor-selection-quote").count(), 0, "Blocked reading quote must not leak into normal Q&A");
+  const restoredSummary = (await tutor.locator(".tutor-attachments summary").textContent()) ?? "";
+  assert.equal(restoredSummary.includes("项引用"), false, `Blocked project ref must not add refs into normal Q&A, got: ${restoredSummary}`);
   await page.reload();
   await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
   await tutor.getByLabel("导师问题").waitFor();
@@ -5906,7 +5997,7 @@ async function verifyP34A(service) {
   await button(tutor, "返回提问").click();
   await verifyNativeZoom(page, service);
 
-  // 2. Custom zone with empty saved material -> prep guide -> 补充教材 -> save -> ask
+  // 2. P35 H4: Custom zone created out-of-band -> direct hash navigation works without manual reload
   const customZone = await page.evaluate(async () => {
     const csrf = sessionStorage.getItem("devlearn.csrf") || "";
     const res = await fetch("/api/zones", {
@@ -5918,10 +6009,13 @@ async function verifyP34A(service) {
     return res.json();
   });
   const customNodeId = customZone.nodes[0].id;
+  const customNodeTitle = customZone.nodes[0].title;
+  const customNodeHash = `#/zone/${customZone.packId}/node/${customZone.packId}/${customNodeId}`;
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto(`${service.base}/#/zone/${customZone.packId}/node/${customZone.packId}/${customNodeId}`);
-  await page.reload();
+  await page.goto(`${service.base}/${customNodeHash}`);
+  await page.getByRole("heading", { name: customNodeTitle, exact: true, level: 1 }).waitFor();
   await page.locator(".node-selfcheck-btn").waitFor();
+  assert.ok(page.url().includes(customNodeHash), `Expected hash to stay on ${customNodeHash}, got ${page.url()}`);
   const runsBeforeCustom = runPostCount;
   await button(page.locator(".node-study-actions"), "让导师考考我").click();
   const customPrep = tutor.locator(".tutor-selfcheck-card");
@@ -5981,11 +6075,13 @@ async function verifyP34A(service) {
   const askText3 = (await customAsk3Turn.locator(".tutor-response").textContent()) ?? "";
   assert.equal(new Set([askText1, askText2, askText3]).size, 3, "P34-R4 offline asks must rotate across 3 distinct templates");
 
-  // 4. P34-R1, P34-R2, P34-R3 (real local stub): mode switch expiry + draft preservation, insufficient UI, disabled textarea while submitting
+  // 4. P34-R1, P34-R2, P34-R3, P35 H2 & M1 (real local stub): mode switch expiry + draft preservation, M1 cancel label, insufficient UI, disabled call-mode & textarea while submitting, and in-flight material edit expiry
   const stubKey = "local-p34r-browser-stub-77ee";
   const stubRequests = [];
   const slowStarted = Promise.withResolvers();
   const slowGate = Promise.withResolvers();
+  const slowAskStarted = Promise.withResolvers();
+  const slowAskGate = Promise.withResolvers();
   const stub = await startOpenAIStubServer(stubKey, (_userText, body) => {
     const idx = stubRequests.length;
     stubRequests.push(JSON.stringify(body.messages ?? []));
@@ -5995,10 +6091,17 @@ async function verifyP34A(service) {
     if (idx === 1) {
       return { replyText: "【真实题1】如果布隆过滤器把不存在的键误判为存在，这次请求会怎么流转？" };
     }
-    slowStarted.resolve();
+    if (idx === 2) {
+      slowStarted.resolve();
+      return {
+        replyText: "依据成立：布隆过滤器存在假阳性，误判后会穿透到下一层存储核验。",
+        beforeFirst: slowGate,
+      };
+    }
+    slowAskStarted.resolve();
     return {
-      replyText: "依据成立：布隆过滤器存在假阳性，误判后会穿透到下一层存储核验。",
-      beforeFirst: slowGate,
+      replyText: "【真实题2】旧教材飞行期间生成的问题不应进入作答态。",
+      beforeFirst: slowAskGate,
     };
   });
 
@@ -6025,7 +6128,15 @@ async function verifyP34A(service) {
     await button(modeExpiredCard, "退出自检").waitFor();
     assert.equal(stubRequests.length, 0, "Switching mode must NOT send offline self-check to real stub");
 
-    // Clicking 重新出题 with preserved unsent draft prompts confirmation -> 确认换题 -> stub returns insufficient
+    // Clicking 重新出题 with preserved unsent draft prompts confirmation -> M1 cancel label is 「暂不换题」 -> 确认换题 -> stub returns insufficient
+    await button(modeExpiredCard, "重新出题").click();
+    await confirmBar.waitFor();
+    await button(confirmBar, "暂不换题").waitFor();
+    assert.equal(await confirmBar.getByRole("button", { name: "继续编辑", exact: true }).count(), 0, "M1 expired confirm must not show 继续编辑");
+    await button(confirmBar, "暂不换题").click();
+    await confirmBar.waitFor({ state: "hidden" });
+    await modeExpiredCard.waitFor();
+
     await button(modeExpiredCard, "重新出题").click();
     await confirmBar.waitFor();
     await button(confirmBar, "确认换题").click();
@@ -6059,14 +6170,37 @@ async function verifyP34A(service) {
     await button(tutor, "提交作答").click();
     await slowStarted.promise;
     assert.equal(await customAnswerInput.isDisabled(), true, "P34-R3 self-check textarea must be disabled while submitting");
+    assert.equal(await tutor.getByLabel("调用方式").isDisabled(), true, "P35 H2 call-mode select must be disabled while busy");
     slowGate.resolve();
     await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="answer"]').getByText("自定义模型 · 已完成", { exact: true }).waitFor();
     assert.equal(await customAnswerInput.isDisabled(), false, "Self-check textarea must re-enable after completion");
+    assert.equal(await tutor.getByLabel("调用方式").isDisabled(), false, "Call-mode select must re-enable after completion");
     assert.equal(await customAnswerInput.inputValue(), "");
+
+    // P35 H2: Saving material while a self-check ask is in flight must land directly in expired(material), NOT answering
+    await button(tutor, "再出一道").click();
+    await slowAskStarted.promise;
+    assert.equal(await tutor.getByLabel("调用方式").isDisabled(), true, "P35 H2 call-mode select must be disabled while asking");
+    await button(page.locator(".node-study-actions"), "编辑教材").click();
+    await page.getByLabel("知识点正文").fill("缓存穿透更新版：布隆过滤器在拦截不存在键后，还需配合短 TTL 空值缓存兜底误判与删除延迟。");
+    await button(page.locator(".node-study-actions"), "保存教材").click();
+    await page.locator(".node-study-notice").waitFor();
+    slowAskGate.resolve();
+    await tutor.locator('.tutor-turn[data-latest="true"][data-selfcheck="ask"]').getByText("自定义模型 · 已完成", { exact: true }).waitFor();
+    const raceExpiredArea = tutor.locator('.tutor-selfcheck-area[data-phase="expired"]');
+    await raceExpiredArea.waitFor();
+    await raceExpiredArea.getByText(/教材已更新，原自检题已过期/).waitFor();
+    assert.equal(await tutor.getByLabel("自检作答", { exact: true }).count(), 0, "P35 H2 in-flight material edit must NOT enter answering phase");
   } finally {
     slowGate.resolve();
+    slowAskGate.resolve();
     await stub.close();
   }
+
+  // P35 H4 negative path: truly nonexistent zone hash refreshes at most once and falls back cleanly to default course
+  await page.goto(`${service.base}/#/zone/p35-nonexistent-zone/node/p35-nonexistent-zone/missing-node`);
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+  assert.ok(page.url().includes("#/zone/agent-development/course/"), `Expected fallback to default course, got ${page.url()}`);
 
   await page.context().close();
   console.log("P34-A + P34-R1/R2/R3/R4 built-in & custom zone self-check lifecycle, isolation, insufficient basis, draft guard, no-repeat & 125% zoom passed");

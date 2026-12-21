@@ -94,7 +94,7 @@ try {
   const lesson = page.getByRole("main");
   await page.getByRole("heading", { name: "消息与单次调用" }).waitFor();
   await messages.waitFor();
-  await page.getByRole("heading", { name: "分级提示" }).waitFor();
+  await page.locator(".progressive-hints > summary").filter({ hasText: /^分级提示/ }).waitFor();
   await page.screenshot({ path: join(dir, "p1-messages.png") });
   assert.equal(await page.getByRole("slider").count(), 0);
   const railSplitter = page.getByRole("separator", { name: "调整导航栏宽度" });
@@ -134,16 +134,18 @@ try {
   await page.route(progressPath, unavailable);
   await complete.click();
   await lesson.getByRole("alert").getByText(/进度保存失败/).waitFor();
-  assert.equal(await lesson.getByRole("button", { name: "已完成" }).count(), 0);
+  assert.equal(await lesson.locator(".lesson-completed:visible").count(), 0);
   await page.screenshot({ path: join(dir, "p1-progress-error.png") });
   await page.unroute(progressPath, unavailable);
   await complete.click();
-  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  await lesson.locator(".lesson-completed:visible").waitFor();
+  await lesson.getByRole("button", { name: "取消完成" }).waitFor();
   await ask("完成后的追问");
   await page.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
   await page.reload();
   await loop.click();
-  await lesson.getByRole("button", { name: "已完成" }).waitFor();
+  await lesson.locator(".lesson-completed:visible").waitFor();
+  await lesson.getByRole("button", { name: "取消完成" }).waitFor();
   assert.equal(await page.getByLabel("当前练习目录").count(), 0);
   const isolatedB = await page.evaluate(async () =>
     (await fetch("/api/projects/mini-agent?workspace=practice-b")).json(),

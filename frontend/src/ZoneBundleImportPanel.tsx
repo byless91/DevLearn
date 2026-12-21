@@ -233,7 +233,7 @@ export function ZoneBundleImportPanel({
         <button type="button" disabled={busy} onClick={handleClosePanel}>收起</button>
       </div>
 
-      <div className="content-scope-toggle bundle-import-tabs" role="group" aria-label="专区包导入方式">
+      <div className="bundle-import-tabs" role="group" aria-label="专区包导入方式">
         <button
           type="button"
           aria-pressed={sourceTab === "zip"}
