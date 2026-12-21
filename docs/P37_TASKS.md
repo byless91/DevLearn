@@ -174,3 +174,4 @@
 
 - `2026-12-21` · 主代理完成冷启动源码核查（确认 `Workspace.tsx` 课程缓存与微课教材双根因），用户选定选项 A，起草本任务书（状态：`方案待批准`）。待用户审阅确认具体方案后，按 `P37-0 → P37-A → P37-B → P37-C` 分批派发子代理实施并逐批独立复验。
 - `2026-12-21` · 用户明确批准 P37 实施（`已批准实施`）。按规划先独立实施并复验 `P37-0`，再依次推进 `P37-A`、`P37-B`、`P37-C`。
+- `2026-12-21` · **P37-0 独立复验通过（`R1`–`R2`）**：主代理独立审查 `ZoneBundleImportPanel.tsx` / `LocalContent.tsx` / `Workspace.tsx` / `CONTENT_AUTHORING.md` / `author_browser.mjs`，确认已根治 `views` 缓存失效、旧 `linkVersion` 残留、`nodeStudy` 刷新分支丢弃新 `material` 与迟到请求覆盖；独立运行 `pnpm.cmd build`、`openapi-typescript --check`、60/60 Node 单测及串行 Edge `--p37-0` 全部通过（同版本/升版本升级、取消、500 失败、迟到旧请求拦截、微课教材更新与第 1 章进度/私人笔记保留均核对通过），独立提交后进入 `P37-A`。

@@ -3,13 +3,14 @@ import { api, apiUploadBinary, errorMessage } from "./api";
 import type { components } from "./schema";
 
 type BundlePreview = components["schemas"]["ZoneBundlePreview"];
-type BundleInstalled = components["schemas"]["ZoneBundleInstalled"];
+export type BundleInstalled = components["schemas"]["ZoneBundleInstalled"];
 type BundleConfirmRequest = components["schemas"]["ZoneBundleConfirmRequest"];
 
 const MAX_ZIP_BYTES = 2 * 1024 * 1024;
 
 export interface ZoneBundleImportPanelProps {
   update: () => Promise<void>;
+  onInstalled?: (installed: BundleInstalled) => Promise<void> | void;
   openGraph: (zoneId: string) => void;
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -17,6 +18,7 @@ export interface ZoneBundleImportPanelProps {
 
 export function ZoneBundleImportPanel({
   update,
+  onInstalled,
   openGraph,
   onClose,
   onBusyChange,
@@ -172,7 +174,11 @@ export function ZoneBundleImportPanel({
       const result: BundleInstalled = await api("/zones/bundles/confirm", payload);
       activeTokenRef.current = null;
       setPreview(null);
-      await update();
+      if (onInstalled) {
+        await onInstalled(result);
+      } else {
+        await update();
+      }
       setInstalled(result);
       setGithubUrl("");
       setSelectedFileName("");

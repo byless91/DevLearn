@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -6385,10 +6385,312 @@ async function verifyP34B(service) {
   }
 }
 
+async function verifyP37_0(service) {
+  const p37Dir = resolve("test-results", "p37-0");
+  await mkdir(p37Dir, { recursive: true });
+  const bundleWorkDir = await mkdtemp(join(tmpdir(), "devlearn-p37-0-"));
+  const runZonePack = async (...args) => {
+    const child = spawn(resolve("backend/.venv/Scripts/python.exe"), ["scripts/zone_pack.py", ...args], {
+      env: { ...process.env, PYTHONUTF8: "1" },
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, `zone_pack.py ${args.join(" ")} failed (exit ${code}): ${stderr}`);
+  };
+
+  const page = await pair(service, true);
+  page.setDefaultTimeout(15000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  const uploadBundlePreview = async (zipPath) => {
+    const importPanel = page.locator(".bundle-import-panel");
+    if (!(await importPanel.isVisible())) {
+      const importBtn = button(page, "导入内容");
+      if ((await importBtn.getAttribute("aria-expanded")) !== "true") {
+        await importBtn.click();
+      }
+      await importPanel.waitFor();
+    }
+    await importPanel.locator('input[type="file"]').setInputFiles(zipPath);
+    const previewCard = page.locator(".bundle-import-preview");
+    await previewCard.waitFor();
+    return previewCard;
+  };
+
+  const selectUpgradeWithReplace = async (previewCard) => {
+    await previewCard.getByLabel("作为教材导入正文和链接").check();
+    await previewCard.getByLabel("覆盖升级（保留已有章节进度与个人标签）").check();
+    await previewCard.getByLabel("用包内正文和参考资料替换上述本地教材，保留我的笔记").check();
+  };
+
+  const openRequestLineNode = async () => {
+    await button(page, "01　先找方法和目标").click();
+    await page.getByRole("heading", { name: "先找方法和目标", exact: true }).waitFor();
+    await button(page, "知识：请求行").click();
+    const quickCard = page.getByRole("dialog", { name: "知识点速览：请求行" });
+    await quickCard.waitFor();
+    await button(quickCard, "打开完整微课").click();
+    await page.getByRole("region", { name: "知识点学习：请求行" }).waitFor();
+  };
+
+  const openHttpChapter2 = async () => {
+    const ch2Btn = button(page, "02　用状态码决定下一步");
+    await ch2Btn.waitFor();
+    await ch2Btn.click();
+    await page.getByRole("heading", { name: "用状态码决定下一步", exact: true }).waitFor();
+  };
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 1. Build v1.0.0, v1.0.1 (course version unchanged), and v1.0.2 (course version bumped) via scripts/zone_pack.py.
+    const srcDir = join(bundleWorkDir, "http-workshop");
+    const zipV100 = join(bundleWorkDir, "http-v1.0.0.devlearn-zone.zip");
+    const zipV101 = join(bundleWorkDir, "http-v1.0.1.devlearn-zone.zip");
+    const zipV102 = join(bundleWorkDir, "http-v1.0.2.devlearn-zone.zip");
+    await runZonePack("init", srcDir);
+    await runZonePack("build", srcDir, zipV100);
+
+    const bundleJsonPath = join(srcDir, "bundle.json");
+    const courseManifestPath = join(srcDir, "courses", "read-http-request", "manifest.json");
+    const chapter2Path = join(srcDir, "courses", "read-http-request", "lessons", "read-status.md");
+    const nodeMaterialPath = join(srcDir, "zone", "nodes", "request-line.md");
+
+    // v1.0.1: bump zone version to 1.0.1, keep course version at 1.0.0, revise chapter 2 + node material.
+    const bundleV101 = JSON.parse(await readFile(bundleJsonPath, "utf8"));
+    bundleV101.version = "1.0.1";
+    await writeFile(bundleJsonPath, JSON.stringify(bundleV101, null, 2) + "\n", "utf8");
+    const originalCh2 = await readFile(chapter2Path, "utf8");
+    await writeFile(
+      chapter2Path,
+      originalCh2 + "\n若预期路径是 /guides，先对照请求中的 /guide（同版本正文修订-P37-0）。\n",
+      "utf8",
+    );
+    const originalNodeMaterial = await readFile(nodeMaterialPath, "utf8");
+    await writeFile(
+      nodeMaterialPath,
+      originalNodeMaterial + "\n微课补充要点：先看方法再看请求目标与 Host（微课修订版-101）。\n",
+      "utf8",
+    );
+    await runZonePack("build", srcDir, zipV101);
+
+    // v1.0.2: bump both zone version and course version to 1.0.2, revise chapter 2 + node material again.
+    const bundleV102 = JSON.parse(await readFile(bundleJsonPath, "utf8"));
+    bundleV102.version = "1.0.2";
+    await writeFile(bundleJsonPath, JSON.stringify(bundleV102, null, 2) + "\n", "utf8");
+    const courseV102 = JSON.parse(await readFile(courseManifestPath, "utf8"));
+    courseV102.version = "1.0.2";
+    await writeFile(courseManifestPath, JSON.stringify(courseV102, null, 2) + "\n", "utf8");
+    await writeFile(
+      chapter2Path,
+      originalCh2 + "\n若预期路径是 /guides，先对照请求中的 /guide（升版本正文修订-P37-0）。\n",
+      "utf8",
+    );
+    await writeFile(
+      nodeMaterialPath,
+      originalNodeMaterial + "\n微课补充要点：先看方法再看请求目标与 Host（微课修订版-102）。\n",
+      "utf8",
+    );
+    await runZonePack("build", srcDir, zipV102);
+
+    // 2. Import v1.0.0 with materials.
+    const previewV100 = await uploadBundlePreview(zipV100);
+    await previewV100.getByLabel("作为教材导入正文和链接").check();
+    await button(previewV100, "确认导入专区").click();
+    await page.locator(".bundle-import-success").filter({ hasText: /专区已导入/ }).waitFor();
+
+    // Open zone graph -> content -> start HTTP course in the same browser window.
+    await button(page, "立即进入图谱").click();
+    await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+    await button(page, "课程与内容").click();
+    const httpCourseRow = (await openContentTask(page, "我的课程"))
+      .locator(".course-row")
+      .filter({ hasText: "如何读懂一次 HTTP 请求" });
+    await learningAction(httpCourseRow).click();
+
+    // Complete chapter 1 and verify chapter 2 original body.
+    await page.getByRole("heading", { name: "先找方法和目标", exact: true }).waitFor();
+    await button(page, "标记完成").click();
+    await page.locator(".lesson-completed:visible").waitFor();
+    await openHttpChapter2();
+    await page.locator(".lesson-guide").getByText(/先抄下原请求的主机和目标/).waitFor();
+    assert.equal(await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).count(), 0);
+
+    // Open node "请求行", verify original material, write and save a personal note.
+    await openRequestLineNode();
+    const nodeRegion = page.getByRole("region", { name: "知识点学习：请求行" });
+    await nodeRegion.getByText(/请求行的三个位置/).waitFor();
+    assert.equal(await nodeRegion.getByText(/微课修订版-101/).count(), 0);
+    await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await button(nodeRegion, "编辑笔记").click();
+    await nodeRegion.getByLabel("笔记正文").fill("我的私人笔记：P37-0 必须保留");
+    await button(nodeRegion, "保存笔记").click();
+    await nodeRegion.getByText("笔记已保存。", { exact: true }).waitFor();
+    await nodeRegion.getByRole("tab", { name: "教材", exact: true }).click();
+    await nodeRegion.getByText(/请求行的三个位置/).waitFor();
+
+    // Return to course chapter 2.
+    await button(page, "学习").click();
+    await openHttpChapter2();
+
+    // 3. R2: Preview upgrade v1.0.1 and CANCEL -> old body, old material, progress & note remain unchanged.
+    await button(page, "课程与内容").click();
+    const cancelPreview = await uploadBundlePreview(zipV101);
+    await selectUpgradeWithReplace(cancelPreview);
+    await button(cancelPreview, "取消").click();
+    await cancelPreview.waitFor({ state: "hidden" });
+
+    await button(page, "返回学习位置").click();
+    await page.getByRole("heading", { name: "用状态码决定下一步", exact: true }).waitFor();
+    await page.locator(".lesson-guide").getByText(/先抄下原请求的主机和目标/).waitFor();
+    assert.equal(await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).count(), 0);
+    assert.equal(await button(page, "01　先找方法和目标").getAttribute("aria-description"), "已完成");
+
+    await openRequestLineNode();
+    await nodeRegion.getByText(/请求行的三个位置/).waitFor();
+    assert.equal(await nodeRegion.getByText(/微课修订版-101/).count(), 0);
+    await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await nodeRegion.getByText("我的私人笔记：P37-0 必须保留").waitFor();
+
+    // 4. R2: Preview upgrade v1.0.1 and simulate confirm failure -> no cache corruption or stale overwrite.
+    await button(page, "学习").click();
+    await openHttpChapter2();
+    await button(page, "课程与内容").click();
+    const failPreview = await uploadBundlePreview(zipV101);
+    await selectUpgradeWithReplace(failPreview);
+    await page.route("**/api/zones/bundles/confirm", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "模拟升级写入失败" }),
+      });
+    }, { times: 1 });
+    await button(failPreview, "确认导入专区").click();
+    await page.locator(".bundle-import-error").filter({ hasText: /模拟升级写入失败/ }).waitFor();
+    await button(failPreview, "取消").click();
+    await failPreview.waitFor({ state: "hidden" });
+
+    await button(page, "返回学习位置").click();
+    await page.getByRole("heading", { name: "用状态码决定下一步", exact: true }).waitFor();
+    assert.equal(await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).count(), 0);
+
+    // 5. R1 (course version unchanged 1.0.0 -> 1.0.0, bundle v1.0.1): upgrade & replace material WITHOUT page reload.
+    await button(page, "课程与内容").click();
+    const upgradeV101Preview = await uploadBundlePreview(zipV101);
+    await selectUpgradeWithReplace(upgradeV101Preview);
+    await button(upgradeV101Preview, "确认导入专区").click();
+    await page.locator(".bundle-import-success").filter({ hasText: /专区已升级/ }).waitFor();
+
+    await button(page, "返回学习位置").click();
+    await page.getByRole("heading", { name: "用状态码决定下一步", exact: true }).waitFor();
+    await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).waitFor();
+    assert.equal(await button(page, "01　先找方法和目标").getAttribute("aria-description"), "已完成");
+
+    await openRequestLineNode();
+    await nodeRegion.getByText(/微课修订版-101/).waitFor();
+    await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await nodeRegion.getByText("我的私人笔记：P37-0 必须保留").waitFor();
+    await nodeRegion.getByRole("tab", { name: "教材", exact: true }).click();
+
+    // 6. R1 + R2 (course version bumped 1.0.0 -> 1.0.2, bundle v1.0.2) + late /api/projects/... response race.
+    // Switch briefly to built-in zone, then intercept the first /api/projects/read-http-request fetch so it holds v1.0.1.
+    const zoneSelect = page.getByLabel("切换学习专区");
+    await zoneSelect.selectOption("agent-development");
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+
+    let staleCapturedResolve;
+    const staleCaptured = new Promise((resolveDone) => { staleCapturedResolve = resolveDone; });
+    let releaseStaleResolve;
+    const releaseStale = new Promise((resolveDone) => { releaseStaleResolve = resolveDone; });
+    let staleDeliveredResolve;
+    const staleDelivered = new Promise((resolveDone) => { staleDeliveredResolve = resolveDone; });
+    let interceptedOnce = false;
+
+    const projectRouteHandler = async (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== "GET" || url.pathname !== "/api/projects/read-http-request") {
+        await route.continue();
+        return;
+      }
+      if (!interceptedOnce) {
+        interceptedOnce = true;
+        const response = await route.fetch();
+        const body = await response.text();
+        assert.ok(body.includes("同版本正文修订-P37-0"), "Captured stale response must contain pre-upgrade v1.0.1 text");
+        staleCapturedResolve();
+        await releaseStale;
+        await route.fulfill({ response, body });
+        staleDeliveredResolve();
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/projects/read-http-request*", projectRouteHandler);
+
+    try {
+      // Switching back to http-workshop triggers GET /api/projects/read-http-request (held with old v1.0.1 payload).
+      await zoneSelect.selectOption("http-workshop");
+      await staleCaptured;
+
+      // Upgrade to v1.0.2 while the old v1.0.1 request is still in flight.
+      await button(page, "课程与内容").click();
+      const upgradeV102Preview = await uploadBundlePreview(zipV102);
+      await selectUpgradeWithReplace(upgradeV102Preview);
+      await button(upgradeV102Preview, "确认导入专区").click();
+      await page.locator(".bundle-import-success").filter({ hasText: /专区已升级/ }).waitFor();
+
+      await button(page, "返回学习位置").click();
+      await openHttpChapter2();
+      await page.locator(".lesson-guide").getByText(/升版本正文修订-P37-0/).waitFor();
+      assert.equal(await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).count(), 0);
+      assert.equal(await button(page, "01　先找方法和目标").getAttribute("aria-description"), "已完成");
+
+      // Release the delayed old v1.0.1 response and verify it does NOT overwrite the upgraded v1.0.2 body.
+      releaseStaleResolve();
+      await staleDelivered;
+      await sleep(300);
+      await page.locator(".lesson-guide").getByText(/升版本正文修订-P37-0/).waitFor();
+      assert.equal(await page.locator(".lesson-guide").getByText(/同版本正文修订-P37-0/).count(), 0);
+      assert.equal(await button(page, "01　先找方法和目标").getAttribute("aria-description"), "已完成");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: join(p37Dir, "upgraded-course-1440.png") });
+
+      // Open node "请求行" WITHOUT page reload -> verify v1.0.2 material + preserved personal note.
+      await openRequestLineNode();
+      await nodeRegion.getByText(/微课修订版-102/).waitFor();
+      assert.equal(await nodeRegion.getByText(/微课修订版-101/).count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: join(p37Dir, "upgraded-node-material-1440.png") });
+
+      await nodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+      await nodeRegion.getByText("我的私人笔记：P37-0 必须保留").waitFor();
+      await page.screenshot({ path: join(p37Dir, "upgraded-node-notes-1440.png") });
+
+      // Verify built-in Mini Agent course was not broken by targeted cache invalidation.
+      await zoneSelect.selectOption("agent-development");
+      await page.getByRole("heading", { name: "消息与单次调用", exact: true }).waitFor();
+    } finally {
+      releaseStaleResolve();
+      await page.unroute("**/api/projects/read-http-request*", projectRouteHandler);
+    }
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+    console.log("P37-0 bundle upgrade instant course & node material sync (R1 + R2) passed", service.base);
+  } finally {
+    await page.context().close();
+    await rm(bundleWorkDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p34-b")) await verifyP34B(service);
+  if (process.argv.includes("--p37-0")) await verifyP37_0(service);
+  else if (process.argv.includes("--p34-b")) await verifyP34B(service);
   else if (process.argv.includes("--p34-a")) await verifyP34A(service);
   else if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);
   else if (process.argv.includes("--p33") || process.argv.includes("--p33-before")) await verifyP33(service);

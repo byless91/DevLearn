@@ -6,6 +6,7 @@ import { Tutor, type ProjectFileAttachResult, type TutorControls } from "./Tutor
 import type { SaveNoteTarget, TutorReferenceOption } from "./TutorThread";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { ZoneBundleExportDialog } from "./ZoneBundleExportDialog";
+import type { BundleInstalled } from "./ZoneBundleImportPanel";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
 import { NodeStudyMain, NodeStudyRail, type FocusNotesRequest, type NodeStudyData } from "./NodeStudy";
@@ -190,6 +191,8 @@ export function Workspace() {
   const [project, setProject] = useState(
     () => (route.kind === "course" ? route.project : (initialZone === defaultZone ? builtin : "")),
   );
+  const projectRef = useRef(project);
+  projectRef.current = project;
   const [projectDigest, setProjectDigest] = useState<ProjectDigest | null>(null);
   const [fullProjectDigestByScope, setFullProjectDigestByScope] = useState<Record<string, string>>({});
   const [linkVersion, setLinkVersion] = useState<string>();
@@ -256,6 +259,7 @@ export function Workspace() {
   const nodeStudyCurrent = useRef(nodeStudy);
   nodeStudyCurrent.current = nodeStudy;
   const previousNodeStudyRetry = useRef(nodeStudyRetry);
+  const nodeStudyLoadSeqRef = useRef(0);
   const [focusNotesRequest, setFocusNotesRequest] = useState<FocusNotesRequest | null>(null);
   const focusNotesTickRef = useRef(0);
   const [editMaterialRequest, setEditMaterialRequest] = useState<FocusNotesRequest | null>(null);
@@ -275,6 +279,7 @@ export function Workspace() {
   const [views, setViews] = useState<Partial<Record<WorkspaceId, Course>>>({});
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
+  const courseLoadSeqRef = useRef(0);
   const [completion, setCompletion] = useState<Record<string, { busy: boolean; error: string }>>({});
   const pendingCompletion = useRef(new Set<string>());
   const progressClock = useRef(0);
@@ -482,6 +487,73 @@ export function Workspace() {
     setZones(nextZones);
     setContentError("");
     setGraphRetry((value) => value + 1);
+  }
+
+  async function refreshAfterInstall(target: { zoneId?: string; courseIds?: readonly string[] }) {
+    const affectedCourses = target.courseIds
+      ? Array.from(new Set(target.courseIds.filter(Boolean)))
+      : [];
+    const affectedSet = new Set(affectedCourses);
+    const zoneId = target.zoneId;
+
+    if (affectedSet.size > 0) {
+      setViews((previous) => {
+        let changed = false;
+        const next = { ...previous };
+        for (const key of Object.keys(next)) {
+          const slash = key.indexOf("/");
+          const owner = slash >= 0 ? key.slice(0, slash) : key;
+          if (affectedSet.has(owner)) {
+            delete next[key];
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+      if (projectRef.current && affectedSet.has(projectRef.current)) {
+        courseLoadSeqRef.current += 1;
+        setLinkVersion(undefined);
+      }
+    }
+    if (zoneId && nodeStudyCurrent.current?.packId === zoneId) {
+      nodeStudyLoadSeqRef.current += 1;
+    }
+
+    const triggerReloads = () => {
+      if (affectedSet.size > 0 && projectRef.current && affectedSet.has(projectRef.current)) {
+        setRetry((value) => value + 1);
+      }
+      const liveNodePackId = routeRef.current.kind === "node" ? routeRef.current.packId : "";
+      if (zoneId && (liveNodePackId === zoneId || nodeStudyCurrent.current?.packId === zoneId)) {
+        setNodeStudyRetry((value) => value + 1);
+      }
+    };
+
+    try {
+      const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
+      setPacks(nextPacks);
+      setZones(nextZones);
+      setContentError("");
+      setGraphRetry((value) => value + 1);
+      triggerReloads();
+    } catch (error) {
+      triggerReloads();
+      throw error;
+    }
+  }
+
+  async function handleBundleInstalled(installed: BundleInstalled) {
+    await refreshAfterInstall({
+      zoneId: installed.zoneId,
+      courseIds: installed.courseIds,
+    });
+  }
+
+  async function handlePackInstalled(pack: Pack) {
+    await refreshAfterInstall({
+      zoneId: pack.kind === "knowledge" ? pack.id : undefined,
+      courseIds: pack.kind === "project" ? [pack.id] : undefined,
+    });
   }
 
   useEffect(() => {
@@ -1040,11 +1112,13 @@ export function Workspace() {
     const retryUnchanged = previousNodeStudyRetry.current === nodeStudyRetry;
     previousNodeStudyRetry.current = nodeStudyRetry;
     if (!nodeStudyPackId || !nodeStudyNodeId) {
+      nodeStudyLoadSeqRef.current += 1;
       setNodeStudy(null);
       setNodeStudyError("");
       setNodeStudyLoading(false);
       return;
     }
+    const requestSeq = ++nodeStudyLoadSeqRef.current;
     let active = true;
     const current = nodeStudyCurrent.current;
     const refreshEvidence = retryUnchanged && current?.packId === nodeStudyPackId && current.nodeId === nodeStudyNodeId;
@@ -1054,20 +1128,20 @@ export function Workspace() {
     }
     void api(`/knowledge/nodes/${nodeStudyPackId}/${nodeStudyNodeId}`)
       .then((loaded: NodeStudyData) => {
-        if (!active) return;
+        if (!active || nodeStudyLoadSeqRef.current !== requestSeq) return;
         // A delayed chapter write only refreshes evidence on an already open node.
         setNodeStudy(previous => refreshEvidence && previous?.packId === loaded.packId && previous.nodeId === loaded.nodeId
           ? { ...previous, lessons: loaded.lessons }
           : loaded);
       })
       .catch((error: Error) => {
-        if (active && !refreshEvidence) {
+        if (active && nodeStudyLoadSeqRef.current === requestSeq && !refreshEvidence) {
           setNodeStudy(null);
           setNodeStudyError(error.message);
         }
       })
       .finally(() => {
-        if (active) setNodeStudyLoading(false);
+        if (active && nodeStudyLoadSeqRef.current === requestSeq) setNodeStudyLoading(false);
       });
     return () => { active = false; };
   }, [nodeStudyPackId, nodeStudyNodeId, nodeStudyRetry, graphRetry]);
@@ -1406,15 +1480,17 @@ export function Workspace() {
 
   useEffect(() => {
     if (!project || waitForStoredCourse) {
+      courseLoadSeqRef.current += 1;
       setLoadError("");
       return;
     }
+    const requestSeq = ++courseLoadSeqRef.current;
     let current = true;
     setLoadError("");
     const readStarted = progressClock.current;
     void api("/projects/" + project + "?workspace=" + workspace + (linkVersion ? "&version=" + linkVersion : ""))
       .then((loaded: Course) => {
-        if (!current) return;
+        if (!current || courseLoadSeqRef.current !== requestSeq) return;
         setViews((previous) => {
           const last = previous[viewKey];
           const progress = { ...loaded.progress };
@@ -1432,7 +1508,7 @@ export function Workspace() {
           routeRef.current.kind === "course" && routeRef.current.step
             ? routeRef.current.step
             : stepRef.current;
-        if (!loaded.lessons.some((lesson) => lesson.id === activeStep)) {
+        if (loaded.lessons.length > 0 && !loaded.lessons.some((lesson) => lesson.id === activeStep)) {
           const firstStep = loaded.lessons[0].id;
           setStep(firstStep);
           if (routeRef.current.kind === "course" && routeRef.current.project === loaded.id) {
@@ -1441,10 +1517,20 @@ export function Workspace() {
         }
       })
       .catch((error: Error) => {
-        if (current) setLoadError(error.message);
+        if (current && courseLoadSeqRef.current === requestSeq) setLoadError(error.message);
       });
     return () => { current = false; };
   }, [project, workspace, viewKey, linkVersion, retry, navigate, waitForStoredCourse]);
+
+  useEffect(() => {
+    if (!course || course.lessons.length === 0) return;
+    if (course.lessons.some((lesson) => lesson.id === step)) return;
+    const firstStep = course.lessons[0].id;
+    setStep(firstStep);
+    if (routeRef.current.kind === "course" && routeRef.current.project === course.id) {
+      navigate({ ...routeRef.current, step: firstStep }, { replace: true });
+    }
+  }, [course, step, navigate]);
 
   function handleRemovedProject(removedId: string) {
     positions.current.delete(removedId);
@@ -2197,6 +2283,8 @@ export function Workspace() {
             zones={zones}
             activeZone={activeZone}
             update={refreshPacks}
+            onBundleInstalled={handleBundleInstalled}
+            onPackInstalled={handlePackInstalled}
             courseProgress={courseProgress}
             openProject={(id) => openProject(id)}
             openGraph={(id) => showGraph(undefined, id)}

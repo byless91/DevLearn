@@ -123,7 +123,7 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ./http-workshop ./ht
 | `courses/<id>/manifest.json` | 保留课程与章节 ID，更新课程信息、章标题、章文件、知识点关联和题目。`knowledgePack` 填专区 ID。 |
 | `courses/<id>/lessons/`、`starter/` | 只放清单中声明的章正文和原稿。样例的第二章为 `lessons/read-status.md`。 |
 
-同 ID 再交付时，在 `bundle.json` 提高专区版本（例如 `1.0.1`），修改第二章，在该课清单提高课程自己的 `version`，保留课程 ID 与未改章节 ID。另存成新 ZIP，在预览中选择「覆盖升级」。导入后若在同一浏览器窗口看过旧课，刷新该学习页面再核对新正文和进度。预览取消后原版本仍可继续学习。
+同 ID 再交付时，在 `bundle.json` 提高专区版本（例如 `1.0.1`），修改第二章，在该课清单提高课程自己的 `version`，保留课程 ID 与未改章节 ID。另存成新 ZIP，在预览中选择「覆盖升级」。确认升级后，在同一浏览器窗口重新进入即可看到新正文，原已完成进度与私人笔记保留；预览取消后原版本仍可继续学习。
 
 另做独立内容时，换成自己的标识。新专区用新的 `bundleId`、`zoneId`，让配套课程的 `knowledgePack` 指向新专区。新课程用新的课程目录名和清单 `id`。如果是为了保留独立副本供对照，也可在导入同 ID 包时选「另存为新专区副本」，由 DevLearn 分配新 ID。
 

@@ -3,7 +3,7 @@ import { ActionMenu, useDesktop } from "./ActionMenu";
 import { api, apiBlob, errorMessage } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
-import { ZoneBundleImportPanel } from "./ZoneBundleImportPanel";
+import { ZoneBundleImportPanel, type BundleInstalled } from "./ZoneBundleImportPanel";
 
 export type Pack = components["schemas"]["PackInfo"];
 export type ZoneSummary = components["schemas"]["ZoneSummary"];
@@ -23,6 +23,8 @@ export function LocalContent({
   zones,
   activeZone,
   update,
+  onBundleInstalled,
+  onPackInstalled,
   courseProgress,
   openProject,
   openGraph,
@@ -39,6 +41,8 @@ export function LocalContent({
   zones: ZoneSummary[];
   activeZone: string;
   update: () => Promise<void>;
+  onBundleInstalled?: (installed: BundleInstalled) => Promise<void>;
+  onPackInstalled?: (pack: Pack) => Promise<void>;
   courseProgress: (pack: Pack) => { completed: number; total: number; started: boolean } | undefined;
   openProject: (id: string) => void;
   openGraph: (id: string) => void;
@@ -228,12 +232,18 @@ export function LocalContent({
       if (action === "preview") setPreview(await api("/packs/preview", { root, kind }));
       else if (action === "bundled") setPreview(await api("/packs/preview", { bundled: traceCourse }));
       else if (preview) {
-        await api("/packs/" + action, { token: preview.token });
         if (action === "confirm") {
-          await update();
-          setNotice("已安装 " + preview.pack.title);
+          const installed: Pack = await api("/packs/confirm", { token: preview.token });
+          if (onPackInstalled) {
+            await onPackInstalled(installed);
+          } else {
+            await update();
+          }
+          setNotice("已安装 " + installed.title);
           setRoot("");
-          if (preview.pack.id === traceCourse) openProject(traceCourse);
+          if (installed.id === traceCourse) openProject(traceCourse);
+        } else {
+          await api("/packs/" + action, { token: preview.token });
         }
         setPreview(undefined);
       }
@@ -383,6 +393,7 @@ export function LocalContent({
       {importSource === "bundle" && (
         <ZoneBundleImportPanel
           update={update}
+          onInstalled={onBundleInstalled}
           openGraph={openGraph}
           onClose={closeImport}
           onBusyChange={setBundleImportBusy}
