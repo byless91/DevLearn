@@ -37,6 +37,7 @@ export interface SplitDraft {
   hasPreamble: boolean;
   preambleMode: PreambleMode;
   preambleTruncatedChars: number;
+  preambleHostKey?: string;
 }
 
 export type SplitIssueCode =
@@ -298,6 +299,7 @@ export function buildSplitDraft(
     hasPreamble: true,
     preambleMode: "merge_first",
     preambleTruncatedChars: 0,
+    preambleHostKey: chapters[0]?.key,
   };
 }
 
@@ -352,17 +354,21 @@ export function planPreambleModeSwitch(
       chapters = [...chapters.slice(0, idx), ...chapters.slice(idx + 1)];
     }
   } else if (current.preambleMode === "merge_first") {
-    const idx = chapters.findIndex((chapter) => chapter.key === "ch-1");
+    const hostKey = current.preambleHostKey ?? "ch-1";
+    const idx = chapters.findIndex((chapter) => chapter.key === hostKey);
     if (idx !== -1) {
-      const first = chapters[idx];
-      const originalFirstBody = parsed.sections[0]?.markdown ?? "";
-      const stripped = stripUnmodifiedPreamblePrefix(first.markdown, parsed.preamble, originalFirstBody);
+      const host = chapters[idx];
+      const sectionMatch = /^ch-(\d+)$/.exec(host.key);
+      const originalHostBody = sectionMatch
+        ? (parsed.sections[Number(sectionMatch[1]) - 1]?.markdown ?? "")
+        : "";
+      const stripped = stripUnmodifiedPreamblePrefix(host.markdown, parsed.preamble, originalHostBody);
       if (stripped.matched) {
-        chapters[idx] = { ...first, markdown: stripped.stripped };
+        chapters[idx] = { ...host, markdown: stripped.stripped };
       } else {
         needsConfirm = true;
-        impactMessage = "第 1 章开头的导语内容已被修改，切换后将重置第 1 章正文以拆分导语（第 1 章标题及其他章节的编辑、合并与删除会保留）。确定切换吗？";
-        chapters[idx] = { ...first, markdown: originalFirstBody };
+        impactMessage = `第 ${idx + 1} 章开头的导语内容已被修改，切换后将重置该章正文以拆分导语（该章标题及其他章节的编辑、合并与删除会保留）。确定切换吗？`;
+        chapters[idx] = { ...host, markdown: originalHostBody };
       }
     }
   } else if (current.preambleMode === "as_objective") {
@@ -376,6 +382,7 @@ export function planPreambleModeSwitch(
     objective = "";
   }
 
+  let nextPreambleHostKey: string | undefined;
   if (nextMode === "as_chapter") {
     chapters = [
       {
@@ -389,11 +396,13 @@ export function planPreambleModeSwitch(
   } else if (nextMode === "merge_first") {
     if (chapters.length > 0) {
       const first = chapters[0];
+      nextPreambleHostKey = first.key;
       chapters[0] = {
         ...first,
         markdown: first.markdown ? `${parsed.preamble}\n\n${first.markdown}` : parsed.preamble,
       };
     } else {
+      nextPreambleHostKey = "ch-1";
       chapters = [
         {
           key: "ch-1",
@@ -417,6 +426,7 @@ export function planPreambleModeSwitch(
       chapters,
       preambleMode: nextMode,
       preambleTruncatedChars,
+      preambleHostKey: nextPreambleHostKey,
     },
     needsConfirm,
     impactMessage,

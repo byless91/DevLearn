@@ -143,6 +143,8 @@ export function GraphAiAssist({
   const scopeKey = `${data.packId}:${data.revision ?? 0}`;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const currentNodesRef = useRef(currentNodes);
+  currentNodesRef.current = currentNodes;
   const requestSeqRef = useRef(0);
   const runningRef = useRef(false);
   const assistantModeTouched = useRef(false);
@@ -513,7 +515,8 @@ export function GraphAiAssist({
     return lens.reduce((acc, n) => acc + n, 0) + 7 * (lens.length - 1);
   }, [selectedCourseChapters, selectedDraftChapters, courseChapterLookup, draftChapterLookup, material]);
 
-  const overBudget = estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit;
+  const pastedTooLong = material.length > MAX_MATERIAL_CHARS;
+  const overBudget = !pastedTooLong && (estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit);
   const hasMaterialInput =
     selectedCourseChapters.length > 0
     || selectedDraftChapters.length > 0
@@ -524,6 +527,10 @@ export function GraphAiAssist({
     if (running || !data.revision) return;
     if (!hasMaterialInput) {
       setError("请至少勾选一节本专区课程/草稿章节，或在下方粘贴一段提取材料。");
+      return;
+    }
+    if (pastedTooLong) {
+      setError(`粘贴材料已达 ${material.length.toLocaleString("en-US")} 字，超过 6,000 字上限；已保留全文未截断，请精简至 6,000 字以内后再发送。`);
       return;
     }
     if (overBudget && !confirmTrim) {
@@ -589,7 +596,7 @@ export function GraphAiAssist({
       setReplyMeta(formatAuthorMetrics(reply));
       setResult(reply.result);
       if (reply.result.kind === "suggestion") {
-        hydrateCandidates(reply.result, currentNodes);
+        hydrateCandidates(reply.result, currentNodesRef.current);
       }
     } catch (cause) {
       if (requestSeqRef.current !== reqSeq || scopeKeyRef.current !== startScope) {
@@ -610,10 +617,11 @@ export function GraphAiAssist({
 
   async function cancelExtract() {
     if (!running) return;
+    setError("");
     try {
       await stream.cancel();
-    } catch {
-      // Ignore transient cancel failure; stream completion handles final state.
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? `取消失败：${cause.message}，可再次点击「取消」重试。` : "取消请求失败，请再次点击「取消」重试。");
     }
   }
 
@@ -645,6 +653,23 @@ export function GraphAiAssist({
       if (!edge.reason.trim()) {
         setApplyError("已勾选的候选关系必须填写关系理由。");
         return;
+      }
+    }
+    const titleCounts = new Map<string, number>();
+    for (const node of currentNodesRef.current) {
+      const nt = normTitle(node.title);
+      titleCounts.set(nt, (titleCounts.get(nt) ?? 0) + 1);
+    }
+    for (const edge of effectiveEdges) {
+      for (const endpoint of [edge.source, edge.target]) {
+        if (endpoint.kind === "existing") {
+          const existing = currentNodesById.get(endpoint.id);
+          const nt = normTitle(existing?.title ?? endpoint.fallbackTitle);
+          if ((titleCounts.get(nt) ?? 0) > 1) {
+            setApplyError(`当前图谱中存在多个同名节点「${existing?.title ?? endpoint.fallbackTitle}」，请先取消勾选对应关系或重新提取后再填入。`);
+            return;
+          }
+        }
       }
     }
     const err = onApply({
@@ -682,7 +707,7 @@ export function GraphAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动生成节点或关系"
-        realNote="将发送所选章节正文、粘贴材料、聚焦方向与当前专区图谱结构（专区名、简介及已有节点/关系），绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
+        realNote="将向模型发送所选课程/草稿的标题、章节名、章节目标与正文、粘贴材料、聚焦方向及当前专区图谱结构（专区名称、简介与已有节点/关系），不会向模型发送私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
       {(coursesLoading || courseGroups.length > 0) && (
@@ -808,17 +833,24 @@ export function GraphAiAssist({
       <label className="graph-ai-field">
         <span className="graph-ai-field-head">
           <span>粘贴大纲或教程材料</span>
-          <span className="graph-ai-counter">{material.length} / {MAX_MATERIAL_CHARS} 字</span>
+          <span className={"graph-ai-counter" + (pastedTooLong ? " is-over" : "")}>
+            {material.length.toLocaleString("en-US")} / {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字
+          </span>
         </span>
         <textarea
           rows={4}
-          maxLength={MAX_MATERIAL_CHARS}
           disabled={running}
           value={material}
-          placeholder="可直接粘贴课程大纲、文档章节或知识点说明（总材料预算 6,000 字）"
+          placeholder="可直接粘贴课程大纲、文档章节或知识点说明（单段及总材料预算 6,000 字）"
           onChange={(event) => { setMaterial(event.target.value); resetTrimConfirmation(); }}
         />
       </label>
+
+      {pastedTooLong && (
+        <p className="graph-ai-error" role="alert">
+          粘贴材料已达 {material.length.toLocaleString("en-US")} 字，超过 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字上限；已保留完整粘贴内容未截断，请精简至 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字以内后再发送。
+        </p>
+      )}
 
       <label className="graph-ai-field">
         <span>聚焦方向（可选，最多 {MAX_INTENT_CHARS} 字）</span>
@@ -855,14 +887,14 @@ export function GraphAiAssist({
       )}
 
       <p className="graph-ai-privacy" role="note">
-        将发送所选章节正文、粘贴材料、聚焦方向及当前专区图谱结构（专区名称、简介与已有节点/关系），绝不读取私人笔记与学习进度。
+        将向模型发送所选课程/草稿的标题、章节名、章节目标与正文、粘贴材料、聚焦方向及当前专区图谱结构（专区名称、简介与已有节点/关系），不会向模型发送私人笔记与学习进度。
       </p>
 
       <div className="actions graph-ai-actions">
         <button
           type="button"
           className="primary"
-          disabled={running || !hasMaterialInput || realBlocked || !data.revision || (overBudget && !confirmTrim)}
+          disabled={running || !hasMaterialInput || realBlocked || !data.revision || pastedTooLong || (overBudget && !confirmTrim)}
           onClick={() => void runExtract()}
         >
           {running ? "正在提取…" : "开始提取"}

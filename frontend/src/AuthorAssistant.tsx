@@ -40,18 +40,24 @@ type StreamState = Pick<components["schemas"]["State"], "runId" | "status" | "se
 export function useAuthorStream() {
   const current = useRef<string | null>(null);
   const cancelRequested = useRef(false);
-  const cancelSentFor = useRef<string | null>(null);
+  const cancelState = useRef<{ runId: string; status: "inflight" | "done" } | null>(null);
   const stream = useRef<EventSource | null>(null);
   const cancelWait = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
 
-  async function sendCancelOnce(runId: string) {
-    if (cancelSentFor.current === runId) return;
-    cancelSentFor.current = runId;
+  async function sendCancelOnce(runId: string, silent = false) {
+    if (cancelState.current?.runId === runId) return;
+    cancelState.current = { runId, status: "inflight" };
     try {
       await api(`/runs/${runId}/cancel`, {});
-    } catch {
-      // Best-effort cancellation; backend terminal state is authoritative.
+      if (cancelState.current?.runId === runId) {
+        cancelState.current = { runId, status: "done" };
+      }
+    } catch (cause) {
+      if (cancelState.current?.runId === runId) {
+        cancelState.current = null;
+      }
+      if (!silent) throw cause;
     }
   }
 
@@ -66,7 +72,7 @@ export function useAuthorStream() {
         cancelRequested.current = true;
       } else if (activeId) {
         cancelRequested.current = true;
-        void sendCancelOnce(activeId);
+        void sendCancelOnce(activeId, true);
       }
     };
   }, []);
@@ -86,12 +92,12 @@ export function useAuthorStream() {
     }
     current.current = "starting";
     cancelRequested.current = false;
-    cancelSentFor.current = null;
+    cancelState.current = null;
     try {
       const reply: T = await api(startPath, body);
       current.current = reply.runId;
       if ((!mounted.current || cancelRequested.current) && !terminal(reply.status)) {
-        await sendCancelOnce(reply.runId);
+        await sendCancelOnce(reply.runId, true);
       }
       if (!mounted.current) throw new Error(options?.unmountedMessage ?? "已离开当前页面");
       if (terminal(reply.status)) return reply;
@@ -135,7 +141,7 @@ export function useAuthorStream() {
     if (!activeId) return;
     cancelRequested.current = true;
     if (activeId !== "starting") {
-      await sendCancelOnce(activeId);
+      await sendCancelOnce(activeId, false);
     }
   }
 

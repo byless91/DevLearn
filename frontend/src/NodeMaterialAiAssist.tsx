@@ -225,7 +225,8 @@ export function NodeMaterialAiAssist({
     return lens.reduce((acc, n) => acc + n, 0) + 7 * (lens.length - 1);
   }, [selectedLessons, lessonCharCounts, material]);
 
-  const overBudget = estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit;
+  const pastedTooLong = material.length > MAX_MATERIAL_CHARS;
+  const overBudget = !pastedTooLong && (estimatedTotalChars > MAX_MATERIAL_CHARS || serverOverLimit);
   const hasMaterialInput = selectedLessons.length > 0 || Boolean(material.trim());
   const realBlocked = mode === "real" && tutorConfig.credentialConfigured !== true;
   const hasExistingEditorContent = Boolean(currentMarkdown.trim());
@@ -234,6 +235,10 @@ export function NodeMaterialAiAssist({
     if (running || disabled) return;
     if (!hasMaterialInput) {
       setError("请至少勾选一节本节点关联课程章节，或在下方粘贴一段参考材料。");
+      return;
+    }
+    if (pastedTooLong) {
+      setError(`补充参考材料已达 ${material.length.toLocaleString("en-US")} 字，超过 6,000 字上限；已保留全文未截断，请精简至 6,000 字以内后再发送。`);
       return;
     }
     if (overBudget && !confirmTrim) {
@@ -306,10 +311,11 @@ export function NodeMaterialAiAssist({
 
   async function cancelDraft() {
     if (!running) return;
+    setError("");
     try {
       await stream.cancel();
-    } catch {
-      // Ignore transient cancel failure; stream completion handles final state.
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? `取消失败：${cause.message}，可再次点击「取消」重试。` : "取消请求失败，请再次点击「取消」重试。");
     }
   }
 
@@ -335,7 +341,7 @@ export function NodeMaterialAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动起草可采纳的微课教材"
-        realNote="将发送所选关联章节正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
+        realNote="将向模型发送所选关联章节的课程名、章节名、章节目标与正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），不会向模型发送私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
       {uniqueLessons.length > 0 && (
@@ -370,17 +376,24 @@ export function NodeMaterialAiAssist({
       <label className="node-ai-field">
         <span className="node-ai-field-head">
           <span>补充参考材料（可选）</span>
-          <span className="node-ai-counter">{material.length} / {MAX_MATERIAL_CHARS} 字</span>
+          <span className={"node-ai-counter" + (pastedTooLong ? " is-over" : "")}>
+            {material.length.toLocaleString("en-US")} / {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字
+          </span>
         </span>
         <textarea
           rows={4}
-          maxLength={MAX_MATERIAL_CHARS}
           disabled={running || disabled}
           value={material}
-          placeholder="可粘贴教程段落、规范摘录或示例说明（与所选章节合计上限 6,000 字）"
+          placeholder="可粘贴教程段落、规范摘录或示例说明（单段及与所选章节合计上限 6,000 字）"
           onChange={(event) => { setMaterial(event.target.value); resetTrimConfirmation(); }}
         />
       </label>
+
+      {pastedTooLong && (
+        <p className="node-ai-error" role="alert">
+          补充参考材料已达 {material.length.toLocaleString("en-US")} 字，超过 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字上限；已保留完整粘贴内容未截断，请精简至 {MAX_MATERIAL_CHARS.toLocaleString("en-US")} 字以内后再发送。
+        </p>
+      )}
 
       <label className="node-ai-field">
         <span>编写侧重（可选，最多 {MAX_INTENT_CHARS} 字）</span>
@@ -417,14 +430,14 @@ export function NodeMaterialAiAssist({
       )}
 
       <p className="node-ai-privacy" role="note">
-        将发送所选关联章节正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），绝不读取私人笔记与学习进度。
+        将向模型发送所选关联章节的课程名、章节名、章节目标与正文、粘贴材料、编写侧重及当前知识点上下文（专区名、节点名称/类型/简介与相邻关系），不会向模型发送私人笔记与学习进度。
       </p>
 
       <div className="actions node-ai-actions">
         <button
           type="button"
           className="primary"
-          disabled={running || disabled || !hasMaterialInput || realBlocked || (overBudget && !confirmTrim)}
+          disabled={running || disabled || !hasMaterialInput || realBlocked || pastedTooLong || (overBudget && !confirmTrim)}
           onClick={() => void runDraft()}
         >
           {running ? "正在起草微课…" : "开始起草微课"}

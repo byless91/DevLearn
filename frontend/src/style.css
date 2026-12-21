@@ -8138,8 +8138,10 @@ button.node-ai-toggle-btn:focus-visible {
   color: var(--muted);
 }
 .graph-ai-budget.is-over,
-.node-ai-budget.is-over {
-  color: var(--warning);
+.node-ai-budget.is-over,
+.graph-ai-counter.is-over,
+.node-ai-counter.is-over {
+  color: var(--danger);
   font-weight: var(--fw-semibold);
 }
 .graph-ai-trim-confirm,

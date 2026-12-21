@@ -262,10 +262,11 @@ export function ChapterAiAssist({
 
   async function cancelAssist() {
     if (!running) return;
+    setError("");
     try {
       await stream.cancel();
-    } catch {
-      // Ignore transient cancel failure; stream completion handles final state.
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? `取消失败：${cause.message}，可再次点击「取消」重试。` : "取消请求失败，请再次点击「取消」重试。");
     }
   }
 
@@ -329,7 +330,7 @@ export function ChapterAiAssist({
         config={tutorConfig}
         onOpenSettings={onOpenSettings}
         offlineNote="离线演示模式 · 仅做材料检查，不自动生成目标或知识点关联"
-        realNote="将发送本章正文（或所选片段）、当前学习目标、聚焦方向与目标专区已有知识点列表，绝不读取私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
+        realNote="将向模型发送本章标题、当前学习目标、已保存正文（或选区）、聚焦方向与目标专区已有知识点列表，不会向模型发送私人笔记与学习进度；首字可能需要 10–30 秒，可随时取消。"
       />
 
       {dirty && (

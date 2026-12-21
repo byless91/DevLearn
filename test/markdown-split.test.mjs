@@ -317,4 +317,28 @@ test("planPreambleModeSwitch preserves unrelated chapter edits, merges, and dele
   assert.match(planDirtyObj.impactMessage, /课程目标/);
   assert.equal(planDirtyObj.nextDraft.chapters[1].title, "手改的新章名");
   assert.equal(planDirtyObj.nextDraft.chapters[1].markdown, "这是作者改过的第二章。");
+
+  // 6. Round-trip after deleting original ch-1: preambleHostKey tracks current host chapter so preamble NEVER duplicates!
+  let rt = buildSplitDraft(parsed, "as_chapter");
+  // Delete original ch-1 (index 1), edit ch-2 (now index 1)
+  rt = {
+    ...rt,
+    chapters: removeChapterAt(rt.chapters, 1).map((ch, idx) =>
+      idx === 1 ? { ...ch, title: "手改剩余章", markdown: "剩余章自定义正文。" } : ch,
+    ),
+  };
+  for (let round = 0; round < 2; round += 1) {
+    const toMerge = planPreambleModeSwitch(parsed, rt, "merge_first");
+    assert.equal(toMerge.needsConfirm, false);
+    assert.equal(toMerge.nextDraft.preambleHostKey, "ch-2");
+    assert.equal(toMerge.nextDraft.chapters[0].markdown, "这是原始导语段落。\n\n剩余章自定义正文。");
+    const backToChapter = planPreambleModeSwitch(parsed, toMerge.nextDraft, "as_chapter");
+    assert.equal(backToChapter.needsConfirm, false);
+    assert.equal(backToChapter.nextDraft.chapters.length, 3);
+    assert.equal(backToChapter.nextDraft.chapters[0].title, "导语");
+    assert.equal(backToChapter.nextDraft.chapters[0].markdown, "这是原始导语段落。");
+    assert.equal(backToChapter.nextDraft.chapters[1].title, "手改剩余章");
+    assert.equal(backToChapter.nextDraft.chapters[1].markdown, "剩余章自定义正文。");
+    rt = backToChapter.nextDraft;
+  }
 });

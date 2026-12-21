@@ -162,7 +162,9 @@ export function MarkdownImportDialog({
 
   function applyPreambleSwitch(plan: PreambleSwitchPlan) {
     const survivingKeys = new Set(plan.nextDraft.chapters.map((chapter) => chapter.key));
-    setDraft(plan.nextDraft);
+    setDraft((previous) => (
+      previous ? { ...plan.nextDraft, title: previous.title } : plan.nextDraft
+    ));
     setExpandedKeys((previous) => {
       const next: Record<string, boolean> = {};
       for (const [key, isOpen] of Object.entries(previous)) {

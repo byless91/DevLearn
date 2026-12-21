@@ -263,3 +263,11 @@
     - 后端全量离线 `pytest`（`--ignore=test/test_launcher.py`）：**157 passed, 2 skipped (explicit live), 0 failed**（含 `_assemble_extract_material` `5000/4800/4700` 均衡水位分配、按章选择归属与桩载荷不含未选章节、超 6,000 字 422 与 `confirmTrim=True`、微课未关联/解除关联/版本不匹配 422、`set_trace_callback` 零查询 `knowledge_notes`/`node_mastery`/`progress`、`existingNodes` 去除内部 `id`）；
     - 串行隔离端口 Playwright Edge 回归（5 套件）：`--p37-a`、`--p37-b`、`--p37-c`、`--p37-0`、`--p27` **5/5 全部通过**（覆盖等待期与返回后手写目标保护、保存期禁用填入、作者显式重勾生效、29+2 上限精确计数 1 条、Markdown 编辑后切换导语保留与内联确认/取消、图谱按章选择与超限确认、同名已有节点跳过歧义关系提示、延迟 POST 卸载自动取消并释放单任务槽、微课超限确认与准确隐私披露、1440px/1280px/125% 缩放零横向溢出），并完成 5 张更新截图目视核对。
   - **更新验收建议**：原 `P37-0`、`P37-A`、`P37-B`、`P37-C` 与本次补充修订 `P37-R1`–`P37-R6` 均已独立复验通过，**建议用户签核 P37**（状态维持 `已复验待用户签核`，等待用户正式签核）。
+- `2026-12-22` · **P37 复验定点收口修复与针对性回归（基于 `330498f` 复验报告 `test-results/p37-recheck-330498f/P37_RECHECK.md`）**：
+  - 按用户「定点修复 + 针对性回归、控制修订规模」要求，零新增文件/依赖/路由/表结构，精准收口 5 处边界细节：
+    1. **R2**：`markdownSplit.ts` 新增 `preambleHostKey` 追踪实际承载导语的章节，解决删除原第 1 章后往返切换导语导致导语重复的问题；`MarkdownImportDialog.tsx` 在确认切换时保留最新 `title`，避免确认期间编辑的课程名被旧计划回退。
+    2. **R3**：`GraphAiAssist.tsx` 与 `NodeMaterialAiAssist.tsx` 移除单段文本框 `maxLength=6000` 静默截断，超 6,000 字时保留完整粘贴内容、展示明确提示并禁用提交直至用户精简；保留多来源均衡截取确认机制。
+    3. **R5**：`AuthorAssistant.tsx` 将取消去重改为仅对在途/已成功取消去重，失败时清除占用状态并向 `ChapterAiAssist` / `GraphAiAssist` / `NodeMaterialAiAssist` 抛出提示，支持 503 失败后再次点击「取消」重试成功并释放单任务槽。
+    4. **R6**：`GraphAiAssist.tsx` 在延迟响应返回时改为基于实时 `currentNodesRef.current` 构建候选并校验同名歧义边，且填入前再次核对最新节点同名状态。
+    5. **R4**：更新三处 AI 面板与 `AuthorModeControl` 的发送范围文案，明确列出随附的课程/草稿标题、章节名与章节目标，并将表述收紧为「不会向模型发送私人笔记与学习进度」，准确区分本机视图读取与模型外发。
+  - **针对性离线复验结果**：`pnpm.cmd build` + `openapi-typescript --check` 通过；`node --test test/markdown-split.test.mjs` **7/7 通过**；串行 Edge `--p37-a`、`--p37-b`、`--p37-c` **3/3 全部通过**（覆盖删首章两次往返无重复导语、确认期改课名保留、图谱与微课单段 >6,000 字保尾阻断、取消 503 后二次重试到 `cancelled` 并续启下一任务、等待期新增未保存同名节点实时跳过歧义边与更新后隐私文案校验）；暂存隐私扫描 0 命中。**维持「建议用户签核 P37」结论**（状态 `已复验待用户签核`）。
