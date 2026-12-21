@@ -268,4 +268,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Keep localized CLI output readable when Windows redirects the streams.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
     sys.exit(main())

@@ -3,7 +3,10 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import time
 import uuid
 import zipfile
@@ -115,6 +118,37 @@ def test_creator_build_export_round_trip(tmp_path, monkeypatch):
         assert "/guides" in revised["lessons"][1]["markdown"]
         assert revised["progress"]["read-request"] == "completed"
         assert "P36_PRIVATE_ONLY" in client.get(node).json()["personal"]["markdown"]
+
+
+def test_creator_cli_with_redirected_legacy_encoding(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "learner"))
+    source = tmp_path / "创作源目录"
+    archive = tmp_path / "专区包.zip"
+    script = Path(zone_pack.__file__).resolve()
+
+    def invoke(*args):
+        return subprocess.run(
+            [sys.executable, str(script), *map(str, args)],
+            capture_output=True, encoding="utf-8", check=False,
+        )
+
+    result = invoke("init", source)
+    assert result.returncode == 0, result.stderr
+    assert "已初始化" in result.stdout
+    result = invoke("validate", source)
+    assert result.returncode == 0, result.stderr
+    assert "校验通过" in result.stdout
+    result = invoke("build", source, archive)
+    assert result.returncode == 0, result.stderr
+    assert archive.name in result.stdout
+    with zipfile.ZipFile(archive) as bundle:
+        assert "bundle.json" in bundle.namelist()
+    original = archive.read_bytes()
+    result = invoke("build", source, archive)
+    assert result.returncode == 1
+    assert "目标 ZIP 已存在" in result.stderr
+    assert archive.read_bytes() == original
 
 
 def test_creator_rejection_preserves_sources_and_output(tmp_path, capsys):
