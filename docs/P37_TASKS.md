@@ -1,0 +1,176 @@
+# P37 升级同步修复、Markdown 拆章建课与 AI 创作闭环
+
+**已批准实施** · 2026-12-21 · 起始提交 `4185636` · 兼容基线为已发布的 v1.2.0（SQLite `v14`，`guided-hints 1.1.0`）。
+
+本阶段沿用 [P36 规划交接书](P36_HANDOFF.md) 的问题线索并结合最新源码独立评估，采用 **选项 A（全闭环分批交付）**：先独立修复 P36 遗留的专区包升级缓存缺陷（`P37-0`），再按「本地确定性拆章（`P37-A`）→ AI 辅助建专区图谱（`P37-B`）→ AI 补章节目标/关联与起草节点微课（`P37-C`）」三批依次交付与独立复验。
+
+> **授权边界**：用户已于 2026-12-21 批准按选项 A 分批实施 `P37-0 → P37-A → P37-B → P37-C`。自动化验证全程 100% 离线；如后续进行真实模型创作质量抽检（`L1`）或正式发版，须另行获得用户单独授权。
+
+---
+
+## 一、目标与核心设计原则
+
+在 P36 打通本地开发工具（`scripts/zone_pack.py`）与双路径样章的基础上，进一步减轻**网页端课程与专区创作者**的核心负担，并让 AI 在真正高杠杆的创作环节发挥价值：
+
+1. **先还清已知体验债（P37-0）**：修复同 ID 覆盖升级专区包后，原窗口无需手动刷新即可看到最新课程正文与（勾选替换后的）最新微课教材。
+2. **机械搬运交给本地确定性规则（P37-A）**：把已有 Markdown 教程拆章转为可编辑课程草稿，零等待、零幻觉、不丢原文、完全离线可用。
+3. **结构提炼与初稿起草交给 AI（P37-B / P37-C）**：聚焦创作者最耗时的三件事——从材料提炼专区图谱骨架（节点 + 关系）、为章节补全学习目标与知识点关联、基于关联章节/材料起草精炼可复用微课教材（同步为 P34 知识点自检提供高质量教材）。
+4. **守住克制与安全底线**：
+   - 沿用 [D-05](DECISIONS.md#d-05默认离线演示可插拔-openai-兼容端点与双锁真实评测边界)、[D-07](DECISIONS.md#d-07自编排阅读课的草稿修订锁与只读快照发布)、[D-08](DECISIONS.md#d-08个人可维护单仓库克制增量与渐进式抽离)、[D-09](DECISIONS.md#d-09可分享教材与私人笔记双表隔离及个人备份边界p19p20)；
+   - **零新 SQLite 表、零新运行依赖、零新常驻进程**；全部 AI 创作请求复用现有单任务槽（`runs.py`）与空工具集作者会话（`agent/src/session.ts` `createAuthorSession`）；
+   - **绝不自动落盘、绝不自动发布、绝不读取私人笔记（`knowledge_notes`）或凭据**；所有 AI 建议必须先结构化校验、展示原文依据与预览，由作者逐项勾选/编辑后写入编辑器草稿态或经现有乐观锁保存；
+   - **离线演示模式边界（D-05）**：离线演示下严禁生成可采纳的假节点、假关系、假关联或假微课，仅做材料检查/状态说明并引导「配置模型」；手工建课、Markdown 拆章建课与手工建图 100% 离线可用。
+
+---
+
+## 二、分批范围与接口设计
+
+### P37-0 · 前置独立小修：专区包升级后课程正文与微课教材即时同步
+
+**已核实双根因**：
+1. `ZoneBundleImportPanel.tsx` 导入确认后调用的 `refreshPacks()`（`Workspace.tsx`）只更新 `packs`、`zones` 和 `graphRetry`，未清理前端 `views` 缓存中受影响的课程快照，也未递增当前课程的 `retry`，导致同一窗口切回升级后的课程仍渲染旧正文。
+2. `Workspace.tsx` 中 `nodeStudy` 虽监听 `graphRetry`，但当 `nodeStudyRetry` 未递增时会进入 `refreshEvidence` 分支，只替换 `lessons` 而丢弃最新 `material`，导致勾选「替换已有微课教材」升级后，已打开过的知识点微课页也仍显示旧教材。
+
+**实施要点**：
+- `ZoneBundleImportPanel` 成功确认后，将 `BundleInstalled`（含 `zoneId`、`courseIds`、`upgraded`）回传给 `LocalContent` → `Workspace`。
+- `Workspace` 新增精准缓存失效回调：
+  - 仅删除 `views` 中属于被更新 `courseIds`（及本机目录包覆盖安装时对应 `pack.id`）的条目，不清空无关课程或编辑器草稿；
+  - 若当前正在查看的 `project` 命中更新集合，递增 `retry` 重拉课程（并用单调请求序号拦截迟到的旧响应）；
+  - 若当前已打开的 `nodeStudyPackId === result.zoneId`，递增 `nodeStudyRetry` 完整重载微课教材。
+- 取消或失败路径零副作用；修复后同步清理 [CONTENT_AUTHORING.md](CONTENT_AUTHORING.md) 中“升级后请手动刷新页面”的临时绕行提示。
+- **交付纪律**：P37-0 单独提交并独立验证，不与新功能混在同一提交。
+
+---
+
+### P37-A · 从 Markdown 创建课程草稿（纯本地拆章 + 原子建稿）
+
+**交互流程**：
+- 在「课程与内容 → 编课草稿 / 顶栏操作」原有「新建阅读课」旁新增「从 Markdown 创建」入口，显式标明目标专区，保留原空白建课行为。
+- 弹窗/面板支持两种零后端扫描的纯前端输入方式：
+  1. 直接粘贴 Markdown 文本；
+  2. 选择本地单个 `.md` / `.txt` 文件（浏览器 `File.text()` 本地读取，单文件限制 ≤ 192 KiB，与总草稿容量匹配）。
+- **确定性拆章规则**（抽为独立纯函数模块 `frontend/src/markdownSplit.ts`）：
+  - 严格识别 `` ``` `` / `~~~` 代码围栏，绝不把代码块内的 `#` 注释误拆为章节；
+  - 首个 `# ` 一级标题作建议课程名称（可手改）；每个 `## ` 二级标题拆为一章，`###` 及以下保留在章节正文；
+  - 首个 `## ` 之前的导语提供显式处理选项（默认并入「导语 / 第 1 章」或填入课程简介/学习目标，绝不静默丢弃）；
+  - 全文无 `## ` 时默认预览为 1 章（允许作者手填课名与章名）；
+  - 预览区明确展示：目标专区、课名、章数、每章标题、字符数与正文节选，允许删章、将相邻两章合并、改标题或返回修改原文；
+  - 对空文、空章、> 12 章、课名/章名 > 80 字符、单章 > 16,000 字符或总包超限给出逐章定位提示，未解决前禁止创建；预览阶段零网络请求、零落库、零代码执行。
+- **后端原子写入**：
+  - 扩展 `POST /api/author/drafts`（`DraftCreate` 模型兼容可选 `title`、`objective`、`chapters: list[DraftChapterInit]`，保持空体或仅传 `knowledgePack` 的原有空白建课 100% 兼容）。
+  - 后端校验目标专区存在性、取当前知识包版本、自动分配唯一 `chapter-<uuid>` 稳定 ID、复用 `DraftDocument` 校验与 `insert_draft` 单事务写入；前端防双击重复提交，失败保留输入草稿。
+  - 同步刷新 `frontend/openapi.json` 与 `frontend/src/schema.d.ts`。
+
+---
+
+### P37-B · AI 辅助提取专区图谱骨架（节点 + 关系）
+
+**交互与业务闭环**：
+- 在 `GraphEditor.tsx` 顶栏提供「AI 提取节点与关系」开关，展开独立高内聚子组件 `frontend/src/GraphAiAssist.tsx`。
+- **透明可控的材料输入**（作者显式选择，总预算 ≤ 6,000 字符，超限明确提示裁剪或选少章节，**严禁读取 `knowledge_notes` 私人笔记**）：
+  1. 勾选当前专区已发布课程或编课草稿的指定章节；
+  2. 或粘贴一段教程、大纲或笔记文本；
+  3. 可选填写简短聚焦提示（如“侧重核心概念与依赖顺序”，≤ 300 字）。
+- **复用作者通道与硬校验**：
+  - 后端在 `backend/app/zones.py` 复用 `manager.start_author` 新增 2 个端点：
+    - `POST /api/zones/{zone_id}/ai/extract`（接收 `revision`、`mode`、`material`、`courseIds` / `draftIds`、`intent`；核对 `zone_id` 可编辑、`revision` 一致、所有选定课程/草稿均归属当前专区）；
+    - `GET /api/zones/{zone_id}/ai/tasks/{run_id}`（返回校验后的 `ZoneGraphAssistRunView`）。
+  - Worker 在 `agent/src/index.ts` 与 `agent/src/session.ts` 扩展 `AuthorPrompt` 的 `kind: "graph_extract"`，继续运行于空工具集 `createAuthorSession`（离线模式下按 D-05 仅返回 `kind: "insufficient"` 引导配置模型，不产出可采纳假节点/假边）。
+  - 后端结构化结果校验（`GraphExtractResult`）：
+    - `kind: "suggestion" | "insufficient"`、`feedback`、`nodes`（≤ 12 个，含 `title`、`type`、`summary`、`quote`）、`edges`（≤ 20 条，含 `sourceTitle`、`targetTitle`、`kind`、`reason`、`quote`）、`gaps: list[str]`；
+    - 校验每条节点/边的 `quote` 为所提供材料中的连续原文子串（统一换行比较）；过滤重复/非法类型/悬空或自环边；自动标注与当前图谱已有节点同名的项（不可修改内置锁定节点）。
+- **人工审阅与非破坏式填入**：
+  - 预览卡中每个候选节点与关系均带复选框、可原地编辑标题/类型/简介/关系理由，并显示原文依据与材料缺口。
+  - 取消勾选某个新节点时，自动灰显并取消依赖该节点的候选边。
+  - 点击「填入图谱编辑器」**只合并进 `GraphEditor` 的未保存前端状态**（不直接写库），并标明“已新增 X 个节点、Y 条关系，请核对后点击「保存图谱」”；关闭/放弃不污染数据库，且若期间图谱 `revision` 变化或切换专区，迟到响应自动作废不覆盖编辑。
+
+---
+
+### P37-C · 编课「AI 补目标与关联」+ 节点「AI 起草微课教材」
+
+两项能力共用现有空工具集 `createAuthorSession`、统一模式开关与原文依据校验，分别精准补齐课程与微课的最后两处高频手填负担：
+
+1. **编课页「AI 补目标与知识点关联」（`kind: "chapter_assist"`）**
+   - **入口与复用**：直接在 `Author.tsx` 章节编辑区提供轻量「AI 补目标与关联」面板（抽至 `frontend/src/ChapterAiAssist.tsx`），**直接复用现有 `POST /api/author/drafts/{draft_id}/tasks` 与 `GET /api/author/drafts/{draft_id}/tasks/{run_id}`**，零新增草稿路由。
+   - **输入**：当前章节已保存正文（≤ 4,000 字，或作者选区）+ 当前目标专区已有节点摘要列表（`id`、`title`、`type`、`summary`）。
+   - **输出与校验（`ChapterAssistResult`）**：
+     - `kind: "suggestion" | "insufficient"`、`feedback`、`objective`（可为空，≤ 200 字）、`knowledgeLinks: [{ nodeId, reason, quote }]`（严格校验 `nodeId` 必须属于目标专区当前版本且 `quote` 命中当前章正文）、`missingConcepts: [{ title, reason }]`（纯提示，不越权写图谱）。
+   - **采纳保护**：作者可分别勾选「采纳学习目标」与逐项勾选要关联的知识点，点击「填入本章草稿」写入前端编辑态（再经原有保存与 `revision` 锁落库）；严格绑定 `(draftId, revision, chapterId)`，切章、改动正文或迟到结果绝不覆盖手写内容。
+
+2. **知识点页「AI 起草微课教材」（`kind: "node_material"`）**
+   - **入口与解耦**：在 `NodeStudy.tsx` 教材编辑态提供「AI 起草微课」折叠面板（抽至 `frontend/src/NodeMaterialAiAssist.tsx`）。
+   - **素材来源（显式选择，总预算 ≤ 6,000 字，绝不读取 `knowledge_notes` 私人笔记）**：
+     - 勾选本节点在当前专区已关联的课程章节正文（后端从已发布/内置课程读取）；
+     - 或粘贴一段参考材料；
+     - 可选填写简短编写侧重（≤ 300 字）。
+   - **后端复用**：在 `backend/app/knowledge_notes.py` 复用 `manager.start_author` 新增 2 个端点：
+     - `POST /api/knowledge/nodes/{pack_id}/{node_id}/ai/draft-material`
+     - `GET /api/knowledge/nodes/{pack_id}/{node_id}/ai/tasks/{run_id}`
+   - **输出与校验（`NodeMaterialDraftResult`）**：
+     - `kind: "suggestion" | "insufficient"`、`feedback`、`quote`（命中提供材料原文）、`markdown`（面向学习者与 P34 自检友好的精炼概念微课，控制篇幅且不超过上限）、`gaps: list[str]`。
+   - **采纳保护**：先用现有安全 Markdown 组件预览；若教材编辑框当前为空，点击「填入编辑框」直接填入；若已有手写内容，明确提供「追加到末尾」与「替换当前内容（需二次确认）」两项选择，绝不静默清空手写教材；切换节点或退出编辑态时自动作废迟到响应。
+
+---
+
+## 三、涉及文件与克制取舍说明（D-08）
+
+| 涉及文件 | 变更性质 | 复用或新增理由（为何不直接塞进旧文件） |
+|---|---|---|
+| `frontend/src/Workspace.tsx`、`LocalContent.tsx`、`ZoneBundleImportPanel.tsx` | 修改 | 修复 P37-0 升级缓存同步；在内容管理接入 Markdown 创建入口 |
+| `frontend/src/markdownSplit.ts` | **新增（纯 TS）** | 纯函数 Markdown 围栏感知拆章与限额预检，独立于 React 状态，便于直接用 `node --test` 覆盖所有边界用例 |
+| `frontend/src/MarkdownImportDialog.tsx` | **新增（高内聚组件）** | 封装粘贴/选文件、预览、合并/改名与提交确认状态；避免向已有 866 行的 `LocalContent.tsx` 或 1817 行的 `Author.tsx` 堆砌弹窗状态 |
+| `frontend/src/GraphAiAssist.tsx` | **新增（高内聚组件）** | 封装图谱材料选择、SSE 流与节点/边复选审阅 UI；避免把 578 行的 `GraphEditor.tsx` 膨胀成混合编辑与流式任务的大组件 |
+| `frontend/src/ChapterAiAssist.tsx` | **新增（高内聚组件）** | 封装编课页目标/关联建议的预览与逐项勾选填入；避免继续向 1817 行的 `Author.tsx` 堆积状态 |
+| `frontend/src/NodeMaterialAiAssist.tsx` | **新增（高内聚组件）** | 封装节点页教材起草的素材选择、预览与追加/替换确认；避免把 747 行的 `NodeStudy.tsx` 与流式任务耦合 |
+| `frontend/src/AuthorAssistant.tsx` | 修改 | 抽出可复用的 `useAuthorStream` / 通用错误文案映射，供编课、图谱与微课三处共用，避免重复写 3 份 SSE 与取消逻辑 |
+| `frontend/src/Author.tsx`、`GraphEditor.tsx`、`NodeStudy.tsx`、`style.css`、`author.css` | 修改 | 轻量挂载新入口与状态衔接，沿用暖纸白 Token 与现有面板风格 |
+| `backend/app/author.py`、`zones.py`、`knowledge_notes.py`、`runs.py` | 修改 | 扩展 `DraftCreate` 支持初始章节；复用 `manager.start_author` 与共享 JSON 提取/引文校验逻辑，零新表、零新并发槽 |
+| `agent/src/index.ts`、`agent/src/session.ts` | 修改 | 扩展 `AuthorPrompt` 联合类型（`graph_extract`、`chapter_assist`、`node_material`）与对应提示词/离线降级分支，复用 `createAuthorSession` |
+| `frontend/openapi.json`、`frontend/src/schema.d.ts`、`docs/ARCHITECTURE.md`、`docs/CONTENT_AUTHORING.md`、`README.md` | 同步 | 保持 API 契约、架构文档与创作指南同步 |
+| `test/`（新增或扩充单测、后端 `pytest` 与串行 Edge E2E） | 同步 | 覆盖正常、拒绝、失败、取消、超时与迟到响应保护 |
+
+**明确不做**：
+- 不引入任何新 npm / Python 运行依赖；
+- 不新增 SQLite 表或升级 `user_version`（保持 `v14`）；
+- 不做“一键生成整套专区 + 整门课 + 全套微课并自动发布”的黑箱流水线；
+- 不做外部磁盘自动扫描、双向草稿/ZIP 同步或重型可视化拖拽画布。
+
+---
+
+## 四、风险与缓解措施
+
+| 风险 | 缓解措施 |
+|---|---|
+| 模型返回 JSON 被截断、含非法节点 ID、伪造原文引文或自环边 | 沿用 `checked_review` 的严格 Pydantic 校验 + 连续原文子串核对 + 过滤重复/非法/锁定节点；失败清晰提示 `invalid_author_result` 并保留用户当前输入与草稿 |
+| 图谱/章节/微课异步 AI 请求迟到返回，覆盖用户期间的手工编辑 | 所有任务绑定目标 ID 与 `revision`（或快照签名）；切页、切章、切节点或修改基准内容后，迟到结果自动作废且绝不自动写入表单 |
+| 离线模式下误导用户或生成假内容污染专区 | 严守 D-05：三项 AI 创作在离线演示模式仅做材料校验并返回 `insufficient` + 配置引导，绝不提供可采纳假节点/假关联/假微课 |
+| 误读私人笔记或跨专区材料泄露 | 后端强制按 `zoneId`/`packId` 白名单校验所选课程/草稿归属，全链路零查询 `knowledge_notes` 与 `provider-credentials.json`，仅接受用户显式选择或粘贴的材料 |
+| 前端样式或大文件回归（125% 缩放、键盘焦点、暖纸白一致性） | 执行者须先读取 `frontend-design` 技能与视觉规范，独立组件复用既有 CSS Token，并经 1280/1440 px 与 125% 缩放串行 Edge 截图复验 |
+
+---
+
+## 五、独立验收条件
+
+自动化验证严格 100% 离线（本机回环 OpenAI 兼容桩验证真实协议与结构化校验，不触碰日常 `127.0.0.1:8765` 实例，Edge 回归严格串行）：
+
+| 编号 | 对应批次 | 可观察验收条件 |
+|---|---|---|
+| **R1** | P37-0 | 同一窗口打开旧版 HTTP 课程并完成第 1 章、在知识点写私人笔记；覆盖升级同 ID 专区包（覆盖课程版本同步提升与版本不变两种情况）并勾选替换微课教材后，**无需 F5** 切回第 2 章与该知识点微课即可看到新正文与新教材，且第 1 章已完成状态与私人笔记完整保留。 |
+| **R2** | P37-0 | 升级预览点击取消或导入失败时，原课程正文、微课教材、图谱与笔记均保持不变；模拟旧课程请求迟到返回不会把已升级的新正文盖回旧版。 |
+| **M1** | P37-A | 用 P36 原创 HTTP 教材粘贴（及选择 `.md` 文件）一次拆出 2 章，围栏代码块中的 `#` 不误拆，导语不静默丢失，无 `##` 文本默认单章并允许补填标题，原空白建课保持不变。 |
+| **M2** | P37-A | 取消、空文、13 章、单章超 16,000 字、标题超 80 字、目标专区失效均不产生残稿；修正后可重试，双击「创建草稿」不会生成两份重复草稿。 |
+| **M3** | P37-A | 从 Markdown 创建的草稿可重开、试学、触发双标签 `revision` 冲突保护、原地编辑第 2 章再发布并导出含/不含教材 ZIP，原进度与私人笔记不受影响且导出包零私密数据。 |
+| **G1** | P37-B | 离线桩下在图谱编辑器选择本专区课程或粘贴材料运行「AI 提取节点与关系」：返回有效候选节点、关系与原文依据，支持勾选/取消（取消节点联动取消依赖边）与原地修改；点「填入图谱编辑器」仅更新未保存编辑态，放弃不落库，点「保存图谱」后图谱生效。 |
+| **G2** | P37-B | 离线演示模式不产出可采纳假节点/假边；桩返回无效引文、悬空边、内置锁定节点改动或超限时被后端拦截或过滤；取消、超时、切专区或 `revision` 变更后迟到响应不覆盖当前编辑。 |
+| **G3** | P37-B | 后端拒绝跨专区课程/草稿 ID 读取，且请求日志与发往本机模型桩的 payload 中零私人笔记、零凭据。 |
+| **C1** | P37-C | 编课页「AI 补目标与关联」经本机桩返回目标、已存在节点关联（附理由与引文）与缺失概念提醒；过滤不存在节点 ID；作者勾选填入后不破坏手写正文，切章或迟到响应不覆盖编辑；离线模式不产出假建议。 |
+| **C2** | P37-C | 知识点页「AI 起草微课」可选关联章节或粘贴材料，经本机桩返回预览稿与引文；空框直接填入、非空框提供「追加」与「替换（二次确认）」；绝不读取或向模型发送 `knowledge_notes` 私人笔记；切换节点/取消/超时安全恢复。 |
+| **C3** | P37-C | 全套标准离线回归通过（生产构建、OpenAPI 契约、Node 单测含 `markdownSplit` 与 `author-session`、离线评测 16/16、`pytest` 全量离线、串行 Edge 桌面 1280/1440 px + 125% 缩放 + 键盘焦点截图核验）且暂存隐私扫描清零。 |
+| **L1（可选，须另行授权）** | 抽检 | 经用户单独明确授权后，对真实模型执行小规模创作质量抽检（图谱提取、章节目标/关联、微课起草），脱敏报告留本机 `test-results/p37/` 不入库。 |
+
+---
+
+## 六、推进记录
+
+- `2026-12-21` · 主代理完成冷启动源码核查（确认 `Workspace.tsx` 课程缓存与微课教材双根因），用户选定选项 A，起草本任务书（状态：`方案待批准`）。待用户审阅确认具体方案后，按 `P37-0 → P37-A → P37-B → P37-C` 分批派发子代理实施并逐批独立复验。
+- `2026-12-21` · 用户明确批准 P37 实施（`已批准实施`）。按规划先独立实施并复验 `P37-0`，再依次推进 `P37-A`、`P37-B`、`P37-C`。
