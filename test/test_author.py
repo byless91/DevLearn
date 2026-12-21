@@ -787,3 +787,109 @@ def test_python_inspection_is_read_only_and_binds_unsaved_trial(tmp_path, monkey
         accepted = client.post(path, json=changed(code=valid["code"], testCode=valid["testCode"], confirmation=confirmation))
         assert accepted.status_code == 200 and accepted.json()["passed"]
         assert len(calls) == 1
+
+
+def test_author_draft_create_with_initial_chapters_and_rejections(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # 1. Create custom zone to verify target zone binding and version sync.
+        zone_resp = client.post("/api/zones", json={"title": "HTTP 请求入门", "summary": "学习请求行与状态码"})
+        assert zone_resp.status_code == 200, zone_resp.text
+        zone_id = zone_resp.json()["packId"]
+
+        # 2. Original blank creation remains 100% compatible.
+        blank_default = client.post(DRAFTS, json={})
+        assert blank_default.status_code == 200, blank_default.text
+        bd_doc = blank_default.json()["document"]
+        assert bd_doc["knowledgePack"] == "agent-development"
+        assert bd_doc["title"] == ""
+        assert len(bd_doc["chapters"]) == 1
+        assert bd_doc["chapters"][0]["title"] == ""
+        assert bd_doc["chapters"][0]["markdown"] == ""
+
+        blank_zone = client.post(DRAFTS, json={"knowledgePack": zone_id})
+        assert blank_zone.status_code == 200, blank_zone.text
+        assert blank_zone.json()["document"]["knowledgePack"] == zone_id
+        assert len(blank_zone.json()["document"]["chapters"]) == 1
+
+        # 3. Atomic multi-chapter creation succeeds in one transaction with unique stable chapter IDs.
+        initial_payload = {
+            "knowledgePack": zone_id,
+            "title": "  如何读懂一次 HTTP 请求  ",
+            "objective": "辨认方法、目标与状态码",
+            "chapters": [
+                {
+                    "title": "先找方法和目标",
+                    "objective": "识别请求行",
+                    "markdown": "```http\r\nGET /guide?lang=zh HTTP/1.1\r\n# 注释不拆章\r\n```\r\n\r\n圈出 GET。",
+                },
+                {
+                    "title": "用状态码决定下一步",
+                    "markdown": "状态行 `HTTP/1.1 404 Not Found` 表示未找到资源。",
+                },
+            ],
+        }
+        created_resp = client.post(DRAFTS, json=initial_payload)
+        assert created_resp.status_code == 200, created_resp.text
+        created = created_resp.json()
+        assert created["revision"] == 1
+        assert created["publishedId"] is None
+        doc = created["document"]
+        assert doc["knowledgePack"] == zone_id
+        assert doc["knowledgeVersion"] == "1.0.0"
+        assert doc["title"] == "如何读懂一次 HTTP 请求"
+        assert doc["objective"] == "辨认方法、目标与状态码"
+        assert len(doc["chapters"]) == 2
+        ch_ids = [ch["id"] for ch in doc["chapters"]]
+        assert len(set(ch_ids)) == 2
+        assert all(cid.startswith("chapter-") for cid in ch_ids)
+        assert "\r\n" not in doc["chapters"][0]["markdown"]
+        assert "# 注释不拆章" in doc["chapters"][0]["markdown"]
+        assert client.get(f"{DRAFTS}/{created['id']}").json() == created
+
+        # Empty course title is allowed for draft creation (author may fill before publishing).
+        untitled_resp = client.post(
+            DRAFTS,
+            json={
+                "knowledgePack": zone_id,
+                "title": "",
+                "chapters": [{"title": "单章草稿", "markdown": "正文内容"}],
+            },
+        )
+        assert untitled_resp.status_code == 200, untitled_resp.text
+        assert untitled_resp.json()["document"]["title"] == ""
+
+        # 4. All invalid payloads are rejected BEFORE insert_draft, leaving zero residual drafts.
+        before_ids = [item["id"] for item in client.get(DRAFTS).json()]
+        valid_ch = {"title": "第一章", "markdown": "正文内容"}
+        invalid_cases = [
+            (422, {"knowledgePack": zone_id, "chapters": []}),
+            (422, {"knowledgePack": zone_id, "chapters": [{**valid_ch, "title": f"章{i}"} for i in range(13)]}),
+            (422, {"knowledgePack": zone_id, "title": "课" * 81, "chapters": [valid_ch]}),
+            (422, {"knowledgePack": zone_id, "objective": "目" * 501, "chapters": [valid_ch]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "章" * 81, "markdown": "正文"}]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "   ", "markdown": "正文"}]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "空正文", "markdown": "   "}]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "超长正文", "markdown": "a" * 16001}]}),
+            (
+                422,
+                {
+                    "knowledgePack": zone_id,
+                    "chapters": [{"title": f"大章 {i}", "markdown": "中" * 12000} for i in range(8)],
+                },
+            ),
+            (422, {"knowledgePack": zone_id, "title": "bad\0title", "chapters": [valid_ch]}),
+            (422, {"knowledgePack": zone_id, "objective": "bad\0obj", "chapters": [valid_ch]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "bad\0ch", "markdown": "正文"}]}),
+            (422, {"knowledgePack": zone_id, "chapters": [{"title": "含空字节", "markdown": "abc\0def"}]}),
+            (422, {"knowledgePack": zone_id, "unknownField": True, "chapters": [valid_ch]}),
+            (404, {"knowledgePack": "nonexistent-zone-id", "chapters": [valid_ch]}),
+        ]
+        for expected_status, payload in invalid_cases:
+            resp = client.post(DRAFTS, json=payload)
+            assert resp.status_code == expected_status, f"Expected {expected_status} for {payload!r}, got {resp.status_code}: {resp.text}"
+
+        after_ids = [item["id"] for item in client.get(DRAFTS).json()]
+        assert after_ids == before_ids, "Rejected draft creations must leave zero residual drafts"

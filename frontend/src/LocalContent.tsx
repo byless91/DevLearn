@@ -4,6 +4,7 @@ import { api, apiBlob, errorMessage } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
 import { ZoneBundleImportPanel, type BundleInstalled } from "./ZoneBundleImportPanel";
+import { MarkdownImportDialog } from "./MarkdownImportDialog";
 
 export type Pack = components["schemas"]["PackInfo"];
 export type ZoneSummary = components["schemas"]["ZoneSummary"];
@@ -64,7 +65,9 @@ export function LocalContent({
   const [preview, setPreview] = useState<Preview>();
   const previewPanel = useRef<HTMLDivElement>(null);
   const importTrigger = useRef<HTMLButtonElement>(null);
+  const markdownImportTrigger = useRef<HTMLButtonElement>(null);
   const importPathInput = useRef<HTMLInputElement>(null);
+  const [markdownImportOpen, setMarkdownImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const importBusy = busy || bundleImportBusy;
   const [error, setError] = useState("");
@@ -125,6 +128,30 @@ export function LocalContent({
 
   function closeImport() {
     showImport();
+  }
+
+  function openMarkdownImport() {
+    if (draftBusy) return;
+    setDraftError("");
+    setDraftNotice("");
+    setConfirmDraftId(undefined);
+    setMarkdownImportOpen(true);
+  }
+
+  function closeMarkdownImport() {
+    setMarkdownImportOpen(false);
+    markdownImportTrigger.current?.focus({ preventScroll: true });
+  }
+
+  function handleMarkdownDraftCreated(draft: Draft) {
+    setMarkdownImportOpen(false);
+    setDraftError("");
+    setDraftNotice("");
+    setConfirmDraftId(undefined);
+    setTask(1);
+    setPublication("all");
+    setDraftRetry((value) => value + 1);
+    openDraft(draft);
   }
 
   async function editDraft(id?: string, copy = false) {
@@ -371,6 +398,15 @@ export function LocalContent({
           </button>
           <button
             type="button"
+            ref={markdownImportTrigger}
+            id="new-reading-course-markdown"
+            disabled={draftBusy}
+            onClick={openMarkdownImport}
+          >
+            从 Markdown 创建
+          </button>
+          <button
+            type="button"
             ref={importTrigger}
             aria-expanded={Boolean(importSource)}
             disabled={importBusy}
@@ -587,7 +623,14 @@ export function LocalContent({
             <p role="status">正在读取草稿…</p>
           ) : !draftError && (
             <div className="content-empty-card">
-              <p>{scopedDrafts.length ? "没有符合发布状态的草稿。可调整筛选。" : "暂无草稿。可新建阅读课，或切换专区查看已有草稿。"}</p>
+              <p>{scopedDrafts.length ? "没有符合发布状态的草稿。可调整筛选。" : `暂无草稿。可新建空白阅读课，或将已有 Markdown 拆章导入至「${activeZoneTitle}」。`}</p>
+              {!scopedDrafts.length && (
+                <div className="content-empty-actions">
+                  <button type="button" disabled={draftBusy} onClick={openMarkdownImport}>
+                    导入 Markdown 拆章建课
+                  </button>
+                </div>
+              )}
             </div>
           )) : (
           <ul className="pack-list content-cards">
@@ -872,6 +915,13 @@ export function LocalContent({
           </details>
         </div>
       </section>
+      <MarkdownImportDialog
+        open={markdownImportOpen}
+        zoneId={activeZone}
+        zoneTitle={activeZoneTitle}
+        onClose={closeMarkdownImport}
+        onCreated={handleMarkdownDraftCreated}
+      />
     </section>
   );
 }

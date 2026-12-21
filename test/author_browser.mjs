@@ -488,6 +488,38 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p37-a")) {
+      const p37aDir = resolve("test-results", "p37-a");
+      await mkdir(p37aDir, { recursive: true });
+      await zoom.goto(page.url());
+      await button(zoom, "从 Markdown 创建").waitFor();
+      await button(zoom, "从 Markdown 创建").click();
+      const dialog = zoom.getByRole("dialog", { name: "从 Markdown 创建阅读课" });
+      await dialog.waitFor();
+      await dialog.getByLabel("Markdown 原文").fill(
+        "# 如何读懂一次 HTTP 请求\n\n导语：本课带你辨认请求与响应。\n\n## 先找方法和目标\n\n```http\nGET /guide?lang=zh HTTP/1.1\n# 注释不拆章\n```\n\n先圈出方法 GET。\n\n## 用状态码决定下一步\n\n状态码 404 表示未找到目标资源。",
+      );
+      await button(dialog, "预览拆章").click();
+      await dialog.getByRole("list", { name: "拆章预览列表" }).waitFor();
+      const [dpr, fitsDoc, fitsDialog] = await zoom.evaluate(() => {
+        const dlg = document.querySelector(".app-dialog.is-markdown-import");
+        return [
+          devicePixelRatio,
+          document.documentElement.scrollWidth <= innerWidth,
+          dlg ? dlg.scrollWidth <= dlg.clientWidth + 1 && dlg.getBoundingClientRect().right <= innerWidth + 1 : false,
+        ];
+      });
+      assert.equal(dpr, 1.25);
+      assert.equal(fitsDoc, true, "P37-A native 125% must have zero horizontal overflow");
+      assert.equal(fitsDialog, true, "P37-A Markdown dialog must fit cleanly at native 125% zoom");
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(
+        join(p37aDir, "p37a-preview-native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"),
+      );
+      console.log("P37-A Edge native 125% zoom check passed");
+      return;
+    }
     if (process.argv.includes("--p34-b")) {
       const p34bDir = resolve("test-results", "p34-b");
       await mkdir(p34bDir, { recursive: true });
@@ -6686,10 +6718,390 @@ async function verifyP37_0(service) {
   }
 }
 
+async function verifyP37_A(service) {
+  const p37aDir = resolve("test-results", "p37-a");
+  await mkdir(p37aDir, { recursive: true });
+  const workDir = await mkdtemp(join(tmpdir(), "devlearn-p37-a-"));
+
+  const httpSampleMd = [
+    "# 如何读懂一次 HTTP 请求",
+    "",
+    "受众是第一次看到浏览器网络记录的学习者。",
+    "",
+    "## 先找方法和目标",
+    "",
+    "```http",
+    "GET /guide?lang=zh HTTP/1.1",
+    "# 围栏注释不应拆章",
+    "## 围栏里的二级标题也不应拆章",
+    "Host: learning.example",
+    "Accept: text/html",
+    "```",
+    "",
+    "### 三级标题留在正文内",
+    "",
+    "先圈出第一行开头的 `GET`。中间的 `/guide?lang=zh` 是请求目标，再找到 `Host` 为 `learning.example`。",
+    "",
+    "## 用状态码决定下一步",
+    "",
+    "~~~text",
+    "## 波浪线围栏里的标题也不应拆章",
+    "HTTP/1.1 404 Not Found",
+    "~~~",
+    "",
+    "状态行 `HTTP/1.1 404 Not Found` 中的 `404` 表示服务端未找到目标资源的当前表示。",
+  ].join("\n");
+
+  const inspectZip = async (zipPath) => {
+    const script = [
+      "import json, sys, zipfile",
+      "zf = zipfile.ZipFile(sys.argv[1])",
+      "names = sorted(zf.namelist())",
+      "texts = {n: zf.read(n).decode('utf-8', 'replace') for n in names}",
+      "print(json.dumps({'names': names, 'texts': texts}, ensure_ascii=False))",
+    ].join("\n");
+    const child = spawn(resolve("backend/.venv/Scripts/python.exe"), ["-c", script, zipPath], {
+      env: { ...process.env, PYTHONUTF8: "1" },
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, `ZIP inspection failed (${code}): ${stderr}`);
+    return JSON.parse(stdout);
+  };
+
+  const page = await pair(service, true);
+  page.setDefaultTimeout(15000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  const draftCreateRequests = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/api/author/drafts")) {
+      draftCreateRequests.push(req.postDataJSON());
+    }
+  });
+
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 0. Create a custom zone "HTTP 请求入门" so we can verify target zone display, publish, node notes & ZIP export.
+    const zonesPanel = await openContentTask(page, "学习专区");
+    await button(zonesPanel, "+ 新建专区").click();
+    const createZoneDialog = page.getByRole("dialog", { name: "新建学习专区" });
+    await createZoneDialog.waitFor();
+    await createZoneDialog.getByLabel("专区名称").fill("HTTP 请求入门");
+    await createZoneDialog.getByLabel("专区简介（可选）").fill("用虚构报文辨认请求行与状态码");
+    await button(createZoneDialog, "创建并进入图谱").click();
+    await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
+    const zoneMatch = page.url().match(/#\/zone\/([^/?#]+)\/graph/);
+    assert.ok(zoneMatch, `Expected zone graph hash route, got ${page.url()}`);
+    const customZoneId = decodeURIComponent(zoneMatch[1]);
+
+    // Add shareable node material & private note on root node "HTTP 请求入门" to test M3 ZIP privacy later.
+    await page.goto(`${service.base}/#/zone/${encodeURIComponent(customZoneId)}/node/${encodeURIComponent(customZoneId)}/root`);
+    const rootNodeRegion = page.getByRole("region", { name: /知识点学习：HTTP 请求入门/ });
+    await rootNodeRegion.waitFor();
+    await button(rootNodeRegion, "编辑教材").click();
+    await rootNodeRegion.getByLabel("知识点正文").fill("可分享微课教材：先读请求行，再看状态码。");
+    await button(rootNodeRegion, "保存教材").click();
+    await rootNodeRegion.getByText("教材已保存。", { exact: true }).waitFor();
+    await rootNodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await button(rootNodeRegion, "编辑笔记").click();
+    await rootNodeRegion.getByLabel("笔记正文").fill("PRIVATE_NOTE_P37A_SECRET 仅自己可见的私人备忘。");
+    await button(rootNodeRegion, "保存笔记").click();
+    await rootNodeRegion.getByText("笔记已保存。", { exact: true }).waitFor();
+
+    // Return to 课程与内容 -> 编课草稿 tab (empty state shows Markdown entry too).
+    await button(page, "课程与内容").click();
+    await openContentTask(page, "编课草稿");
+    assert.equal(await fits(), true);
+
+    // 1. M1 & M2: Open dialog, verify target zone pill, empty input blocked, Esc closes cleanly with 0 POSTs.
+    await button(page, "从 Markdown 创建").click();
+    const dialog = page.getByRole("dialog", { name: "从 Markdown 创建阅读课" });
+    await dialog.waitFor();
+    await dialog.locator(".md-import-zone-pill").getByText("目标专区：HTTP 请求入门", { exact: true }).waitFor();
+    await button(dialog, "预览拆章").click();
+    await dialog.getByRole("alert").getByText(/请先粘贴 Markdown 原文/).waitFor();
+    await page.screenshot({ path: join(p37aDir, "p37a-input-1440.png") });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await button(page, "从 Markdown 创建").evaluate((el) => el === document.activeElement));
+    assert.equal(draftCreateRequests.length, 0, "Empty check and Escape cancel must send zero POST /api/author/drafts");
+
+    // 2. M2: 13 chapters, >16,000 chars, >80 title blocked; merge fixes 13 -> 12; cancel leaves 0 drafts.
+    await button(page, "从 Markdown 创建").click();
+    await dialog.waitFor();
+    const thirteenMd = [
+      "# " + "超长课程标题".repeat(16),
+      ...Array.from({ length: 13 }, (_, i) => `## 第 ${i + 1} 章\n\n${i === 0 ? "正".repeat(16005) : `第 ${i + 1} 章正文。`}`),
+    ].join("\n\n");
+    await dialog.getByLabel("Markdown 原文").fill(thirteenMd);
+    await button(dialog, "预览拆章").click();
+    await dialog.locator(".md-import-issues.is-error").getByText(/超过最多 12 章/).waitFor();
+    await dialog.locator(".md-import-issues.is-error").getByText(/课程名称超过 80 字符/).waitFor();
+    await dialog.locator(".md-import-issues.is-error").getByText(/第 1 章正文超过 16,000 字符/).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: /创建草稿/ }).isDisabled(), true);
+    await page.screenshot({ path: join(p37aDir, "p37a-blocked-13ch-1440.png") });
+
+    // Merge chapter 13 into chapter 12, shorten title and chapter 1 body -> create button becomes enabled.
+    await dialog.locator(".md-import-chapter").nth(12).getByRole("button", { name: "合并到上一章" }).click();
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 12);
+    await dialog.getByLabel("课程名称").fill("修正后的十二章课");
+    await dialog.locator(".md-import-chapter").first().getByRole("button", { name: "展开编辑" }).click();
+    await dialog.getByLabel("第 1 章正文").fill("精简后的第一章正文。");
+    assert.equal(await dialog.getByRole("button", { name: /创建草稿/ }).isDisabled(), false);
+    // Cancel after fixing -> still zero POSTs and zero drafts.
+    await button(dialog, "取消").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(draftCreateRequests.length, 0);
+
+    // 3. M1: No-H2 plain text defaults to 1 chapter, allows filling title, and file import (.md) loads HTTP sample.
+    await button(page, "从 Markdown 创建").click();
+    await dialog.waitFor();
+    await dialog.getByLabel("Markdown 原文").fill("一段没有二级标题的快速学习笔记。");
+    await button(dialog, "预览拆章").click();
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 1);
+    assert.equal(await dialog.getByRole("button", { name: /创建草稿/ }).isDisabled(), true);
+    await dialog.getByLabel("第 1 章标题").fill("手动补填单章标题");
+    assert.equal(await dialog.getByRole("button", { name: /创建草稿/ }).isDisabled(), false);
+
+    // Return to input and load local .md file with P36 HTTP sample.
+    await button(dialog, "返回修改原文").click();
+    const sampleMdPath = join(workDir, "http-sample.md");
+    await writeFile(sampleMdPath, httpSampleMd, "utf8");
+    await dialog.locator('input[type="file"]').setInputFiles(sampleMdPath);
+    await dialog.locator(".md-import-file-hint").getByText(/已载入：http-sample\.md/).waitFor();
+    await button(dialog, "预览拆章").click();
+
+    // Verify 2 chapters, fenced # / ## not split, preamble options work cleanly without losing text.
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 2);
+    assert.equal(await dialog.getByLabel("课程名称").inputValue(), "如何读懂一次 HTTP 请求");
+    assert.equal(await dialog.getByLabel("第 1 章标题").inputValue(), "先找方法和目标");
+    assert.equal(await dialog.getByLabel("第 2 章标题").inputValue(), "用状态码决定下一步");
+
+    await dialog.getByRole("radio", { name: /作为独立「导语」章/ }).check();
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 3);
+    assert.equal(await dialog.getByLabel("第 1 章标题").inputValue(), "导语");
+
+    await dialog.getByRole("radio", { name: /填入课程目标/ }).check();
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 2);
+    assert.equal(
+      await dialog.getByRole("textbox", { name: /课程目标/ }).inputValue(),
+      "受众是第一次看到浏览器网络记录的学习者。",
+    );
+
+    // Capture preview screenshots at 1440px and 1280px.
+    assert.equal(await fits(), true);
+    await page.screenshot({ path: join(p37aDir, "p37a-preview-1440.png") });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.equal(await fits(), true);
+    await page.screenshot({ path: join(p37aDir, "p37a-preview-1280.png") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 4. M2: Simulate invalid/missing target zone (404) -> preserves preview & input, leaves 0 drafts.
+    await page.route("**/api/author/drafts", async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "知识包不存在或已被移除" }),
+        });
+        return;
+      }
+      await route.continue();
+    }, { times: 1 });
+    await dialog.getByRole("button", { name: "创建草稿（2 章）" }).click();
+    await dialog.locator(".md-import-alert").getByText(/知识包不存在或已被移除/).waitFor();
+    assert.equal(await dialog.getByLabel("课程名称").inputValue(), "如何读懂一次 HTTP 请求");
+    assert.equal(await dialog.locator(".md-import-chapter").count(), 2);
+
+    // 5. M2: Double-click protection during delayed POST -> only ONE real POST leaves the page.
+    let releaseCreate;
+    const delayedCreate = new Promise((resolveDone) => { releaseCreate = resolveDone; });
+    let realPostCount = 0;
+    const slowHandler = async (route) => {
+      if (route.request().method() === "POST") {
+        realPostCount += 1;
+        await delayedCreate;
+        await route.continue();
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/author/drafts", slowHandler);
+    try {
+      const createBtn = dialog.getByRole("button", { name: /创建草稿/ });
+      await createBtn.click();
+      // Attempt second rapid click while request is in flight.
+      await createBtn.click({ force: true }).catch(() => {});
+      releaseCreate();
+      await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+    } finally {
+      releaseCreate?.();
+      await page.unroute("**/api/author/drafts", slowHandler);
+    }
+    assert.equal(realPostCount, 1, "Double clicking 创建草稿 must only submit once");
+
+    // 6. M3: Verify Author editor content, trial, reopen, dual-tab revision conflict, publish, complete ch1, edit ch2 & republish.
+    await page.getByRole("heading", { name: "第 1 章 · 先找方法和目标" }).waitFor();
+    const ch1Body = await page.getByLabel("本章正文").inputValue();
+    assert.match(ch1Body, /## 围栏里的二级标题也不应拆章/);
+    assert.match(ch1Body, /### 三级标题留在正文内/);
+    await page.screenshot({ path: join(p37aDir, "p37a-author-1440.png") });
+
+    // Trial chapter 1
+    await button(page, "试学本章").click();
+    await page.locator(".author-prose").getByText(/先圈出第一行开头的/).waitFor();
+    await button(page, "返回编辑").click();
+
+    // Return to 课程与内容 -> verify only 1 draft exists and original blank 新建阅读课 still works, then reopen HTTP draft.
+    await button(page, "返回课程与内容").click();
+    const draftsPanel = await openContentTask(page, "编课草稿");
+    assert.equal(await draftsPanel.locator(".course-row").filter({ hasText: "如何读懂一次 HTTP 请求" }).count(), 1);
+
+    // M1: verify original blank 新建阅读课 still creates 1 blank chapter cleanly (then delete it).
+    await button(page, "新建阅读课").click();
+    await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+    assert.equal(await page.getByLabel("章节名称").inputValue(), "");
+    assert.equal(await page.getByLabel("本章正文").inputValue(), "");
+    await button(page, "返回课程与内容").click();
+    const blankRow = (await openContentTask(page, "编课草稿")).locator(".course-row").filter({ hasText: "未命名阅读课" });
+    await moreActions(blankRow).click();
+    await button(blankRow, "删除草稿").click();
+    await button(blankRow, "确认删除草稿").click();
+    await page.getByText("草稿已删除。", { exact: true }).waitFor();
+
+    // Reopen HTTP draft
+    const httpDraftRow = (await openContentTask(page, "编课草稿"))
+      .locator(".course-row")
+      .filter({ hasText: "如何读懂一次 HTTP 请求" });
+    await button(httpDraftRow, "继续编课").click();
+    await page.getByRole("heading", { name: "第 1 章 · 先找方法和目标" }).waitFor();
+
+    // Dual-tab revision conflict protection
+    const otherTab = await page.context().newPage();
+    try {
+      await otherTab.goto(page.url());
+      await otherTab.getByRole("heading", { name: "第 1 章 · 先找方法和目标" }).waitFor();
+      await button(otherTab, "02　用状态码决定下一步").click();
+      const otherBody = otherTab.getByLabel("本章正文");
+      await otherBody.fill((await otherBody.inputValue()) + "\n\n另一标签补充句。");
+      await button(otherTab, "保存草稿").click();
+      await waitDraftSaved(otherTab);
+    } finally {
+      await otherTab.close();
+    }
+
+    await button(page, "02　用状态码决定下一步").click();
+    const tab1Body = page.getByLabel("本章正文");
+    const ch2Original = await tab1Body.inputValue();
+    await tab1Body.fill(ch2Original + "\n\n当前标签保留的修订句。");
+    await button(page, "保存草稿").click();
+    await page.getByRole("alert").getByText(/草稿已在别处更新/).waitFor();
+    await button(page, "查看最新修订").click();
+    await button(page, "保留我的编辑以重新保存").click();
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+
+    // Publish v1.0.0 -> study -> complete chapter 1
+    await button(page, "发布到本机").click();
+    await button(page, "确认发布").click();
+    await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
+    await button(page, "开始学习").click();
+    await page.getByRole("heading", { name: "先找方法和目标", exact: true }).waitFor();
+    await button(page, "标记完成").click();
+    await page.locator(".lesson-completed:visible").waitFor();
+
+    // In-place edit chapter 2 and republish (v1.0.1)
+    await button(page, "课程与内容").click();
+    const publishedDraftRow = (await openContentTask(page, "编课草稿"))
+      .locator(".course-row")
+      .filter({ hasText: "如何读懂一次 HTTP 请求" });
+    await button(publishedDraftRow, "继续编课").click();
+    await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+    await button(page, "02　用状态码决定下一步").click();
+    await page.getByLabel("本章正文").fill(
+      ch2Original + "\n\n若预期路径是 /guides，先对照请求中的 /guide（P37-A 原地再发布修订）。",
+    );
+    await button(page, "保存草稿").click();
+    await waitDraftSaved(page);
+    await button(page, "更新已发布课程").click();
+    await page.getByText(/版本 1\.0\.1/).waitFor();
+    await button(page, "确认更新发布").click();
+    await page.getByText("已发布课程已更新。", { exact: true }).waitFor();
+    await button(page, "开始学习").click();
+
+    // Verify chapter 1 completion preserved & chapter 2 shows updated body
+    await page.getByRole("heading", { name: "先找方法和目标", exact: true }).waitFor();
+    await page.locator(".lesson-completed:visible").waitFor();
+    await button(page, "02　用状态码决定下一步").click();
+    await page.locator(".lesson-guide").getByText(/P37-A 原地再发布修订/).waitFor();
+
+    // Verify private note still preserved on node
+    await page.goto(`${service.base}/#/zone/${encodeURIComponent(customZoneId)}/node/${encodeURIComponent(customZoneId)}/root`);
+    await rootNodeRegion.waitFor();
+    await rootNodeRegion.getByRole("tab", { name: /我的笔记/ }).click();
+    await rootNodeRegion.getByText(/PRIVATE_NOTE_P37A_SECRET/).waitFor();
+
+    // Export zone bundle WITHOUT materials and WITH materials, inspect both ZIPs for privacy
+    await button(page, "课程与内容").click();
+    const zonesTab = await openContentTask(page, "学习专区");
+    const httpZoneRow = zonesTab.locator(".course-row").filter({ hasText: "HTTP 请求入门" });
+    await moreActions(httpZoneRow).click();
+    await button(httpZoneRow, "导出专区包").click();
+    const exportDialog = page.getByRole("dialog", { name: "导出专区包" });
+    await exportDialog.waitFor();
+    await exportDialog.getByText("如何读懂一次 HTTP 请求").waitFor();
+
+    const dlNoMatPromise = page.waitForEvent("download");
+    await button(exportDialog, "下载专区包（.zip）").click();
+    const dlNoMat = await dlNoMatPromise;
+    const zipNoMatPath = join(workDir, "http-no-materials.zip");
+    await dlNoMat.saveAs(zipNoMatPath);
+
+    await exportDialog.getByLabel(/包含微课教材与教材链接/).check();
+    const dlWithMatPromise = page.waitForEvent("download");
+    await button(exportDialog, "下载专区包（.zip）").click();
+    const dlWithMat = await dlWithMatPromise;
+    const zipWithMatPath = join(workDir, "http-with-materials.zip");
+    await dlWithMat.saveAs(zipWithMatPath);
+    await button(exportDialog, "关闭").click();
+
+    const noMatZip = await inspectZip(zipNoMatPath);
+    const withMatZip = await inspectZip(zipWithMatPath);
+    const noMatAllText = Object.values(noMatZip.texts).join("\n");
+    const withMatAllText = Object.values(withMatZip.texts).join("\n");
+    assert.ok(noMatAllText.includes("P37-A 原地再发布修订"), "Exported course must include updated ch2 body");
+    assert.equal(noMatZip.names.some((name) => name.startsWith("zone/nodes/")), false, "No-material ZIP must omit zone/nodes/*");
+    assert.equal(noMatAllText.includes("PRIVATE_NOTE_P37A_SECRET"), false, "No-material ZIP must contain zero private notes");
+    assert.ok(withMatZip.names.some((name) => name.startsWith("zone/nodes/")), "With-material ZIP must include node material");
+    assert.ok(withMatAllText.includes("可分享微课教材"), "With-material ZIP must include shareable material");
+    assert.equal(withMatAllText.includes("PRIVATE_NOTE_P37A_SECRET"), false, "With-material ZIP must contain zero private notes");
+
+    // 7. Native 125% zoom check on Markdown import dialog
+    await verifyNativeZoom(page, service);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+    console.log("P37-A Markdown split import, validation, double-click guard, conflict, republish & ZIP privacy (M1-M3) passed", service.base);
+  } finally {
+    await page.context().close();
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p37-0")) await verifyP37_0(service);
+  if (process.argv.includes("--p37-a")) await verifyP37_A(service);
+  else if (process.argv.includes("--p37-0")) await verifyP37_0(service);
   else if (process.argv.includes("--p34-b")) await verifyP34B(service);
   else if (process.argv.includes("--p34-a")) await verifyP34A(service);
   else if (process.argv.includes("--p33-supplement")) await verifyP33Supplement(service);

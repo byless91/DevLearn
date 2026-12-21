@@ -4840,6 +4840,31 @@
         ],
         "title": "DraftChapter"
       },
+      "DraftChapterInit": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Objective",
+            "default": ""
+          },
+          "markdown": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Markdown",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DraftChapterInit"
+      },
       "DraftCreate": {
         "properties": {
           "knowledgePack": {
@@ -4853,6 +4878,34 @@
               }
             ],
             "title": "Knowledgepack"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Objective",
+            "default": ""
+          },
+          "chapters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DraftChapterInit"
+                },
+                "type": "array",
+                "maxItems": 12,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters"
           }
         },
         "additionalProperties": false,

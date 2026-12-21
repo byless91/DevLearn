@@ -106,8 +106,31 @@ class DraftRevision(AuthorModel):
     revision: int = Field(ge=1)
 
 
+class DraftChapterInit(AuthorModel):
+    title: str = Field(default="", max_length=80)
+    objective: str = Field(default="", max_length=200)
+    markdown: str = Field(default="", max_length=16000)
+
+    @model_validator(mode="after")
+    def no_null_bytes(self):
+        for value in (self.title, self.objective, self.markdown):
+            if "\0" in value:
+                raise ValueError("章节内容不能包含空字符")
+        return self
+
+
 class DraftCreate(AuthorModel):
     knowledgePack: ContentId | None = None
+    title: str = Field(default="", max_length=80)
+    objective: str = Field(default="", max_length=500)
+    chapters: list[DraftChapterInit] | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def no_null_bytes(self):
+        for value in (self.title, self.objective):
+            if "\0" in value:
+                raise ValueError("课程标题或目标不能包含空字符")
+        return self
 
 
 class DraftDeleted(AuthorModel):
@@ -524,16 +547,95 @@ def insert_draft(db, document):
     return DraftView(id=draft_id, revision=1, document=document)
 
 
+def _validate_initial_draft_capacity(document: DraftDocument) -> None:
+    intro_lines = [document.title.strip() or "未命名阅读课"]
+    if document.objective.strip():
+        intro_lines.append(document.objective.strip())
+    intro_lines.append("")
+    lessons = []
+    lesson_sizes: list[int] = []
+    for index, chapter in enumerate(document.chapters, 1):
+        title = chapter.title.strip()
+        if not title:
+            raise HTTPException(422, f"第 {index} 章缺少章节名称")
+        if not chapter.markdown.strip():
+            raise HTTPException(422, f"第 {index} 章缺少正文内容")
+        chapter_bytes = len(chapter.markdown.encode("utf-8"))
+        if chapter_bytes > MAX_FILE:
+            raise HTTPException(422, f"第 {index} 章正文超过 {MAX_FILE} 字节上限，请精简或拆分后重试")
+        lesson_sizes.append(chapter_bytes)
+        chapter_objective = chapter.objective.strip()
+        entry_line = f"{index}. {title}"
+        if chapter_objective:
+            entry_line += f"\n{chapter_objective}"
+        intro_lines.append(entry_line)
+        feedback_text = (
+            f"对照本章材料核对目标：{chapter_objective}"
+            if chapter_objective
+            else f"对照本章材料核对「{title}」的核心要点。"
+        )
+        lessons.append(dict(
+            id=chapter.id,
+            title=title,
+            objective=chapter_objective,
+            document=f"lessons/{chapter.id}.md",
+            knowledgeIds=chapter.knowledgeIds,
+            feedback=feedback_text,
+            exercise=None,
+            resources=[],
+        ))
+    starter_text = "\n".join(intro_lines)
+    manifest = Manifest(
+        id="course-" + "0" * 32,
+        title=document.title.strip() or "未命名阅读课",
+        version="1.0.0",
+        source=DEFAULT_AUTHOR_SOURCE,
+        rights=DEFAULT_AUTHOR_RIGHTS,
+        starter="starter/reading.txt",
+        question="我应该从本章哪部分开始核对？",
+        lessons=lessons,
+        knowledgePack=document.knowledgePack,
+        knowledgeVersion=document.knowledgeVersion,
+        resources=[],
+    )
+    sizes = [
+        len(starter_text.encode("utf-8")),
+        len(manifest.model_dump_json(exclude_none=True).encode("utf-8")),
+        *lesson_sizes,
+    ]
+    if max(sizes) > MAX_FILE or sum(sizes) > MAX_TOTAL:
+        raise HTTPException(422, "课程包超过容量限制，请精简正文或减少章节后重试")
+
+
 @router.post("", response_model=DraftView)
 async def create_draft(request: Request, body: DraftCreate | None = None):
     manager = request.app.state.manager
     pack_id = body.knowledgePack if body and body.knowledgePack else BUILTIN_GRAPH
     pack = knowledge_pack_for(manager, pack_id)
+    if not body or body.chapters is None:
+        document = DraftDocument(
+            knowledgePack=pack_id,
+            knowledgeVersion=pack.version,
+            chapters=[DraftChapter(id="chapter-" + uuid4().hex)],
+        )
+        return insert_draft(manager.history.db, document)
+    chapters = [
+        DraftChapter(
+            id="chapter-" + uuid4().hex,
+            title=chapter.title.strip(),
+            objective=chapter.objective.strip(),
+            markdown=chapter.markdown.replace("\r\n", "\n"),
+        )
+        for chapter in body.chapters
+    ]
     document = DraftDocument(
+        title=body.title.strip(),
+        objective=body.objective.strip(),
         knowledgePack=pack_id,
         knowledgeVersion=pack.version,
-        chapters=[DraftChapter(id="chapter-" + uuid4().hex)],
+        chapters=chapters,
     )
+    _validate_initial_draft_capacity(document)
     return insert_draft(manager.history.db, document)
 
 

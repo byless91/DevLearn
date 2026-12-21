@@ -1647,10 +1647,40 @@ export interface components {
             /** Resources */
             resources?: components["schemas"]["CourseResource"][];
         };
+        /** DraftChapterInit */
+        DraftChapterInit: {
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Objective
+             * @default
+             */
+            objective: string;
+            /**
+             * Markdown
+             * @default
+             */
+            markdown: string;
+        };
         /** DraftCreate */
         DraftCreate: {
             /** Knowledgepack */
             knowledgePack?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Objective
+             * @default
+             */
+            objective: string;
+            /** Chapters */
+            chapters?: components["schemas"]["DraftChapterInit"][] | null;
         };
         /** DraftDeleted */
         DraftDeleted: {
