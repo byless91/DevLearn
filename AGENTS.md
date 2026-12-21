@@ -90,6 +90,6 @@
 | P33 阅读空间与课程管理 | 用户已签核 | [P33 补充修订与签核](docs/P33_TASKS.md) |
 | P34 知识点自检与导师表达 | 用户已签核 | [P34 方案与验收](docs/P34_TASKS.md) |
 | P35 全项目健康检查、体验收尾与 v1.2.0 发布准备 | 用户已签核 | [P35 签核与发布记录](docs/P35_TASKS.md) |
-| P36 创作者工具与 AI 辅助内容生产 | 已批准实施 | [P36 双路径创作与验收](docs/P36_TASKS.md) |
+| P36 创作者工具与 AI 辅助内容生产 | 已复验待用户签核 | [P36 双路径创作与验收](docs/P36_TASKS.md) |
 
-**P0–P35 均已签核，P36 已批准实施**。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)，后续发布另行确认。
+**P0–P35 均已签核，P36 已复验待用户签核**。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)，后续发布另行确认。
