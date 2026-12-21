@@ -1,6 +1,8 @@
 # P35 全项目健康检查、体验收尾与 v1.2.0 发布准备
 
-**状态**：`用户已签核`（2026-12-21 用户签核 P35 与本地 `v1.2.0-rc.1` 候选包，并明确批准正式发布 `v1.2.0`）
+> [Windows x64 便携版 v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0) 已正式发布。第九节记录正式包校验与下载启动复验结果，前八节保留体检、修复、候选包复验与签核证据。
+
+**状态**：`用户已签核`（2026-12-21 用户签核 P35 与本地 `v1.2.0-rc.1` 候选包，并明确批准正式发布 `v1.2.0`；正式发布与公开下载复验已完成）
 **起始提交**：`0929fee`（`main` 与 `origin/main` 同步，工作区干净；相对已发布的 [v1.1.0](https://github.com/byless91/DevLearn/releases/tag/v1.1.0) 新增 16 个提交、涉及 42 个文件，覆盖 P33 与 P34）
 **依据约束**：[有效决策](DECISIONS.md) D-01–D-11、[架构现状](ARCHITECTURE.md)、[协作规范](../AGENTS.md)
 
@@ -158,5 +160,26 @@
 
 - **用户签核**：2026-12-21 用户明确回复「签核 P35，批准正式发布 v1.2.0」。签核对象为产品提交 `55dcc2e`（含 H1–H4、M1–M3、S1 及锁文件部署修复）与本地候选包 `DevLearn-v1.2.0-rc.1-win-x64.zip`（SHA-256 `fd461978e60ade610842939b14f299bcbe078b7ab83886360f5182d42412b53a`）。
 - **发布范围与约束**：本次签核归档仅更新协作与任务文档，不修改任何产品源码或追加新功能。推送 `main` 并确认 Windows CI 通过且远端 `v1.2.0` 标签未占用后，于本签核提交创建并推送附注标签 `v1.2.0` 触发 [Windows 发布工作流](../.github/workflows/release.yml)，随后下载公开正式包完成独立校验与启动/升级演练并补充归档记录（归档提交不移动已发布标签）。
+
+---
+
+## 九、正式发布与下载复验（2026-12-21）
+
+- **发布触发与标签核对**：
+  - 签核提交 `67e8b6ba8b2325cd313caea1548f557bd5b1de52` 推送至 `origin/main` 后，[Windows CI（#50758955282）](https://github.com/byless91/DevLearn/actions/runs/50758955282) 全部通过（相对已复验产品提交 `55dcc2e` 仅含协作/签核文档更新，无任何产品源码变动）。
+  - 核实远端 `v1.2.0` 未占用后，创建并仅推送附注标签 `v1.2.0`（tag 对象 `17feab4e82a4f18b406ea1c5df3b2cc3f9878070`，远端解引用 `refs/tags/v1.2.0^{}` 为 `67e8b6ba8b2325cd313caea1548f557bd5b1de52`，与签核提交完全一致）。
+- **发布工作流与公开页面核对**：
+  - [Windows 发布工作流（#50760312564）](https://github.com/byless91/DevLearn/actions/runs/50760312564) 19/19 步全部成功（`conclusion: success`，0 失败）。
+  - [v1.2.0 正式发布页](https://github.com/byless91/DevLearn/releases/tag/v1.2.0) 公开时间为 `2026-12-21T08:33:43Z`，确认 `draft: false`、`prerelease: false`。
+- **公开产物独立下载与完整性校验**（下载至本地忽略目录 `test-results/release-v1.2.0/`）：
+  - [DevLearn-v1.2.0-win-x64.zip](https://github.com/byless91/DevLearn/releases/download/v1.2.0/DevLearn-v1.2.0-win-x64.zip)：**88,934,581 字节**（84.81 MiB），实测 SHA-256 为 `9f99a53a4947805f1d29b0f636a36275f698e8bf71eeaa7de557911943ef18d0`，与 `.sha256` 文件及 GitHub Release API 记录完全一致。
+  - [DevLearn-v1.2.0-win-x64.zip.sha256](https://github.com/byless91/DevLearn/releases/download/v1.2.0/DevLearn-v1.2.0-win-x64.zip.sha256)：**94 字节**，实测 SHA-256 为 `a714e0b6461cc2f19d34bd0ec349f37dbc82b13edc1aa768932461f8a4c69d19`，与 GitHub Release API 记录完全一致。
+  - 逐项扫描正式 ZIP 全部 **17,284 个条目**，零 `__pycache__`/`.pyc`/`.venv`/构建机路径/凭据残留；统一换行符比对 21 个后端文件（`serve.py` 与 20 个 `backend/app/*.py`）、12 个前端静态产物、3 个 Worker 产物、41 个内容文件及启动脚本 `DevLearn.cmd`，全部与工作树一致；`README-便携版说明.txt` 包含纠偏后的「左下角『导师设置』」说明。
+- **零系统 Python/Node PATH 中文空格目录启动与升级演练**：
+  - **全新安装冷启动**：`serve.preflight`、内置 `runtime/node/node.exe`、配对、`/api/health` 就绪总耗时 **2,469.6 ms**（服务线程 **672.0 ms**）；内置 Python 练习检查通过；离线首问 **78.3 ms** 首段可见、**171.6 ms** 完成；`expressionStyle == "plain"` 默认生效。
+  - **同目录换空库热重启**：配对就绪 **1,073.8 ms**（服务线程 **629.2 ms**）；离线首问 **95.3 ms** 首段、**186.5 ms** 完成。
+  - **`v1.1.0 → v1.2.0` 升级与恢复**：旧 `tutor_preferences` 无缝回退 `"plain"` 并保留原服务商配置；图谱正确区分 `mastered`（`agent`）与 `contacted`（`mini`、`messages`、`loop`）；P33 取消完成保留旧笔记与历史；P34 知识点自检正常；在线备份（139,264 字节）+ 便携 CLI `--restore` 拒绝非空目录并成功恢复至中文空格新空目录，原库哈希未变。
+- **已知边界与归档原则**：未调用外部真实模型，未占用本机日常 `8765` 端口或个人数据目录，未做移动端与代理网络专项。本归档提交不移动已发布的 `v1.2.0` 标签。
+
 
 
