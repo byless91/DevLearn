@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
 import type { Knowledge } from "./Graph";
+import { GraphAiAssist, type GraphAiApplyPayload, type GraphAiEndpointRef } from "./GraphAiAssist";
 import type { components } from "./schema";
 
 type EditableNode = components["schemas"]["FlexibleNode"];
@@ -47,6 +48,8 @@ export interface GraphEditorProps {
   data: Knowledge;
   selectedNodeId: string;
   zoneCourses: { id: string; title: string }[];
+  settingsVersion?: number;
+  onOpenSettings?: () => void;
   onSelectNode: (id: string) => void;
   onSaved: (updated: Knowledge) => void;
   onCloneZone?: () => void;
@@ -58,6 +61,8 @@ export function GraphEditor({
   data,
   selectedNodeId,
   zoneCourses,
+  settingsVersion = 0,
+  onOpenSettings,
   onSelectNode,
   onSaved,
   onCloneZone,
@@ -70,6 +75,7 @@ export function GraphEditor({
   const [edges, setEdges] = useState<EditableEdge[]>(() => data.edges.map((item) => ({ ...item, evidence: [...(item.evidence ?? [])] })));
   const [sources, setSources] = useState<Record<string, EditableSource>>(() => ({ ...data.sources }));
   const [editingId, setEditingId] = useState(() => selectedNodeId || data.nodes[0]?.id || "");
+  const [aiOpen, setAiOpen] = useState(false);
   const [addingNode, setAddingNode] = useState(false);
   const [newNodeTitle, setNewNodeTitle] = useState("");
   const [newNodeType, setNewNodeType] = useState<NodeType>("concept");
@@ -259,6 +265,87 @@ export function GraphEditor({
     setNotice("已移除该关系，点击「保存图谱」生效。");
   }
 
+  function handleApplyAiDraft(payload: GraphAiApplyPayload): string | null {
+    const normTitle = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+    const existingIds = new Set(nodes.map((item) => item.id));
+    const existingTitleToId = new Map(nodes.map((item) => [normTitle(item.title), item.id]));
+    const candKeyToId = new Map<string, string>();
+    const addedNodes: EditableNode[] = [];
+
+    for (const cand of payload.nodes) {
+      const nt = normTitle(cand.title);
+      const matchedExisting = existingTitleToId.get(nt);
+      if (matchedExisting) {
+        candKeyToId.set(cand.key, matchedExisting);
+        continue;
+      }
+      const id = allocateSlug(cand.title, existingIds, "node");
+      existingIds.add(id);
+      existingTitleToId.set(nt, id);
+      candKeyToId.set(cand.key, id);
+      addedNodes.push({
+        id,
+        title: cand.title,
+        type: cand.type,
+        summary: cand.summary,
+        evidence: [],
+        projectId: null,
+      });
+    }
+
+    if (nodes.length + addedNodes.length > 60) {
+      return `填入后节点总数将达到 ${nodes.length + addedNodes.length} 个，超出专区 60 个节点上限，请取消勾选部分候选节点。`;
+    }
+
+    const resolveEndpointId = (ref: GraphAiEndpointRef): string | undefined => {
+      if (ref.kind === "candidate") return candKeyToId.get(ref.key);
+      return existingIds.has(ref.id) ? ref.id : undefined;
+    };
+
+    const existingEdgeIds = new Set(edges.map((item) => item.id));
+    const addedEdges: EditableEdge[] = [];
+    for (const edge of payload.edges) {
+      const src = resolveEndpointId(edge.source);
+      const tgt = resolveEndpointId(edge.target);
+      if (!src || !tgt || src === tgt) continue;
+      if (lockedNodeSet.has(src) && lockedNodeSet.has(tgt)) continue;
+      const id = `${src}.${edge.kind}.${tgt}`;
+      if (existingEdgeIds.has(id)) continue;
+      existingEdgeIds.add(id);
+      addedEdges.push({
+        id,
+        source: src,
+        target: tgt,
+        kind: edge.kind,
+        reason: edge.reason,
+        evidence: [],
+      });
+    }
+
+    if (edges.length + addedEdges.length > 200) {
+      return `填入后关系总数将达到 ${edges.length + addedEdges.length} 条，超出专区 200 条关系上限，请取消勾选部分候选关系。`;
+    }
+
+    if (addedNodes.length === 0 && addedEdges.length === 0) {
+      return "所选候选均已存在于当前图谱或受限于内置锁定规则，没有可新增的条目。";
+    }
+
+    if (addedNodes.length > 0) {
+      setNodes((prev) => [...prev, ...addedNodes]);
+      setEditingId(addedNodes[0].id);
+      onSelectNode(addedNodes[0].id);
+      setEdgeTarget(addedNodes[0].id);
+    }
+    if (addedEdges.length > 0) {
+      setEdges((prev) => [...prev, ...addedEdges]);
+    }
+    setAiOpen(false);
+    setError("");
+    setNeedsDraftPrune(false);
+    setNotice(`已填入 ${addedNodes.length} 个节点、${addedEdges.length} 条关系，请核对后点击「保存图谱」。`);
+    return null;
+  }
+
   async function save(pruneDraftRefs = false) {
     if (busy || !data.revision) return;
     if (!title.trim()) {
@@ -318,9 +405,20 @@ export function GraphEditor({
     <div className="graph-editor" aria-label="编辑专区图谱">
       <header className="graph-detail-head">
         <small>编辑图谱 · 修订 {data.revision ?? 1}</small>
-        <button type="button" className="graph-detail-close" onClick={onClose}>
-          完成编辑
-        </button>
+        <div className="graph-detail-head-actions">
+          <button
+            type="button"
+            className="graph-editor-ai-trigger"
+            aria-expanded={aiOpen}
+            disabled={busy}
+            onClick={() => { setAiOpen((value) => !value); setError(""); }}
+          >
+            {aiOpen ? "收起 AI 提取" : "AI 提取节点与关系"}
+          </button>
+          <button type="button" className="graph-detail-close" onClick={onClose}>
+            完成编辑
+          </button>
+        </div>
       </header>
 
       {isBuiltinLocked && (
@@ -332,6 +430,18 @@ export function GraphEditor({
             </button>
           )}
         </div>
+      )}
+
+      {aiOpen && (
+        <GraphAiAssist
+          data={data}
+          currentNodes={nodes}
+          zoneCourses={zoneCourses}
+          settingsVersion={settingsVersion}
+          onOpenSettings={onOpenSettings}
+          onApply={handleApplyAiDraft}
+          onClose={() => setAiOpen(false)}
+        />
       )}
 
       <div className="graph-editor-section">

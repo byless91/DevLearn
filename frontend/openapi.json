@@ -1754,6 +1754,105 @@
         }
       }
     },
+    "/api/zones/{zone_id}/ai/extract": {
+      "post": {
+        "summary": "Start Zone Graph Extract",
+        "operationId": "start_zone_graph_extract_api_zones__zone_id__ai_extract_post",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneGraphExtractRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneGraphExtractRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/zones/{zone_id}/ai/tasks/{run_id}": {
+      "get": {
+        "summary": "Get Zone Graph Extract Task",
+        "operationId": "get_zone_graph_extract_task_api_zones__zone_id__ai_tasks__run_id__get",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Zone Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneGraphExtractRunView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/zones/bundles/preview/zip": {
       "post": {
         "summary": "Post Zone Bundle Preview Zip",
@@ -5616,6 +5715,178 @@
         ],
         "title": "GraphContextBrief"
       },
+      "GraphExtractEdge": {
+        "properties": {
+          "sourceTitle": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Sourcetitle"
+          },
+          "targetTitle": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Targettitle"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "requires",
+              "uses",
+              "implements",
+              "extends",
+              "alternative_to",
+              "teaches",
+              "related_to"
+            ],
+            "title": "Kind"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sourceTitle",
+          "targetTitle",
+          "kind",
+          "reason",
+          "quote"
+        ],
+        "title": "GraphExtractEdge"
+      },
+      "GraphExtractNode": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "concept",
+              "framework",
+              "library",
+              "architecture",
+              "pattern",
+              "tool",
+              "project"
+            ],
+            "title": "Type"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "type",
+          "summary",
+          "quote"
+        ],
+        "title": "GraphExtractNode"
+      },
+      "GraphExtractResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "suggestion",
+              "insufficient"
+            ],
+            "title": "Kind"
+          },
+          "feedback": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphExtractNode"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphExtractEdge"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Edges"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Gaps"
+          },
+          "existingMatches": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Existingmatches"
+          },
+          "filteredCount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Filteredcount",
+            "default": 0
+          },
+          "capacityNote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacitynote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "feedback"
+        ],
+        "title": "GraphExtractResult"
+      },
       "GraphRef": {
         "properties": {
           "packId": {
@@ -9329,6 +9600,283 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ZoneCreate"
+      },
+      "ZoneGraphExtractRequest": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode",
+            "default": "simulated"
+          },
+          "material": {
+            "type": "string",
+            "maxLength": 6000,
+            "title": "Material",
+            "default": ""
+          },
+          "courseIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Courseids"
+          },
+          "draftIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Draftids"
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Intent",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "ZoneGraphExtractRequest"
+      },
+      "ZoneGraphExtractRunView": {
+        "properties": {
+          "runId": {
+            "type": "string",
+            "title": "Runid"
+          },
+          "sessionId": {
+            "type": "string",
+            "title": "Sessionid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Context"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "running",
+              "cancelling",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "piSession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pisession"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "checkResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Execution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sessionEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionepoch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "stepTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steptitle"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
+          },
+          "selfCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfCheckMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphExtractResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "runId",
+          "sessionId",
+          "mode",
+          "context",
+          "status",
+          "seq",
+          "text",
+          "metrics",
+          "pending",
+          "tool",
+          "piSession",
+          "reason"
+        ],
+        "title": "ZoneGraphExtractRunView"
       },
       "ZoneRemove": {
         "properties": {

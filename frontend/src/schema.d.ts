@@ -654,6 +654,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/zones/{zone_id}/ai/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Zone Graph Extract */
+        post: operations["start_zone_graph_extract_api_zones__zone_id__ai_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/zones/{zone_id}/ai/tasks/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Zone Graph Extract Task */
+        get: operations["get_zone_graph_extract_task_api_zones__zone_id__ai_tasks__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/zones/bundles/preview/zip": {
         parameters: {
             query?: never;
@@ -1953,6 +1987,61 @@ export interface components {
             nodeId?: string | null;
             /** Nodetitle */
             nodeTitle?: string | null;
+        };
+        /** GraphExtractEdge */
+        GraphExtractEdge: {
+            /** Sourcetitle */
+            sourceTitle: string;
+            /** Targettitle */
+            targetTitle: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "contains" | "requires" | "uses" | "implements" | "extends" | "alternative_to" | "teaches" | "related_to";
+            /** Reason */
+            reason: string;
+            /** Quote */
+            quote: string;
+        };
+        /** GraphExtractNode */
+        GraphExtractNode: {
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "domain" | "concept" | "framework" | "library" | "architecture" | "pattern" | "tool" | "project";
+            /** Summary */
+            summary: string;
+            /** Quote */
+            quote: string;
+        };
+        /** GraphExtractResult */
+        GraphExtractResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "suggestion" | "insufficient";
+            /** Feedback */
+            feedback: string;
+            /** Nodes */
+            nodes?: components["schemas"]["GraphExtractNode"][];
+            /** Edges */
+            edges?: components["schemas"]["GraphExtractEdge"][];
+            /** Gaps */
+            gaps?: string[];
+            /** Existingmatches */
+            existingMatches?: string[];
+            /**
+             * Filteredcount
+             * @default 0
+             */
+            filteredCount: number;
+            /** Capacitynote */
+            capacityNote?: string | null;
         };
         /** GraphRef */
         GraphRef: {
@@ -3294,6 +3383,81 @@ export interface components {
             summary: string;
             /** Clonefrom */
             cloneFrom?: string | null;
+        };
+        /** ZoneGraphExtractRequest */
+        ZoneGraphExtractRequest: {
+            /** Revision */
+            revision: number;
+            /**
+             * Mode
+             * @default simulated
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            /**
+             * Material
+             * @default
+             */
+            material: string;
+            /** Courseids */
+            courseIds?: string[];
+            /** Draftids */
+            draftIds?: string[];
+            /**
+             * Intent
+             * @default
+             */
+            intent: string;
+        };
+        /** ZoneGraphExtractRunView */
+        ZoneGraphExtractRunView: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            context: components["schemas"]["Context"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
+            metrics: components["schemas"]["Metrics"];
+            /** Pending */
+            pending: string | null;
+            /** Tool */
+            tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Pisession */
+            piSession: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Proposal */
+            proposal?: string | null;
+            checkResult?: components["schemas"]["CheckResult"] | null;
+            execution?: components["schemas"]["Execution"] | null;
+            /** Question */
+            question?: string | null;
+            /** Sessionepoch */
+            sessionEpoch?: number | null;
+            /** Scope */
+            scope?: string | null;
+            /** Steptitle */
+            stepTitle?: string | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Compacted */
+            compacted?: boolean | null;
+            selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            result?: components["schemas"]["GraphExtractResult"] | null;
         };
         /** ZoneRemove */
         ZoneRemove: {
@@ -4891,6 +5055,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ZoneRemoved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_zone_graph_extract_api_zones__zone_id__ai_extract_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneGraphExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneGraphExtractRunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_zone_graph_extract_task_api_zones__zone_id__ai_tasks__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                zone_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneGraphExtractRunView"];
                 };
             };
             /** @description Validation Error */

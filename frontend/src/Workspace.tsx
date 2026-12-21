@@ -2328,6 +2328,8 @@ export function Workspace() {
             onExportZone={openExportZoneDialog}
             onZoneUpdated={handleZoneUpdated}
             onOpenNode={openNodeStudy}
+            settingsVersion={settingsVersion}
+            onOpenSettings={() => setSettingsOpen(true)}
             zoneCourses={allProjectPacks
               .filter((item) => (item.knowledgePack ?? defaultZone) === knowledge.packId)
               .map((item) => ({ id: item.id, title: item.title }))}

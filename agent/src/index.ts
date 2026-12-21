@@ -203,9 +203,20 @@ export type AuthorReviewPrompt = {
   testError?: string;
 };
 
+export type AuthorGraphExtractPrompt = {
+  kind: "graph_extract";
+  zoneTitle: string;
+  zoneSummary: string;
+  existingNodes: { id: string; title: string; type: string; locked?: boolean }[];
+  existingEdges: { sourceTitle: string; kind: string; targetTitle: string }[];
+  material: string;
+  intent: string;
+};
+
 export type AuthorPrompt =
   | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
-  | AuthorReviewPrompt;
+  | AuthorReviewPrompt
+  | AuthorGraphExtractPrompt;
 
 function simulateReview(prompt: AuthorReviewPrompt) {
   const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
@@ -252,6 +263,10 @@ async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: P
       await delay(70, undefined, { signal });
       await emit("delta", { text });
     }
+  } else if (prompt.kind === "graph_extract") {
+    const { simulateGraphExtract } = await import("./session.js");
+    await delay(120, undefined, { signal });
+    await emit("delta", { text: JSON.stringify(simulateGraphExtract(prompt)) });
   } else {
     await delay(150, undefined, { signal });
     await emit("delta", { text: JSON.stringify(simulateReview(prompt)) });

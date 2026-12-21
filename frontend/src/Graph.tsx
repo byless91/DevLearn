@@ -342,11 +342,13 @@ type Props = {
   onZoneUpdated?: (updated: Knowledge) => void;
   onOpenNode?: (packId: string, nodeId: string) => void;
   zoneCourses?: { id: string; title: string }[];
+  settingsVersion?: number;
+  onOpenSettings?: () => void;
 };
 
 export function Graph({
   data, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
-  onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [],
+  onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [], settingsVersion = 0, onOpenSettings,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -1222,6 +1224,8 @@ export function Graph({
             data={data}
             selectedNodeId={selected}
             zoneCourses={zoneCourses}
+            settingsVersion={settingsVersion}
+            onOpenSettings={onOpenSettings}
             onSelectNode={(id) => { select(id); setRelation(""); }}
             onSaved={(updated) => {
               onZoneUpdated?.(updated);

@@ -7,18 +7,22 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .author import DraftDocument, extract_json_object
+from .contracts import State
 from .course import BUILTIN_PROJECTS, ContentId
 from .knowledge import (
     BUILTIN_GRAPH_META,
     BUILTIN_GRAPHS,
     CustomZoneDocument,
+    EdgeKind,
     FlexibleEdge,
     FlexibleNode,
     FlexibleSource,
     GraphView,
     ImportedKnowledge,
+    NodeType,
     ZoneKind,
     custom_zone_entry,
     graph_for,
@@ -30,6 +34,11 @@ from .knowledge_notes import load_default_node_doc
 
 router = APIRouter(prefix="/api/zones")
 MAX_CUSTOM_ZONES = 24
+MAX_GRAPH_EXTRACT_MATERIAL = 6000
+MAX_GRAPH_EXTRACT_NODES = 12
+MAX_GRAPH_EXTRACT_EDGES = 20
+MAX_ZONE_NODES = 60
+MAX_ZONE_EDGES = 200
 SLUG_PART_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -84,6 +93,67 @@ class ZoneRemoved(ZoneModel):
     id: ContentId
     removedCourseIds: list[ContentId] = Field(default_factory=list)
     removedDraftIds: list[str] = Field(default_factory=list)
+
+
+class ZoneGraphExtractRequest(ZoneModel):
+    revision: int = Field(ge=1)
+    mode: Literal["simulated", "real"] = "simulated"
+    material: str = Field(default="", max_length=MAX_GRAPH_EXTRACT_MATERIAL)
+    courseIds: list[ContentId] = Field(default_factory=list, max_length=4)
+    draftIds: list[ContentId] = Field(default_factory=list, max_length=4)
+    intent: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def validate_extract_request(self):
+        if "\0" in self.material or "\0" in self.intent:
+            raise ValueError("提取材料或聚焦提示不能包含空字符")
+        self.courseIds = list(dict.fromkeys(self.courseIds))
+        self.draftIds = list(dict.fromkeys(self.draftIds))
+        return self
+
+
+class GraphExtractNode(ZoneModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=64)
+    type: NodeType
+    summary: str = Field(min_length=1, max_length=200)
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class GraphExtractEdge(ZoneModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    sourceTitle: str = Field(min_length=1, max_length=64)
+    targetTitle: str = Field(min_length=1, max_length=64)
+    kind: EdgeKind
+    reason: str = Field(min_length=1, max_length=200)
+    quote: str = Field(min_length=1, max_length=500)
+
+
+class GraphExtractResult(ZoneModel):
+    kind: Literal["suggestion", "insufficient"]
+    feedback: str = Field(min_length=1, max_length=1000)
+    nodes: list[GraphExtractNode] = Field(default_factory=list, max_length=MAX_GRAPH_EXTRACT_NODES)
+    edges: list[GraphExtractEdge] = Field(default_factory=list, max_length=MAX_GRAPH_EXTRACT_EDGES)
+    gaps: list[str] = Field(default_factory=list, max_length=8)
+    existingMatches: list[str] = Field(default_factory=list, max_length=MAX_GRAPH_EXTRACT_NODES)
+    filteredCount: int = Field(default=0, ge=0)
+    capacityNote: str | None = Field(default=None, max_length=200)
+
+
+class ZoneGraphExtractRunView(State):
+    result: GraphExtractResult | None = None
+
+
+class GraphExtractInput(ZoneModel):
+    kind: Literal["graph_extract"] = "graph_extract"
+    zoneTitle: str
+    zoneSummary: str
+    existingNodes: list[dict]
+    existingEdges: list[dict]
+    material: str
+    intent: str
 
 
 def _existing_ids(db) -> set[str]:
@@ -580,6 +650,324 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
     )
 
 
+def _norm_graph_title(value: str) -> str:
+    return " ".join(value.strip().lower().split())
+
+
+def _trim_section_to_budget(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    cut = text[:limit]
+    nl = cut.rfind("\n")
+    if nl >= int(limit * 0.6):
+        cut = cut[:nl]
+    return cut.rstrip()
+
+
+def _assemble_extract_material(sections: list[str], max_chars: int = MAX_GRAPH_EXTRACT_MATERIAL) -> str:
+    cleaned = [section.replace("\r\n", "\n").strip() for section in sections if section and section.strip()]
+    if not cleaned:
+        return ""
+    sep = "\n\n---\n\n"
+    joined = sep.join(cleaned)
+    if len(joined) <= max_chars:
+        return joined
+    total_sep = len(sep) * (len(cleaned) - 1)
+    available = max(0, max_chars - total_sep)
+    budgets = [len(item) for item in cleaned]
+    while sum(budgets) > available:
+        overflow = sum(budgets) - available
+        longest = max(budgets)
+        if longest <= 0:
+            break
+        indices = [idx for idx, size in enumerate(budgets) if size == longest]
+        step = max(1, min(longest, (overflow + len(indices) - 1) // len(indices)))
+        for idx in indices:
+            if sum(budgets) <= available:
+                break
+            budgets[idx] = max(0, budgets[idx] - step)
+    trimmed = [
+        _trim_section_to_budget(section, budget)
+        for section, budget in zip(cleaned, budgets)
+        if budget > 0
+    ]
+    result = sep.join(part for part in trimmed if part)
+    return result[:max_chars]
+
+
+def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractRequest) -> GraphExtractInput:
+    db = manager.history.db
+    pack, _, editable, current_rev, summary, locked_node_ids, _ = resolve_knowledge_pack(manager, zone_id)
+    if not editable or current_rev is None:
+        raise HTTPException(409, "已导入知识包不可直接编辑，请先复制为我的专区")
+    if current_rev != body.revision:
+        raise HTTPException(409, "专区图谱已在别处更新，请刷新后重试")
+
+    sections: list[str] = []
+
+    # Whitelist selected published/built-in courses strictly belonging to zone_id.
+    for course_id in body.courseIds:
+        try:
+            course = manager.packs.course(course_id)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise HTTPException(422, f"所选课程 {course_id} 不存在") from exc
+            raise
+        if course.manifest.knowledgePack != zone_id:
+            raise HTTPException(422, f"课程 {course_id} 不属于当前专区")
+        course_lines = [f"# 课程：{course.manifest.title}"]
+        for idx, lesson in enumerate(course.lessons, 1):
+            header = f"## 第 {idx} 章：{lesson.title}"
+            if lesson.objective.strip():
+                header += f"\n目标：{lesson.objective.strip()}"
+            lesson_md = lesson.markdown.replace("\r\n", "\n").strip()
+            course_lines.append(f"{header}\n{lesson_md}" if lesson_md else header)
+        sections.append("\n\n".join(course_lines))
+
+    # Whitelist selected course drafts strictly belonging to zone_id (never read knowledge_notes).
+    for draft_id in body.draftIds:
+        row = db.execute("SELECT document FROM course_drafts WHERE id=?", (draft_id,)).fetchone()
+        if row is None:
+            raise HTTPException(422, f"所选草稿 {draft_id} 不存在")
+        doc = DraftDocument.model_validate_json(row[0])
+        if doc.knowledgePack != zone_id:
+            raise HTTPException(422, f"草稿 {draft_id} 不属于当前专区")
+        draft_title = doc.title.strip() or "未命名草稿"
+        draft_lines = [f"# 草稿：{draft_title}"]
+        if doc.objective.strip():
+            draft_lines.append(f"课程目标：{doc.objective.strip()}")
+        for idx, chapter in enumerate(doc.chapters, 1):
+            ch_title = chapter.title.strip() or f"第 {idx} 章"
+            header = f"## 第 {idx} 章：{ch_title}"
+            if chapter.objective.strip():
+                header += f"\n目标：{chapter.objective.strip()}"
+            ch_md = chapter.markdown.replace("\r\n", "\n").strip()
+            draft_lines.append(f"{header}\n{ch_md}" if ch_md else header)
+        sections.append("\n\n".join(draft_lines))
+
+    pasted = body.material.replace("\r\n", "\n").strip()
+    if pasted:
+        sections.append(pasted)
+
+    assembled = _assemble_extract_material(sections, MAX_GRAPH_EXTRACT_MATERIAL)
+    if not assembled:
+        raise HTTPException(422, "请至少选择一门本专区课程或草稿，或粘贴一段提取材料")
+
+    locked_set = set(locked_node_ids)
+    titles_by_id = {node.id: node.title for node in pack.nodes}
+    existing_nodes = [
+        {
+            "id": node.id,
+            "title": node.title,
+            "type": node.type,
+            **({"locked": True} if node.id in locked_set else {}),
+        }
+        for node in pack.nodes
+    ]
+    existing_edges = [
+        {
+            "sourceTitle": titles_by_id.get(edge.source, edge.source),
+            "kind": edge.kind,
+            "targetTitle": titles_by_id.get(edge.target, edge.target),
+        }
+        for edge in pack.edges
+    ]
+    return GraphExtractInput(
+        kind="graph_extract",
+        zoneTitle=pack.title,
+        zoneSummary=summary,
+        existingNodes=existing_nodes,
+        existingEdges=existing_edges,
+        material=assembled,
+        intent=body.intent.strip(),
+    )
+
+
+def checked_graph_extract(text: str, data: GraphExtractInput) -> GraphExtractResult:
+    raw = extract_json_object(text)
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("模型输出不是合法 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("模型输出必须是 JSON 对象")
+    allowed_keys = {"kind", "feedback", "nodes", "edges", "gaps"}
+    if set(parsed.keys()) - allowed_keys:
+        raise ValueError("模型输出包含未预期字段")
+
+    kind = parsed.get("kind")
+    if kind not in ("suggestion", "insufficient"):
+        raise ValueError("无效的提取结果类型")
+
+    raw_feedback = parsed.get("feedback")
+    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
+        raise ValueError("缺少有效反馈说明")
+    feedback = raw_feedback.strip()
+    if not feedback or len(feedback) > 1000:
+        raise ValueError("反馈说明长度无效")
+
+    raw_gaps = parsed.get("gaps", [])
+    if raw_gaps is None:
+        raw_gaps = []
+    if not isinstance(raw_gaps, list):
+        raise ValueError("gaps 字段必须是数组")
+    gaps: list[str] = []
+    for item in raw_gaps:
+        if isinstance(item, str) and "\0" not in item:
+            cleaned_gap = item.strip()
+            if cleaned_gap and len(gaps) < 8:
+                gaps.append(cleaned_gap[:240])
+
+    if kind == "insufficient":
+        return GraphExtractResult(
+            kind="insufficient",
+            feedback=feedback,
+            nodes=[],
+            edges=[],
+            gaps=gaps,
+        )
+
+    raw_nodes = parsed.get("nodes", [])
+    raw_edges = parsed.get("edges", [])
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        raise ValueError("nodes 和 edges 必须是数组")
+
+    normalized_material = data.material.replace("\r\n", "\n")
+    existing_by_norm = {_norm_graph_title(str(n["title"])): n for n in data.existingNodes}
+    locked_norms = {_norm_graph_title(str(n["title"])) for n in data.existingNodes if n.get("locked")}
+    existing_edge_keys = {
+        (_norm_graph_title(str(e["sourceTitle"])), str(e["kind"]), _norm_graph_title(str(e["targetTitle"])))
+        for e in data.existingEdges
+    }
+
+    accepted_nodes: list[GraphExtractNode] = []
+    accepted_node_titles: dict[str, str] = {}
+    existing_matches: list[str] = []
+    existing_match_seen: set[str] = set()
+    filtered_count = 0
+
+    for raw_node in raw_nodes:
+        if not isinstance(raw_node, dict):
+            filtered_count += 1
+            continue
+        try:
+            node = GraphExtractNode.model_validate(raw_node)
+        except ValidationError:
+            filtered_count += 1
+            continue
+        if any("\0" in val for val in (node.title, node.summary, node.quote)):
+            filtered_count += 1
+            continue
+        if node.quote.replace("\r\n", "\n") not in normalized_material:
+            filtered_count += 1
+            continue
+        norm_title = _norm_graph_title(node.title)
+        if norm_title in existing_by_norm:
+            canonical = str(existing_by_norm[norm_title]["title"])
+            if norm_title not in existing_match_seen and len(existing_matches) < MAX_GRAPH_EXTRACT_NODES:
+                existing_match_seen.add(norm_title)
+                existing_matches.append(canonical)
+            filtered_count += 1
+            continue
+        if norm_title in accepted_node_titles or len(accepted_nodes) >= MAX_GRAPH_EXTRACT_NODES:
+            filtered_count += 1
+            continue
+        accepted_nodes.append(node)
+        accepted_node_titles[norm_title] = node.title
+
+    resolvable_titles: dict[str, str] = {
+        norm: str(entry["title"]) for norm, entry in existing_by_norm.items()
+    }
+    resolvable_titles.update(accepted_node_titles)
+
+    accepted_edges: list[GraphExtractEdge] = []
+    seen_new_edges: set[tuple[str, str, str]] = set()
+
+    for raw_edge in raw_edges:
+        if not isinstance(raw_edge, dict):
+            filtered_count += 1
+            continue
+        try:
+            edge = GraphExtractEdge.model_validate(raw_edge)
+        except ValidationError:
+            filtered_count += 1
+            continue
+        if any("\0" in val for val in (edge.sourceTitle, edge.targetTitle, edge.reason, edge.quote)):
+            filtered_count += 1
+            continue
+        if edge.quote.replace("\r\n", "\n") not in normalized_material:
+            filtered_count += 1
+            continue
+        src_norm = _norm_graph_title(edge.sourceTitle)
+        tgt_norm = _norm_graph_title(edge.targetTitle)
+        if src_norm not in resolvable_titles or tgt_norm not in resolvable_titles:
+            filtered_count += 1
+            continue
+        if src_norm == tgt_norm:
+            filtered_count += 1
+            continue
+        if src_norm in locked_norms and tgt_norm in locked_norms:
+            filtered_count += 1
+            continue
+        edge_key = (src_norm, edge.kind, tgt_norm)
+        if edge_key in existing_edge_keys or edge_key in seen_new_edges:
+            filtered_count += 1
+            continue
+        if len(accepted_edges) >= MAX_GRAPH_EXTRACT_EDGES:
+            filtered_count += 1
+            continue
+        seen_new_edges.add(edge_key)
+        accepted_edges.append(
+            edge.model_copy(
+                update={
+                    "sourceTitle": resolvable_titles[src_norm],
+                    "targetTitle": resolvable_titles[tgt_norm],
+                }
+            )
+        )
+
+    if not accepted_nodes and not accepted_edges:
+        raise ValueError("所有候选节点与关系均未通过原文依据或图谱结构校验")
+
+    capacity_parts: list[str] = []
+    if len(data.existingNodes) + len(accepted_nodes) > MAX_ZONE_NODES:
+        remaining_nodes = max(0, MAX_ZONE_NODES - len(data.existingNodes))
+        capacity_parts.append(f"节点上限 {MAX_ZONE_NODES} 个（当前仅余 {remaining_nodes} 个名额）")
+    if len(data.existingEdges) + len(accepted_edges) > MAX_ZONE_EDGES:
+        remaining_edges = max(0, MAX_ZONE_EDGES - len(data.existingEdges))
+        capacity_parts.append(f"关系上限 {MAX_ZONE_EDGES} 条（当前仅余 {remaining_edges} 条名额）")
+    capacity_note = (
+        "合并全部候选将超出专区" + "、".join(capacity_parts) + "，请仅勾选需要的条目后再填入。"
+        if capacity_parts
+        else None
+    )
+
+    return GraphExtractResult(
+        kind="suggestion",
+        feedback=feedback,
+        nodes=accepted_nodes,
+        edges=accepted_edges,
+        gaps=gaps,
+        existingMatches=existing_matches,
+        filteredCount=filtered_count,
+        capacityNote=capacity_note,
+    )
+
+
+def _zone_extract_run(request: Request, zone_id: ContentId, run_id: str):
+    run = request.app.state.manager.runs.get(run_id)
+    if (
+        not run
+        or run.author_kind != "graph_extract"
+        or run.context.get("project") != zone_id
+        or run.owner != request.cookies.get("devlearn")
+    ):
+        raise HTTPException(404, "图谱提取任务不存在")
+    return run
+
+
 @router.get("", response_model=list[ZoneSummary])
 async def get_zones(request: Request):
     return list_zones(request.app.state.manager)
@@ -598,3 +986,28 @@ async def put_zone(zone_id: ContentId, body: ZoneUpdate, request: Request):
 @router.post("/{zone_id}/remove", response_model=ZoneRemoved)
 async def delete_zone(zone_id: ContentId, body: ZoneRemove, request: Request):
     return remove_zone(request.app.state.manager, zone_id, body)
+
+
+@router.post("/{zone_id}/ai/extract", response_model=ZoneGraphExtractRunView)
+async def start_zone_graph_extract(zone_id: ContentId, body: ZoneGraphExtractRequest, request: Request):
+    manager = request.app.state.manager
+
+    def prepare():
+        data = graph_extract_input(manager, zone_id, body)
+        return data.model_dump(), lambda text: checked_graph_extract(text, data)
+
+    run = await manager.start_author(
+        request.cookies["devlearn"],
+        zone_id,
+        "graph_extract",
+        body.revision,
+        prepare,
+        mode=body.mode,
+    )
+    return ZoneGraphExtractRunView(**run.view(), result=run.author_result)
+
+
+@router.get("/{zone_id}/ai/tasks/{run_id}", response_model=ZoneGraphExtractRunView)
+async def get_zone_graph_extract_task(zone_id: ContentId, run_id: str, request: Request):
+    run = _zone_extract_run(request, zone_id, run_id)
+    return ZoneGraphExtractRunView(**run.view(), result=run.author_result)

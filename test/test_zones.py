@@ -617,3 +617,449 @@ def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_pa
         assert db.execute("SELECT COUNT(*) FROM node_mastery WHERE pack_id=?", (zone_id,)).fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM project_digests").fetchone()[0] == 0
 
+
+def test_p37_b_checked_graph_extract_validation_and_filtering():
+    import json
+    import pytest
+    from backend.app.zones import GraphExtractInput, checked_graph_extract
+
+    q_status = "状态码 404 表示未找到资源。"
+    q_header = "请求头携带元信息。"
+    q_edge = "HTTP 协议通过状态码返回处理结果。"
+    q_edge2 = "HTTP 状态码与请求头共同构成报文。"
+    material = f"{q_edge}\r\n{q_status}\r\n{q_header}\r\n{q_edge2}"
+    ctx = GraphExtractInput(
+        zoneTitle="HTTP 协议",
+        zoneSummary="网络协议入门",
+        existingNodes=[
+            {"id": "root", "title": "HTTP 协议", "type": "domain", "locked": True},
+            {"id": "client", "title": "客户端", "type": "concept", "locked": True},
+        ],
+        existingEdges=[
+            {"sourceTitle": "HTTP 协议", "kind": "uses", "targetTitle": "客户端"},
+        ],
+        material=material,
+        intent="提取核心节点",
+    )
+
+    mixed = {
+        "kind": "suggestion",
+        "feedback": "已提取有效概念并过滤无效项。",
+        "nodes": [
+            # Valid new node 1
+            {"title": "HTTP 状态码", "type": "concept", "summary": "表示服务端响应状态。", "quote": q_status},
+            # Duplicate of locked existing node -> recorded in existingMatches, NOT added
+            {"title": "HTTP 协议", "type": "domain", "summary": "试图覆盖内置锁定节点", "quote": q_edge},
+            # Bad quote -> filtered
+            {"title": "幽灵概念", "type": "concept", "summary": "编造节点", "quote": "材料里根本没有这句话"},
+            # Invalid node type -> filtered
+            {"title": "非法类型节点", "type": "invalid_type", "summary": "类型非法", "quote": q_header},
+            # Valid new node 2
+            {"title": "请求头", "type": "concept", "summary": "在 HTTP 报文中传递元信息。", "quote": q_header},
+        ],
+        "edges": [
+            # Valid edge referencing existing locked node -> new node
+            {"sourceTitle": "HTTP 协议", "targetTitle": "HTTP 状态码", "kind": "contains", "reason": "包含状态码", "quote": q_edge},
+            # Forbidden edge between two locked built-in nodes -> filtered
+            {"sourceTitle": "HTTP 协议", "targetTitle": "客户端", "kind": "related_to", "reason": "锁定互连", "quote": q_edge},
+            # Self-loop -> filtered
+            {"sourceTitle": "HTTP 状态码", "targetTitle": "HTTP 状态码", "kind": "requires", "reason": "自环", "quote": q_status},
+            # Dangling endpoint (target filtered out due to bad quote) -> filtered
+            {"sourceTitle": "HTTP 状态码", "targetTitle": "幽灵概念", "kind": "uses", "reason": "悬空边", "quote": q_status},
+            # Bad quote on edge -> filtered
+            {"sourceTitle": "HTTP 状态码", "targetTitle": "请求头", "kind": "related_to", "reason": "假引文边", "quote": "不存在的边引文"},
+            # Valid edge between two new nodes
+            {"sourceTitle": "HTTP 状态码", "targetTitle": "请求头", "kind": "related_to", "reason": "共同构成报文", "quote": q_edge2},
+        ],
+        "gaps": ["缺少 TLS 握手细节"],
+    }
+
+    # Wrapped in markdown code fence with CRLF
+    fenced = f"```json\r\n{json.dumps(mixed, ensure_ascii=False)}\r\n```"
+    result = checked_graph_extract(fenced, ctx)
+    assert result.kind == "suggestion"
+    assert [n.title for n in result.nodes] == ["HTTP 状态码", "请求头"]
+    assert [(e.sourceTitle, e.kind, e.targetTitle) for e in result.edges] == [
+        ("HTTP 协议", "contains", "HTTP 状态码"),
+        ("HTTP 状态码", "related_to", "请求头"),
+    ]
+    assert result.existingMatches == ["HTTP 协议"]
+    assert result.filteredCount == 7
+    assert result.gaps == ["缺少 TLS 握手细节"]
+    assert result.capacityNote is None
+
+    # All invalid items -> raises ValueError (triggers invalid_author_result)
+    all_bad = json.dumps({
+        "kind": "suggestion",
+        "feedback": "全部幻觉",
+        "nodes": [{"title": "假节点", "type": "concept", "summary": "假", "quote": "不在材料中"}],
+        "edges": [],
+        "gaps": [],
+    }, ensure_ascii=False)
+    with pytest.raises(ValueError):
+        checked_graph_extract(all_bad, ctx)
+
+    # Insufficient never yields adoptable nodes or edges
+    insuff = checked_graph_extract(json.dumps({
+        "kind": "insufficient",
+        "feedback": "材料不足以提取新概念。",
+        "nodes": [{"title": "偷渡节点", "type": "concept", "summary": "不应出现", "quote": q_status}],
+        "edges": [],
+        "gaps": ["请补充正文"],
+    }, ensure_ascii=False), ctx)
+    assert insuff.kind == "insufficient"
+    assert insuff.nodes == []
+    assert insuff.edges == []
+    assert insuff.gaps == ["请补充正文"]
+
+    # Capacity warning when existing + new exceeds 60 nodes
+    full_ctx = ctx.model_copy(update={
+        "existingNodes": [{"id": f"n-{i}", "title": f"已有节点 {i}", "type": "concept"} for i in range(59)]
+    })
+    over_cap = checked_graph_extract(json.dumps({
+        "kind": "suggestion",
+        "feedback": "超出容量测试",
+        "nodes": [
+            {"title": "HTTP 状态码", "type": "concept", "summary": "一", "quote": q_status},
+            {"title": "请求头", "type": "concept", "summary": "二", "quote": q_header},
+        ],
+        "edges": [],
+    }, ensure_ascii=False), full_ctx)
+    assert over_cap.capacityNote is not None
+    assert "60" in over_cap.capacityNote
+
+
+def test_p37_b_zone_ai_extract_security_offline_and_local_stub(tmp_path, monkeypatch):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+
+    seen_stub_requests: list[dict] = []
+    stub_mode = {"reply": ""}
+    stub_secret = "sk-p37b-stub-secret-99"
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            if self.path != "/v1/chat/completions":
+                self.send_response(404)
+                self.end_headers()
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            body = json.loads(raw)
+            seen_stub_requests.append(body)
+            content = stub_mode["reply"]
+            chunk1 = {
+                "id": "chatcmpl-p37b-py",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37b",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-p37b-py",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model") or "stub-p37b",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 60, "completion_tokens": 30, "total_tokens": 90},
+            }
+            payload = (
+                f"data: {json.dumps(chunk1, ensure_ascii=False)}\n\n"
+                f"data: {json.dumps(chunk2, ensure_ascii=False)}\n\n"
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            # Unauthorized request blocked
+            assert client.post(
+                "/api/zones/agent-development/ai/extract",
+                json={"revision": 1, "mode": "simulated", "material": "测试"},
+                headers={"Origin": BASE},
+            ).status_code == 403
+            pair(client)
+
+            # Create two custom zones to test cross-zone isolation
+            z1 = client.post("/api/zones", json={"title": "HTTP 协议", "summary": "请求与响应基础"}).json()
+            z1_id = z1["packId"]
+            z2 = client.post("/api/zones", json={"title": "其他专区", "summary": "跨区隔离"}).json()
+            z2_id = z2["packId"]
+
+            # Seed an imported read-only knowledge pack directly in DB to verify 409 rejection
+            readonly_knowledge = {
+                "id": "readonly-pack",
+                "version": "1.0.0",
+                "title": "只读知识包",
+                "source": "外部导入",
+                "rights": "只读",
+                "sources": {
+                    "s1": {
+                        "title": "GitHub",
+                        "url": "https://github.com/example/repo",
+                        "version": "1.0.0",
+                        "verifiedAt": "2026-12-01",
+                        "rights": "MIT",
+                    }
+                },
+                "nodes": [
+                    {"id": "a", "title": "节点A", "type": "domain", "summary": "摘要A", "evidence": ["s1"]},
+                    {"id": "b", "title": "节点B", "type": "concept", "summary": "摘要B", "evidence": ["s1"]},
+                ],
+                "edges": [
+                    {"id": "a.contains.b", "source": "a", "target": "b", "kind": "contains", "reason": "包含", "evidence": ["s1"]},
+                ],
+            }
+            def seed_imported():
+                db = app.state.manager.history.db
+                with db:
+                    db.execute(
+                        "INSERT INTO installed_packs VALUES(?,?,?,?,?,?)",
+                        (
+                            "readonly-pack",
+                            "knowledge",
+                            "1.0.0",
+                            "0" * 64,
+                            json.dumps({"kind": "knowledge", "id": "readonly-pack", "title": "只读知识包", "version": "1.0.0", "source": "外部导入", "rights": "只读"}),
+                            json.dumps({"knowledge.json": json.dumps(readonly_knowledge, ensure_ascii=False)}),
+                        ),
+                    )
+            client.portal.call(seed_imported)
+            assert client.post(
+                "/api/zones/readonly-pack/ai/extract",
+                json={"revision": 1, "mode": "simulated", "material": "测试材料"},
+            ).status_code == 409
+
+            # Add private note on z1 root node (MUST NEVER be sent to model or logs)
+            root_study = client.get(f"/api/knowledge/nodes/{z1_id}/root").json()
+            assert client.put(
+                f"/api/knowledge/nodes/{z1_id}/root",
+                json={
+                    "target": "personal",
+                    "revision": root_study["personal"]["revision"],
+                    "markdown": "PRIVATE_NOTE_SECRET_P37B：绝不能泄露给模型或日志的私人想法。",
+                    "resources": [],
+                },
+            ).status_code == 200
+
+            # Create a published course in z1, a draft in z1, and a draft in z2
+            d1 = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z1_id,
+                    "title": "HTTP 入门课程",
+                    "chapters": [
+                        {
+                            "title": "状态码解析",
+                            "objective": "识别常见 HTTP 状态码",
+                            "markdown": "HTTP 状态码 404 表示目标资源不存在，500 表示服务端异常。",
+                        }
+                    ],
+                },
+            ).json()
+            pub_prev = client.post(f"/api/author/drafts/{d1['id']}/publication", json={"revision": d1["revision"]}).json()
+            assert client.post(
+                f"/api/author/drafts/{d1['id']}/publish",
+                json={"revision": d1["revision"], "token": pub_prev["token"]},
+            ).status_code == 200
+            z1_course_id = d1["id"]
+
+            d1_draft = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z1_id,
+                    "title": "请求头草稿",
+                    "chapters": [
+                        {
+                            "title": "认识请求头",
+                            "markdown": "HTTP 请求头负责传递 Host、Accept 与授权等元信息。",
+                        }
+                    ],
+                },
+            ).json()
+
+            d2_other = client.post(
+                "/api/author/drafts",
+                json={
+                    "knowledgePack": z2_id,
+                    "title": "SECRET_OTHER_ZONE_DRAFT_TITLE",
+                    "chapters": [{"title": "私密章", "markdown": "SECRET_OTHER_ZONE_BODY"}],
+                },
+            ).json()
+
+            # Cross-zone course & draft MUST be rejected with 422 and never leak titles
+            cross_course = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "courseIds": ["vibe-coding-starter"]},
+            )
+            assert cross_course.status_code == 422
+            assert "Vibe" not in cross_course.text
+
+            cross_draft = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "draftIds": [d2_other["id"]]},
+            )
+            assert cross_draft.status_code == 422
+            assert "SECRET_OTHER_ZONE_DRAFT_TITLE" not in cross_draft.text
+            assert "SECRET_OTHER_ZONE_BODY" not in cross_draft.text
+
+            # Stale revision -> 409 (custom zone & built-in zone without overlay yet)
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 2, "mode": "simulated", "material": "测试"},
+            ).status_code == 409
+            assert client.post(
+                "/api/zones/agent-development/ai/extract",
+                json={"revision": 2, "mode": "simulated", "material": "测试"},
+            ).status_code == 409
+
+            # Empty material -> 422
+            assert client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "simulated", "material": "   "},
+            ).status_code == 422
+
+            # Built-in zone at revision 1 (no overlay yet) works in simulated mode -> insufficient with 0 nodes/edges
+            builtin_run = client.post(
+                "/api/zones/agent-development/ai/extract",
+                json={"revision": 1, "mode": "simulated", "material": "智能体循环与工具调度材料"},
+            )
+            assert builtin_run.status_code == 200, builtin_run.text
+            builtin_rid = builtin_run.json()["runId"]
+            builtin_state, _ = outcome(client, builtin_rid)
+            assert builtin_state["status"] == "completed"
+            builtin_task = client.get(f"/api/zones/agent-development/ai/tasks/{builtin_rid}").json()
+            assert builtin_task["result"]["kind"] == "insufficient"
+            assert builtin_task["result"]["nodes"] == []
+            assert builtin_task["result"]["edges"] == []
+            # Cross-zone task lookup returns 404
+            assert client.get(f"/api/zones/{z1_id}/ai/tasks/{builtin_rid}").status_code == 404
+
+            # Configure local 127.0.0.1 OpenAI-compatible stub
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p37b",
+                    "apiKey": stub_secret,
+                },
+            ).status_code == 200
+
+            # Valid extraction using z1 course + z1 draft + pasted material
+            stub_mode["reply"] = json.dumps({
+                "kind": "suggestion",
+                "feedback": "已从课程、草稿与补充材料提炼状态码和请求头概念。",
+                "nodes": [
+                    {
+                        "title": "HTTP 状态码",
+                        "type": "concept",
+                        "summary": "标识服务端处理结果，如 404 与 500。",
+                        "quote": "HTTP 状态码 404 表示目标资源不存在，500 表示服务端异常。",
+                    },
+                    {
+                        "title": "HTTP 请求头",
+                        "type": "concept",
+                        "summary": "携带 Host、Accept 与授权等元信息。",
+                        "quote": "HTTP 请求头负责传递 Host、Accept 与授权等元信息。",
+                    },
+                ],
+                "edges": [
+                    {
+                        "sourceTitle": "HTTP 协议",
+                        "targetTitle": "HTTP 状态码",
+                        "kind": "contains",
+                        "reason": "HTTP 协议用状态码反馈结果。",
+                        "quote": "HTTP 协议包含状态码与请求头两个核心组成。",
+                    },
+                    {
+                        "sourceTitle": "HTTP 状态码",
+                        "targetTitle": "HTTP 请求头",
+                        "kind": "related_to",
+                        "reason": "两者共同构成完整 HTTP 报文。",
+                        "quote": "HTTP 协议包含状态码与请求头两个核心组成。",
+                    },
+                ],
+                "gaps": ["未展开缓存头细节"],
+            }, ensure_ascii=False)
+
+            real_resp = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={
+                    "revision": 1,
+                    "mode": "real",
+                    "courseIds": [z1_course_id],
+                    "draftIds": [d1_draft["id"]],
+                    "material": "HTTP 协议包含状态码与请求头两个核心组成。",
+                    "intent": "聚焦报文核心结构",
+                },
+            )
+            assert real_resp.status_code == 200, real_resp.text
+            real_rid = real_resp.json()["runId"]
+            real_state, _ = outcome(client, real_rid)
+            assert real_state["status"] == "completed", real_state
+            real_task = client.get(f"/api/zones/{z1_id}/ai/tasks/{real_rid}").json()
+            assert real_task["result"]["kind"] == "suggestion"
+            assert [n["title"] for n in real_task["result"]["nodes"]] == ["HTTP 状态码", "HTTP 请求头"]
+            assert len(real_task["result"]["edges"]) == 2
+            assert real_task["result"]["gaps"] == ["未展开缓存头细节"]
+
+            # Assert zero private notes & zero credentials sent to local model stub
+            assert len(seen_stub_requests) == 1
+            stub_payload_str = json.dumps(seen_stub_requests[0], ensure_ascii=False)
+            assert "HTTP 状态码 404" in stub_payload_str
+            assert "HTTP 请求头负责传递" in stub_payload_str
+            assert "PRIVATE_NOTE_SECRET_P37B" not in stub_payload_str
+            assert stub_secret not in stub_payload_str
+
+            # Assert DB was NOT modified by extract
+            z1_after = client.get(f"/api/knowledge/graph?pack={z1_id}").json()
+            assert z1_after["revision"] == 1
+            assert [n["id"] for n in z1_after["nodes"]] == ["root"]
+
+            # Invalid quote response from stub -> status=failed, reason=invalid_author_result
+            stub_mode["reply"] = json.dumps({
+                "kind": "suggestion",
+                "feedback": "伪造结果",
+                "nodes": [{"title": "伪造节点", "type": "concept", "summary": "编造", "quote": "材料中并不存在"}],
+                "edges": [],
+            }, ensure_ascii=False)
+            bad_resp = client.post(
+                f"/api/zones/{z1_id}/ai/extract",
+                json={"revision": 1, "mode": "real", "material": "真实材料文本"},
+            )
+            assert bad_resp.status_code == 200
+            bad_rid = bad_resp.json()["runId"]
+            bad_state, _ = outcome(client, bad_rid)
+            assert bad_state["status"] == "failed"
+            assert bad_state["reason"] == "invalid_author_result"
+            bad_task = client.get(f"/api/zones/{z1_id}/ai/tasks/{bad_rid}").json()
+            assert bad_task["result"] is None
+
+        # Verify redacted runs.jsonl has zero private notes, zero material, zero secrets
+        raw_log = (profile / "runs.jsonl").read_text(encoding="utf-8")
+        assert "PRIVATE_NOTE_SECRET_P37B" not in raw_log
+        assert stub_secret not in raw_log
+        assert "HTTP 状态码 404" not in raw_log
+        assert "graph_extract" in raw_log
+    finally:
+        server.shutdown()
+        server.server_close()
+
+

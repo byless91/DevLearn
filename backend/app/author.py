@@ -510,7 +510,7 @@ def review_input(manager, draft_id, body):
 FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```", re.IGNORECASE)
 
 
-def checked_review(text, data):
+def extract_json_object(text: str) -> str:
     raw = text.strip()
     fenced = FENCE.search(raw)
     if fenced:
@@ -520,6 +520,11 @@ def checked_review(text, data):
         end = raw.rfind("}")
         if 0 <= start < end:
             raw = raw[start : end + 1]
+    return raw
+
+
+def checked_review(text, data):
+    raw = extract_json_object(text)
     result = ReviewResult.model_validate_json(raw)
     normalized_material = data.material.replace("\r\n", "\n")
     if result.quote and result.quote.replace("\r\n", "\n") not in normalized_material:

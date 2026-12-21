@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 
 process.env.PI_OFFLINE = "1";
 const sdk = await import("../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
-const { authorAssist, authorReviewPolicyFor, createAuthorSession, runAuthorPrompt } = await import("../agent/dist/session.js");
+const {
+  authorAssist,
+  authorGraphExtractPolicy,
+  authorReviewPolicyFor,
+  createAuthorSession,
+  runAuthorPrompt,
+  simulateGraphExtract,
+} = await import("../agent/dist/session.js");
 import { createServer } from "node:http";
 
 function offlineStream(message) {
@@ -382,6 +389,188 @@ test("P27-B: python_code draft, add_tests, and fix_code tailor policy and stream
     assert.equal(parsed.exercise.kind, "python_code");
     assert.ok(parsed.exercise.transferPrompt.includes("生成器"));
   } finally {
+    process.chdir(prevCwd);
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("P37-B: graph_extract offline mode returns insufficient with zero fake nodes/edges, and real stub streams & cancels cleanly", async () => {
+  const quoteNode = "状态码 404 表示未找到目标资源，500 表示服务端内部错误。";
+  const quoteEdge = "HTTP 协议通过状态码向客户端传达响应结果。";
+  const material = `${quoteEdge}\n${quoteNode}`;
+  const basePrompt = {
+    kind: "graph_extract",
+    zoneTitle: "HTTP 协议",
+    zoneSummary: "掌握 HTTP 请求与响应核心概念",
+    existingNodes: [
+      { id: "root", title: "HTTP 协议", type: "domain", locked: false },
+    ],
+    existingEdges: [],
+    material,
+    intent: "提炼核心响应概念",
+  };
+
+  // D-05: Offline simulated mode MUST return insufficient with zero adoptable nodes or edges.
+  const offlineRich = simulateGraphExtract(basePrompt);
+  assert.equal(offlineRich.kind, "insufficient");
+  assert.deepEqual(offlineRich.nodes, []);
+  assert.deepEqual(offlineRich.edges, []);
+  assert.deepEqual(offlineRich.gaps, []);
+  assert.match(offlineRich.feedback, /离线演示模式/);
+  assert.match(offlineRich.feedback, /配置模型/);
+
+  const offlineEmpty = simulateGraphExtract({ ...basePrompt, material: "   " });
+  assert.equal(offlineEmpty.kind, "insufficient");
+  assert.deepEqual(offlineEmpty.nodes, []);
+  assert.deepEqual(offlineEmpty.edges, []);
+
+  assert.match(authorGraphExtractPolicy, /严禁在 nodes 中重复输出已存在于 existingNodes/);
+  assert.match(authorGraphExtractPolicy, /quote.*逐字连续复制/);
+  assert.match(authorGraphExtractPolicy, /不可信待分析数据/);
+
+  const seenBodies = [];
+  const stubReply = JSON.stringify({
+    kind: "suggestion",
+    feedback: "已提炼 HTTP 状态码核心节点及与根节点的包含关系。",
+    nodes: [
+      {
+        title: "HTTP 状态码",
+        type: "concept",
+        summary: "标识服务端处理结果的数字分类，如 404 与 500。",
+        quote: quoteNode,
+      },
+    ],
+    edges: [
+      {
+        sourceTitle: "HTTP 协议",
+        targetTitle: "HTTP 状态码",
+        kind: "contains",
+        reason: "HTTP 协议用状态码向客户端表达响应结果。",
+        quote: quoteEdge,
+      },
+    ],
+    gaps: ["材料尚未展开缓存控制头"],
+  });
+
+  let hangMode = false;
+  let releaseHang;
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", async () => {
+      seenBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+      });
+      const chunk1 = {
+        id: "chatcmpl-p37b",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37b",
+        choices: [{ index: 0, delta: { role: "assistant", content: stubReply.slice(0, 24) }, finish_reason: null }],
+      };
+      res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+      if (hangMode) {
+        await new Promise((resolve) => {
+          releaseHang = resolve;
+          req.on("close", resolve);
+        });
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      const chunk2 = {
+        id: "chatcmpl-p37b",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37b",
+        choices: [{ index: 0, delta: { content: stubReply.slice(24) }, finish_reason: null }],
+      };
+      const chunk3 = {
+        id: "chatcmpl-p37b",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "stub-p37b",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: { prompt_tokens: 55, completion_tokens: 33, total_tokens: 88 },
+      };
+      res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
+      res.write(`data: ${JSON.stringify(chunk3)}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const prevCwd = process.cwd();
+  const tempRoot = await mkdtemp(join(tmpdir(), "devlearn-p37b-author-"));
+  try {
+    process.chdir(tempRoot);
+    const baseCmd = {
+      v: 1,
+      type: "start",
+      runId: "run-p37b-extract",
+      requestId: "req-p37b-1",
+      mode: "real",
+      question: "",
+      exercise: false,
+      context: {
+        project: "http-zone",
+        workspace: "practice-a",
+        step: "graph_extract",
+        objective: "",
+        file: "",
+        selection: "",
+        version: 1,
+      },
+      providerConfig: {
+        provider: "custom",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        modelId: "stub-p37b",
+        contextWindow: 32768,
+        requiresApiKey: true,
+      },
+      runtimeKey: "p37b-local-stub-secret-key",
+      author: basePrompt,
+    };
+
+    const frames = [];
+    await authorAssist(baseCmd, new AbortController().signal, async (type, payload) => {
+      frames.push([type, payload]);
+    });
+    assert.equal(seenBodies.length, 1);
+    const systemMsg = JSON.stringify(seenBodies[0].messages.find((m) => m.role === "system")?.content ?? "");
+    const userMsg = JSON.stringify(seenBodies[0].messages.find((m) => m.role === "user")?.content ?? "");
+    assert.match(systemMsg, /知识图谱抽取/);
+    assert.match(userMsg, /HTTP 状态码|状态码 404/);
+    assert.doesNotMatch(JSON.stringify(seenBodies[0]), /p37b-local-stub-secret-key/);
+    const fullText = frames.filter(([t]) => t === "delta").map(([, p]) => p.text).join("");
+    const parsed = JSON.parse(fullText);
+    assert.equal(parsed.kind, "suggestion");
+    assert.equal(parsed.nodes[0].title, "HTTP 状态码");
+    assert.equal(parsed.edges[0].targetTitle, "HTTP 状态码");
+
+    // Verify clean cancellation mid-stream.
+    hangMode = true;
+    const cancelCtrl = new AbortController();
+    const cancelFrames = [];
+    await assert.rejects(
+      authorAssist(
+        { ...baseCmd, runId: "run-p37b-cancel", requestId: "req-p37b-2" },
+        cancelCtrl.signal,
+        async (type, payload) => {
+          cancelFrames.push([type, payload]);
+          if (type === "delta") {
+            cancelCtrl.abort();
+            releaseHang?.();
+          }
+        },
+      ),
+      /cancelled/,
+    );
+    assert.ok(cancelFrames.some(([t]) => t === "delta"));
+  } finally {
+    releaseHang?.();
     process.chdir(prevCwd);
     await new Promise((resolve) => server.close(resolve));
   }

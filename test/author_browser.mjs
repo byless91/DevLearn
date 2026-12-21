@@ -488,6 +488,41 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p37-b")) {
+      const p37bDir = resolve("test-results", "p37-b");
+      await mkdir(p37bDir, { recursive: true });
+      await zoom.goto(page.url());
+      await button(zoom, "专区操作").waitFor();
+      await button(zoom, "专区操作").click();
+      await zoom.getByRole("menuitem", { name: "编辑图谱" }).click();
+      await zoom.locator(".graph-editor").waitFor();
+      await button(zoom.locator(".graph-editor"), "AI 提取节点与关系").click();
+      await zoom.locator(".graph-ai-panel").waitFor();
+      const [dpr, fitsDoc, fitsPanel] = await zoom.evaluate(() => {
+        const panel = document.querySelector(".graph-ai-panel");
+        const drawer = document.querySelector(".graph-detail-drawer");
+        return [
+          devicePixelRatio,
+          document.documentElement.scrollWidth <= innerWidth,
+          Boolean(
+            panel
+            && drawer
+            && panel.scrollWidth <= panel.clientWidth + 1
+            && panel.getBoundingClientRect().right <= drawer.getBoundingClientRect().right + 2,
+          ),
+        ];
+      });
+      assert.equal(dpr, 1.25);
+      assert.equal(fitsDoc, true, "P37-B native 125% must have zero horizontal overflow");
+      assert.equal(fitsPanel, true, "P37-B GraphAiAssist panel must fit cleanly inside drawer at native 125% zoom");
+      const capture = await context.newCDPSession(zoom);
+      await writeFile(
+        join(p37bDir, "p37b-native-125.png"),
+        Buffer.from((await capture.send("Page.captureScreenshot")).data, "base64"),
+      );
+      console.log("P37-B Edge native 125% zoom check passed");
+      return;
+    }
     if (process.argv.includes("--p37-a")) {
       const p37aDir = resolve("test-results", "p37-a");
       await mkdir(p37aDir, { recursive: true });
@@ -7097,10 +7132,299 @@ async function verifyP37_A(service) {
   }
 }
 
+async function verifyP37_B(service) {
+  const p37bDir = resolve("test-results", "p37-b");
+  await mkdir(p37bDir, { recursive: true });
+
+  const stubKey = "sk-p37b-e2e-7788";
+  const privateNoteSecret = "PRIVATE_NOTE_NEVER_SENT_P37B";
+  const quoteStatus = "状态码 404 表示目标资源不存在，500 表示服务端异常。";
+  const quoteHeader = "HTTP 请求头负责传递 Host 与 Accept 等元信息。";
+  const quoteRel = "HTTP 协议通过状态码反馈响应，并与请求头共同组成报文。";
+  const pastedMaterial = `${quoteRel}\n${quoteStatus}`;
+
+  const seenPayloads = [];
+  let lateMode = false;
+  let lateReceivedResolve;
+  let lateReceived = new Promise((r) => { lateReceivedResolve = r; });
+  let lateFinishResolve;
+  let lateFinish = new Promise((r) => { lateFinishResolve = r; });
+
+  const stub = await startOpenAIStubServer(stubKey, (userText, body) => {
+    seenPayloads.push(JSON.stringify(body));
+    if (lateMode) {
+      lateReceivedResolve?.();
+      return {
+        beforeFinish: { promise: lateFinish },
+        replyText: JSON.stringify({
+          kind: "suggestion",
+          feedback: "迟到的提取结果",
+          nodes: [
+            {
+              title: "迟到候选节点",
+              type: "concept",
+              summary: "绝不应覆盖已更新的修订",
+              quote: quoteStatus,
+            },
+          ],
+          edges: [],
+          gaps: [],
+        }),
+      };
+    }
+    return {
+      replyText: JSON.stringify({
+        kind: "suggestion",
+        feedback: "已从草稿与材料中提炼 HTTP 状态码和请求头概念。",
+        nodes: [
+          {
+            title: "HTTP 协议",
+            type: "domain",
+            summary: "与已有根节点同名，应由后端跳过",
+            quote: quoteRel,
+          },
+          {
+            title: "幽灵概念",
+            type: "concept",
+            summary: "伪造引文，应被后端过滤",
+            quote: "材料中完全不存在的伪造引文",
+          },
+          {
+            title: "HTTP 状态码",
+            type: "concept",
+            summary: "标识服务端处理结果的数字分类，如 404 与 500。",
+            quote: quoteStatus,
+          },
+          {
+            title: "HTTP 请求头",
+            type: "concept",
+            summary: "在请求中传递 Host 与 Accept 等元信息。",
+            quote: quoteHeader,
+          },
+        ],
+        edges: [
+          {
+            sourceTitle: "HTTP 协议",
+            targetTitle: "HTTP 状态码",
+            kind: "contains",
+            reason: "HTTP 协议通过状态码表达响应结果。",
+            quote: quoteRel,
+          },
+          {
+            sourceTitle: "HTTP 状态码",
+            targetTitle: "HTTP 请求头",
+            kind: "related_to",
+            reason: "状态码与请求头共同构成完整 HTTP 报文。",
+            quote: quoteRel,
+          },
+        ],
+        gaps: ["材料尚未展开缓存控制头"],
+      }),
+    };
+  });
+
+  const page = await pair(service, true);
+  page.setDefaultTimeout(15000);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Seed an editable custom zone, a private note on its root node, and a draft in that zone.
+    const seeded = await page.evaluate(async ({ secret, headerQuote }) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const post = async (path, body, method = "POST") => {
+        const resp = await fetch("/api" + path, {
+          method,
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(`${method} ${path} failed: ${resp.status} ${await resp.text()}`);
+        return resp.json();
+      };
+      const zone = await post("/zones", { title: "HTTP 协议", summary: "理解 HTTP 请求与响应骨架" });
+      const nodeStudy = await (await fetch(`/api/knowledge/nodes/${zone.packId}/root`)).json();
+      await post(`/knowledge/nodes/${zone.packId}/root`, {
+        target: "personal",
+        revision: nodeStudy.personal.revision,
+        markdown: `${secret}：仅自己可见的私人想法。`,
+        resources: [],
+      }, "PUT");
+      const draft = await post("/author/drafts", {
+        knowledgePack: zone.packId,
+        title: "HTTP 报文草稿",
+        chapters: [{ title: "请求头基础", markdown: headerQuote }],
+      });
+      return { zoneId: zone.packId, draftId: draft.id };
+    }, { secret: privateNoteSecret, headerQuote: quoteHeader });
+
+    await page.goto(`${service.base}/#/zone/${seeded.zoneId}/graph`);
+    await button(page, "专区操作").waitFor();
+
+    // Open GraphEditor -> GraphAiAssist
+    await button(page, "专区操作").click();
+    await page.getByRole("menuitem", { name: "编辑图谱" }).click();
+    const editor = page.locator(".graph-editor");
+    await editor.waitFor();
+    await button(editor, "AI 提取节点与关系").click();
+    const aiPanel = editor.locator(".graph-ai-panel");
+    await aiPanel.waitFor();
+
+    // 1. G2: Offline mode returns insufficient with zero fake nodes/edges.
+    await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
+    await button(aiPanel, "开始提取").click();
+    await aiPanel.locator(".graph-ai-result.is-insufficient").waitFor();
+    await aiPanel.locator(".graph-ai-result.is-insufficient").getByText(/离线演示模式/).waitFor();
+    assert.equal(await aiPanel.locator(".graph-ai-list").count(), 0, "Offline mode must yield zero candidate lists");
+    assert.equal(await button(aiPanel, "填入图谱编辑器").count(), 0, "Offline mode must not allow adopting candidates");
+
+    // 2. Configure local 127.0.0.1 OpenAI stub via "配置模型" inside AI panel.
+    await aiPanel.locator(".graph-ai-result.is-insufficient").getByRole("button", { name: "配置模型" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "导师设置" });
+    await settingsDialog.waitFor();
+    await settingsDialog.getByLabel("模型服务商").selectOption("custom");
+    await settingsDialog.getByLabel("Base URL").fill(stub.baseUrl);
+    await settingsDialog.getByLabel("模型名称").fill("stub-local-1");
+    await settingsDialog.getByLabel("API Key").fill(stubKey);
+    await button(settingsDialog, "保存导师设置").click();
+    await settingsDialog.getByRole("status").filter({ hasText: "导师设置已保存。" }).waitFor();
+    assert.equal((await settingsDialog.textContent())?.includes(stubKey), false);
+    await page.keyboard.press("Escape");
+    await settingsDialog.waitFor({ state: "hidden" });
+
+    // 3. G1 + G3: Switch to real mode, select zone draft + pasted material, extract!
+    await aiPanel.getByLabel("调用方式").selectOption("real");
+    await aiPanel.getByLabel("HTTP 报文草稿").check();
+    await button(aiPanel, "开始提取").click();
+    await aiPanel.getByRole("list", { name: "候选知识点列表" }).waitFor();
+
+    // Verify stub received zero private notes and zero API keys in prompt payload
+    assert.equal(seenPayloads.length, 1);
+    assert.equal(seenPayloads[0].includes(privateNoteSecret), false, "Stub payload must never include private notes");
+    assert.equal(seenPayloads[0].includes(stubKey), false, "Stub payload must never include API key");
+    assert.ok(seenPayloads[0].includes("HTTP 请求头负责传递"), "Stub payload must include selected zone draft");
+
+    // Verify backend filtered ghost node & recorded existing match
+    assert.equal(await aiPanel.getByText("幽灵概念").count(), 0, "Invalid-quote ghost node must be filtered by backend");
+    await aiPanel.getByText(/已跳过与当前图谱同名的节点：HTTP 协议/).waitFor();
+    await aiPanel.getByText(/材料尚未展开缓存控制头/).waitFor();
+
+    const overflow1440 = await page.evaluate(() => {
+      const panel = document.querySelector(".graph-ai-panel");
+      return {
+        doc: document.documentElement.scrollWidth <= innerWidth,
+        panel: panel ? panel.scrollWidth <= panel.clientWidth + 1 : false,
+      };
+    });
+    assert.equal(overflow1440.doc, true, "1440px must have zero doc horizontal overflow");
+    assert.equal(overflow1440.panel, true, "1440px GraphAiAssist panel must have zero horizontal overflow");
+    await page.screenshot({ path: join(p37bDir, "p37b-preview-1440.png") });
+
+    // 4. G1: Unchecking candidate node 2 auto-disables & unchecks dependent edge; re-checking restores it.
+    const node2Checkbox = aiPanel.getByLabel("勾选候选节点 HTTP 请求头");
+    const edge2Checkbox = aiPanel.getByLabel("勾选候选关系 HTTP 状态码 到 HTTP 请求头");
+    assert.equal(await edge2Checkbox.isChecked(), true);
+    await node2Checkbox.uncheck();
+    assert.equal(await edge2Checkbox.isDisabled(), true, "Dependent edge must be disabled when node is unchecked");
+    assert.equal(await edge2Checkbox.isChecked(), false, "Dependent edge must be unchecked when node is unchecked");
+    await aiPanel.getByText(/已随节点「HTTP 请求头」取消勾选/).waitFor();
+
+    await node2Checkbox.check();
+    assert.equal(await edge2Checkbox.isDisabled(), false, "Dependent edge must re-enable when node is re-checked");
+    assert.equal(await edge2Checkbox.isChecked(), true, "Dependent edge must auto-restore checked state");
+
+    // Uncheck node 2 again and edit node 1 title inline -> edge 1 title updates live!
+    await node2Checkbox.uncheck();
+    await aiPanel.getByLabel("候选节点 1 名称").fill("状态码分类");
+    await aiPanel.getByText("HTTP 协议 → 状态码分类").waitFor();
+    await aiPanel.getByRole("list", { name: "候选关系列表" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(p37bDir, "p37b-candidates-1440.png") });
+
+    // 5. G1: Fill into GraphEditor (unsaved frontend state ONLY) -> verify reload discards without DB write!
+    await button(aiPanel, "填入图谱编辑器").click();
+    await aiPanel.waitFor({ state: "hidden" });
+    await editor.getByText("已填入 1 个节点、1 条关系，请核对后点击「保存图谱」。").waitFor();
+    await editor.getByRole("heading", { name: "知识点（2）" }).waitFor();
+    await editor.getByRole("heading", { name: "关系边（1）" }).waitFor();
+
+    // Reload WITHOUT clicking 保存图谱 -> DB must still be revision 1 with only root node!
+    await page.reload();
+    await button(page, "专区操作").waitFor();
+    const afterDiscard = await page.evaluate(async (zid) => (await fetch(`/api/knowledge/graph?pack=${zid}`)).json(), seeded.zoneId);
+    assert.equal(afterDiscard.revision, 1, "Discarding filled draft must not mutate DB revision");
+    assert.equal(afterDiscard.nodes.length, 1, "Discarding filled draft must not persist nodes");
+    assert.equal(afterDiscard.edges.length, 0, "Discarding filled draft must not persist edges");
+
+    // 6. G1: Extract again, uncheck node 2, rename node 1, fill AND click 保存图谱 -> persists to DB!
+    await button(page, "专区操作").click();
+    await page.getByRole("menuitem", { name: "编辑图谱" }).click();
+    await editor.waitFor();
+    await button(editor, "AI 提取节点与关系").click();
+    await aiPanel.waitFor();
+    await aiPanel.getByLabel("HTTP 报文草稿").check();
+    await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
+    await button(aiPanel, "开始提取").click();
+    await aiPanel.getByRole("list", { name: "候选知识点列表" }).waitFor();
+    await aiPanel.getByLabel("勾选候选节点 HTTP 请求头").uncheck();
+    await aiPanel.getByLabel("候选节点 1 名称").fill("状态码分类");
+    await button(aiPanel, "填入图谱编辑器").click();
+    await aiPanel.waitFor({ state: "hidden" });
+    await button(editor, "保存图谱").click();
+    await editor.getByText("图谱已保存。").waitFor();
+
+    const afterSave = await page.evaluate(async (zid) => (await fetch(`/api/knowledge/graph?pack=${zid}`)).json(), seeded.zoneId);
+    assert.equal(afterSave.revision, 2, "Saving graph must bump revision to 2");
+    assert.ok(afterSave.nodes.some((n) => n.title === "状态码分类"), "Renamed candidate node must be persisted");
+    assert.equal(afterSave.nodes.some((n) => n.title === "HTTP 请求头"), false, "Unchecked node must not be persisted");
+    assert.equal(afterSave.edges.length, 1, "Only the non-blocked edge must be persisted");
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const overflow1280 = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert.equal(overflow1280, true, "1280px must have zero horizontal overflow");
+    await page.screenshot({ path: join(p37bDir, "p37b-saved-1280.png") });
+
+    // 7. G2: Late-response protection — revision changes while extract is in-flight, late response must be discarded!
+    lateMode = true;
+    await button(editor, "AI 提取节点与关系").click();
+    await aiPanel.waitFor();
+    await aiPanel.getByLabel(/粘贴大纲或教程材料/).fill(pastedMaterial);
+    await button(aiPanel, "开始提取").click();
+    await lateReceived;
+
+    // While extraction is in-flight at revision 2, manually add a node and save -> bumps to revision 3.
+    await button(editor, "+ 新增节点").click();
+    await editor.getByLabel("新节点名称").fill("手动优先节点");
+    await editor.getByLabel("新节点简介").fill("在 AI 提取完成前手动保存的节点");
+    await button(editor, "加入画布").click();
+    await button(editor, "保存图谱").click();
+    await editor.getByText("图谱已保存。").waitFor();
+
+    // Now release the old revision-2 extraction response and verify it does NOT appear or overwrite.
+    lateFinishResolve?.();
+    await sleep(400);
+    assert.equal(await page.getByText("迟到候选节点").count(), 0, "Late response from old revision must be discarded");
+    const afterLate = await page.evaluate(async (zid) => (await fetch(`/api/knowledge/graph?pack=${zid}`)).json(), seeded.zoneId);
+    assert.equal(afterLate.revision, 3);
+    assert.ok(afterLate.nodes.some((n) => n.title === "手动优先节点"));
+
+    // 8. Native 125% zoom check
+    await verifyNativeZoom(page, service);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+    console.log("P37-B Graph AI extract, offline D-05, linked review, discard/save, privacy & late-response guard (G1-G3) passed", service.base);
+  } finally {
+    lateFinishResolve?.();
+    await page.context().close();
+    await stub.close();
+  }
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p37-a")) await verifyP37_A(service);
+  if (process.argv.includes("--p37-b")) await verifyP37_B(service);
+  else if (process.argv.includes("--p37-a")) await verifyP37_A(service);
   else if (process.argv.includes("--p37-0")) await verifyP37_0(service);
   else if (process.argv.includes("--p34-b")) await verifyP34B(service);
   else if (process.argv.includes("--p34-a")) await verifyP34A(service);

@@ -17,32 +17,64 @@ export type AuthorTutorConfig = {
 export type ChatEntry = ChatTurn & { mode?: AssistantMode; meta?: string };
 type ChatRequest = components["schemas"]["AuthorChat"];
 const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
+const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
 
-export function useAuthorTask(draftId: string) {
-  const [pending, setPending] = useState<"chat" | "review">();
+export function readStoredAssistantMode(): AssistantMode {
+  try {
+    return localStorage.getItem(TUTOR_MODE_STORAGE_KEY) === "real" ? "real" : "simulated";
+  } catch {
+    return "simulated";
+  }
+}
+
+export function writeStoredAssistantMode(next: AssistantMode) {
+  try {
+    localStorage.setItem(TUTOR_MODE_STORAGE_KEY, next);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+}
+
+type StreamState = Pick<components["schemas"]["State"], "runId" | "status" | "seq" | "text">;
+
+export function useAuthorStream() {
   const current = useRef<string | null>(null);
   const cancelRequested = useRef(false);
-  const stream = useRef<EventSource>(null);
+  const stream = useRef<EventSource | null>(null);
   const cancelWait = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
+
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; stream.current?.close(); cancelWait.current?.(); };
+    return () => {
+      mounted.current = false;
+      stream.current?.close();
+      cancelWait.current?.();
+    };
   }, []);
 
-  async function run(body: ReviewRequest | ChatRequest, append?: (text: string) => void): Promise<AuthorReply> {
-    if (current.current) throw new Error("当前已有编课任务，请等待或取消。");
+  async function start<T extends StreamState>(
+    startPath: string,
+    pollPath: (runId: string) => string,
+    body: unknown,
+    options?: {
+      append?: (text: string) => void;
+      busyMessage?: string;
+      unmountedMessage?: string;
+    },
+  ): Promise<T> {
+    if (current.current) {
+      throw new Error(options?.busyMessage ?? "当前已有进行中的 AI 任务，请等待或取消。");
+    }
     current.current = "starting";
     cancelRequested.current = false;
-    setPending(body.kind === "chat" ? "chat" : "review");
-    const base = `/author/drafts/${draftId}/tasks`;
     try {
-      const reply: AuthorReply = await api(base, body);
-      if (!mounted.current) throw new Error("已离开当前编课页");
+      const reply: T = await api(startPath, body);
+      if (!mounted.current) throw new Error(options?.unmountedMessage ?? "已离开当前页面");
       current.current = reply.runId;
       if (terminal(reply.status)) return reply;
       if (cancelRequested.current) await api(`/runs/${reply.runId}/cancel`, {});
-      append?.(reply.text);
+      options?.append?.(reply.text);
       await new Promise<void>((resolve) => {
         const source = new EventSource(`/api/runs/${reply.runId}/events?after=${reply.seq}`);
         let seq = reply.seq;
@@ -54,26 +86,26 @@ export function useAuthorTask(draftId: string) {
           const data: components["schemas"]["RunEvent"] = JSON.parse(event.data);
           if (data.runId !== reply.runId || data.seq <= seq) return;
           seq = data.seq;
-          if (data.type === "delta") { text += data.payload.text; append?.(text); }
+          if (data.type === "delta") { text += data.payload.text; options?.append?.(text); }
           if (terminal(data.type)) finish();
         });
         source.addEventListener("reset", (event) => {
-          const state: AuthorReply = JSON.parse(event.data);
-          seq = state.seq; text = state.text; append?.(text);
+          const state: T = JSON.parse(event.data);
+          seq = state.seq; text = state.text; options?.append?.(text);
           if (terminal(state.status)) finish();
         });
         source.onerror = () => {
-          void api(`${base}/${reply.runId}`).then((state: AuthorReply) => {
+          void api(pollPath(reply.runId)).then((state: T) => {
             if (terminal(state.status)) finish();
           }).catch(finish);
         };
       });
-      if (!mounted.current) throw new Error("已离开当前编课页");
-      return await api(`${base}/${reply.runId}`);
+      if (!mounted.current) throw new Error(options?.unmountedMessage ?? "已离开当前页面");
+      return await api(pollPath(reply.runId));
     } finally {
       current.current = null;
       cancelWait.current = null;
-      if (mounted.current) setPending(undefined);
+      stream.current = null;
     }
   }
 
@@ -83,10 +115,37 @@ export function useAuthorTask(draftId: string) {
     else await api(`/runs/${current.current}/cancel`, {});
   }
 
-  return { run, cancel, pending };
+  return { start, cancel };
 }
 
-const authorErrorLabels: Record<string, string> = {
+export function useAuthorTask(draftId: string) {
+  const [pending, setPending] = useState<"chat" | "review">();
+  const mounted = useRef(true);
+  const stream = useAuthorStream();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  async function run(body: ReviewRequest | ChatRequest, append?: (text: string) => void): Promise<AuthorReply> {
+    setPending(body.kind === "chat" ? "chat" : "review");
+    const base = `/author/drafts/${draftId}/tasks`;
+    try {
+      return await stream.start<AuthorReply>(base, (runId) => `${base}/${runId}`, body, {
+        append,
+        busyMessage: "当前已有编课任务，请等待或取消。",
+        unmountedMessage: "已离开当前编课页",
+      });
+    } finally {
+      if (mounted.current) setPending(undefined);
+    }
+  }
+
+  return { run, cancel: stream.cancel, pending };
+}
+
+export const AUTHOR_ERROR_LABELS: Record<string, string> = {
   missing_credential: "服务端尚未配置当前服务商的 API Key，请点击「配置模型」核对或切回离线演示。",
   provider_auth: "模型服务商认证失败，请在「导师设置」核对 API Key。",
   provider_error: "模型服务商本次返回异常或响应中断，请稍后重试，或在「导师设置」测试连接。",
@@ -100,13 +159,21 @@ const authorErrorLabels: Record<string, string> = {
   cancelled: "任务已取消，可继续编辑或重新发送。",
 };
 
-export function taskError(reply: AuthorReply) {
-  if (reply.status === "cancelled") return authorErrorLabels.cancelled;
-  if (reply.reason && authorErrorLabels[reply.reason]) return authorErrorLabels[reply.reason];
-  return "编课助手暂不可用，请重试。";
+export function taskError(
+  reply: Pick<components["schemas"]["State"], "status" | "reason">,
+  options?: { fallback?: string; invalidMessage?: string },
+) {
+  if (reply.status === "cancelled") return AUTHOR_ERROR_LABELS.cancelled;
+  if (reply.reason === "invalid_author_result" && options?.invalidMessage) {
+    return options.invalidMessage;
+  }
+  if (reply.reason && AUTHOR_ERROR_LABELS[reply.reason]) return AUTHOR_ERROR_LABELS[reply.reason];
+  return options?.fallback ?? "编课助手暂不可用，请重试。";
 }
 
-export function formatAuthorMetrics(reply: AuthorReply): string | undefined {
+export function formatAuthorMetrics(
+  reply: Pick<components["schemas"]["State"], "mode" | "execution" | "metrics">,
+): string | undefined {
   if (reply.mode !== "real") return undefined;
   const parts: string[] = [];
   const model = reply.execution?.model ?? reply.execution?.requestedModel;
@@ -129,6 +196,7 @@ export function AuthorModeControl({
   config,
   onOpenSettings,
   showOfflineHint = false,
+  offlineNote,
 }: {
   mode: AssistantMode;
   setMode: (next: AssistantMode) => void;
@@ -136,6 +204,7 @@ export function AuthorModeControl({
   config: AuthorTutorConfig;
   onOpenSettings?: () => void;
   showOfflineHint?: boolean;
+  offlineNote?: string;
 }) {
   const providerSummary = `${config.providerLabel} · ${config.modelId}`;
   return <div className="author-mode">
@@ -150,9 +219,9 @@ export function AuthorModeControl({
     {mode === "simulated" ? (
       <div className="author-offline-banner" role="note">
         <span>
-          {showOfflineHint
+          {offlineNote ?? (showOfflineHint
             ? "离线演示模式 · 回复为本地模板示例，不连接真实模型"
-            : "离线演示模式 · 仅做材料检查，不自动生成题目"}
+            : "离线演示模式 · 仅做材料检查，不自动生成题目")}
         </span>
         {onOpenSettings && (
           <button type="button" className="author-offline-config-btn" disabled={disabled} onClick={onOpenSettings}>
