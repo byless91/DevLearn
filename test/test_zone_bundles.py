@@ -2,6 +2,7 @@ from dataclasses import replace
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -15,6 +16,7 @@ from backend.app.knowledge import CustomZoneDocument
 from backend.app.knowledge_notes import RESOURCES_COMMENT_RE
 from backend.app.main import app
 from backend.app.zone_bundles import MAX_ZIP_UPLOAD_BYTES, ZoneBundleManifest, _preview_cache
+from scripts import zone_pack
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
@@ -38,6 +40,132 @@ def _verify_zip_integrity(raw_zip: bytes) -> tuple[ZoneBundleManifest, zipfile.Z
         actual = hashlib.sha256(zf.read(rel_path)).hexdigest()
         assert actual == expected, f"SHA-256 mismatch for {rel_path}"
     return manifest, zf
+
+
+def test_creator_build_export_round_trip(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    first = tmp_path / "first.zip"
+    assert zone_pack.main(["init", str(source)]) == 0
+    assert zone_pack.main(["validate", str(source)]) == 0
+    assert zone_pack.main(["build", str(source), str(first)]) == 0
+    original = first.read_bytes()
+    contents = _extract_raw_files(original)
+    corrupted = _build_zip_from_files({**contents, "zone/nodes/request-line.md": b"changed"})
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "learner"))
+
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        prefix = "/api/zones/bundles"
+        graph = "/api/knowledge/graph?pack=http-workshop"
+        course = "/api/projects/read-http-request?workspace=practice-a"
+        node = "/api/knowledge/nodes/http-workshop/request-line"
+
+        def preview(raw):
+            response = client.post(prefix + "/preview/zip", content=raw, headers={"Content-Type": "application/zip"})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def confirm(item, mode="auto"):
+            response = client.post(prefix + "/confirm", json={"token": item["token"], "mode": mode, "importMaterials": True})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        pending = preview(original)
+        assert (pending["nodeCount"], pending["notedNodeCount"], pending["courses"][0]["lessonCount"]) == (3, 1, 2)
+        assert client.post(prefix + "/cancel", json={"token": pending["token"]}).status_code == 200
+        assert client.get(graph).status_code == 404
+        assert client.post(prefix + "/preview/zip", content=corrupted).status_code == 422
+        assert confirm(preview(original))["courseIds"] == ["read-http-request"]
+        data = client.get(course).json()
+        assert [item["id"] for item in data["lessons"]] == ["read-request", "read-status"]
+        assert "Host" in data["lessons"][1]["exercise"]["answer"]
+        assert len(client.get(graph).json()["edges"]) == 2
+        assert "请求行的三个位置" in client.get(node).json()["markdown"]
+        assert client.post(node + "/append", json={"markdown": "P36_PRIVATE_ONLY"}).status_code == 200
+        assert client.post("/api/progress", json={"project": "read-http-request", "step": "read-request",
+                                                  "workspace": "practice-a", "packVersion": data["version"]}).status_code == 200
+        export = client.post("/api/zones/http-workshop/bundle/export", json={"includeNodeNotes": True})
+        assert export.status_code == 200
+        exported, archive = _verify_zip_integrity(export.content)
+        unpacked = tmp_path / "unpacked"
+        with archive:
+            archive.extractall(unpacked)
+        bundle = unpacked / "bundle.json"
+        bundle.write_bytes(zone_pack.json_bytes({**exported.model_dump(mode="json"),
+                                                 "version": "1.0.1", "title": "HTTP 请求入门新版", "summary": "修订简介"}))
+        chapter = unpacked / "courses/read-http-request/lessons/read-status.md"
+        with chapter.open("a", encoding="utf-8") as stream:
+            stream.write("\n若预期路径是 /guides，先对照请求中的 /guide。\n")
+        before = zone_pack.source_files(unpacked)
+        rebuilt = tmp_path / "rebuilt.zip"
+        assert zone_pack.main(["validate", str(unpacked)]) == 0
+        assert zone_pack.main(["build", str(unpacked), str(rebuilt)]) == 0
+        assert zone_pack.source_files(unpacked) == before
+        assert b"P36_PRIVATE_ONLY" not in b"".join(_extract_raw_files(rebuilt.read_bytes()).values())
+        candidate = preview(rebuilt.read_bytes())
+        assert candidate["manifest"]["title"] == "HTTP 请求入门新版"
+        assert candidate["manifest"]["summary"] == "修订简介"
+        assert client.post(prefix + "/cancel", json={"token": candidate["token"]}).status_code == 200
+        assert client.get(graph).json()["title"] == "HTTP 请求入门"
+        assert confirm(preview(rebuilt.read_bytes()), "upgrade")["version"] == "1.0.1"
+        new_graph = client.get(graph).json()
+        assert (new_graph["title"], new_graph["summary"]) == ("HTTP 请求入门新版", "修订简介")
+        revised = client.get(course).json()
+        assert revised["lessons"][0]["markdown"] == data["lessons"][0]["markdown"]
+        assert "/guides" in revised["lessons"][1]["markdown"]
+        assert revised["progress"]["read-request"] == "completed"
+        assert "P36_PRIVATE_ONLY" in client.get(node).json()["personal"]["markdown"]
+
+
+def test_creator_rejection_preserves_sources_and_output(tmp_path, capsys):
+    source = tmp_path / "source"
+    assert zone_pack.main(["init", str(source)]) == 0
+    output = tmp_path / "output.zip"
+    output.write_bytes(b"previous output")
+    assert zone_pack.main(["build", str(source), str(output)]) == 1
+    assert "目标 ZIP 已存在" in capsys.readouterr().err
+    assert output.read_bytes() == b"previous output"
+    assert zone_pack.main(["init", str(source)]) == 1
+    candidate = tmp_path / "new.zip"
+    lesson = source / "courses/read-http-request/lessons/read-status.md"
+    original = lesson.read_bytes()
+
+    def rejected(message):
+        assert zone_pack.main(["build", str(source), str(candidate)]) == 1
+        assert message in capsys.readouterr().err
+        assert not candidate.exists()
+
+    lesson.write_bytes(b"x" * 65_537)
+    rejected("read-status.md 超过大小上限")
+    lesson.write_bytes(original)
+    extra = lesson.with_name("extra.md")
+    extra.write_text("extra", encoding="utf-8")
+    rejected("未声明的多余文件")
+    extra.unlink()
+    os.link(output, extra)
+    rejected("链接")
+    extra.unlink()
+    graph = source / "zone/graph.json"
+    original_graph = graph.read_bytes()
+    changed = json.loads(original_graph)
+    changed["edges"][0]["target"] = "missing"
+    graph.write_bytes(zone_pack.json_bytes(changed))
+    rejected("无效关系端点：request-line.related_to.request-headers")
+    graph.write_bytes(original_graph)
+    course = source / "courses/read-http-request/manifest.json"
+    changed = json.loads(course.read_bytes())
+    changed["lessons"][0]["knowledgeIds"] = ["missing"]
+    course.write_bytes(zone_pack.json_bytes(changed))
+    rejected("章节 read-request 引用了不存在的知识点：missing")
+    changed["lessons"][0]["knowledgeIds"] = ["request-line"]
+    starter = course.parent / changed["starter"]
+    executable = starter.with_suffix(".py")
+    starter.rename(executable)
+    executable.write_text("raise RuntimeError('this text must never execute')\n", encoding="utf-8")
+    changed["starter"] = "starter/exchange.py"
+    course.write_bytes(zone_pack.json_bytes(changed))
+    assert zone_pack.main(["build", str(source), str(candidate)]) == 0
+    assert candidate.is_file() and lesson.read_bytes() == original
 
 
 def _publish_python_course(client: TestClient, zone_id: str, node_id: str, title: str = "专区配套 Python 课") -> tuple[str, str]:

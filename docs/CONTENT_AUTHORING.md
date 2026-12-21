@@ -118,11 +118,11 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ./http-workshop ./ht
 
 | 文件 | 何处编辑 |
 |---|---|
-| `bundle.json` | 保留 `bundleId`、`zoneId`。编辑专区名、简介、作者、许可和 `version`，有需要再填主页和标签。`courses`、`filesSha256`、`exportedAt` 在构建时重算。 |
+| `bundle.json` | 保留 `bundleId`、`zoneId`。在这里统一编辑专区名、简介、作者、许可和 `version`，有需要再填主页和标签。构建会重算 `courses`、`filesSha256`、`exportedAt`，并把专区名、简介和版本同步到 ZIP 内的图谱及相关课程字段。 |
 | `zone/graph.json`、`zone/nodes/*.md` | 维护节点、关系和依据。微课文件以节点 ID 命名。 |
 | `courses/<id>/manifest.json` | 保留课程与章节 ID，更新课程信息、章标题、章文件、知识点关联和题目。`knowledgePack` 填专区 ID。 |
 | `courses/<id>/lessons/`、`starter/` | 只放清单中声明的章正文和原稿。样例的第二章为 `lessons/read-status.md`。 |
 
-同 ID 再交付时，把专区版本提高为例如 `1.0.1`。同步更新图谱和课程的 `knowledgeVersion` 对应值（图谱字段为 `version`），只改第二章并构建到新的 ZIP，导入预览选择升级。课程本身也可在修改内容后提高课程版本，维持课程 ID 与未改章节 ID。预览取消后原版本仍可继续学习。导入前先留存原 ZIP，必要时可导入副本核对。
+同 ID 再交付时，在 `bundle.json` 把专区版本提高为例如 `1.0.1`，只改第二章并构建到新的 ZIP，导入预览选择升级。课程内容变化时也可提高课程自己的 `version`，维持课程 ID 与未改章节 ID。预览取消后原版本仍可继续学习。导入前先留存原 ZIP，必要时可导入副本核对。
 
 校验失败会提示涉及的文件、字段或关联。常见问题是章节或连线指向不存在的节点、正文超限、目录多出文件、文件链接指向目录外，或目标 ZIP 已存在。修正源文件后再次校验，已有 ZIP 保留。工具只读取作者指定的源目录，不读取学习库；打包时只收录白名单内文件。分享前仍需人工检查文件内文。可选的 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 支持分章节试编和审校。
