@@ -93,6 +93,6 @@
 | P35 全项目健康检查、体验收尾与 v1.2.0 发布准备 | 用户已签核 | [P35 签核与发布记录](docs/P35_TASKS.md) |
 | P36 创作者工具与 AI 辅助内容生产 | 用户已签核 | [P36 签核记录](docs/P36_TASKS.md) · [规划交接](docs/P36_HANDOFF.md) |
 | P37 升级同步修复、Markdown 拆章建课与 AI 创作闭环 | 用户已签核 | [P37 交付、复验与签核记录](docs/P37_TASKS.md) |
-| P38 创作者引导与创作流程优化 | 已批准实施 | [P38 方案与验收条件](docs/P38_TASKS.md) |
+| P38 创作者引导与创作流程优化 | 已复验待用户签核 | [P38 方案与验收条件](docs/P38_TASKS.md) |
 
-**P0–P37 均已签核，P38 已批准实施**。后续候选见[阶段索引](docs/PHASE_INDEX.md)。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)。
+**P0–P37 均已签核，P38 已复验待用户签核**。后续候选见[阶段索引](docs/PHASE_INDEX.md)。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)。
