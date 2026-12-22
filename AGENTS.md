@@ -94,6 +94,6 @@
 | P36 创作者工具与 AI 辅助内容生产 | 用户已签核 | [P36 签核记录](docs/P36_TASKS.md) · [规划交接](docs/P36_HANDOFF.md) |
 | P37 升级同步修复、Markdown 拆章建课与 AI 创作闭环 | 用户已签核 | [P37 交付、复验与签核记录](docs/P37_TASKS.md) |
 | P38 创作者引导与创作流程优化 | 用户已签核 | [P38 交付、复验与签核记录](docs/P38_TASKS.md) |
-| P39 自包含外部 Agent 创课 Skill、零依赖白箱打包闭环与 v1.3.0 发布准备 | 用户已签核 | [P39 交付、复验与签核记录](docs/P39_TASKS.md) |
+| P39 自包含外部 Agent 创课 Skill、零依赖白箱打包闭环与 v1.3.0 发布准备 | 用户已签核 | [P39 签核与 v1.3.0 发布记录](docs/P39_TASKS.md) |
 
-**P0–P39 均已签核**，正在执行 `v1.3.0` 正式发布（含便携包与可独立分发的 `devlearn-creator` Skill）。后续安排见[阶段索引](docs/PHASE_INDEX.md)。保留已发布的 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)。
+**P0–P39 均已签核**，最新正式发行版本为 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（含 Windows 绿色便携包与可独立分发的 `devlearn-creator` Skill；保留历史 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)）。后续规划待定，见[阶段索引](docs/PHASE_INDEX.md)。

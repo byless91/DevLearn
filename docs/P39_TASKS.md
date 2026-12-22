@@ -149,3 +149,17 @@ P36–P38 已补齐网页端创作者体验与仓库内 `scripts/zone_pack.py`�
 ## 8. 用户签核与正式发布授权（2026-12-22）
 
 用户明确签核 P39 A–D（代码基线 `dc65829`，含主实现 `410e5a0` 与第三方独立复核定点修订 `dc65829`），并批准立即执行 `v1.3.0` 正式发布（含 Windows 绿色便携包 `DevLearn-v1.3.0-win-x64.zip`、可独立下载分发的 `devlearn-creator-skill-v1.3.0.zip` 及对应 `.sha256` 校验文件）。
+
+### 8.1 `v1.3.0` 正式发布与下载独立校验记录（2026-12-22）
+
+- **正式标签与提交**：`v1.3.0` 指向 `1213ed31b21833fdd57f143813b409c9ac19ac86`（`1213ed3`），历史标签 `v1.2.0`（`67e8b6b`）保持原样未动。
+- **GitHub Release**：[v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（发布时间 `2026-12-22T06:30:19Z`）。
+- **GitHub Actions 验证**：
+  - `CI`（`main` / `1213ed3`，Run `50989450083`）：**completed / success**。
+  - `Release Portable Windows Bundle`（tag `v1.3.0`，Run `50989992356`）：全部 16 步（含生产构建、契约核验、离线评测、9 组 Node 单测、全量离线 `pytest`、便携包打包、独立 Skill 归档、Skill 零仓库冒烟、便携包零系统 PATH 冒烟、Artifact 上传与 GitHub Release 创建）**completed / success**。
+- **正式发行资产独立校验**（从 GitHub Release 下载至本机 `test-results/v1.3.0-release/`）：
+  - `DevLearn-v1.3.0-win-x64.zip`：`88,972,648` 字节，SHA-256 `501f4915f0b94f732404e901053b0d64adc1fc765fba8ec43908efacdcd5a7fc`（与 `.sha256` 文件及 Release API 摘要完全一致）。
+  - `devlearn-creator-skill-v1.3.0.zip`：`41,666` 字节，SHA-256 `15b0346a800cd66e1893ddc7e2a6b58ccb0db0bfb41c638ea92d9062f6142b08`（与 `.sha256` 文件及 Release API 摘要完全一致）。
+- **跨产物端到端隔离实测（`OFFICIAL_PORTABLE_AND_SKILL_CROSS_E2E_PASS`）**：
+  - 在含中文与空格的独立临时目录解压正式 `devlearn-creator-skill-v1.3.0.zip`，清空 `PYTHONPATH` 用纯系统 `python -I -S` 依次执行 `init --with-python → validate → test-exercises → test-exercises --run-code → build`，产出 6,103 字节合法 `.devlearn-zone.zip`。
+  - 在含中文与空格的独立临时目录解压正式 `DevLearn-v1.3.0-win-x64.zip`，将 `PATH` 收窄至 `C:\Windows\System32;C:\Windows`（零系统 Python/Node）、使用独立 `DEVLEARN_DATA_DIR` 与随机回环端口启动（未触碰 `8765` 与用户日常数据），完成配对、`/api/health`、离线导师 `/api/runs`、Mini Agent `/api/exercises/run`，并**直接导入上述由正式 Skill 包构建的专区 ZIP，成功在便携包中验证导入 Python 题初始代码未通过、参考实现全部通过**。
