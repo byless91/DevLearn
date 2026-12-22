@@ -1,6 +1,6 @@
 # P38 创作者引导与创作流程优化
 
-**已复验待用户签核** · 2026-12-22 · 起始提交 `68f8bb7` · 前置阶段 [P37 已签核](P37_TASKS.md)
+**用户已签核** · 2026-12-22 · 起始提交 `68f8bb7` · 前置阶段 [P37 已签核](P37_TASKS.md)
 
 用户已批准方案 `b7d6e88`。执行者按 A → B → C 实施和自测，规划者独立复验，用户签核。真实模型调用、正式发布及[后续候选](PHASE_INDEX.md#后续候选)均另行确认。
 
@@ -93,3 +93,7 @@ P37 桌面实机走查覆盖 12 个页面状态。新建专区后，唯一醒目
 | 浏览器 | `node test/author_browser.mjs test-results/p38-review/web` 依次带 `--p38`、`--p37-c`、`--assistant`、`--p37-a`、`--p37-b`、`--p37-0`、`--p33`、`--p33-supplement`、`--p27`、`--p23`、`--visual`、`--workbench-visual`，加 `node test/course_browser.mjs test-results/p38-review/web` 共 13 组通过。另用隔离回环环境执行操作对照及慢加载、调序、复制演练。 |
 
 本机证据在 `test-results/p38-review/` 和 `test-results/p38/`。未运行用户固定端口套件、外部模型、移动端专项和真人首用测试，未发布新版。
+
+## 6. 用户签核（2026-12-22）
+
+用户明确签核 P38 A–C。代码基线为 `65114db`，独立复验记录为 `6af3be6`。同步确认将阶段索引中原 P39 / P40 候选替换为更轻量的 [P39 · 自包含外部 Agent 创课 Skill 与零依赖白箱打包闭环](P39_TASKS.md)，并在 P39 独立复验与签核后一并发布 `v1.3.0`（含 Windows 绿色便携包、可独立下载分发的 `devlearn-creator` Skill 归档与 `README.md` 更新）。
