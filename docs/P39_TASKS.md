@@ -1,6 +1,6 @@
 # P39 自包含外部 Agent 创课 Skill、零依赖白箱打包闭环与 v1.3.0 发布准备
 
-**已复验待用户签核** · 2026-12-22 · 起始提交 `6af3be6` · 批准方案 `4469d2e` · 前置阶段 [P38 已签核](P38_TASKS.md) · 兼容基线为已发布的 `v1.2.0` 与当前源码版。
+**用户已签核** · 2026-12-22 · 起始提交 `6af3be6` · 批准方案 `4469d2e` · 前置阶段 [P38 已签核](P38_TASKS.md) · 兼容基线为已发布的 `v1.2.0` 与当前源码版。
 
 > 本任务书替换原阶段索引中偏重的 P39 / P40 候选方向。核心目标：**不往 DevLearn 主应用堆砌复杂编排，而是让开发者在任意外部 Agent（Claude Code、Codex、Cursor、Antigravity 等）中仅安装一个自包含 `devlearn-creator` Skill，即可通过确定性白箱门禁持续、低报错地直接产出可导入、可安全升级的 `.devlearn-zone.zip` 专区包**；并在本阶段完成 `v1.3.0` 发布准备与 `README.md` 同步（正式打 `v1.3.0` tag 与触发 GitHub Release 须在本阶段独立复验并经用户签核后执行）。
 
@@ -143,3 +143,9 @@ P36–P38 已补齐网页端创作者体验与仓库内 `scripts/zone_pack.py`�
 针对第三方独立复核在 34 项额外边界探针中发现的 1 处轻微契约差异与 2 处代码整洁项完成定点修复：
 - **`verifiedAt` 严格 `YYYY-MM-DD` 校验**：在 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py) 的 `date.fromisoformat()` 前增加 `^\d{4}-\d{2}-\d{2}$` 校验，拦截 Python 3.11+ 默认放行的紧凑日期（如 `"20261222"`），与后端 `FlexibleSource.verifiedAt: date` 及 `schema-and-limits.md` 完全一致，并在 [test_zone_bundles.py](../test/test_zone_bundles.py) 补录 `graph_compact_verified_at_date` 双向一致性用例。
 - **代码整洁清理**：移除 `build_bundle_bytes` 中未使用的 `manifest_raw` 变量，并修正 `bundle.json` 序列化注释使其与实际行为一致。
+
+---
+
+## 8. 用户签核与正式发布授权（2026-12-22）
+
+用户明确签核 P39 A–D（代码基线 `dc65829`，含主实现 `410e5a0` 与第三方独立复核定点修订 `dc65829`），并批准立即执行 `v1.3.0` 正式发布（含 Windows 绿色便携包 `DevLearn-v1.3.0-win-x64.zip`、可独立下载分发的 `devlearn-creator-skill-v1.3.0.zip` 及对应 `.sha256` 校验文件）。
