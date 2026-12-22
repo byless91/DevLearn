@@ -472,6 +472,21 @@
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 .author-chapter .author-alert { margin: 12px 0; }
+.author-publish-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-block: 8px;
+}
+.author-publish-receipt p { margin: 0; }
+.author-publish-receipt .actions { margin: 0; }
+.author-completion-guide { margin-top: 10px; font-size: var(--fs-sm); }
+.author-completion-guide summary { cursor: pointer; color: var(--accent-strong); }
+.author-completion-guide ul { display: grid; gap: 2px; margin: 6px 0; padding: 0; list-style: none; }
+.author-completion-guide li > :is(button, span) { display: block; padding: 3px 5px; text-align: start; }
+.author-creator-hint { color: var(--muted); }
 .author-alert.author-publish-card {
   margin: 8px clamp(16px, 2.6cqw, 32px) 0;
   padding: 10px 14px;

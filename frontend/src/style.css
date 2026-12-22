@@ -2205,6 +2205,26 @@ summary { color: var(--muted); cursor: pointer; }
   align-items: center;
   gap: 8px;
 }
+.action-menu-labeled > summary {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.action-menu-labeled > div {
+  width: min(18rem, calc(100vw - 32px));
+}
+.action-menu-labeled > div > :is(p, hr) { margin: 5px 10px; }
+.action-menu-labeled > div > hr { border-top: 1px solid var(--line); }
+.action-menu-labeled > div > button > small { display: block; color: var(--muted); }
+.content-creator-guide > summary { cursor: pointer; color: var(--accent-strong); }
+.content-page-head:has(.content-creator-guide[open]) { flex-wrap: wrap; }
+.content-creator-guide > div { max-width: 25rem; padding: 8px 0; color: var(--detail); }
+.content-creator-guide > div > p { margin-bottom: 6px; }
+.graph-creator-guide { display: grid; justify-items: start; gap: 10px; }
+.graph-creator-guide > header { width: 100%; }
+.graph-creator-guide :is(h2, p) { margin: 0; }
 .content-import-sources {
   display: flex;
   flex-wrap: wrap;
@@ -6536,7 +6556,7 @@ button.node-mastery-btn.is-mastered:hover:not(:disabled) {
   background: transparent;
 }
 .app-dialog.is-bundle-export {
-  width: min(560px, 100%);
+  width: min(560px, calc(100% - 32px));
 }
 .bundle-export-loading {
   margin: 12px 0;
@@ -7410,8 +7430,8 @@ button.node-selfcheck-btn:focus-visible {
   flex-wrap: wrap;
   gap: 8px;
 }
-.app-dialog.is-markdown-import {
-  width: min(780px, 100%);
+.app-dialog.is-markdown-import[open] {
+  width: min(780px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
   display: flex;
@@ -7496,7 +7516,7 @@ button.node-selfcheck-btn:focus-visible {
   padding: 3px 9px;
   font-size: var(--fs-xs);
 }
-.local-content .md-import-field {
+.is-markdown-import .md-import-field {
   display: grid;
   gap: 6px;
   min-width: 0;
@@ -7612,7 +7632,7 @@ button.node-selfcheck-btn:focus-visible {
   gap: 8px;
   margin-top: 4px;
 }
-.local-content .md-import-preamble-option {
+.is-markdown-import .md-import-preamble-option {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -7622,7 +7642,7 @@ button.node-selfcheck-btn:focus-visible {
   border-radius: var(--radius-control);
   cursor: pointer;
 }
-.local-content .md-import-preamble-option[data-selected="true"] {
+.is-markdown-import .md-import-preamble-option[data-selected="true"] {
   background: var(--selection);
   border-color: rgba(15, 118, 110, 0.38);
 }
@@ -7732,7 +7752,7 @@ button.node-selfcheck-btn:focus-visible {
   font-weight: var(--fw-semibold);
   font-variant-numeric: tabular-nums;
 }
-.local-content .md-import-chapter-title {
+.is-markdown-import .md-import-chapter-title {
   flex: 1 1 200px;
   min-width: 140px;
   width: auto;

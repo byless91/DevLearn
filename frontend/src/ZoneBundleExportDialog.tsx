@@ -9,10 +9,11 @@ const LICENSE_PRESETS = ["CC-BY-4.0", "MIT", "Apache-2.0"] as const;
 
 export interface ZoneBundleExportDialogProps {
   zoneId: string | null;
+  courseId?: string;
   onClose: () => void;
 }
 
-export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDialogProps) {
+export function ZoneBundleExportDialog({ zoneId, courseId, onClose }: ZoneBundleExportDialogProps) {
   const [summary, setSummary] = useState<ExportSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -30,6 +31,15 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
   const [exportNotice, setExportNotice] = useState("");
 
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!zoneId || !dialog) return;
+    if (!dialog.open) dialog.showModal();
+    headingRef.current?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, [zoneId]);
 
   useEffect(() => {
     if (!zoneId) {
@@ -45,15 +55,18 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
     setExportError("");
     setExportNotice("");
     setSummary(null);
-    requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
 
     void api(`/zones/${zoneId}/bundle/summary`)
       .then((loaded: ExportSummary) => {
         if (!current) return;
+        if (loaded.zoneId !== zoneId || (courseId && !loaded.courses.some(item => item.id === courseId))) {
+          setLoadError("找不到本次要导出的课程或专区。请重试读取摘要。");
+          return;
+        }
         setSummary(loaded);
         setVersion(loaded.version);
         setIncludeNodeNotes(false);
-        setSelectedCourseIds(loaded.courses.map((item) => item.id));
+        setSelectedCourseIds(courseId ? [courseId] : loaded.courses.map((item) => item.id));
       })
       .catch((cause) => {
         if (!current) return;
@@ -66,19 +79,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
     return () => {
       current = false;
     };
-  }, [zoneId, retryTick]);
-
-  useEffect(() => {
-    if (!zoneId) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !exporting) {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zoneId, exporting, onClose]);
+  }, [zoneId, courseId, retryTick]);
 
   if (!zoneId) return null;
 
@@ -150,14 +151,16 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
     : 0;
 
   return (
-    <div
-      className="app-dialog-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !exporting) onClose();
-      }}
-    >
-      <div className="app-dialog is-bundle-export" role="dialog" aria-modal="true" aria-label="导出专区包">
+      <dialog ref={dialogRef} className="app-dialog is-bundle-export" aria-label="导出专区包"
+        onCancel={event => {
+          event.preventDefault();
+          if (!exporting) onClose();
+        }}
+        onClick={event => {
+          if (exporting || event.target !== event.currentTarget) return;
+          const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose();
+        }}>
         <header className="app-dialog-header">
           <h2 ref={headingRef} tabIndex={-1}>导出专区包</h2>
           <button type="button" disabled={exporting} onClick={onClose}>关闭</button>
@@ -203,6 +206,7 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
 
             <fieldset className="bundle-export-courses">
               <legend>打包的已发布课程（未发布草稿不导出）</legend>
+              {courseId && <p className="bundle-export-empty">已选本次发布的课程。专区图谱也会打包，可按需选入其他课程。</p>}
               {summary.courses.length === 0 ? (
                 <p className="bundle-export-empty">当前没有可导出的已发布课程。</p>
               ) : (
@@ -347,7 +351,6 @@ export function ZoneBundleExportDialog({ zoneId, onClose }: ZoneBundleExportDial
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </dialog>
   );
 }

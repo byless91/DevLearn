@@ -192,7 +192,8 @@ try {
   await cp(resolve("test/fixtures/p4-knowledge"), tagGraph, { recursive: true });
   await button(page, "课程与内容").press("Enter");
   const content = page.getByRole("region", { name: "课程与内容" });
-  await button(content, "导入内容").press("Enter");
+  await content.locator(".action-menu-labeled summary").press("Enter");
+  await button(content, "导入已有内容").press("Enter");
   await button(content, "本机目录").press("Enter");
   await page.getByLabel("内容类型").selectOption("knowledge");
   await page.getByLabel("内容包绝对路径").fill(tagGraph);

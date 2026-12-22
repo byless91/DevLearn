@@ -6,6 +6,7 @@ import { Tutor, type ProjectFileAttachResult, type TutorControls } from "./Tutor
 import type { SaveNoteTarget, TutorReferenceOption } from "./TutorThread";
 import { TutorSettingsDialog } from "./TutorSettingsDialog";
 import { ZoneBundleExportDialog } from "./ZoneBundleExportDialog";
+import { MarkdownImportDialog } from "./MarkdownImportDialog";
 import type { BundleInstalled } from "./ZoneBundleImportPanel";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
@@ -184,10 +185,23 @@ export function Workspace() {
   const [zoneDialogError, setZoneDialogError] = useState("");
   const zoneDialogTrigger = useRef<HTMLElement | null>(null);
   const zoneTitleRef = useRef<HTMLInputElement>(null);
-  const [exportZoneId, setExportZoneId] = useState<string | null>(null);
+  const [zoneExport, setZoneExport] = useState<{ zoneId: string; courseId?: string }>();
   const exportDialogTrigger = useRef<HTMLElement | null>(null);
   const [zoneDraftBusy, setZoneDraftBusy] = useState(false);
   const [zoneDraftError, setZoneDraftError] = useState("");
+  const draftCreating = useRef(false);
+  const [newZoneGuide, setNewZoneGuide] = useState<string>();
+  const [markdownEntry, setMarkdownEntry] = useState<{ zoneId: string; origin: HashRoute; trigger: HTMLElement; onCreated?: () => void }>();
+  const markdownCurrent = useRef(markdownEntry);
+  markdownCurrent.current = markdownEntry;
+  const markdownTarget = markdownEntry && sameHashRoute(route, markdownEntry.origin)
+    && activeZone === markdownEntry.zoneId ? zones.find(zone => zone.id === markdownEntry.zoneId) : undefined;
+  useEffect(() => {
+    if (newZoneGuide && (route.kind !== "graph" || route.zoneId !== newZoneGuide)) setNewZoneGuide(undefined);
+  }, [newZoneGuide, route]);
+  useEffect(() => {
+    if (markdownEntry && !markdownTarget) setMarkdownEntry(undefined);
+  }, [markdownEntry, markdownTarget]);
   const [project, setProject] = useState(
     () => (route.kind === "course" ? route.project : (initialZone === defaultZone ? builtin : "")),
   );
@@ -457,7 +471,7 @@ export function Workspace() {
       if (viewportWidthRef.current <= 850) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (settingsOpen || bindingForm || zoneDialogOpen || Boolean(exportZoneId) || confirming) return;
+      if (settingsOpen || bindingForm || zoneDialogOpen || zoneExport || markdownTarget || confirming) return;
       if (event.code === "BracketLeft") {
         event.preventDefault();
         setRailCollapsed((value) => !value);
@@ -479,7 +493,7 @@ export function Workspace() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [author, route.kind, settingsOpen, bindingForm, zoneDialogOpen, exportZoneId, confirming, graphVisible, graphTutorOpen]);
+  }, [author, route.kind, settingsOpen, bindingForm, zoneDialogOpen, zoneExport, markdownTarget, confirming, graphVisible, graphTutorOpen]);
 
   async function refreshPacks() {
     const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
@@ -1290,7 +1304,8 @@ export function Workspace() {
 
   function openCreateZoneDialog() {
     const focused = document.activeElement;
-    zoneDialogTrigger.current = focused instanceof HTMLElement ? focused : null;
+    zoneDialogTrigger.current = focused instanceof HTMLElement
+      ? focused.closest(".action-menu")?.querySelector("summary") ?? focused : null;
     setZoneTitleInput("");
     setZoneSummaryInput("");
     setZoneDialogError("");
@@ -1303,13 +1318,13 @@ export function Workspace() {
     requestAnimationFrame(() => zoneDialogTrigger.current?.focus({ preventScroll: true }));
   }
 
-  function openExportZoneDialog(zoneId: string, trigger: HTMLElement | null) {
+  function openExportZoneDialog(zoneId: string, trigger: HTMLElement | null, courseId?: string) {
     exportDialogTrigger.current = trigger;
-    setExportZoneId(zoneId);
+    setZoneExport({ zoneId, courseId });
   }
 
   function closeExportZoneDialog() {
-    setExportZoneId(null);
+    setZoneExport(undefined);
     requestAnimationFrame(() => exportDialogTrigger.current?.focus({ preventScroll: true }));
   }
 
@@ -1365,14 +1380,20 @@ export function Workspace() {
     }
     setZoneBusy(true);
     setZoneDialogError("");
+    const origin = routeRef.current;
     try {
       const created: Knowledge = await api("/zones", { title: cleanTitle, summary: zoneSummaryInput.trim() });
       const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
       setPacks(nextPacks);
       setZones(nextZones);
+      if (!sameHashRoute(origin, routeRef.current)) {
+        setZoneDialogOpen(false);
+        return;
+      }
       setKnowledge(created);
       setGraphPack(created.packId);
       setZoneDialogOpen(false);
+      setNewZoneGuide(created.packId);
       selectZone(created.packId, { openGraph: true, nextPacks });
     } catch (cause) {
       setZoneDialogError(cause instanceof Error ? cause.message : "创建专区失败，请重试");
@@ -1448,17 +1469,49 @@ export function Workspace() {
   }
 
   async function createZoneDraft() {
-    if (zoneDraftBusy) return;
+    if (draftCreating.current) return false;
+    const origin = routeRef.current;
+    const zoneId = activeZone;
+    if (!zones.some(zone => zone.id === zoneId)) {
+      setZoneDraftError("此专区已不可用，请重新选择专区。");
+      return false;
+    }
+    draftCreating.current = true;
     setZoneDraftBusy(true);
     setZoneDraftError("");
     try {
-      const draft: AuthorDraft = await api("/author/drafts", { knowledgePack: activeZone });
-      openAuthor(draft);
+      const draft: AuthorDraft = await api("/author/drafts", { knowledgePack: zoneId });
+      setDraftReload(value => value + 1);
+      if (activeZoneRef.current === zoneId && sameHashRoute(origin, routeRef.current)) {
+        openAuthor(draft);
+        return true;
+      }
     } catch (cause) {
-      setZoneDraftError(cause instanceof Error ? cause.message : "无法创建本专区课程草稿");
+      if (sameHashRoute(origin, routeRef.current)) setZoneDraftError(errorMessage(cause, "无法创建本专区课程草稿"));
     } finally {
+      draftCreating.current = false;
       setZoneDraftBusy(false);
     }
+    return false;
+  }
+
+  function openMarkdownImport(trigger: HTMLElement, onCreated?: () => void) {
+    if (!zones.some(zone => zone.id === activeZone)) {
+      setZoneDraftError("此专区已不可用，请重新选择专区。");
+      return;
+    }
+    setZoneDraftError("");
+    setMarkdownEntry({ zoneId: activeZone, origin: routeRef.current, trigger, onCreated });
+  }
+
+  function closeMarkdownImport() {
+    const entry = markdownEntry;
+    setMarkdownEntry(undefined);
+    if (entry) requestAnimationFrame(() => {
+      if (sameHashRoute(entry.origin, routeRef.current) && entry.trigger.getClientRects().length) {
+        entry.trigger.focus({ preventScroll: true });
+      }
+    });
   }
 
   useEffect(() => {
@@ -2293,6 +2346,10 @@ export function Workspace() {
             onRemovedProject={handleRemovedProject}
             onRemovedGraph={handleRemovedGraph}
             onOpenCreateZone={openCreateZoneDialog}
+            onOpenMarkdown={openMarkdownImport}
+            onCreateCourse={createZoneDraft}
+            createBusy={zoneDraftBusy || !zones.some(zone => zone.id === activeZone)}
+            createError={zoneDraftError}
             onCloneZone={cloneZone}
             onRemoveZone={removeZone}
             onExportZone={openExportZoneDialog}
@@ -2327,6 +2384,13 @@ export function Workspace() {
             onCloneZone={cloneZone}
             onExportZone={openExportZoneDialog}
             onZoneUpdated={handleZoneUpdated}
+            creatorGuide={graphVisible && newZoneGuide === knowledge.packId ? {
+              onDismiss: () => setNewZoneGuide(undefined),
+              onMarkdown: openMarkdownImport,
+              onBlank: () => void createZoneDraft(),
+              busy: zoneDraftBusy,
+              error: zoneDraftError,
+            } : undefined}
             onOpenNode={openNodeStudy}
             settingsVersion={settingsVersion}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -2474,7 +2538,7 @@ export function Workspace() {
                 查看专区图谱
               </button>
               <button type="button" disabled={zoneDraftBusy} onClick={() => void createZoneDraft()}>
-                {zoneDraftBusy ? "正在创建…" : "新建本专区课程"}
+                {zoneDraftBusy ? "正在创建…" : "新建阅读课"}
               </button>
             </div>
             {zoneDraftError && <p role="alert">{zoneDraftError}</p>}
@@ -2727,6 +2791,7 @@ export function Workspace() {
       packs={packs}
       settingsVersion={settingsVersion}
       onOpenSettings={() => setSettingsOpen(true)}
+      onExportPublished={(zoneId, courseId, trigger) => openExportZoneDialog(zoneId, trigger, courseId)}
       learn={async (id) => {
         const [nextPacks, nextZones] = await Promise.all([api("/packs"), api("/zones")]);
         setPacks(nextPacks);
@@ -2752,8 +2817,22 @@ export function Workspace() {
       onSaved={() => setSettingsVersion((value) => value + 1)}
       onSessionsCleared={() => setSessionsClearedTick((value) => value + 1)}
     />
+    {markdownEntry && markdownTarget && <MarkdownImportDialog
+      zoneId={markdownEntry.zoneId}
+      zoneTitle={markdownTarget.title}
+      onClose={closeMarkdownImport}
+      onCreated={(draft) => {
+        setDraftReload(value => value + 1);
+        if (markdownCurrent.current !== markdownEntry || activeZoneRef.current !== markdownEntry.zoneId
+          || !sameHashRoute(markdownEntry.origin, routeRef.current)) return;
+        setMarkdownEntry(undefined);
+        markdownEntry.onCreated?.();
+        openAuthor(draft);
+      }}
+    />}
     <ZoneBundleExportDialog
-      zoneId={exportZoneId}
+      zoneId={zoneExport?.zoneId ?? null}
+      courseId={zoneExport?.courseId}
       onClose={closeExportZoneDialog}
     />
   </>);

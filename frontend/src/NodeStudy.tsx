@@ -590,6 +590,9 @@ export function NodeStudyMain({
               <small><span>{chars} / 32000 字符</span><span>UTF-8 {bytes} / 32768 字节</span></small>
             </div>
           </div>
+          {!personal && !aiDraftOpen && !draftMarkdown.trim() && (
+            <p className="hint">「AI 起草微课」可使用已发布的关联章节或你提供的材料。</p>
+          )}
           {!personal && aiDraftOpen && (
             <NodeMaterialAiAssist
               node={node}

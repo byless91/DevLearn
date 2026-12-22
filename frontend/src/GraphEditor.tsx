@@ -408,7 +408,7 @@ export function GraphEditor({
   }
 
   return (
-    <div className="graph-editor" aria-label="编辑专区图谱">
+    <div className="graph-editor" aria-label="编辑专区图谱" tabIndex={-1}>
       <header className="graph-detail-head">
         <small>编辑图谱 · 修订 {data.revision ?? 1}</small>
         <div className="graph-detail-head-actions">
@@ -426,6 +426,8 @@ export function GraphEditor({
           </button>
         </div>
       </header>
+
+      {!aiOpen && edges.length === 0 && <p className="hint">可从已保存的课程草稿提取知识点与关系。</p>}
 
       {isBuiltinLocked && (
         <div className="graph-editor-lock-banner" role="note" aria-label="内置专区增量编辑说明">

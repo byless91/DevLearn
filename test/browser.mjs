@@ -773,7 +773,8 @@ try {
   await page.route("https://example.invalid/**", (route) => { externalAssets++; return route.abort(); });
   await contentButton.click();
   await page.screenshot({ path: join(dir, "p6-content.png") });
-  await localContent.getByRole("button", { name: "导入内容", exact: true }).press("Enter");
+  await localContent.locator(".action-menu-labeled summary").press("Enter");
+  await localContent.getByRole("button", { name: "导入已有内容", exact: true }).press("Enter");
   await localContent.getByRole("button", { name: "本机目录", exact: true }).press("Enter");
   await packPath.fill(join(dataDir, "未找到的内容"));
   await page.getByRole("button", { name: "预览导入", exact: true }).click();

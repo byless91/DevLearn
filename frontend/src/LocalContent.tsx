@@ -4,7 +4,6 @@ import { api, apiBlob, errorMessage } from "./api";
 import type { components } from "./schema";
 import type { Draft } from "./Author";
 import { ZoneBundleImportPanel, type BundleInstalled } from "./ZoneBundleImportPanel";
-import { MarkdownImportDialog } from "./MarkdownImportDialog";
 
 export type Pack = components["schemas"]["PackInfo"];
 export type ZoneSummary = components["schemas"]["ZoneSummary"];
@@ -34,6 +33,10 @@ export function LocalContent({
   onRemovedProject,
   onRemovedGraph,
   onOpenCreateZone,
+  onOpenMarkdown,
+  onCreateCourse,
+  createBusy,
+  createError,
   onCloneZone,
   onRemoveZone,
   onExportZone,
@@ -52,6 +55,10 @@ export function LocalContent({
   onRemovedProject?: (id: string) => void;
   onRemovedGraph?: (id: string) => void;
   onOpenCreateZone: () => void;
+  onOpenMarkdown: (trigger: HTMLElement, onCreated?: () => void) => void;
+  onCreateCourse: () => Promise<boolean>;
+  createBusy: boolean;
+  createError: string;
   onCloneZone: (id: string) => Promise<void>;
   onRemoveZone: (zone: ZoneSummary, cascade?: boolean) => Promise<void>;
   onExportZone: (zoneId: string, trigger: HTMLElement) => void;
@@ -64,10 +71,9 @@ export function LocalContent({
   const [kind, setKind] = useState<Pack["kind"]>("project");
   const [preview, setPreview] = useState<Preview>();
   const previewPanel = useRef<HTMLDivElement>(null);
-  const importTrigger = useRef<HTMLButtonElement>(null);
-  const markdownImportTrigger = useRef<HTMLButtonElement>(null);
+  const createTrigger = useRef<HTMLElement>(null);
+  const guide = useRef<HTMLDetailsElement>(null);
   const importPathInput = useRef<HTMLInputElement>(null);
-  const [markdownImportOpen, setMarkdownImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const importBusy = busy || bundleImportBusy;
   const [error, setError] = useState("");
@@ -123,48 +129,31 @@ export function LocalContent({
     }
     setError("");
     setImportSource(next);
-    if (!next) importTrigger.current?.focus({ preventScroll: true });
+    if (!next) createTrigger.current?.focus({ preventScroll: true });
   }
 
   function closeImport() {
     showImport();
   }
 
-  function openMarkdownImport() {
-    if (draftBusy) return;
-    setDraftError("");
-    setDraftNotice("");
-    setConfirmDraftId(undefined);
-    setMarkdownImportOpen(true);
-  }
-
-  function closeMarkdownImport() {
-    setMarkdownImportOpen(false);
-    markdownImportTrigger.current?.focus({ preventScroll: true });
-  }
-
-  function handleMarkdownDraftCreated(draft: Draft) {
-    setMarkdownImportOpen(false);
-    setDraftError("");
-    setDraftNotice("");
-    setConfirmDraftId(undefined);
+  function selectDrafts() {
     setTask(1);
     setPublication("all");
-    setDraftRetry((value) => value + 1);
-    openDraft(draft);
   }
 
-  async function editDraft(id?: string, copy = false) {
+  async function startCourse() {
+    if (await onCreateCourse()) selectDrafts();
+  }
+
+  async function editDraft(id: string, copy = false) {
     setDraftBusy(true);
     setDraftError("");
     setDraftNotice("");
     setConfirmDraftId(undefined);
     try {
-      const url = id ? `/author/drafts/${id}${copy ? "/copy" : ""}` : "/author/drafts";
-      const payload = id ? (copy ? {} : undefined) : { knowledgePack: activeZone };
-      const draft: Draft = await api(url, payload);
+      const draft: Draft = await api(`/author/drafts/${id}${copy ? "/copy" : ""}`, copy ? {} : undefined);
       setTask(1);
-      if (!id || copy) setPublication("all");
+      if (copy) setPublication("all");
       openDraft(draft);
     } catch (cause) {
       setDraftError(cause instanceof Error ? cause.message : "无法打开草稿");
@@ -375,7 +364,11 @@ export function LocalContent({
       aria-label="课程与内容"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          if (importSource && !importBusy) {
+          if (guide.current?.open && guide.current.contains(event.target as Node)) {
+            event.preventDefault();
+            guide.current.open = false;
+            guide.current.querySelector("summary")?.focus();
+          } else if (importSource && !importBusy) {
             event.preventDefault();
             closeImport();
           } else if (backupConfirmOpen && !backupBusy) {
@@ -388,34 +381,36 @@ export function LocalContent({
       <header className="content-page-head">
         <h1>课程与内容</h1>
         <div className="content-head-actions">
-          <button
-            className={desktop && courses.length ? undefined : "primary"}
-            id="new-reading-course"
-            disabled={draftBusy}
-            onClick={() => void editDraft()}
-          >
-            新建阅读课
-          </button>
-          <button
-            type="button"
-            ref={markdownImportTrigger}
-            id="new-reading-course-markdown"
-            disabled={draftBusy}
-            onClick={openMarkdownImport}
-          >
-            从 Markdown 创建
-          </button>
-          <button
-            type="button"
-            ref={importTrigger}
-            aria-expanded={Boolean(importSource)}
-            disabled={importBusy}
-            onClick={() => showImport(importSource ? undefined : "bundle")}
-          >
-            导入内容
-          </button>
+          <details className="content-creator-guide" ref={guide}>
+            <summary>创作指南</summary>
+            <div>
+              <p>先选课程所属的学习专区。同一专区的课程共用知识图谱。</p>
+              <p>从「编课草稿」续写和更新。本机发布后可试学；分享给他人时导出专区包。</p>
+              <a href="https://github.com/byless91/DevLearn/blob/main/docs/COURSE_DEVELOPER_GUIDE.md"
+                target="_blank" rel="noopener noreferrer">完整指南 · GitHub</a>
+            </div>
+          </details>
+          <ActionMenu label="创建内容" text="创建内容 ▾" triggerRef={createTrigger}>
+            <p>当前专区：{activeZoneTitle}</p>
+            <button type="button" aria-label="新建阅读课" disabled={draftBusy || createBusy} onClick={startCourse}>
+              <span>新建阅读课</span><small>从空白草稿开始</small>
+            </button>
+            <button type="button" aria-label="从 Markdown 创建" disabled={draftBusy || createBusy} onClick={() => {
+              if (createTrigger.current) onOpenMarkdown(createTrigger.current, selectDrafts);
+            }}>
+              <span>从 Markdown 创建</span><small>先预览拆章，再生成草稿</small>
+            </button>
+            <button type="button" aria-label="新建学习专区" onClick={onOpenCreateZone}>
+              <span>新建学习专区</span><small>归拢共用知识点和课程</small>
+            </button>
+            <hr />
+            <button type="button" aria-label="导入已有内容" disabled={importBusy} onClick={() => showImport("bundle")}>
+              <span>导入已有内容</span><small>安装专区包或本机目录</small>
+            </button>
+          </ActionMenu>
         </div>
       </header>
+      {createError && <p role="alert">{createError}</p>}
 
       {importSource && (
         <div className="content-import-sources" role="group" aria-label="导入来源">
@@ -543,6 +538,7 @@ export function LocalContent({
         {courses.length === 0 && !showBundledTrace ? (
           <div className="content-empty-card">
             <p>{scope === "zone" ? `「${activeZoneTitle}」暂无课程。可切换到全部专区，或导入课程。` : "暂无课程。可导入课程或新建阅读课。"}</p>
+            <button type="button" disabled={draftBusy || createBusy} onClick={startCourse}>新建阅读课</button>
           </div>
         ) : (
           <ul className="pack-list content-cards">
@@ -626,8 +622,8 @@ export function LocalContent({
               <p>{scopedDrafts.length ? "没有符合发布状态的草稿。可调整筛选。" : `暂无草稿。可新建空白阅读课，或将已有 Markdown 拆章导入至「${activeZoneTitle}」。`}</p>
               {!scopedDrafts.length && (
                 <div className="content-empty-actions">
-                  <button type="button" disabled={draftBusy} onClick={openMarkdownImport}>
-                    导入 Markdown 拆章建课
+                  <button type="button" disabled={draftBusy || createBusy} onClick={event => onOpenMarkdown(event.currentTarget, selectDrafts)}>
+                    从 Markdown 创建
                   </button>
                 </div>
               )}
@@ -708,7 +704,7 @@ export function LocalContent({
             <small>{zones.length} 个</small>
           </div>
           <button type="button" className="content-group-action" disabled={busy} onClick={onOpenCreateZone}>
-            + 新建专区
+            新建学习专区
           </button>
         </div>
         <ul className="pack-list content-cards">
@@ -915,13 +911,6 @@ export function LocalContent({
           </details>
         </div>
       </section>
-      <MarkdownImportDialog
-        open={markdownImportOpen}
-        zoneId={activeZone}
-        zoneTitle={activeZoneTitle}
-        onClose={closeMarkdownImport}
-        onCreated={handleMarkdownDraftCreated}
-      />
     </section>
   );
 }

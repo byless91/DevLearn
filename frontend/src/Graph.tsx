@@ -340,6 +340,13 @@ type Props = {
   onCloneZone?: (sourceId: string) => Promise<void>;
   onExportZone?: (zoneId: string, trigger: HTMLElement | null) => void;
   onZoneUpdated?: (updated: Knowledge) => void;
+  creatorGuide?: {
+    onDismiss: () => void;
+    onMarkdown: (trigger: HTMLElement) => void;
+    onBlank: () => void;
+    busy: boolean;
+    error: string;
+  };
   onOpenNode?: (packId: string, nodeId: string) => void;
   zoneCourses?: { id: string; title: string }[];
   settingsVersion?: number;
@@ -348,7 +355,7 @@ type Props = {
 
 export function Graph({
   data, tutorOpen = false, onToggleTutor, open, target, openTaggedGraph, explaining, explain, onContextChange,
-  onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [], settingsVersion = 0, onOpenSettings,
+  onCloneZone, onExportZone, onZoneUpdated, onOpenNode, zoneCourses = [], settingsVersion = 0, onOpenSettings, creatorGuide,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -389,6 +396,11 @@ export function Graph({
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const tagsHeading = useRef<HTMLHeadingElement>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
+  const guideHeading = useRef<HTMLHeadingElement>(null);
+  const showCreatorGuide = Boolean(creatorGuide);
+  useEffect(() => {
+    if (showCreatorGuide) guideHeading.current?.focus({ preventScroll: true });
+  }, [showCreatorGuide]);
   const tagsOpenRef = useRef(false);
   tagsOpenRef.current = tagsOpen;
   const editingRef = useRef(false);
@@ -417,7 +429,10 @@ export function Graph({
   const completedSelectedLessons = selectedLessons.filter((lesson) => lesson.completed).length;
   const current = node && edges.find((edge) => edge.id === relation);
   const editorVisible = Boolean(data.editable && editing && !tagsOpen);
-  const detailVisible = Boolean(editorVisible || (matches.length > 0 && !tagsOpen && detailOpen && node));
+  useEffect(() => {
+    if (editorVisible) drawerRef.current?.querySelector<HTMLElement>(".graph-editor")?.focus({ preventScroll: true });
+  }, [editorVisible]);
+  const detailVisible = Boolean(editorVisible || (!tagsOpen && (creatorGuide || (matches.length > 0 && detailOpen && node))));
   const title = (id: string) => data.nodes.find((item) => item.id === id)?.title ?? id;
   const nodeTags = tags?.filter((tag) => tag.nodes.some((member) =>
     member.packId === data.packId && member.packVersion === data.version && member.nodeId === node?.id,
@@ -1126,6 +1141,7 @@ export function Graph({
                       className="graph-zone-menu-item"
                       onClick={() => {
                         setZoneMenuOpen(false);
+                        creatorGuide?.onDismiss();
                         setEditing((value) => {
                           const next = !value;
                           if (next) {
@@ -1236,8 +1252,42 @@ export function Graph({
             }}
             onCloneZone={data.zoneKind === "builtin" && onCloneZone ? () => void handleClone() : undefined}
             cloning={cloning}
-            onClose={() => setEditing(false)}
+            onClose={() => {
+              setEditing(false);
+              requestAnimationFrame(() => zoneMenuButtonRef.current?.focus());
+            }}
           />
+        ) : creatorGuide ? (
+          <div className="graph-creator-guide">
+            <header className="graph-detail-head">
+              <h2 ref={guideHeading} tabIndex={-1}>已创建「{data.title}」</h2>
+              <button type="button" className="graph-detail-close" onClick={() => {
+                creatorGuide.onDismiss();
+                requestAnimationFrame(() => detailsHeading.current?.focus());
+              }}>关闭引导</button>
+            </header>
+            <p>可以先建课，知识点稍后再补。</p>
+            <button type="button" className="primary" disabled={creatorGuide.busy}
+              onClick={event => creatorGuide.onMarkdown(event.currentTarget)}>从 Markdown 创建</button>
+            <div className="actions">
+              <button type="button" disabled={creatorGuide.busy} onClick={creatorGuide.onBlank}>
+                {creatorGuide.busy ? "正在创建…" : "新建阅读课"}
+              </button>
+              <button type="button" onClick={() => {
+                creatorGuide.onDismiss();
+                setEditing(true);
+                setDetailOpen(true);
+              }}>编辑图谱</button>
+            </div>
+            <button type="button" className="btn-ghost" onClick={() => {
+              creatorGuide.onDismiss();
+              setType("");
+              setQuery("");
+              focus(data.nodes.find(item => item.id === "root")?.id ?? data.nodes[0]?.id ?? "");
+              requestAnimationFrame(() => detailsHeading.current?.focus());
+            }}>查看根节点详情</button>
+            {creatorGuide.error && <p role="alert">{creatorGuide.error}</p>}
+          </div>
         ) : node && <>
           <header className="graph-detail-head">
             <small>{types[node.type][0]}</small>

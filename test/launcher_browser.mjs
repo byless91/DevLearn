@@ -306,7 +306,8 @@ async function runImportedProject(browser) {
     const firstPid = service.pid;
     const page = await open(browser, service.code);
     await page.getByRole("button", { name: "课程与内容" }).click();
-    await button(page, "导入内容").click();
+    await page.locator(".action-menu-labeled summary").click();
+    await button(page, "导入已有内容").click();
     await button(page, "本机目录").click();
     await page.getByLabel("内容包绝对路径").fill(pack);
     await page.getByRole("button", { name: "预览导入" }).click();

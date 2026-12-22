@@ -258,17 +258,19 @@ function handleCodeTabKey(
   requestAnimationFrame(() => textarea.setSelectionRange(nextStart, nextEnd));
 }
 
-export function Author({ guard, requestLeave, initial, packs, close, learn, settingsVersion = 0, onOpenSettings }: {
+export function Author({ guard, requestLeave, initial, packs, close, learn, onExportPublished, settingsVersion = 0, onOpenSettings }: {
   guard: EditGuard;
   requestLeave: (action: () => void) => void;
   initial: Draft;
   packs: Pack[];
   close: () => void;
   learn: (id: string) => Promise<void>;
+  onExportPublished: (zoneId: string, courseId: string, trigger: HTMLElement) => void;
   settingsVersion?: number;
   onOpenSettings?: () => void;
 }) {
   const [saved, setSaved] = useState(initial);
+  const [publishedCourse, setPublishedCourse] = useState<{ zoneId: string; id: string; updated: boolean }>();
   const [document, setDocument] = useState(initial.document);
   const [active, setActive] = useState(document.chapters[0].id);
   const [knowledge, setKnowledge] = useState<Knowledge>();
@@ -354,6 +356,21 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
   const realBlocked = assistantMode === "real" && tutorConfig.credentialConfigured !== true;
   const index = document.chapters.findIndex((chapter) => chapter.id === active);
   const chapter = document.chapters[index];
+  const chapterChecks = document.chapters.map(entry => ({
+    title: Boolean(entry.title.trim()), markdown: Boolean(entry.markdown.trim()),
+    objective: Boolean(entry.objective.trim()), knowledgeIds: Boolean(entry.knowledgeIds?.length),
+    exercise: isExerciseComplete(entry.exercise),
+  }));
+  const readyChapters = chapterChecks.filter(check => check.title && check.markdown).length;
+  const readingProgress = Math.round(readyChapters / document.chapters.length * 100);
+  const checklist = [
+    { key: "reading" as const, label: "正文齐备", count: readyChapters, first: chapterChecks.findIndex(check => !check.title || !check.markdown) },
+    ...([["本章目标", "objective"], ["关联知识点", "knowledgeIds"], ["自测", "exercise"]] as const)
+      .map(([label, key]) => ({
+        key, label, count: chapterChecks.filter(check => check[key]).length,
+        first: chapterChecks.findIndex(check => !check[key]),
+      })),
+  ];
   const review = reviews[active];
   const trialInputs = JSON.stringify([
     saved.id, active, trial, chapter.exercise?.kind, chapter.exercise?.starterCode,
@@ -489,6 +506,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     clearSaveFeedback();
     setNotice("");
     setPublication(undefined);
+    setPublishedCourse(undefined);
   }
 
   function edit(data: Partial<Chapter>) {
@@ -497,6 +515,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     clearSaveFeedback();
     setNotice("");
     setPublication(undefined);
+    setPublishedCourse(undefined);
   }
 
   function select(id: string) {
@@ -507,6 +526,21 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     inspection.clear();
     setShowOutline(false);
     if (showOutline) outlineButton.current?.focus();
+  }
+
+  function locateMissing(order: number, key: (typeof checklist)[number]["key"]) {
+    const entry = document.chapters[order];
+    const question = entry.exercise;
+    let target: string = key;
+    if (key === "reading") target = entry.title.trim() ? "markdown" : "title";
+    if (key === "exercise") {
+      target = !question ? "addExercise" : !question.prompt.trim() ? "prompt"
+        : questionKind(question) === "short_answer" ? "answer"
+        : !(question.starterCode ?? "").trim() ? "starterCode" : "testCode";
+    }
+    switchTrial(false);
+    select(entry.id);
+    requestAnimationFrame(() => fields.current[`${entry.id}/${target}`]?.focus());
   }
 
   function isChapterEmpty(entry: Chapter) {
@@ -749,6 +783,8 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
     if (busy || dirty) return;
     setBusy(true);
     setError("");
+    setPublishedCourse(undefined);
+    setNotice("");
     try {
       if (confirm) {
         const wasPublished = Boolean(saved.publishedId);
@@ -758,13 +794,19 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
         setSaved(result);
         setDocument(result.document);
         setPublication(undefined);
-        setNotice(wasPublished ? "已发布课程已更新。" : "课程已发布到本机。");
+        if (result.publishedId) setPublishedCourse({
+          zoneId: result.document.knowledgePack, id: result.publishedId, updated: wasPublished,
+        });
       } else {
         setPublication(await api(`${draftsPath}/${saved.id}/publication`, { revision: saved.revision }));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "发布失败，请重试");
     } finally { setBusy(false); }
+  }
+
+  function startLearning(id: string) {
+    requestLeave(() => void learn(id).catch((cause: Error) => setError(cause.message)));
   }
 
   function closeSettings() {
@@ -962,7 +1004,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
         <span aria-hidden="true">←</span> 返回课程与内容
       </button>
       <div className="author-top-actions">
-        <span
+        {(!publishedCourse || trial) && <span
           className="author-status"
           role="status"
           data-dirty={dirty}
@@ -973,7 +1015,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             : saving
               ? "正在保存草稿…"
               : notice || (dirty ? "有未保存编辑" : lastSavedAt ? `草稿已保存 · ${lastSavedAt}` : "尚未修改")}
-        </span>
+        </span>}
         {!trial && <button className="author-settings-toggle" ref={settingsButton} aria-expanded={settingsOpen}
           onClick={() => settingsOpen ? closeSettings() : openSettings()}>课程设置</button>}
         {!trial && <button className="author-ask" ref={askButton} aria-expanded={chatOpen}
@@ -996,10 +1038,21 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
           <button disabled={busy} onClick={() => dirty ? setNotice("请先保存草稿，再检查发布条件。") : void publish()}>
             {saved.publishedId ? "更新已发布课程" : "发布到本机"}
           </button>
-          {saved.publishedId && <button className="primary" disabled={busy} onClick={() => requestLeave(() => void learn(saved.publishedId!).catch((cause: Error) => setError(cause.message)))}>开始学习</button>}
+          {saved.publishedId && !publishedCourse && <button className="primary" disabled={busy}
+            onClick={() => startLearning(saved.publishedId!)}>开始学习</button>}
         </div>}
       </div>
     </header>
+    {!trial && publishedCourse && !dirty && (
+      <div className="author-alert author-publish-receipt">
+        <p role="status"><span>{publishedCourse.updated ? "已发布课程已更新。" : "课程已发布到本机。"}</span> 分享给他人需导出专区包。</p>
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={event =>
+            onExportPublished(publishedCourse.zoneId, publishedCourse.id, event.currentTarget)}>导出专区包</button>
+          <button type="button" disabled={busy} className="primary" onClick={() => startLearning(publishedCourse.id)}>开始学习</button>
+        </div>
+      </div>
+    )}
     {error && <section className="author-alert">
       <p role="alert">{error}</p>
       <button disabled={busy} onClick={() => void checkLatest()}>查看最新修订</button>
@@ -1051,11 +1104,25 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             <span>章节目录</span>
             <small>{String(document.chapters.length).padStart(2, "0")}</small>
           </div>
-          <div className="author-course-progress" role="progressbar" aria-label="章节完成度"
-            aria-valuenow={document.chapters.length ? Math.round((document.chapters.filter((entry) => entry.title.trim() && entry.markdown.trim()).length / document.chapters.length) * 100) : 0}
+          <div className="author-course-progress" role="progressbar" aria-label="正文齐备"
+            aria-valuetext={`${readyChapters} / ${document.chapters.length} 章`}
+            aria-valuenow={readingProgress}
             aria-valuemin={0} aria-valuemax={100}>
-            <span style={{ width: `${document.chapters.length ? Math.round((document.chapters.filter((entry) => entry.title.trim() && entry.markdown.trim()).length / document.chapters.length) * 100) : 0}%` }} />
+            <span style={{ width: `${readingProgress}%` }} />
           </div>
+          {!trial && checklist.some(item => item.first >= 0) && (
+            <details className="author-completion-guide">
+              <summary>完善建议</summary>
+              <ul>{checklist.map(({ key, label, count, first }) => {
+                const value = `${label} ${count} / ${document.chapters.length}`;
+                return <li key={label}>{first < 0 ? <span>{value}</span>
+                  : <button type="button" disabled={busy} onClick={() => locateMissing(first, key)}>
+                    {value}<span aria-hidden="true"> →</span>
+                  </button>}</li>;
+              })}</ul>
+              <small>目标、关联和自测均可选。</small>
+            </details>
+          )}
         </div>
         <ol ref={outline} onKeyDown={(event) => {
           if (!["ArrowUp", "ArrowDown"].includes(event.key) || !(event.target instanceof HTMLElement) ||
@@ -1129,10 +1196,10 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
           <button ref={trialTrigger} aria-pressed={trial} onClick={() => switchTrial(true)}>试学本章</button>
           {!trial && <ul className="author-readiness" aria-label="本章完成项">
             {([
-              ["标题", Boolean(chapter.title.trim()), false],
-              ["正文", Boolean(chapter.markdown.trim()), false],
-              ["目标", Boolean(chapter.objective.trim()), true],
-              ["自测", isExerciseComplete(chapter.exercise), true],
+              ["标题", chapterChecks[index].title, false],
+              ["正文", chapterChecks[index].markdown, false],
+              ["目标", chapterChecks[index].objective, true],
+              ["自测", chapterChecks[index].exercise, true],
             ] as const).map(([label, done, optional]) => (
               <li
                 key={label}
@@ -1188,6 +1255,9 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
             <span aria-hidden="true">✧</span> AI 补目标与关联
           </button>}
           {knowledgeError && <p role="alert">{knowledgeError} <button onClick={() => setKnowledgeRetry(knowledgeRetry + 1)}>重试读取知识包</button></p>}
+          {!trial && !chapterAiOpen && chapterChecks[index].markdown
+            && (!chapterChecks[index].objective || !chapterChecks[index].knowledgeIds)
+            && <small className="author-creator-hint">可用「AI 补目标与关联」预览建议。</small>}
         </section>
         {!trial && chapterAiOpen && knowledge && (
           <ChapterAiAssist
@@ -1618,7 +1688,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
               )
             ) : (
               <div className="actions author-question-empty-actions">
-                <button type="button" onClick={() => {
+                <button type="button" ref={field(active, "addExercise")} onClick={() => {
                   edit({ exercise: emptyQuestion });
                   requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
                 }}>添加自测题</button>
@@ -1626,6 +1696,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, sett
                   edit({ exercise: { ...emptyQuestion, kind: "python_code" } });
                   requestAnimationFrame(() => fields.current[`${active}/prompt`]?.focus());
                 }}>添加 Python 代码题</button>
+                <small className="author-creator-hint">也可以在下方请编课助手拟题。</small>
               </div>
             )}
             <div className="author-review">

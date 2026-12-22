@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 export function useDesktop() {
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 851px)").matches);
@@ -13,9 +13,11 @@ export function useDesktop() {
 }
 
 // Native disclosure: Tab follows the buttons in document order, Escape returns to the summary.
-export function ActionMenu({ label, children }: { label: string; children: ReactNode }) {
+export function ActionMenu({ label, children, text, triggerRef }: {
+  label: string; children: ReactNode; text?: string; triggerRef?: Ref<HTMLElement>;
+}) {
   return (
-    <details className="action-menu"
+    <details className={"action-menu" + (text ? " action-menu-labeled" : "")}
       onToggle={event => {
         const menu = event.currentTarget;
         if (menu.open) menu.dataset.above = String(menu.getBoundingClientRect().bottom + 166 > innerHeight);
@@ -30,7 +32,7 @@ export function ActionMenu({ label, children }: { label: string; children: React
           event.currentTarget.querySelector("summary")?.focus();
         }
       }}>
-      <summary title={label} aria-label={label}>•••</summary>
+      <summary ref={triggerRef} title={label} aria-label={label}>{text ?? "•••"}</summary>
       <div onClick={event => {
         const menu = event.currentTarget.closest("details");
         if (menu && (event.target as Element).closest("button")) {

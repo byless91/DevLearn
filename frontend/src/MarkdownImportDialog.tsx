@@ -25,7 +25,6 @@ import type { components } from "./schema";
 type DraftCreatePayload = components["schemas"]["DraftCreate"];
 
 export interface MarkdownImportDialogProps {
-  open: boolean;
   zoneId: string;
   zoneTitle: string;
   onClose: () => void;
@@ -39,7 +38,6 @@ const PREAMBLE_OPTIONS: ReadonlyArray<{ mode: PreambleMode; label: string; hint:
 ];
 
 export function MarkdownImportDialog({
-  open,
   zoneId,
   zoneTitle,
   onClose,
@@ -64,46 +62,25 @@ export function MarkdownImportDialog({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [step, open]);
+  }, [step]);
 
   useEffect(() => {
-    if (!open) return;
-    setStep("input");
-    setRawMarkdown("");
-    setSourceFilename("");
-    setInputError("");
-    setParsed(null);
-    setDraft(null);
-    setExpandedKeys({});
-    setPendingPreambleSwitch(null);
-    setSubmitting(false);
-    setSubmitError("");
-    submitLockRef.current = false;
-    requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, submitting, onClose]);
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    textareaRef.current?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, []);
 
   const validation = useMemo(
     () => (draft ? validateSplitDraft(draft) : null),
     [draft],
   );
 
-  if (!open) return null;
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -273,18 +250,23 @@ export function MarkdownImportDialog({
   }
 
   return (
-    <div
-      className="app-dialog-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !submitting) onClose();
-      }}
-    >
-      <div
+      <dialog
+        ref={dialogRef}
         className="app-dialog is-markdown-import"
-        role="dialog"
-        aria-modal="true"
         aria-label="从 Markdown 创建阅读课"
+        onCancel={event => {
+          event.preventDefault();
+          if (submitting) return;
+          if (pendingPreambleSwitch) {
+            setPendingPreambleSwitch(null);
+            dialogRef.current?.querySelector<HTMLInputElement>(".md-import-preamble input:checked")?.focus();
+          } else onClose();
+        }}
+        onClick={event => {
+          if (submitting || event.target !== event.currentTarget) return;
+          const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose();
+        }}
       >
         <header className="app-dialog-header md-import-header">
           <div className="md-import-title-group">
@@ -648,7 +630,6 @@ export function MarkdownImportDialog({
             </>
           )}
         </footer>
-      </div>
-    </div>
+      </dialog>
   );
 }
