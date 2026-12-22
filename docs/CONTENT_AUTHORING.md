@@ -127,4 +127,4 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ./http-workshop ./ht
 
 另做独立内容时，换成自己的标识。新专区用新的 `bundleId`、`zoneId`，让配套课程的 `knowledgePack` 指向新专区。新课程用新的课程目录名和清单 `id`。如果是为了保留独立副本供对照，也可在导入同 ID 包时选「另存为新专区副本」，由 DevLearn 分配新 ID。
 
-校验失败会提示涉及的文件、字段或关联。常见问题是章节或连线指向不存在的节点、正文超限、目录多出文件、文件链接指向目录外，或目标 ZIP 已存在。修正源文件后再次校验，已有 ZIP 保留。工具只读取作者指定的源目录，不读取学习库；打包时只收录白名单内文件。分享前仍需人工检查文件内文。可选的 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 支持分章节试编和审校。
+校验失败会提示涉及的文件、字段或关联。常见问题是章节或连线指向不存在的节点、正文超限、目录多出文件、文件链接指向目录外，或目标 ZIP 已存在。修正源文件后再次校验，已有 ZIP 保留。工具只读取作者指定的源目录，不读取学习库；打包时只收录白名单内文件。分享前仍需人工检查文件内文。若在外部 AI Agent 中脱离本仓库独立创课，可使用自包含的 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md)（内置零依赖纯 Python 3.10+ 脚本 `scripts/devlearn_pack.py` 与完整契约参考），更多入口选择见[课程与学习专区开发者指南](COURSE_DEVELOPER_GUIDE.md)。

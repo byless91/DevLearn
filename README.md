@@ -30,7 +30,7 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 | **专注工作台与代码练习** | 支持左右分栏拖拽、一键收起/展开目录与导师栏（持久化布局，`Alt+[` / `Alt+]` / `Alt+/` 快捷切换）；内置 `Mini Agent`、`Vibe Coding 实战入门` 与任意自编 Python 题均支持页面测试、四级递进排查与通过后「换个情境试试」追问纠偏；阅读课支持「本章自测 → 请导师点评」。 |
 | **安全可控的项目与文档读码** | 在课程或知识点页展开「项目读码」，按「选源看点 → 预览清单按需勾选文件 → 确认再替换」读取公开 GitHub 仓库、本机只读目录（≤12 文件 / 64 KiB，自动过滤敏感文件）或静态 HTTPS 参考文档（严格防 SSRF），读取后可一键「引用提问」直挂导师 `@` 引用。 |
 | **懂进度的连续会话 AI 导师** | 按课程 / 知识点 / 图谱保持连续对话并自动按学习要点做 6 段压缩；默认针对窄侧栏优化首句点题与短分段表达，并在「导师设置」提供「通俗易懂 / 只看重点 / 深入原理」三档表达偏好（下轮生效、不清空对话，与「分级引导 / 直接讲解」互不影响，直接讲解支持「换个说法」快捷追问）；感知已学进度与卡点，支持正文/代码划选常驻引用预览条、`@` 点读资料、GFM 表格与中文加粗清晰渲染，并可在导师回答中划选片段「存选中片段」或一键「查看笔记」直达。 |
-| **AI 辅助自编课与开放专区包** | 支持从已有 Markdown 文本或 `.md` 文件纯本地围栏感知拆章一键建稿；配置真实模型后可在图谱编辑器「AI 提取节点与关系」、在编课页「AI 补目标与关联」、在知识点页「AI 起草微课教材」（均做原文依据校验且绝不读取私人笔记），并支持 AI 生成 Python 5 件套、审题优化、补边界测试、一键「双向试跑校验」与报错回传修复；支持原地发布更新与 `.zip` / GitHub URL 开放专区包导出导入。 |
+| **AI 辅助自编课与开放专区包** | 在「课程与内容 → 创建内容 ▾」一站式新建阅读课、从已有 Markdown / `.md` 文件离线围栏感知拆章建稿或新建学习专区（顶栏内置「创作指南」，编课目录提供「完善建议」快速定位缺项，发布后可一步「导出专区包」）；配置真实模型后支持图谱「AI 提取节点与关系」、编课「AI 补目标与关联」、知识点「AI 起草微课」（均做原文依据校验且绝不读取私人笔记）及 Python 5 件套编题与双向试跑校验；支持原地发布更新、`.zip` / GitHub URL 导入导出，以及脱离主仓库的独立 `devlearn-creator` Skill 外部 Agent 白箱创课。 |
 | **本机 NTFS 练习区与一键备份** | 可选绑定本机空 NTFS 目录做真实磁盘练习、Diff 预览落盘与单步撤销；支持在「课程与内容」页面内一键导出独立 `.db` 学习库备份，或通过命令行在线备份与离线安全恢复。 |
 
 ---
@@ -72,7 +72,7 @@ DevLearn 不是通用聊天框，也不是传统静态文档站——它把**知
 如需在本地打包绿色便携 `.zip`（输出到 `dist/`，含 `.sha256`）：
 
 ```powershell
-.\scripts\package_portable.ps1 -Version "v1.2.0"
+.\scripts\package_portable.ps1 -Version "v1.3.0"
 ```
 
 <details>
@@ -109,7 +109,7 @@ pnpm.cmd build
 - **笔记与分享隔离**：知识点微课中「编辑教材」用于可分享的正文和链接；「我的笔记」标签页独立存放你的私密笔记、个人链接与导师摘记。直接提问、 `@` 引用和导出专区包默认只读取教材与摘要，不带私人笔记与已学标记（导出专区包默认甚至不带微课正文，需手动勾选）。
 - **课程与内容**：用「我的课程」「编课草稿」「学习专区」「数据备份」切换任务。课程和草稿可查看当前专区或全部专区。已完成的课程显示「复习课程」，复习会保留进度。点「返回学习位置」回到原章节、知识点或图谱。
 - **章节进度与知识点**：在章末用「标记完成」或「取消完成」。取消后，仅当前课程版本和练习目录中的这一章回到学习中，测试、代码、笔记和导师记录仍保留。图谱把有已完成关联章节的知识点标为「已接触」。只有在知识点页手动标记后才显示「已学」，且可随时取消。旧版仅因课程达成而自动点亮的节点会显示为「已接触」，手动标记会保留。
-- **自编课程**：在「课程与内容 → 创建内容」选择「新建阅读课」空白建稿，或选「从 Markdown 创建」离线将已有 Markdown 教程按 `##` 拆章并调整合并后一次创建草稿；源草稿仍可从「编课草稿」继续编辑，原地再发布会保留已有学习进度。发布成功后可直接「导出专区包」。
+- **自编课程**：在「课程与内容 → 创建内容 ▾」选择「新建阅读课」空白建稿，或选「从 Markdown 创建」离线将已有 Markdown 教程按 `##` 拆章并调整合并后一次创建草稿（顶栏「创作指南」可随时查看简明本地指引）；编课时可展开章节目录「完善建议」按缺项跳到对应章节补齐可选目标、关联或自测；源草稿仍可从「编课草稿」继续编辑，原地再发布会保留已有学习进度；发布成功后可直接一步「导出专区包」。
 - **网页端 AI 创作辅助（配置真实模型后可用）**：图谱编辑器支持「AI 提取节点与关系」、编课页支持「AI 补目标与关联」、知识点教材编辑态支持「AI 起草微课」；三项能力均仅使用显式选择的本专区课程/草稿或粘贴材料，绝不读取私人笔记，须经原文依据校验与人工勾选/确认后才会填入编辑态。见[创作指南和可复制样章](docs/CONTENT_AUTHORING.md)。
 
 ---
@@ -118,7 +118,20 @@ pnpm.cmd build
 
 普通学习使用页面内编辑器与自测。重新打开 DevLearn 根地址时，同一个浏览器会恢复上次打开的有效课程章节；章节链接可直接打开指定位置。
 
-在「课程与内容 → 创建内容 → 导入已有内容」中选择专区包（ZIP / GitHub）或本机目录，先预览再确认导入。
+在「课程与内容 → 创建内容 ▾ → 导入已有内容」中选择专区包（ZIP / GitHub）或本机目录，先预览再确认导入。
+
+### 外部 Agent 自包含创课（`devlearn-creator` Skill）
+
+如果希望在自己的笔记或代码仓库中用外部 AI Agent（Claude Code / Codex / Cursor / Antigravity 等）直接生产可导入 DevLearn 的 `.devlearn-zone.zip` 专区包，无需克隆 DevLearn 仓库或安装 `.venv`：
+
+- **获取与安装**：前往本仓库 **GitHub Releases** 下载独立归档 `devlearn-creator-skill-*.zip`（附 `.sha256` 校验文件），或直接复制仓库内的 [skills/devlearn-creator/](skills/devlearn-creator/SKILL.md) 目录，放入所用 Agent 的 Skills 目录即可。
+- **零依赖白箱打包闭环**：Skill 自包含完整契约/写作参考（`references/`）与纯 Python 3.10+ 标准库脚本 `scripts/devlearn_pack.py`（零第三方依赖），覆盖阅读课、受控 Python 代码题（含迁移情境支架）与带资源头的微课：
+  - `init <dir> [--with-python]`：生成阅读课或含 Python 题与微课的起步骨架；
+  - `validate <dir> --json`：一次性报出全部契约、枚举、引用与体积错误及修复提示；
+  - `test-exercises <dir> [--run-code] --json`：默认仅做只读静态 AST 预检，经作者显式授权加 `--run-code` 后以 `python -I -S -B` 执行与 DevLearn 同款的双向校验（参考实现全过、初始代码至少一项未过）；
+  - `check-upgrade <old> <new> --json`：离线比对旧版 ZIP/目录与新版，提前拦截破坏性 ID 变更或节点删除；
+  - `build <dir> <out.zip> --json`：全量校验通过后在内存中重算清单与 SHA-256 并输出确定性 `.devlearn-zone.zip`（绝不改动源目录）。
+- **延伸阅读**：路径选择、样章与升级实践见[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md)与[创作指南和可复制样章](docs/CONTENT_AUTHORING.md)。
 
 ### 进阶：本机目录练习（Windows NTFS）
 
@@ -209,6 +222,7 @@ node test/author_browser.mjs frontend/dist --p37-0
 node test/author_browser.mjs frontend/dist --p37-a
 node test/author_browser.mjs frontend/dist --p37-b
 node test/author_browser.mjs frontend/dist --p37-c
+node test/author_browser.mjs frontend/dist --p38
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --p21-c --desktop
 node test/author_browser.mjs frontend/dist --p21-d
@@ -222,5 +236,6 @@ node test/course_browser.mjs frontend/dist
 ## 文档导航与开源许可
 
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P35）](docs/PHASE_INDEX.md) · 最近阶段：[P33 阅读空间与课程管理](docs/P33_TASKS.md) · [P34 知识点自检与导师表达](docs/P34_TASKS.md) · [P35 全项目健康检查、体验收尾与 v1.2.0 发布准备](docs/P35_TASKS.md)
+- **课程开发与外部创课**：[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md) · [创课样章](docs/CONTENT_AUTHORING.md) · [外部 Agent 创课 Skill（devlearn-creator）](skills/devlearn-creator/SKILL.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P39）](docs/PHASE_INDEX.md) · 最近阶段：[P37 Markdown 拆章与 AI 创作闭环](docs/P37_TASKS.md) · [P38 创作者引导与流程优化](docs/P38_TASKS.md) · [P39 自包含外部 Agent 创课 Skill 与 v1.3.0 准备](docs/P39_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

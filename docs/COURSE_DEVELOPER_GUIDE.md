@@ -2,7 +2,7 @@
 
 这份指南面向准备交付教学内容的作者。你将用一段虚构的 HTTP 报文，做出一门能试学、能自测、能交给别人安装的课程，再练习只改第二章。
 
-**先认版本。** 本文按当前源码版编写。打开「课程与内容 → 创建内容」，菜单中应有「从 Markdown 创建」。v1.2.0 便携包早于 P36 和 P37，缺少这项入口、下述三项 AI 辅助和源码打包工具。旧版可用「新建阅读课」手工录入。要使用完整流程，请按 [README](../README.md)「快速上手」里的方式二从当前源码运行。
+**先认版本。** 本文按 `v1.3.0` 便携包与当前源码版口径编写（含 P36–P39）。打开「课程与内容 → 创建内容 ▾」，菜单中应有「从 Markdown 创建」，顶栏有「创作指南」。早期 `v1.2.0` 便携包缺少 P37/P38 创作者界面入口、下述三项 AI 辅助与自包含外部创课 Skill，仅可用「新建阅读课」手工录入。要使用完整流程，请使用 `v1.3.0` 及以上便携包，或按 [README](../README.md)「快速上手」里的方式二从当前源码运行。
 
 ## 先选入口
 
@@ -10,9 +10,10 @@
 |---|---|---|
 | 一篇教程、几段笔记，或只有选题 | [在网页建课](#在网页建课)。有文稿选「从 Markdown 创建」，从零写选「新建阅读课」 | 「课程与内容 → 编课草稿」 |
 | 想用编辑器、Git 维护内容，或一次交付多门课 | [用本地源目录制作](#用本地源目录制作)，从可运行的 HTTP 样例起步 | 保存下来的源目录 |
+| 在外部 AI Agent（Claude Code / Codex / Cursor 等）独立出包 | 安装自包含 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md)，仅需 Python 3.10+ 脱离主仓库完成白箱校验、自测与打包 | 你的独立内容源目录 |
 | 收到现成的专区 ZIP，想学习或验收 | [导入并试学](#导入并试学) | 安装后得到已发布的课程快照，不会出现作者草稿 |
 
-**第一次制作只走一条路径。** 两条路径都能交付 ZIP。若后续要交给另一位开发者维护，另交经过检查的源目录和版本说明。不要把含私人数据的学习库备份当成课程包。
+**第一次制作只走一条路径。** 网页、本地源目录与外部 Agent Skill 都能交付可导入的 ZIP。若后续要交给另一位开发者维护，另交经过检查的源目录和版本说明。不要把含私人数据的学习库备份当成课程包。
 
 ## 先想清楚学员最后要做什么
 
@@ -117,6 +118,10 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ../http-workshop ../
 
 **加第二门课的最短操作**　复制 `courses/read-http-request/` 到同级新目录，例如 `courses/http-routing/`。先把新清单的 `id` 改成 `http-routing`，保持相同的 `knowledgePack`。替换课名、来源、入门问题、原稿、章节和题目，删去未引用的样例文件。复用已有知识点时直接引用它的 ID。重新校验和构建，在导入预览确认出现两门独立课程。
 
+### 在外部 AI Agent 中零依赖独立制作（`devlearn-creator` Skill）
+
+如果希望在独立笔记库或代码仓库中用外部 AI Agent（Claude Code、Codex、Cursor、Antigravity 等）直接产出 `.devlearn-zone.zip`，无需克隆 DevLearn 仓库或安装后端 `.venv`：从 GitHub Releases 下载 `devlearn-creator-skill-*.zip`（或复制仓库的 `skills/devlearn-creator/`）放入 Agent 技能目录，按 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 驱动随包附带的纯 Python 3.10+ 标准库脚本 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)。该脚本零第三方依赖，支持 `init --with-python`（含 Python 代码题与微课模板）、`validate --json`（一次收集全部契约错误）、`test-exercises [--run-code]`（默认只读 AST 预检，经授权做与 DevLearn 同款的双向校验）、`check-upgrade`（升级防破坏比对）和 `build`（内存重算清单与哈希输出确定性 ZIP）。完整字段限制与模板已随 Skill 自包含在 `references/` 中。
+
 ## 需要 AI 时再打开
 
 手工编课、Markdown 拆章、建图和本地发布均可离线完成。真实生成需要在「导师设置」配置模型。仅发送你有权使用的内容，先核对面板里的选中章节和发送范围。应用不会自动把私人笔记或进度发给这些创作助手，自己粘贴到材料里的内容会随请求发送。
@@ -158,4 +163,4 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ../http-workshop ../
 | 新加一门课后提示「课程目录名与清单 ID 不一致」 | 复制目录后同步修改新课的 `manifest.json` 中的 `id`，例如两处都填 `http-routing`，重新运行 `validate` |
 | 提示草稿已在别处更新 | 先另存未提交的文字，重新打开最新草稿，逐项合并改动。只保留一个编辑窗口继续保存 |
 
-进一步查阅 [原始报文与完整样章](CONTENT_AUTHORING.md)、[本地制作工具](../scripts/zone_pack.py)、[课程字段定义](../backend/app/course.py) 和 [专区包规则](../backend/app/zone_bundles.py)。
+进一步查阅 [原始报文与完整样章](CONTENT_AUTHORING.md)、[外部 Agent 创课 Skill](../skills/devlearn-creator/SKILL.md)、[零依赖打包工具](../skills/devlearn-creator/scripts/devlearn_pack.py)、[仓库内打包工具](../scripts/zone_pack.py)、[课程字段定义](../backend/app/course.py) 和 [专区包规则](../backend/app/zone_bundles.py)。

@@ -77,13 +77,115 @@ jobs:
           git diff --exit-code frontend/openapi.json
           pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
           node test/eval/run_eval.mjs
-          node --test test/markdown.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+          node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
           backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q
 
       - name: Package Windows portable ZIP and SHA-256
         shell: pwsh
         run: |
           ./scripts/package_portable.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir "dist" -SkipBuild
+
+      - name: Package standalone devlearn-creator Skill ZIP and SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $skillZip = "dist/devlearn-creator-skill-$ver.zip"
+          $skillSha = "$skillZip.sha256"
+          $pkgScript = @'
+          import hashlib, os, sys, zipfile
+          from pathlib import Path
+
+          src = Path("skills/devlearn-creator").resolve()
+          out_zip = Path(sys.argv[1]).resolve()
+          out_sha = Path(sys.argv[2]).resolve()
+          if not src.is_dir():
+              raise SystemExit(f"Missing skill directory: {src}")
+          out_zip.parent.mkdir(parents=True, exist_ok=True)
+          skip_dirs = {"__pycache__"}
+          skip_files = {".DS_Store", "Thumbs.db"}
+          skip_suffixes = {".pyc", ".pyo"}
+          entries = []
+          for root, dirs, files in os.walk(src, followlinks=False):
+              dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+              for name in sorted(files):
+                  if name in skip_files or Path(name).suffix.lower() in skip_suffixes:
+                      continue
+                  full = Path(root) / name
+                  if full.is_symlink():
+                      raise SystemExit(f"Symlink not allowed in skill package: {full}")
+                  rel = full.relative_to(src).as_posix()
+                  entries.append((f"devlearn-creator/{rel}", full))
+          entries.sort(key=lambda item: item[0])
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for arcname, full in entries:
+                  info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  info.external_attr = 0o644 << 16
+                  zf.writestr(info, full.read_bytes())
+          digest = hashlib.sha256(out_zip.read_bytes()).hexdigest()
+          out_sha.write_text(f"{digest}  {out_zip.name}\n", encoding="utf-8", newline="\n")
+          print(f"Packaged {out_zip.name} ({len(entries)} files, sha256={digest})")
+          '@
+          $pkgScript | python - $skillZip $skillSha
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Smoke-test standalone devlearn-creator Skill with zero repo files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $zip = (Resolve-Path "dist/devlearn-creator-skill-$ver.zip").Path
+          $shaFile = "$zip.sha256"
+          $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(" ")[0]
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Skill SHA256 mismatch: $expected vs $actual" }
+
+          $extractBase = Join-Path $env:RUNNER_TEMP "DevLearn Skill 冒烟测试"
+          $skillWorkDir = Join-Path $env:RUNNER_TEMP "DevLearn Skill Work"
+          if (Test-Path -LiteralPath $extractBase) { Remove-Item -LiteralPath $extractBase -Recurse -Force }
+          if (Test-Path -LiteralPath $skillWorkDir) { Remove-Item -LiteralPath $skillWorkDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $skillWorkDir -Force | Out-Null
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extractBase)
+
+          $required = @(
+            "devlearn-creator\SKILL.md",
+            "devlearn-creator\references\schema-and-limits.md",
+            "devlearn-creator\references\authoring-patterns.md",
+            "devlearn-creator\scripts\devlearn_pack.py"
+          )
+          foreach ($rel in $required) {
+            $full = Join-Path $extractBase $rel
+            if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+              throw "Missing expected file in skill ZIP: $rel"
+            }
+          }
+
+          $packPy = Join-Path $extractBase "devlearn-creator\scripts\devlearn_pack.py"
+          $oldPyPath = $env:PYTHONPATH
+          $env:PYTHONPATH = ""
+          Push-Location $skillWorkDir
+          try {
+            & python $packPy init --with-python .\demo-zone
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack init failed ($LASTEXITCODE)" }
+            & python $packPy validate .\demo-zone --json
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack validate failed ($LASTEXITCODE)" }
+            & python $packPy test-exercises .\demo-zone --json
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack test-exercises failed ($LASTEXITCODE)" }
+            & python $packPy test-exercises .\demo-zone --run-code --json
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack test-exercises --run-code failed ($LASTEXITCODE)" }
+            & python $packPy build .\demo-zone .\demo-zone-v1.devlearn-zone.zip --json
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack build failed ($LASTEXITCODE)" }
+            if (-not (Test-Path -LiteralPath ".\demo-zone-v1.devlearn-zone.zip" -PathType Leaf)) {
+              throw "Expected built bundle ZIP not found"
+            }
+            Write-Host "CI_SKILL_SMOKE_PASS"
+          } finally {
+            Pop-Location
+            $env:PYTHONPATH = $oldPyPath
+          }
 
       - name: Smoke-test unzipped portable bundle with zero system Python/Node PATH
         shell: pwsh
@@ -205,6 +307,8 @@ jobs:
           path: |
             dist/DevLearn-${{ steps.meta.outputs.version }}-win-x64.zip
             dist/DevLearn-${{ steps.meta.outputs.version }}-win-x64.zip.sha256
+            dist/devlearn-creator-skill-${{ steps.meta.outputs.version }}.zip
+            dist/devlearn-creator-skill-${{ steps.meta.outputs.version }}.zip.sha256
 
       - name: Publish GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -215,6 +319,8 @@ jobs:
           $tag = "${{ steps.meta.outputs.version }}"
           $zip = "dist/DevLearn-$tag-win-x64.zip"
           $sha = "$zip.sha256"
-          gh release create $tag $zip $sha `
-            --title "DevLearn $tag (Windows 绿色便携版)" `
+          $skillZip = "dist/devlearn-creator-skill-$tag.zip"
+          $skillSha = "$skillZip.sha256"
+          gh release create $tag $zip $sha $skillZip $skillSha `
+            --title "DevLearn $tag (Windows 绿色便携版 & devlearn-creator Skill)" `
             --generate-notes

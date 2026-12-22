@@ -1,6 +1,6 @@
 # P39 自包含外部 Agent 创课 Skill、零依赖白箱打包闭环与 v1.3.0 发布准备
 
-**方案待批准** · 2026-12-22 · 起始提交 `6af3be6` · 前置阶段 [P38 已签核](P38_TASKS.md) · 兼容基线为已发布的 `v1.2.0` 与当前源码版。
+**已复验待用户签核** · 2026-12-22 · 起始提交 `6af3be6` · 批准方案 `4469d2e` · 前置阶段 [P38 已签核](P38_TASKS.md) · 兼容基线为已发布的 `v1.2.0` 与当前源码版。
 
 > 本任务书替换原阶段索引中偏重的 P39 / P40 候选方向。核心目标：**不往 DevLearn 主应用堆砌复杂编排，而是让开发者在任意外部 Agent（Claude Code、Codex、Cursor、Antigravity 等）中仅安装一个自包含 `devlearn-creator` Skill，即可通过确定性白箱门禁持续、低报错地直接产出可导入、可安全升级的 `.devlearn-zone.zip` 专区包**；并在本阶段完成 `v1.3.0` 发布准备与 `README.md` 同步（正式打 `v1.3.0` tag 与触发 GitHub Release 须在本阶段独立复验并经用户签核后执行）。
 
@@ -109,4 +109,31 @@ P36–P38 已补齐网页端创作者体验与仓库内 `scripts/zone_pack.py`�
 
 ## 6. 推进记录
 
-- **2026-12-22** · 用户签核 P38，同意将原 P39 / P40 候选替换为本方案，并明确在 P39 完成独立复验与签核后一并发布 `v1.3.0`（含 Windows 绿色便携包 + 可独立下载分发的 `devlearn-creator` Skill + `README.md` 更新）。当前状态：**方案待批准**，等待用户审阅并批准启动实施。
+- **2026-12-22** · 用户签核 P38，同意将原 P39 / P40 候选替换为本方案，并明确在 P39 完成独立复验与签核后一并发布 `v1.3.0`（含 Windows 绿色便携包 + 可独立下载分发的 `devlearn-creator` Skill + `README.md` 更新）。
+- **2026-12-22** · 用户批准按 `4469d2e` 实施 P39 A–D。主代理按文件归属拆分派发执行子代理（A–C 归核心 Skill/CLI/测试执行者，D 归工作流与文档同步执行者），完成后由主代理独立复验 A1、B1–B3、C1–C2、D1 并提交签核建议。正式 `v1.3.0` 标签与发布在用户签核 P39 后执行。
+- **2026-12-22** · 执行与独立复验完成，状态更新为 **`已复验待用户签核`**。其中 P39-D 由子代理完成并回报自测；P39-A/B/C 子代理遇临时云端 `EOF` 中断且未改文件，由主代理接续完成实现后，统一对全套 P39 A–D 交付物执行全量离线与零仓库独立复验。
+
+---
+
+## 7. 交付清单与独立复验记录（2026-12-22）
+
+### 7.1 交付物与维护性核查
+
+- **自包含 Skill（P39-A）**：重写 [SKILL.md](../skills/devlearn-creator/SKILL.md)，新增 [references/schema-and-limits.md](../skills/devlearn-creator/references/schema-and-limits.md) 与 [references/authoring-patterns.md](../skills/devlearn-creator/references/authoring-patterns.md)；208 处站内 Markdown 链接全检 0 断链，Skill 目录内 0 处越界相对链接。
+- **零依赖标准库工具（P39-B）**：新增纯 Python 3.10+ 标准库单文件工具 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)，实现 `init [--with-python]`、`validate [--json]`（一次性收集全部错误）、`test-exercises [--run-code] [--json]`（默认只读 AST 预检，显式 `--run-code` 以 `-I -S -B` 隔离执行双向校验）、`check-upgrade [--json]` 与 `build [--json]`。复验中捕获并修复 Windows 隔离模式 `python -I` 下中文标准输出回落 GBK 的缺陷（入口显式 `reconfigure(encoding="utf-8", errors="replace")`）与宿主路径保护逻辑。
+- **契约一致性测试与 CI 补齐（P39-C）**：在 [test_zone_bundles.py](../test/test_zone_bundles.py) 新增 3 组 P39 测试（30+ 合法/非法样本与后端 `_validate_bundle_files` 双向一致、多错误一次性收集 + AST/异步执行与 `exercise_checks` 语义对齐、复制 Skill 至外部隔离目录以 `python -I -S` 跑通全流程并真实导入 DevLearn 运行自编 Python 题与升级保留进度/笔记）；同步在 [ci.yml](../.github/workflows/ci.yml) 与 [release.yml](../.github/workflows/release.yml) 的 `node --test` 中补回 `test/markdown-split.test.mjs`。
+- **发行工作流与文档同步（P39-D）**：[release.yml](../.github/workflows/release.yml) 新增 `devlearn-creator-skill-<version>.zip` + `.sha256` 确定性归档、零仓库源码系统 Python 冒烟验证、Workflow Artifact 上传与 GitHub Release 同步附件；同步更新 [README.md](../README.md)、[COURSE_DEVELOPER_GUIDE.md](COURSE_DEVELOPER_GUIDE.md)、[CONTENT_AUTHORING.md](CONTENT_AUTHORING.md)（完整保留全部 6 处 `<!-- sample:... -->` 样章块）与 [DECISIONS.md](DECISIONS.md)。
+- **架构克制核查（D-08）**：零前端界面改动、零后端业务接口/SQLite 迁移改动（保持 `user_version = 14`）、零新运行依赖、原有 `scripts/zone_pack.py` 全量用例零回归。
+
+### 7.2 独立验证命令与结果
+
+| 验收项 | 实际执行命令 / 核验内容 | 结果 |
+|---|---|---|
+| A1 | Node 脚本全检 11 份 Markdown 相对链接与 Skill 目录自包含边界 | `LINKS_CHECKED=208 BROKEN=0`，Skill 目录 0 越界链接 |
+| B1–B3、C1 | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs`（含 `test/test_zone_bundles.py` 全部 11 项，覆盖 30+ 契约一致性样本、多错收集、AST/异步执行一致、零仓库 `python -I -S` 子进程与真实 DevLearn 导入/运行/升级） | **160 passed, 2 skipped（显式在线测试）, 0 failed** |
+| C2 | `pnpm.cmd build`；`scripts/export_api.py` + `git diff --exit-code frontend/openapi.json`；`openapi-typescript --check`；`node test/eval/run_eval.mjs`；全部 9 个 `node --test` 文件（含 `test/markdown-split.test.mjs`） | 构建通过、OpenAPI 0 漂移、离线教学评测 **16/16**、Node 单测 **69/69** |
+| D1 | 严格 YAML 解析 + PowerShell AST 解析 `.github/workflows/ci.yml` / `release.yml`；本地干跑打包 `test-results/p39/devlearn-creator-skill-preview.zip` + `.sha256`（4 文件），校验哈希后解压至外部临时目录清空 `PYTHONPATH` 用 `python -I -S` 依次执行 `init --with-python → validate → test-exercises → test-exercises --run-code → build` | **通过（`LOCAL_SKILL_SMOKE_PASS`）**，生成 6,103 字节合法 `.devlearn-zone.zip` |
+
+**未测范围与残余风险**：未运行绑定用户日常 `8765` 端口的启动器套件（`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`），未运行浏览器端回归（本阶段零前端改动），未触发外网真实模型调用，未打 `v1.3.0` 标签或执行正式 Release。
+
+**验收建议**：全部验收条件（A1、B1–B3、C1–C2、D1）均已满足且无阻断项，**建议签核 P39**；签核后即可按约定推进 `v1.3.0` 正式发布（推送 `v1.3.0` 标签、跟进 GitHub Actions、下载便携包与独立 Skill 归档包做独立校验并提交发布报告）。

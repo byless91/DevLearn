@@ -1327,3 +1327,344 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
 
     with sqlite3.connect(profile / "learning.db") as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (14,)
+
+
+def _load_standalone_pack_module():
+    import importlib.util
+    from pathlib import Path
+
+    script_path = Path(__file__).resolve().parents[1] / "skills" / "devlearn-creator" / "scripts" / "devlearn_pack.py"
+    spec = importlib.util.spec_from_file_location("devlearn_pack_standalone", script_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
+    """P39-C: Verify standalone devlearn_pack.py matches backend _validate_bundle_files 100% on valid & invalid cases."""
+    from fastapi import HTTPException
+    from backend.app.zone_bundles import _extract_zip_bundle_files, _validate_bundle_files
+
+    dp = _load_standalone_pack_module()
+    source = tmp_path / "base-zone"
+    assert dp.main(["init", str(source), "--with-python"]) == 0
+    built_zip = tmp_path / "base.zip"
+    assert dp.main(["build", str(source), str(built_zip)]) == 0
+    valid_zip_bytes = built_zip.read_bytes()
+
+    # Valid bundle passes BOTH standalone validator and backend validator
+    base_files = _extract_zip_bundle_files(valid_zip_bytes)
+    _validate_bundle_files(base_files)
+    _, _, _, valid_issues = dp.load_and_validate_target(built_zip)
+    assert valid_issues.errors == []
+
+    def _mutate_json(files_map: dict[str, bytes], rel: str, mutator) -> dict[str, bytes]:
+        out = dict(files_map)
+        obj = json.loads(out[rel].decode("utf-8"))
+        mutator(obj)
+        out[rel] = (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        # Recompute bundle.json filesSha256 unless caller specifically tests bundle.json/hash
+        if rel != "bundle.json":
+            bobj = json.loads(out["bundle.json"].decode("utf-8"))
+            bobj["filesSha256"] = {
+                k: hashlib.sha256(v).hexdigest() for k, v in sorted(out.items()) if k != "bundle.json"
+            }
+            out["bundle.json"] = (json.dumps(bobj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        return out
+
+    invalid_cases: list[tuple[str, dict[str, bytes]]] = [
+        ("bundle_extra_field", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("extraKey", 1))),
+        ("bundle_bad_schema_version", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("schemaVersion", 2))),
+        ("bundle_bad_zone_id", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("zoneId", "Bad_ID"))),
+        ("bundle_bad_version", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("version", "v1.0"))),
+        ("bundle_non_https_homepage", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("homepage", "http://example.com"))),
+        ("bundle_control_char_title", _mutate_json(base_files, "bundle.json", lambda o: o.__setitem__("title", "bad\ntitle"))),
+        ("bundle_tampered_sha256", {**base_files, "zone/nodes/request-line.md": b"tampered without hash update"}),
+        ("graph_extra_field", _mutate_json(base_files, "zone/graph.json", lambda o: o.__setitem__("unknownField", []))),
+        ("graph_bad_node_type", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("type", "invalid_type"))),
+        ("graph_bad_edge_kind", _mutate_json(base_files, "zone/graph.json", lambda o: o["edges"][0].__setitem__("kind", "depends_on"))),
+        ("graph_bad_edge_id", _mutate_json(base_files, "zone/graph.json", lambda o: o["edges"][0].__setitem__("id", "wrong-edge-id"))),
+        ("graph_self_loop_edge", _mutate_json(base_files, "zone/graph.json", lambda o: o["edges"][0].update({"target": "request-line", "id": "request-line.related_to.request-line"}))),
+        ("graph_missing_edge_endpoint", _mutate_json(base_files, "zone/graph.json", lambda o: o["edges"][0].update({"target": "ghost", "id": "request-line.related_to.ghost"}))),
+        ("graph_project_id_on_concept", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("projectId", "read-http-request"))),
+        ("graph_project_id_missing_course", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"].append({"id": "proj-x", "title": "P", "type": "project", "summary": "S", "evidence": [], "projectId": "missing-course"}))),
+        ("graph_unknown_evidence", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("evidence", ["no-such-src"]))),
+        ("graph_duplicate_evidence", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("evidence", ["request", "request"]))),
+        ("graph_non_https_source", _mutate_json(base_files, "zone/graph.json", lambda o: o["sources"]["request"].__setitem__("url", "http://rfc-editor.org/a"))),
+        ("node_doc_unknown_node", _mutate_json({**base_files, "zone/nodes/ghost-node.md": b"## Ghost\nBody\n"}, "bundle.json", lambda o: o["filesSha256"].__setitem__("zone/nodes/ghost-node.md", hashlib.sha256(b"## Ghost\nBody\n").hexdigest()))),
+        ("node_doc_bad_resource_json", _mutate_json({**base_files, "zone/nodes/request-line.md": b"<!-- devlearn-resources: [bad json] -->\nBody\n"}, "bundle.json", lambda o: o["filesSha256"].__setitem__("zone/nodes/request-line.md", hashlib.sha256(b"<!-- devlearn-resources: [bad json] -->\nBody\n").hexdigest()))),
+        ("course_extra_field", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o.__setitem__("extraMeta", "nope"))),
+        ("course_id_dir_mismatch", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o.__setitem__("id", "other-course"))),
+        ("course_zone_mismatch", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o.__setitem__("knowledgePack", "other-zone"))),
+        ("course_unknown_knowledge_id", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][0].__setitem__("knowledgeIds", ["nonexistent-node"]))),
+        ("course_duplicate_lesson_id", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1].__setitem__("id", "read-request"))),
+        ("course_empty_lesson_file", _mutate_json({**base_files, "courses/read-http-request/lessons/read-request.md": b"   \n\t "}, "bundle.json", lambda o: o["filesSha256"].__setitem__("courses/read-http-request/lessons/read-request.md", hashlib.sha256(b"   \n\t ").hexdigest()))),
+        ("exercise_short_answer_missing_answer", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1]["exercise"].__setitem__("answer", "   "))),
+        ("exercise_python_missing_test", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][2]["exercise"].__setitem__("testCode", "  "))),
+        ("exercise_extra_field", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][2]["exercise"].__setitem__("difficulty", "easy"))),
+    ]
+
+    for label, mutated_files in invalid_cases:
+        mutated_zip = _build_zip_from_files(mutated_files)
+        mutated_path = tmp_path / f"bad-{label}.zip"
+        mutated_path.write_bytes(mutated_zip)
+
+        backend_rejected = False
+        try:
+            _validate_bundle_files(_extract_zip_bundle_files(mutated_zip))
+        except HTTPException:
+            backend_rejected = True
+
+        _, _, _, dp_issues = dp.load_and_validate_target(mutated_path)
+        dp_rejected = len(dp_issues.errors) > 0
+        assert backend_rejected is True, f"Backend unexpectedly accepted invalid case: {label}"
+        assert dp_rejected is True, f"devlearn_pack.py missed invalid case accepted by backend parity check: {label}"
+
+
+def test_p39_multi_error_collection_and_python_exercise_parity(tmp_path, capsys):
+    """P39-B/C: Verify validate --json collects multiple errors at once, and test-exercises matches backend semantics."""
+    import asyncio
+    from backend.app.exercise_checks import inspect_python as backend_inspect_python
+    from backend.app.exercise_runner import execute_custom_check
+
+    dp = _load_standalone_pack_module()
+    source = tmp_path / "multi-err"
+    assert dp.main(["init", str(source), "--with-python"]) == 0
+    capsys.readouterr()
+
+    # Inject 4 distinct errors simultaneously
+    bpath = source / "bundle.json"
+    bobj = json.loads(bpath.read_text(encoding="utf-8"))
+    bobj["unexpectedKey"] = True
+    bpath.write_text(json.dumps(bobj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    gpath = source / "zone/graph.json"
+    gobj = json.loads(gpath.read_text(encoding="utf-8"))
+    gobj["edges"][0]["id"] = "bad-edge-id"
+    gpath.write_text(json.dumps(gobj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    mpath = source / "courses/read-http-request/manifest.json"
+    mobj = json.loads(mpath.read_text(encoding="utf-8"))
+    mobj["lessons"][0]["knowledgeIds"] = ["ghost-node"]
+    mpath.write_text(json.dumps(mobj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    (source / "README.md").write_text("not allowed in bundle root", encoding="utf-8")
+
+    assert dp.main(["validate", str(source), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    codes = {err["code"] for err in report["errors"]}
+    assert {"extra_field", "invalid_edge_id", "unknown_knowledge_id", "path_not_whitelisted"}.issubset(codes)
+
+    # Verify AST inspection parity against backend exercise_checks.inspect_python
+    risky_code = "import os, subprocess, socket, ctypes\nopen('a.txt')\neval('1')\nsubprocess.run(['echo'])\nsocket.socket()\nctypes.CDLL('x')\n"
+    backend_ast = backend_inspect_python([("test", risky_code)])
+    dp_ast = dp.inspect_python_sources([("test", risky_code)])
+    assert backend_ast["findings"] == dp_ast["findings"]
+    assert backend_ast["syntaxErrors"] == dp_ast["syntaxErrors"]
+
+    # Verify default read-only test-exercises NEVER executes code even if code raises immediately
+    py_dir = tmp_path / "py-safe"
+    assert dp.main(["init", str(py_dir), "--with-python"]) == 0
+    capsys.readouterr()
+    pm = py_dir / "courses/read-http-request/manifest.json"
+    pm_obj = json.loads(pm.read_text(encoding="utf-8"))
+    pm_obj["lessons"][2]["exercise"]["starterCode"] = "raise RuntimeError('must not execute without --run-code')\n"
+    pm.write_text(json.dumps(pm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    assert dp.main(["test-exercises", str(py_dir), "--json"]) == 0
+    ro_report = json.loads(capsys.readouterr().out)
+    assert ro_report["ok"] is True and ro_report["executed"] is False
+
+    # Verify starter-passes-all is caught under --run-code
+    pm_obj["lessons"][2]["exercise"]["starterCode"] = pm_obj["lessons"][2]["exercise"]["answer"]
+    pm.write_text(json.dumps(pm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    assert dp.main(["test-exercises", str(py_dir), "--run-code", "--json"]) == 1
+    bad_starter = json.loads(capsys.readouterr().out)
+    assert bad_starter["ok"] is False
+    assert any("starterCode" in msg for msg in bad_starter["exercises"][0]["errors"])
+
+    # Verify async test & parity with backend execute_custom_check
+    async_sol = "async def double(x):\n    return x * 2\n"
+    async_test = "async def test_double():\n    assert await double(21) == 42\n"
+    dp_async = dp.run_isolated_custom_python(async_sol, async_test)
+    backend_async = asyncio.run(execute_custom_check(async_sol.encode("utf-8"), async_test.encode("utf-8")))
+    assert dp_async["ok"] is True and dp_async["passed"] is True
+    assert backend_async.passed is True
+    assert [c["name"] for c in dp_async["cases"]] == [c.name for c in backend_async.cases]
+
+    # Verify import solution / pytest is flagged by static inspection
+    bad_imp = dp.inspect_python_sources([("testCode", "from solution import f\nimport pytest\n")])
+    assert {w["module"] for w in bad_imp["importWarnings"]} == {"solution", "pytest"}
+
+
+def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, monkeypatch):
+    """P39-B/C: Copy ONLY skills/devlearn-creator to an isolated folder, run pure system Python CLI, and import/upgrade in DevLearn."""
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    skill_src = repo_root / "skills" / "devlearn-creator"
+    isolated_skill = tmp_path / "external-agent-skills" / "devlearn-creator"
+    shutil.copytree(skill_src, isolated_skill)
+
+    # Confirm skill is 100% self-contained (zero ../../docs links)
+    skill_md = (isolated_skill / "SKILL.md").read_text(encoding="utf-8")
+    assert "../../docs/" not in skill_md
+    assert (isolated_skill / "references" / "schema-and-limits.md").is_file()
+    assert (isolated_skill / "references" / "authoring-patterns.md").is_file()
+    pack_py = isolated_skill / "scripts" / "devlearn_pack.py"
+    assert pack_py.is_file()
+
+    # Run CLI via base/system Python with cleared PYTHONPATH outside the repo
+    work = tmp_path / "creator-workspace"
+    work.mkdir()
+    py_exe = getattr(sys, "_base_executable", None) or sys.executable
+    clean_env = {k: v for k, v in os.environ.items() if k.upper() not in {"PYTHONPATH", "VIRTUAL_ENV"}}
+    clean_env["PYTHONUTF8"] = "1"
+
+    def run_cli(*cli_args: str, expect_code: int = 0) -> dict:
+        proc = subprocess.run(
+            [py_exe, "-I", "-S", str(pack_py), *cli_args, "--json"],
+            cwd=work,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
+        assert proc.returncode == expect_code, f"args={cli_args} rc={proc.returncode} out={proc.stdout} err={proc.stderr}"
+        return json.loads(proc.stdout)
+
+    zone_dir = work / "my-http-zone"
+    v1_zip = work / "my-http-zone-v1.0.0.devlearn-zone.zip"
+    assert run_cli("init", str(zone_dir), "--with-python")["ok"] is True
+    val1 = run_cli("validate", str(zone_dir))
+    assert val1["ok"] is True and val1["summary"]["pythonExerciseCount"] == 1
+    assert run_cli("test-exercises", str(zone_dir))["ok"] is True
+    run_py = run_cli("test-exercises", str(zone_dir), "--run-code")
+    assert run_py["ok"] is True and run_py["exercises"][0]["starterRun"]["passed"] is False
+    assert run_py["exercises"][0]["referenceRun"]["passed"] is True
+    built1 = run_cli("build", str(zone_dir), str(v1_zip))
+    assert built1["ok"] is True and v1_zip.is_file()
+
+    # Prepare v1.0.1 revision preserving all stable IDs
+    bpath = zone_dir / "bundle.json"
+    bobj = json.loads(bpath.read_text(encoding="utf-8"))
+    bobj["version"] = "1.0.1"
+    bpath.write_text(json.dumps(bobj, ensure_ascii=False, indent=2), encoding="utf-8")
+    mpath = zone_dir / "courses/read-http-request/manifest.json"
+    mobj = json.loads(mpath.read_text(encoding="utf-8"))
+    mobj["version"] = "1.0.1"
+    mpath.write_text(json.dumps(mobj, ensure_ascii=False, indent=2), encoding="utf-8")
+    l2 = zone_dir / "courses/read-http-request/lessons/read-status.md"
+    l2.write_text(l2.read_text(encoding="utf-8") + "\nP39_UPGRADED_PARAGRAPH\n", encoding="utf-8")
+
+    up_ok = run_cli("check-upgrade", str(v1_zip), str(zone_dir))
+    assert up_ok["ok"] is True and up_ok["safeForInPlaceUpgrade"] is True
+    assert up_ok["courseChanges"]["read-http-request"]["changedLessons"] == ["read-status"]
+    v2_zip = work / "my-http-zone-v1.0.1.devlearn-zone.zip"
+    assert run_cli("build", str(zone_dir), str(v2_zip))["ok"] is True
+
+    # Confirm check-upgrade blocks removed node & reports removed lesson
+    broken_dir = work / "broken-upgrade"
+    shutil.copytree(zone_dir, broken_dir)
+    gpath = broken_dir / "zone/graph.json"
+    gobj = json.loads(gpath.read_text(encoding="utf-8"))
+    gobj["nodes"] = [n for n in gobj["nodes"] if n["id"] != "request-headers"]
+    gobj["edges"] = [e for e in gobj["edges"] if e["target"] != "request-headers"]
+    gpath.write_text(json.dumps(gobj, ensure_ascii=False, indent=2), encoding="utf-8")
+    bm = broken_dir / "courses/read-http-request/manifest.json"
+    bm_obj = json.loads(bm.read_text(encoding="utf-8"))
+    bm_obj["lessons"][0]["knowledgeIds"] = ["request-line"]
+    bm_obj["lessons"][1]["id"] = "renamed-status"
+    bm.write_text(json.dumps(bm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    up_bad = run_cli("check-upgrade", str(v1_zip), str(broken_dir), expect_code=1)
+    assert up_bad["safeForInPlaceUpgrade"] is False
+    assert up_bad["removedNodes"] == ["request-headers"]
+    assert up_bad["courseChanges"]["read-http-request"]["removedLessons"] == ["read-status"]
+
+    # Real import + Python exercise execution + upgrade in DevLearn backend
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "devlearn-learner"))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        p1 = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=v1_zip.read_bytes(),
+            headers={"Content-Type": "application/zip"},
+        )
+        assert p1.status_code == 200, p1.text
+        p1_data = p1.json()
+        assert p1_data["pythonExerciseCount"] == 1 and p1_data["notedNodeCount"] == 1
+        c1 = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p1_data["token"], "mode": "auto", "importMaterials": True},
+        )
+        assert c1.status_code == 200, c1.text
+
+        # Run imported Python exercise via real /api/exercises/run
+        course_view = client.get("/api/projects/read-http-request?workspace=practice-a").json()
+        py_lesson = course_view["lessons"][2]
+        assert py_lesson["id"] == "parse-request-line"
+        assert py_lesson["exercise"]["kind"] == "python_code"
+        assert "transferPrompt" in py_lesson["exercise"]
+
+        test_digest = hashlib.sha256(py_lesson["exercise"]["testCode"].encode("utf-8")).hexdigest()
+        run_starter = client.post(
+            "/api/exercises/run",
+            json={
+                "project": "read-http-request",
+                "step": "parse-request-line",
+                "code": py_lesson["exercise"]["starterCode"],
+                "packVersion": course_view["version"],
+                "trustedCustomTest": True,
+                "testDigest": test_digest,
+            },
+        )
+        assert run_starter.status_code == 200 and run_starter.json()["passed"] is False
+
+        run_ref = client.post(
+            "/api/exercises/run",
+            json={
+                "project": "read-http-request",
+                "step": "parse-request-line",
+                "code": py_lesson["exercise"]["answer"],
+                "packVersion": course_view["version"],
+                "trustedCustomTest": True,
+                "testDigest": test_digest,
+            },
+        )
+        assert run_ref.status_code == 200 and run_ref.json()["passed"] is True
+
+        # Record progress & private note, then upgrade to v1.0.1
+        assert client.post(
+            "/api/progress",
+            json={"project": "read-http-request", "step": "read-request", "workspace": "practice-a", "packVersion": "1.0.0"},
+        ).status_code == 200
+        assert client.post(
+            "/api/knowledge/nodes/http-workshop/request-line/append",
+            json={"markdown": "P39_KEEP_PRIVATE_NOTE"},
+        ).status_code == 200
+
+        p2 = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=v2_zip.read_bytes(),
+            headers={"Content-Type": "application/zip"},
+        )
+        assert p2.status_code == 200, p2.text
+        c2 = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": p2.json()["token"], "mode": "upgrade", "importMaterials": True},
+        )
+        assert c2.status_code == 200 and c2.json()["upgraded"] is True
+
+        upgraded_course = client.get("/api/projects/read-http-request?workspace=practice-a").json()
+        assert upgraded_course["version"] == "1.0.1"
+        assert upgraded_course["progress"]["read-request"] == "completed"
+        assert "P39_UPGRADED_PARAGRAPH" in upgraded_course["lessons"][1]["markdown"]
+        node_after = client.get("/api/knowledge/nodes/http-workshop/request-line").json()
+        assert "P39_KEEP_PRIVATE_NOTE" in node_after["personal"]["markdown"]
+        assert len(node_after["resources"]) == 1
+
