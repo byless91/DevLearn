@@ -137,3 +137,9 @@ P36–P38 已补齐网页端创作者体验与仓库内 `scripts/zone_pack.py`�
 **未测范围与残余风险**：未运行绑定用户日常 `8765` 端口的启动器套件（`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`），未运行浏览器端回归（本阶段零前端改动），未触发外网真实模型调用，未打 `v1.3.0` 标签或执行正式 Release。
 
 **验收建议**：全部验收条件（A1、B1–B3、C1–C2、D1）均已满足且无阻断项，**建议签核 P39**；签核后即可按约定推进 `v1.3.0` 正式发布（推送 `v1.3.0` 标签、跟进 GitHub Actions、下载便携包与独立 Skill 归档包做独立校验并提交发布报告）。
+
+### 7.3 第三方独立复核定点修订（2026-12-22）
+
+针对第三方独立复核在 34 项额外边界探针中发现的 1 处轻微契约差异与 2 处代码整洁项完成定点修复：
+- **`verifiedAt` 严格 `YYYY-MM-DD` 校验**：在 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py) 的 `date.fromisoformat()` 前增加 `^\d{4}-\d{2}-\d{2}$` 校验，拦截 Python 3.11+ 默认放行的紧凑日期（如 `"20261222"`），与后端 `FlexibleSource.verifiedAt: date` 及 `schema-and-limits.md` 完全一致，并在 [test_zone_bundles.py](../test/test_zone_bundles.py) 补录 `graph_compact_verified_at_date` 双向一致性用例。
+- **代码整洁清理**：移除 `build_bundle_bytes` 中未使用的 `manifest_raw` 变量，并修正 `bundle.json` 序列化注释使其与实际行为一致。

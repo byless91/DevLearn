@@ -1392,6 +1392,7 @@ def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
         ("graph_unknown_evidence", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("evidence", ["no-such-src"]))),
         ("graph_duplicate_evidence", _mutate_json(base_files, "zone/graph.json", lambda o: o["nodes"][0].__setitem__("evidence", ["request", "request"]))),
         ("graph_non_https_source", _mutate_json(base_files, "zone/graph.json", lambda o: o["sources"]["request"].__setitem__("url", "http://rfc-editor.org/a"))),
+        ("graph_compact_verified_at_date", _mutate_json(base_files, "zone/graph.json", lambda o: o["sources"]["request"].__setitem__("verifiedAt", "20261222"))),
         ("node_doc_unknown_node", _mutate_json({**base_files, "zone/nodes/ghost-node.md": b"## Ghost\nBody\n"}, "bundle.json", lambda o: o["filesSha256"].__setitem__("zone/nodes/ghost-node.md", hashlib.sha256(b"## Ghost\nBody\n").hexdigest()))),
         ("node_doc_bad_resource_json", _mutate_json({**base_files, "zone/nodes/request-line.md": b"<!-- devlearn-resources: [bad json] -->\nBody\n"}, "bundle.json", lambda o: o["filesSha256"].__setitem__("zone/nodes/request-line.md", hashlib.sha256(b"<!-- devlearn-resources: [bad json] -->\nBody\n").hexdigest()))),
         ("course_extra_field", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o.__setitem__("extraMeta", "nope"))),

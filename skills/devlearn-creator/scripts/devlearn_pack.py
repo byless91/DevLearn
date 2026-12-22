@@ -37,6 +37,7 @@ EXERCISE_OUTPUT_LIMIT = 4096
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 SEMVER_RE = re.compile(r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
 GRAPH_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 HOSTNAME_RE = re.compile(
     r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$"
@@ -752,10 +753,14 @@ def _validate_graph(
                 if not isinstance(sdate, str):
                     issues.error("invalid_date", path, f"{prefix}.verifiedAt", "verifiedAt 须为 YYYY-MM-DD 日期字符串", "")
                 else:
-                    try:
-                        date.fromisoformat(sdate.strip())
-                    except ValueError:
+                    sdate_clean = sdate.strip()
+                    if not ISO_DATE_RE.fullmatch(sdate_clean):
                         issues.error("invalid_date", path, f"{prefix}.verifiedAt", f"无效日期：{sdate!r}", "格式须为 YYYY-MM-DD")
+                    else:
+                        try:
+                            date.fromisoformat(sdate_clean)
+                        except ValueError:
+                            issues.error("invalid_date", path, f"{prefix}.verifiedAt", f"无效日期：{sdate!r}", "格式须为 YYYY-MM-DD")
             srights = s_val.get("rights", "用户自建引证")
             if not isinstance(srights, str) or not (1 <= len(srights.strip()) <= 160):
                 issues.error("invalid_field", path, f"{prefix}.rights", "来源版权说明须为 1–160 字符", "")
@@ -1829,7 +1834,6 @@ def build_bundle_bytes(root: Path) -> tuple[bytes, dict[str, Any], IssueCollecto
     if issues.errors:
         return b"", parsed, issues
 
-    manifest_raw = json.loads(parsed["decoded"]["bundle.json"])
     graph_raw = json.loads(parsed["decoded"]["zone/graph.json"])
     bundle_info = parsed["bundle"]
 
@@ -1868,7 +1872,7 @@ def build_bundle_bytes(root: Path) -> tuple[bytes, dict[str, Any], IssueCollecto
         "courses": parsed["courses"],
         "filesSha256": files_sha256,
     }
-    # Preserve omitted optional keys if None to keep bundle.json clean, matching backend dump
+    # Match ZoneBundleManifest.model_dump(mode="json") key layout (including nullable homepage/repository).
     out_files["bundle.json"] = _json_bytes(manifest_out, sort_keys=True)
 
     buffer = io.BytesIO()
