@@ -8629,12 +8629,38 @@ async function verifyP40(service) {
   await page.screenshot({ path: join(shots, "p40-author-preview-1440.png") });
   await button(questionSection, "编辑题卡").click();
 
-  // Author chat panel still works and exposes Copy Reply.
+  // Author chat panel receives live unsaved chapter context by default and supports clean opt-out.
+  const chatRequests = [];
+  const onChatReq = (req) => {
+    if (req.method() === "POST" && /\/api\/author\/drafts\/[^/]+\/tasks$/.test(req.url())) {
+      const payload = req.postDataJSON();
+      if (payload?.kind === "chat") chatRequests.push(payload);
+    }
+  };
+  page.on("request", onChatReq);
   await button(page, "问 Agent").click();
   const chatAside = page.getByRole("complementary", { name: "问 Agent" });
+  const ctxToggle = chatAside.getByRole("checkbox", { name: "附带当前编辑章节" });
+  assert.equal(await ctxToggle.isChecked(), true);
+  await chatAside.locator(".author-chat-context-meta").getByText(/第 1 章 · 空列表与边界走查.*含题卡.*实时草稿/).waitFor();
   await chatAside.getByLabel("编课问题").fill("帮我草拟一道关于空列表边界的轻量思考题");
   await button(chatAside, "发送编课问题").click();
+  await chatAside.getByText(/已附带当前编辑的第 1 章「空列表与边界走查」.*当前自测题卡/).waitFor();
   await button(chatAside, "复制回答").waitFor();
+  assert.equal(chatRequests.length, 1);
+  assert.equal(chatRequests[0].context?.chapterTitle, "空列表与边界走查");
+  assert.match(chatRequests[0].context?.chapterMarkdown ?? "", /处理集合聚合前必须先检查空输入/);
+  assert.match(chatRequests[0].context?.exercisePrompt ?? "", /def avg\(xs\):/);
+  await page.screenshot({ path: join(shots, "p40-author-chat-context-1440.png") });
+
+  await ctxToggle.uncheck();
+  await chatAside.locator(".author-chat-context-meta").getByText(/不附带草稿内容/).waitFor();
+  await chatAside.getByLabel("编课问题").fill("不附带草稿时只问一个通用概念");
+  await button(chatAside, "发送编课问题").click();
+  await chatAside.locator(".author-chat-turn").nth(1).waitFor();
+  assert.equal(chatRequests.length, 2);
+  assert.equal(chatRequests[1].context, undefined);
+  page.off("request", onChatReq);
   await button(chatAside, "返回正文").click();
 
   await button(page, "保存草稿").click();

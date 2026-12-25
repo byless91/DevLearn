@@ -1252,6 +1252,57 @@ export interface components {
             question: string;
             /** History */
             history?: components["schemas"]["AuthorTurn"][];
+            context?: components["schemas"]["AuthorChatContext"] | null;
+        };
+        /** AuthorChatContext */
+        AuthorChatContext: {
+            /**
+             * Coursetitle
+             * @default
+             */
+            courseTitle: string;
+            /**
+             * Courseobjective
+             * @default
+             */
+            courseObjective: string;
+            /** Chapteroutline */
+            chapterOutline?: string[];
+            /**
+             * Chapterindex
+             * @default 1
+             */
+            chapterIndex: number;
+            /**
+             * Chaptertitle
+             * @default
+             */
+            chapterTitle: string;
+            /**
+             * Chapterobjective
+             * @default
+             */
+            chapterObjective: string;
+            /**
+             * Chaptermarkdown
+             * @default
+             */
+            chapterMarkdown: string;
+            /**
+             * Selectionexcerpt
+             * @default
+             */
+            selectionExcerpt: string;
+            /**
+             * Exerciseprompt
+             * @default
+             */
+            exercisePrompt: string;
+            /**
+             * Exerciseanswer
+             * @default
+             */
+            exerciseAnswer: string;
         };
         /** AuthorRunView */
         AuthorRunView: {

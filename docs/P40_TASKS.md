@@ -232,3 +232,21 @@
 ### 7.4 独立验收建议
 
 A1、B1–B4、C1、D1 全部可观察验收条件均已独立验证通过，未发现过度设计、重复实现或残留冗余代码。**建议用户签核 P40**；签核后再按 [ROADMAP_P40_P43.md](ROADMAP_P40_P43.md) 正式立项 P41（个人知识库闭环：记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡）。
+
+---
+
+## 8. P40-R1 补充修订：编课「问 Agent」支持实时当前编辑章节上下文（2026-12-25）
+
+- **原因与决定**：用户核查指出，P40 移除旧 4 动作应用内编题面板后，编课侧「问 Agent」（`AuthorChat`）成为润色正文与草拟轻量 Markdown 题卡的主入口，但原实现仅发送 `question` 与最近 4 轮 `history`，看不到当前正在编辑的课程与章节。经用户批准（2026-12-25），作为 P40 签核前的小范围补充修订落地，零新表、零新路由、零新文件。
+- **改动摘要**：
+  - **后端契约与预算裁剪**（[backend/app/author.py](../backend/app/author.py)）：`AuthorChat` 新增可选 `context: AuthorChatContext | None = None`（`extra="forbid"` + 空字符拒绝），包含课程名称/目标、章节标题大纲、当前章序号/标题/目标/正文（服务端自动裁剪至 ≤ 6,000 字符并标 `markdownTruncated`）、可选正文选区片段（≤ 2,000 字符）及当前自测题卡（各 ≤ 2,000 字符）；省略 `context` 时完全向后兼容，且运行日志 `runs.jsonl` 严禁记录上下文正文。
+  - **Worker 提示词与离线回显**（[agent/src/index.ts](../agent/src/index.ts)、[agent/src/session.ts](../agent/src/session.ts)）：扩展 `AuthorPrompt` 的 `chat` 变体；`authorChatPolicy` 明确将 `context` 与 `history` 一并视为不可信待处理数据（防提示词注入），引导结合当前章节给出可直接复制粘贴的改写或轻量 Markdown 题卡；离线演示模式明确回显当前附带章节标题、字数与题卡状态。
+  - **前端透明可控开关**（[frontend/src/AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[frontend/src/Author.tsx](../frontend/src/Author.tsx)、[frontend/src/author.css](../frontend/src/author.css)）：「问 Agent」输入框上方新增默认勾选的「附带当前编辑章节」复选条与实时状态摘要（无需先保存草稿，支持实时草稿、选区字数与题卡感知；取消勾选即不发送任何草稿内容，不读取私人笔记或学习进度）。
+  - **基线同步**（[tooling/structure_baseline.json](../tooling/structure_baseline.json)）：同步锁定 P40-R1 后最终实测基线：`agent/src/session.ts` 1,249 行（较 P40 前 -607）、`backend/app/author.py` 910 行（较 P40 前 -162）、`frontend/src/Author.tsx` 1,114 行 / 37 `useState`（较 P40 前 -832 / -6）。
+- **独立复验结果（100% 离线）**：
+  - `ruff check`、`pnpm.cmd run lint`、`scripts/check_structure.py`、`pnpm.cmd build`、`export_api.py` + `openapi-typescript --check` 全通过（0 错误、0 漂移）；
+  - `node test/eval/run_eval.mjs` **16/16 PASS**；全套 9 个 `node --test` **69/69 PASS**（含新增 `P40-R1` 上下文透传与取消附带隔离测试）；
+  - 后端全量离线 `pytest`（`--ignore=test/test_launcher.py`）**158 passed, 2 skipped**（含新增 `test_p40_author_chat_live_chapter_context_crop_opt_out_and_redaction`：实时上下文、6000 字裁剪、`\0`/多余字段 422 拒绝、取消附带隔离、`runs.jsonl` 零泄露）；
+  - 严格串行 Edge 回归：`node test/author_browser.mjs frontend/dist --p40` 与 `--p38` 全通过，并人工复核新截图 `test-results/p40-visual/p40-author-chat-context-1440.png`（实时未保存草稿识别、题卡感知、取消勾选隔离与排版正常）；
+  - 全仓 Markdown 断链检查与暂存隐私扫描均 0 命中。
+- **复验结论**：P40（含 P40-R1 补充修订）保持 **`已复验待用户签核`**，建议签核。

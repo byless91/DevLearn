@@ -3643,6 +3643,16 @@
             "type": "array",
             "maxItems": 4,
             "title": "History"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorChatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3652,6 +3662,76 @@
           "question"
         ],
         "title": "AuthorChat"
+      },
+      "AuthorChatContext": {
+        "properties": {
+          "courseTitle": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Coursetitle",
+            "default": ""
+          },
+          "courseObjective": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Courseobjective",
+            "default": ""
+          },
+          "chapterOutline": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Chapteroutline"
+          },
+          "chapterIndex": {
+            "type": "integer",
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Chapterindex",
+            "default": 1
+          },
+          "chapterTitle": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Chaptertitle",
+            "default": ""
+          },
+          "chapterObjective": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Chapterobjective",
+            "default": ""
+          },
+          "chapterMarkdown": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Chaptermarkdown",
+            "default": ""
+          },
+          "selectionExcerpt": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Selectionexcerpt",
+            "default": ""
+          },
+          "exercisePrompt": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Exerciseprompt",
+            "default": ""
+          },
+          "exerciseAnswer": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Exerciseanswer",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AuthorChatContext"
       },
       "AuthorRunView": {
         "properties": {

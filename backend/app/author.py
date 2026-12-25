@@ -153,11 +153,93 @@ class AuthorTurn(AuthorModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
+MAX_CHAT_MARKDOWN_CHARS = 6000
+MAX_CHAT_EXERCISE_CHARS = 2000
+
+
+class AuthorChatContext(AuthorModel):
+    courseTitle: str = Field(default="", max_length=80)
+    courseObjective: str = Field(default="", max_length=500)
+    chapterOutline: list[str] = Field(default_factory=list, max_length=12)
+    chapterIndex: int = Field(default=1, ge=1, le=12)
+    chapterTitle: str = Field(default="", max_length=80)
+    chapterObjective: str = Field(default="", max_length=200)
+    chapterMarkdown: str = Field(default="", max_length=16000)
+    selectionExcerpt: str = Field(default="", max_length=2000)
+    exercisePrompt: str = Field(default="", max_length=4000)
+    exerciseAnswer: str = Field(default="", max_length=4000)
+
+    @model_validator(mode="after")
+    def clean_chat_context(self):
+        for field in (
+            "courseTitle",
+            "courseObjective",
+            "chapterTitle",
+            "chapterObjective",
+            "chapterMarkdown",
+            "selectionExcerpt",
+            "exercisePrompt",
+            "exerciseAnswer",
+        ):
+            if "\0" in getattr(self, field):
+                raise ValueError("编课上下文不能包含空字符")
+        cleaned_outline: list[str] = []
+        for item in self.chapterOutline:
+            if "\0" in item:
+                raise ValueError("章节大纲不能包含空字符")
+            text = item.strip()[:80]
+            if text:
+                cleaned_outline.append(text)
+        self.chapterOutline = cleaned_outline
+        return self
+
+
 class AuthorChat(AuthorModel):
     kind: Literal["chat"]
     mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
     question: str = Field(min_length=1, max_length=2000)
     history: list[AuthorTurn] = Field(default_factory=list, max_length=4)
+    context: AuthorChatContext | None = None
+
+
+def _crop_chat_text(text: str, max_chars: int) -> tuple[str, bool]:
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned, False
+    marker = "\n\n...（正文较长，已按上限裁剪）"
+    budget = max(0, max_chars - len(marker))
+    candidate = cleaned[:budget]
+    for sep in ("\n\n", "\n"):
+        cut = candidate.rfind(sep)
+        if cut >= int(budget * 0.6):
+            candidate = candidate[:cut]
+            break
+    return candidate.rstrip() + marker, True
+
+
+def prepare_chat_payload(body: AuthorChat) -> dict[str, Any]:
+    payload = body.model_dump(exclude={"mode", "context"})
+    if body.context is None:
+        return payload
+    ctx = body.context
+    md, truncated = _crop_chat_text(ctx.chapterMarkdown, MAX_CHAT_MARKDOWN_CHARS)
+    ex_prompt, _ = _crop_chat_text(ctx.exercisePrompt, MAX_CHAT_EXERCISE_CHARS)
+    ex_answer, _ = _crop_chat_text(ctx.exerciseAnswer, MAX_CHAT_EXERCISE_CHARS)
+    prepared: dict[str, Any] = {
+        "courseTitle": ctx.courseTitle.strip(),
+        "courseObjective": ctx.courseObjective.strip(),
+        "chapterOutline": ctx.chapterOutline,
+        "chapterIndex": ctx.chapterIndex,
+        "chapterTitle": ctx.chapterTitle.strip(),
+        "chapterObjective": ctx.chapterObjective.strip(),
+        "chapterMarkdown": md,
+        "markdownTruncated": truncated,
+        "selectionExcerpt": ctx.selectionExcerpt.strip(),
+        "exercisePrompt": ex_prompt,
+        "exerciseAnswer": ex_answer,
+    }
+    payload["context"] = prepared
+    return payload
 
 
 class AuthorChapterAssist(DraftRevision):
@@ -809,7 +891,7 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
         read_draft(manager.history.db, draft_id)
         if not body.question.strip():
             raise HTTPException(422, "请输入你想问的问题")
-        payload = body.model_dump(exclude={"mode"})
+        payload = prepare_chat_payload(body)
         run = await manager.start_author(request.cookies["devlearn"], draft_id, "chat", 1,
                                          lambda: (payload, None), mode=body.mode)
     else:

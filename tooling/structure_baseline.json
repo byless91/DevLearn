@@ -8,11 +8,11 @@
   },
   "trackedHotspots": {
     "agent/src/session.ts": {
-      "maxLines": 1243,
+      "maxLines": 1249,
       "maxFunctionLines": 95
     },
     "backend/app/author.py": {
-      "maxLines": 828,
+      "maxLines": 910,
       "maxFunctionLines": 124
     },
     "backend/app/knowledge_notes.py": {
@@ -44,8 +44,8 @@
       "maxFunctionLines": 150
     },
     "frontend/src/Author.tsx": {
-      "maxLines": 1104,
-      "maxFunctionLines": 1072,
+      "maxLines": 1114,
+      "maxFunctionLines": 1082,
       "maxUseState": 37,
       "maxUseEffect": 9
     },

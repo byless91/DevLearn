@@ -6,6 +6,7 @@ import type { components } from "./schema";
 
 export type AuthorReply = components["schemas"]["AuthorRunView"];
 export type ChatTurn = components["schemas"]["AuthorTurn"];
+export type AuthorChatContext = components["schemas"]["AuthorChatContext"];
 export type AssistantMode = "simulated" | "real";
 export type AuthorTutorConfig = {
   providerLabel: string;
@@ -278,15 +279,57 @@ export function AuthorModeControl({
   </div>;
 }
 
+export function buildAuthorChatContext(
+  doc: components["schemas"]["DraftDocument"],
+  chapterIndex: number,
+  selectionExcerpt = "",
+): AuthorChatContext {
+  const safeIdx = Math.max(0, Math.min(chapterIndex, doc.chapters.length - 1));
+  const chapter = doc.chapters[safeIdx];
+  return {
+    courseTitle: doc.title.trim().slice(0, 80),
+    courseObjective: doc.objective.trim().slice(0, 500),
+    chapterOutline: doc.chapters
+      .map((entry, idx) => (entry.title.trim() || `第 ${idx + 1} 章`).slice(0, 80))
+      .slice(0, 12),
+    chapterIndex: safeIdx + 1,
+    chapterTitle: chapter.title.trim().slice(0, 80),
+    chapterObjective: chapter.objective.trim().slice(0, 200),
+    chapterMarkdown: chapter.markdown.slice(0, 16000),
+    selectionExcerpt: selectionExcerpt.trim().slice(0, 2000),
+    exercisePrompt: (chapter.exercise?.prompt ?? "").slice(0, 4000),
+    exerciseAnswer: (chapter.exercise?.answer ?? "").slice(0, 4000),
+  };
+}
+
 export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, error, input, send, cancel, close,
-  mode, setMode, modeDisabled, config, realBlocked, onOpenSettings }: {
+  mode, setMode, modeDisabled, config, realBlocked, onOpenSettings, chapterContext, chapterDirty = false }: {
   turns: ChatEntry[]; prompt: string; setPrompt: (value: string) => void; answer: string; pending: boolean;
-  error: string; input: RefObject<HTMLTextAreaElement | null>; send: () => void; cancel: () => void; close: () => void;
+  error: string; input: RefObject<HTMLTextAreaElement | null>; send: (includeContext: boolean) => void; cancel: () => void; close: () => void;
   mode: AssistantMode; setMode: (next: AssistantMode) => void; modeDisabled: boolean;
   config: AuthorTutorConfig; realBlocked: boolean; onOpenSettings?: () => void;
+  chapterContext?: AuthorChatContext; chapterDirty?: boolean;
 }) {
   const [copied, setCopied] = useState("");
+  const [includeContext, setIncludeContext] = useState(true);
   const logRef = useRef<HTMLDivElement>(null);
+
+  const contextSummary = (() => {
+    if (!chapterContext) return "";
+    if (!includeContext) return "仅发送下方问题与本面板最近对话，不附带草稿内容。";
+    const title = chapterContext.chapterTitle?.trim();
+    const mdLen = (chapterContext.chapterMarkdown ?? "").trim().length;
+    const selLen = (chapterContext.selectionExcerpt ?? "").trim().length;
+    const hasEx = Boolean((chapterContext.exercisePrompt ?? "").trim());
+    const parts = [
+      `第 ${chapterContext.chapterIndex ?? 1} 章${title ? ` · ${title}` : ""}`,
+      mdLen > 0 ? `正文 ${mdLen} 字${mdLen > 6000 ? "（将裁剪至 6000 字）" : ""}` : "正文空",
+    ];
+    if (selLen > 0) parts.push(`含选区 ${selLen} 字`);
+    if (hasEx) parts.push("含题卡");
+    if (chapterDirty) parts.push("实时草稿");
+    return parts.join(" · ");
+  })();
 
   useEffect(() => {
     const node = logRef.current;
@@ -344,10 +387,24 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
         </div>
       </div>}
     </div>
-    <form className="author-chat-composer" onSubmit={(event) => { event.preventDefault(); send(); }}>
+    <form className="author-chat-composer" onSubmit={(event) => { event.preventDefault(); send(includeContext); }}>
       <AuthorModeControl mode={mode} setMode={setMode} disabled={modeDisabled} config={config} onOpenSettings={onOpenSettings} showOfflineHint />
+      {chapterContext && (
+        <div className="author-chat-context" role="note">
+          <label className="author-chat-context-toggle">
+            <input
+              type="checkbox"
+              checked={includeContext}
+              disabled={pending}
+              onChange={(event) => setIncludeContext(event.target.checked)}
+            />
+            <span>附带当前编辑章节</span>
+          </label>
+          <small className="author-chat-context-meta">{contextSummary}</small>
+        </div>
+      )}
       <label>编课问题<textarea ref={input} maxLength={2000} rows={3} value={prompt} readOnly={pending}
-        placeholder="输入想问的概念、示例或表达…"
+        placeholder="可直接让 Agent 结合本章润色正文、找示例或草拟轻量 Markdown 题卡…"
         onChange={(event) => setPrompt(event.target.value)} /></label>
       <div className="actions">
         <button className="primary" disabled={!prompt.trim() || pending || realBlocked}>发送编课问题</button>

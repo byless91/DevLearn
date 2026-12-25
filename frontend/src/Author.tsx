@@ -7,7 +7,7 @@ import type { components } from "./schema";
 import { LessonReading, SelfTest } from "./LessonReading";
 import { ResourceLinksEditor, resourceKindLabels } from "./ResourceLinks";
 import {
-  AuthorChatPanel, formatAuthorMetrics, readStoredAssistantMode, taskError, useAuthorTask, writeStoredAssistantMode,
+  AuthorChatPanel, buildAuthorChatContext, formatAuthorMetrics, readStoredAssistantMode, taskError, useAuthorTask, writeStoredAssistantMode,
   type AssistantMode, type AuthorTutorConfig, type ChatEntry,
 } from "./AuthorAssistant";
 import { ChapterAiAssist } from "./ChapterAiAssist";
@@ -404,14 +404,23 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
 
   const issueText = (cause: unknown) => cause instanceof Error ? cause.message : "暂时不可用，请重试。";
 
-  async function chat() {
+  const selectionRange = selectionLen > 0 ? carets.current[active] : undefined;
+  const chatSelection = selectionRange && selectionRange[1] > selectionRange[0]
+    ? chapter.markdown.slice(selectionRange[0], selectionRange[1])
+    : "";
+  const liveChatContext = buildAuthorChatContext(document, index, chatSelection);
+
+  async function chat(includeContext: boolean) {
     const question = chatPrompt.trim();
     if (!question || assistant.pending || realBlocked) return;
     setChatPartial("");
     setChatError("");
     try {
       const history = chatTurns.slice(-4).map(({ question: q, answer: a }) => ({ question: q, answer: a }));
-      const reply = await assistant.run({ kind: "chat", mode: assistantMode, question, history }, setChatPartial);
+      const reply = await assistant.run(
+        { kind: "chat", mode: assistantMode, question, history, ...(includeContext ? { context: liveChatContext } : {}) },
+        setChatPartial,
+      );
       if (reply.status !== "completed" || !reply.text.trim()) throw new Error(taskError(reply));
       setChatTurns((turns) => [...turns, { question, answer: reply.text, mode: reply.mode, meta: formatAuthorMetrics(reply) }]);
       setChatPrompt("");
@@ -1094,10 +1103,11 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
       </aside>}
       <div className="author-chat-shell" data-visible={chatPresent} ref={chatPanel} hidden={!chatPresent} inert={!chatOpen}>
       {!trial && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
-        pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={() => void chat()}
+        pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={(includeContext) => void chat(includeContext)}
         cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)}
         mode={assistantMode} setMode={chooseAssistantMode} modeDisabled={Boolean(assistant.pending)}
-        config={tutorConfig} realBlocked={realBlocked} onOpenSettings={onOpenSettings} />}
+        config={tutorConfig} realBlocked={realBlocked} onOpenSettings={onOpenSettings}
+        chapterContext={liveChatContext} chapterDirty={dirty} />}
       </div>
     </div>
   </main>;

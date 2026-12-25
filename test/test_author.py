@@ -884,3 +884,99 @@ def test_p37_c_chapter_assist_api_offline_stub_and_revision_guard(tmp_path, monk
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_p40_author_chat_live_chapter_context_crop_opt_out_and_redaction(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        tasks = f"{DRAFTS}/{draft_id}/tasks"
+
+        # 1. Reject null byte & unexpected extra field in context.
+        assert client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "检查空字符",
+                "history": [],
+                "context": {"chapterMarkdown": "bad\0text"},
+            },
+        ).status_code == 422
+        assert client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "检查多余字段",
+                "history": [],
+                "context": {"unexpectedField": "nope"},
+            },
+        ).status_code == 422
+
+        # 2. Capture Worker dispatch: unsaved live markdown (> 6000 chars) is cropped cleanly & acknowledged in offline mode.
+        manager = app.state.manager
+        original_send = manager.worker.send
+        dispatched: list[dict] = []
+
+        async def spy_send(kind, **extra):
+            if kind == "start":
+                dispatched.append(extra)
+            return await original_send(kind, **extra)
+
+        monkeypatch.setattr(manager.worker, "send", spy_send)
+        secret_body = "UNSAVED_LIVE_MARKER_4040\n" + ("段落说明内容。" * 1200)
+        resp_with = client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "帮我把这一章改得更通俗，并拟一道轻量题卡",
+                "history": [],
+                "context": {
+                    "courseTitle": "实时上下文测试课",
+                    "courseObjective": "验证实时草稿上下文",
+                    "chapterOutline": ["边界走查", "第二章"],
+                    "chapterIndex": 1,
+                    "chapterTitle": "边界走查",
+                    "chapterObjective": "识别空列表边界",
+                    "chapterMarkdown": secret_body,
+                    "selectionExcerpt": "UNSAVED_LIVE_MARKER_4040",
+                    "exercisePrompt": "指出 `avg([])` 的报错原因",
+                    "exerciseAnswer": "",
+                },
+            },
+        )
+        assert resp_with.status_code == 200, resp_with.text
+        done_with, _ = outcome(client, resp_with.json()["runId"])
+        assert done_with["status"] == "completed"
+        assert "边界走查" in done_with["text"]
+        assert "当前自测题卡" in done_with["text"]
+        sent_ctx = dispatched[-1]["author"]["context"]
+        assert sent_ctx["chapterTitle"] == "边界走查"
+        assert sent_ctx["markdownTruncated"] is True
+        assert len(sent_ctx["chapterMarkdown"]) <= 6000
+        assert "UNSAVED_LIVE_MARKER_4040" in sent_ctx["chapterMarkdown"]
+        assert sent_ctx["exercisePrompt"] == "指出 `avg([])` 的报错原因"
+
+        # 3. Opt-out (omitting context) sends zero draft content.
+        resp_without = client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "只问一个通用概念",
+                "history": [],
+            },
+        )
+        assert resp_without.status_code == 200, resp_without.text
+        done_without, _ = outcome(client, resp_without.json()["runId"])
+        assert done_without["status"] == "completed"
+        assert "context" not in dispatched[-1]["author"]
+        assert "已附带当前编辑" not in done_without["text"]
+
+        # 4. runs.jsonl never leaks draft context text.
+        raw_log = (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
+        assert "UNSAVED_LIVE_MARKER_4040" not in raw_log

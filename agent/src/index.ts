@@ -210,24 +210,52 @@ export type AuthorNodeMaterialPrompt = {
   intent: string;
 };
 
+export type AuthorChatContext = {
+  courseTitle: string;
+  courseObjective: string;
+  chapterOutline: string[];
+  chapterIndex: number;
+  chapterTitle: string;
+  chapterObjective: string;
+  chapterMarkdown: string;
+  markdownTruncated?: boolean;
+  selectionExcerpt?: string;
+  exercisePrompt?: string;
+  exerciseAnswer?: string;
+};
+
 export type AuthorPrompt =
-  | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
+  | { kind: "chat"; question: string; history: { question: string; answer: string }[]; context?: AuthorChatContext }
   | AuthorGraphExtractPrompt
   | AuthorChapterAssistPrompt
   | AuthorNodeMaterialPrompt;
 
 async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: Publish) {
   if (prompt.kind === "chat") {
+    const ctx = prompt.context;
+    const contextPrefix = ctx
+      ? (() => {
+          const title = ctx.chapterTitle.trim();
+          const mdLen = ctx.chapterMarkdown.trim().length;
+          const parts = [
+            `已附带当前编辑的第 ${ctx.chapterIndex} 章${title ? `「${title}」` : ""}`,
+            mdLen > 0 ? `正文 ${mdLen} 字${ctx.markdownTruncated ? "（已按预算裁剪）" : ""}` : "正文尚为空",
+          ];
+          if (ctx.selectionExcerpt?.trim()) parts.push(`选中片段 ${ctx.selectionExcerpt.trim().length} 字`);
+          if (ctx.exercisePrompt?.trim()) parts.push("当前自测题卡");
+          return `[离线演示模板] ${parts.join("，")}（未连接真实模型）。\n`;
+        })()
+      : null;
     const lines = prompt.history.length
       ? [
-          "[离线演示模板] 已收到你的追问（本轮仍为本地模板示例，未连接真实模型）。\n",
+          contextPrefix ?? "[离线演示模板] 已收到你的追问（本轮仍为本地模板示例，未连接真实模型）。\n",
           "建议把上一轮要点拆成“概念说明 + 对照示例”两段，方便学习者核对：\n    # 对照示例\n    print(\"你好\")\n",
           "点击「配置模型」接入 OpenAI / DeepSeek / Ollama 后即可按你的上下文改写措辞。",
         ]
       : [
-          "[离线演示模板] 当前未连接真实模型，以下为通用的编课结构参考：\n",
+          contextPrefix ?? "[离线演示模板] 当前未连接真实模型，以下为通用的编课结构参考：\n",
           "可以先从一个读者熟悉的场景切入，再给出一小段可观察到的结果或代码片段。\n",
-          "如需结合具体材料定制讲解，请点击「配置模型」切换至真实模型。",
+          "如需结合当前章节内容定制讲解或起草轻量 Markdown 题卡，请点击「配置模型」切换至真实模型。",
         ];
     for (const text of lines) {
       await delay(70, undefined, { signal });
