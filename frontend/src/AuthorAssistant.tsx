@@ -279,6 +279,15 @@ export function AuthorModeControl({
   </div>;
 }
 
+const MAX_CHAT_SELECTION_CHARS = 2000;
+const MAX_CHAT_EXERCISE_SUMMARY_CHARS = 2000;
+
+function sliceCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join("");
+}
+
 export function buildAuthorChatContext(
   doc: components["schemas"]["DraftDocument"],
   chapterIndex: number,
@@ -287,46 +296,53 @@ export function buildAuthorChatContext(
   const safeIdx = Math.max(0, Math.min(chapterIndex, doc.chapters.length - 1));
   const chapter = doc.chapters[safeIdx];
   return {
-    courseTitle: doc.title.trim().slice(0, 80),
-    courseObjective: doc.objective.trim().slice(0, 500),
+    courseTitle: sliceCodePoints(doc.title.trim(), 80),
+    courseObjective: sliceCodePoints(doc.objective.trim(), 500),
     chapterOutline: doc.chapters
-      .map((entry, idx) => (entry.title.trim() || `第 ${idx + 1} 章`).slice(0, 80))
+      .map((entry, idx) => sliceCodePoints(entry.title.trim() || `第 ${idx + 1} 章`, 80))
       .slice(0, 12),
     chapterIndex: safeIdx + 1,
-    chapterTitle: chapter.title.trim().slice(0, 80),
-    chapterObjective: chapter.objective.trim().slice(0, 200),
-    chapterMarkdown: chapter.markdown.slice(0, 16000),
-    selectionExcerpt: selectionExcerpt.trim().slice(0, 2000),
-    exercisePrompt: (chapter.exercise?.prompt ?? "").slice(0, 4000),
-    exerciseAnswer: (chapter.exercise?.answer ?? "").slice(0, 4000),
+    chapterTitle: sliceCodePoints(chapter.title.trim(), 80),
+    chapterObjective: sliceCodePoints(chapter.objective.trim(), 200),
+    chapterMarkdown: sliceCodePoints(chapter.markdown, 16000),
+    selectionExcerpt: sliceCodePoints(selectionExcerpt.trim(), MAX_CHAT_SELECTION_CHARS),
+    exercisePrompt: sliceCodePoints(chapter.exercise?.prompt ?? "", 4000),
+    exerciseAnswer: sliceCodePoints(chapter.exercise?.answer ?? "", 4000),
   };
 }
 
 export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, error, input, send, cancel, close,
-  mode, setMode, modeDisabled, config, realBlocked, onOpenSettings, chapterContext, chapterDirty = false }: {
+  mode, setMode, modeDisabled, config, realBlocked, onOpenSettings, chapterContext, chapterDirty = false,
+  rawSelection = "", defaultIncludeContext = true, onIncludeContextChange }: {
   turns: ChatEntry[]; prompt: string; setPrompt: (value: string) => void; answer: string; pending: boolean;
   error: string; input: RefObject<HTMLTextAreaElement | null>; send: (includeContext: boolean) => void; cancel: () => void; close: () => void;
   mode: AssistantMode; setMode: (next: AssistantMode) => void; modeDisabled: boolean;
   config: AuthorTutorConfig; realBlocked: boolean; onOpenSettings?: () => void;
-  chapterContext?: AuthorChatContext; chapterDirty?: boolean;
+  chapterContext?: AuthorChatContext; chapterDirty?: boolean; rawSelection?: string;
+  defaultIncludeContext?: boolean; onIncludeContextChange?: (next: boolean) => void;
 }) {
   const [copied, setCopied] = useState("");
-  const [includeContext, setIncludeContext] = useState(true);
+  const [includeContext, setIncludeContext] = useState(defaultIncludeContext);
   const logRef = useRef<HTMLDivElement>(null);
 
   const contextSummary = (() => {
     if (!chapterContext) return "";
     if (!includeContext) return "仅发送下方问题与本面板最近对话，不附带草稿内容。";
     const title = chapterContext.chapterTitle?.trim();
-    const mdLen = (chapterContext.chapterMarkdown ?? "").trim().length;
-    const selLen = (chapterContext.selectionExcerpt ?? "").trim().length;
-    const hasEx = Boolean((chapterContext.exercisePrompt ?? "").trim());
+    const mdLen = Array.from((chapterContext.chapterMarkdown ?? "").trim()).length;
+    const selLen = Array.from((chapterContext.selectionExcerpt ?? "").trim()).length;
+    const selTruncated = rawSelection.length > MAX_CHAT_SELECTION_CHARS
+      && Array.from(rawSelection.trim()).length > MAX_CHAT_SELECTION_CHARS;
+    const exPromptLen = Array.from((chapterContext.exercisePrompt ?? "").trim()).length;
+    const exAnswerLen = Array.from((chapterContext.exerciseAnswer ?? "").trim()).length;
+    const hasEx = exPromptLen > 0 || exAnswerLen > 0;
+    const exWillCrop = exPromptLen > MAX_CHAT_EXERCISE_SUMMARY_CHARS || exAnswerLen > MAX_CHAT_EXERCISE_SUMMARY_CHARS;
     const parts = [
       `第 ${chapterContext.chapterIndex ?? 1} 章${title ? ` · ${title}` : ""}`,
       mdLen > 0 ? `正文 ${mdLen} 字${mdLen > 6000 ? "（将裁剪至 6000 字）" : ""}` : "正文空",
     ];
-    if (selLen > 0) parts.push(`含选区 ${selLen} 字`);
-    if (hasEx) parts.push("含题卡");
+    if (selLen > 0) parts.push(`含选区 ${selLen} 字${selTruncated ? "（已截断）" : ""}`);
+    if (hasEx) parts.push(exWillCrop ? "含题卡（超 2000 字将裁剪）" : "含题卡");
     if (chapterDirty) parts.push("实时草稿");
     return parts.join(" · ");
   })();
@@ -396,7 +412,11 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
               type="checkbox"
               checked={includeContext}
               disabled={pending}
-              onChange={(event) => setIncludeContext(event.target.checked)}
+              onChange={(event) => {
+                const next = event.target.checked;
+                setIncludeContext(next);
+                onIncludeContextChange?.(next);
+              }}
             />
             <span>附带当前编辑章节</span>
           </label>

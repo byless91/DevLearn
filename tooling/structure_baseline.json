@@ -12,7 +12,7 @@
       "maxFunctionLines": 95
     },
     "backend/app/author.py": {
-      "maxLines": 910,
+      "maxLines": 899,
       "maxFunctionLines": 124
     },
     "backend/app/knowledge_notes.py": {

@@ -8629,7 +8629,7 @@ async function verifyP40(service) {
   await page.screenshot({ path: join(shots, "p40-author-preview-1440.png") });
   await button(questionSection, "编辑题卡").click();
 
-  // Author chat panel receives live unsaved chapter context by default and supports clean opt-out.
+  // Author chat panel receives live unsaved chapter context by default, tracks selection & answer-only cards, and preserves opt-out across trial.
   const chatRequests = [];
   const onChatReq = (req) => {
     if (req.method() === "POST" && /\/api\/author\/drafts\/[^/]+\/tasks$/.test(req.url())) {
@@ -8638,28 +8638,87 @@ async function verifyP40(service) {
     }
   };
   page.on("request", onChatReq);
+  const bodyInput = page.getByLabel("本章正文");
+  const selectBodyText = async (needle) => {
+    await bodyInput.focus();
+    await bodyInput.evaluate((el, target) => {
+      const idx = el.value.indexOf(target);
+      if (idx < 0) throw new Error(`missing target in chapter markdown: ${target}`);
+      el.setSelectionRange(idx, idx + target.length);
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, needle);
+    await page.locator(".author-selection-pill").getByText(`已选 ${needle.length} 字`).waitFor();
+  };
+  const selA = "检查空输入";
+  const selB = "除零异常。";
+  assert.equal(selA.length, 5);
+  assert.equal(selB.length, 5);
+  await selectBodyText(selA);
+
   await button(page, "问 Agent").click();
   const chatAside = page.getByRole("complementary", { name: "问 Agent" });
   const ctxToggle = chatAside.getByRole("checkbox", { name: "附带当前编辑章节" });
   assert.equal(await ctxToggle.isChecked(), true);
-  await chatAside.locator(".author-chat-context-meta").getByText(/第 1 章 · 空列表与边界走查.*含题卡.*实时草稿/).waitFor();
+  await chatAside.locator(".author-chat-context-meta").getByText(/第 1 章 · 空列表与边界走查.*含选区 5 字.*含题卡.*实时草稿/).waitFor();
   await chatAside.getByLabel("编课问题").fill("帮我草拟一道关于空列表边界的轻量思考题");
   await button(chatAside, "发送编课问题").click();
-  await chatAside.getByText(/已附带当前编辑的第 1 章「空列表与边界走查」.*当前自测题卡/).waitFor();
+  await chatAside.getByText(/已附带当前编辑的第 1 章「空列表与边界走查」.*选中片段 5 字.*当前自测题卡/).waitFor();
   await button(chatAside, "复制回答").waitFor();
   assert.equal(chatRequests.length, 1);
   assert.equal(chatRequests[0].context?.chapterTitle, "空列表与边界走查");
   assert.match(chatRequests[0].context?.chapterMarkdown ?? "", /处理集合聚合前必须先检查空输入/);
+  assert.equal(chatRequests[0].context?.selectionExcerpt, selA);
   assert.match(chatRequests[0].context?.exercisePrompt ?? "", /def avg\(xs\):/);
   await page.screenshot({ path: join(shots, "p40-author-chat-context-1440.png") });
 
-  await ctxToggle.uncheck();
-  await chatAside.locator(".author-chat-context-meta").getByText(/不附带草稿内容/).waitFor();
-  await chatAside.getByLabel("编课问题").fill("不附带草稿时只问一个通用概念");
+  // Same-length re-selection (5-char A -> 5-char B) must update sent selectionExcerpt.
+  await selectBodyText(selB);
+  await chatAside.locator(".author-chat-context-meta").getByText(/含选区 5 字/).waitFor();
+  await chatAside.getByLabel("编课问题").fill("换选另一处等长片段再核对");
   await button(chatAside, "发送编课问题").click();
   await chatAside.locator(".author-chat-turn").nth(1).waitFor();
   assert.equal(chatRequests.length, 2);
-  assert.equal(chatRequests[1].context, undefined);
+  assert.equal(chatRequests[1].context?.selectionExcerpt, selB);
+
+  // Answer-only exercise card (blank prompt) must still disclose 含题卡 & 当前自测题卡 with paragraph separation.
+  await questionSection.getByLabel(/题目（Markdown）/).fill("");
+  await questionSection.getByLabel(/参考答案或判分要点/).fill("先判空再计算平均值，避免 ZeroDivisionError。");
+  await chatAside.locator(".author-chat-context-meta").getByText(/含题卡/).waitFor();
+  await chatAside.getByLabel("编课问题").fill("仅填参考答案时帮我反推题干");
+  await button(chatAside, "发送编课问题").click();
+  const answerOnlyTurn = chatAside.locator(".author-chat-turn").nth(2);
+  await answerOnlyTurn.waitFor();
+  await answerOnlyTurn.getByText(/当前自测题卡/).waitFor();
+  assert.ok((await answerOnlyTurn.locator(".author-answer p").count()) >= 2);
+  assert.equal(chatRequests.length, 3);
+  assert.equal(chatRequests[2].context?.exercisePrompt, "");
+  assert.match(chatRequests[2].context?.exerciseAnswer ?? "", /ZeroDivisionError/);
+
+  // Restore open-ended card (prompt filled, answer blank) for downstream publish/learning assertions.
+  await questionSection.getByLabel(/题目（Markdown）/).fill(promptText);
+  await questionSection.getByLabel(/参考答案或判分要点/).fill("");
+
+  // Uncheck privacy toggle, enter trial -> return to edit: toggle remains unchecked, ghost selection cleared, context === undefined.
+  await selectBodyText(selA);
+  await ctxToggle.uncheck();
+  await chatAside.locator(".author-chat-context-meta").getByText(/不附带草稿内容/).waitFor();
+  await button(page, "试学本章").click();
+  await page.locator(".author-trial").waitFor();
+  assert.equal(await page.locator(".author-chat").count(), 0);
+  await button(page, "返回编辑").click();
+  await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  assert.equal(await page.locator(".author-selection-pill").count(), 0);
+  await button(page, "问 Agent").click();
+  assert.equal(await ctxToggle.isChecked(), false);
+  await chatAside.locator(".author-chat-context-meta").getByText(/不附带草稿内容/).waitFor();
+  await chatAside.getByLabel("编课问题").fill("不附带草稿时只问一个通用概念");
+  await button(chatAside, "发送编课问题").click();
+  await chatAside.locator(".author-chat-turn").nth(3).waitFor();
+  assert.equal(chatRequests.length, 4);
+  assert.equal(chatRequests[3].context, undefined);
+  await ctxToggle.check();
+  const metaAfterRecheck = await chatAside.locator(".author-chat-context-meta").textContent();
+  assert.doesNotMatch(metaAfterRecheck ?? "", /含选区/);
   page.off("request", onChatReq);
   await button(chatAside, "返回正文").click();
 
@@ -8765,7 +8824,7 @@ async function verifyP40(service) {
     await rm(tmpZipDir, { recursive: true, force: true });
   }
 
-  // 6. Native 125% zoom & zero horizontal overflow check on lightweight Markdown card.
+  // 6. Native 125% zoom & zero horizontal overflow check on lightweight Markdown card and author chat panel.
   const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
   try {
     await zoomCtx.addCookies(await page.context().cookies());
@@ -8775,6 +8834,45 @@ async function verifyP40(service) {
     await zPage.locator(".self-test-prompt pre code").getByText(/def safe_sum\(nums\):/).waitFor();
     assert.ok(await zPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await zPage.screenshot({ path: join(shots, "p40-learner-125pct.png") });
+
+    // Open author editor & "问 Agent" under 125% zoom; verify context toggle and send button remain visible, clickable & unclipped.
+    await zPage.goto(service.base + "/#/zone/agent-development");
+    await button(zPage, "课程与内容").click();
+    const zDraftRow = (await openContentTask(zPage, "编课草稿")).locator(".course-row").filter({ hasText: "P40 轻量题卡实战课" });
+    await button(zDraftRow, "继续编课").click();
+    await zPage.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+    await button(zPage, "问 Agent").click();
+    const zChat = zPage.getByRole("complementary", { name: "问 Agent" });
+    const zToggle = zChat.getByRole("checkbox", { name: "附带当前编辑章节" });
+    const zInput = zChat.getByLabel("编课问题");
+    const zSend = button(zChat, "发送编课问题");
+    await zToggle.waitFor();
+    assert.ok(await zToggle.isVisible());
+    assert.ok(await zSend.isVisible());
+    // Stress textarea height resize against max-height: 180px protection.
+    await zInput.evaluate((el) => { el.style.height = "320px"; });
+    const zMetrics = await zPage.evaluate(() => {
+      const aside = document.querySelector(".author-chat");
+      const toggle = aside?.querySelector(".author-chat-context-toggle input")?.getBoundingClientRect();
+      const textarea = aside?.querySelector(".author-chat-composer textarea")?.getBoundingClientRect();
+      const send = Array.from(aside?.querySelectorAll("button") ?? []).find((b) => b.textContent?.includes("发送编课问题"))?.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        innerWidth,
+        innerHeight,
+        textareaHeight: textarea?.height ?? 0,
+        toggleInView: Boolean(toggle && toggle.top >= 0 && toggle.left >= 0 && toggle.bottom <= innerHeight && toggle.right <= innerWidth),
+        sendInView: Boolean(send && send.top >= 0 && send.left >= 0 && send.bottom <= innerHeight && send.right <= innerWidth),
+      };
+    });
+    assert.equal(zMetrics.overflow, false, JSON.stringify(zMetrics));
+    assert.ok(zMetrics.textareaHeight <= 181, `expected textarea clamped to <= 180px, got ${JSON.stringify(zMetrics)}`);
+    assert.equal(zMetrics.toggleInView, true, JSON.stringify(zMetrics));
+    assert.equal(zMetrics.sendInView, true, JSON.stringify(zMetrics));
+    await zInput.fill("125% 缩放下验证发送按钮可点击");
+    await zSend.click();
+    await zChat.locator(".author-chat-turn").first().waitFor();
+    await zPage.screenshot({ path: join(shots, "p40-author-chat-125pct.png") });
   } finally {
     await zoomCtx.close();
   }

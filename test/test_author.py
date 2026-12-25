@@ -980,3 +980,127 @@ def test_p40_author_chat_live_chapter_context_crop_opt_out_and_redaction(tmp_pat
         # 4. runs.jsonl never leaks draft context text.
         raw_log = (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
         assert "UNSAVED_LIVE_MARKER_4040" not in raw_log
+
+
+def test_p40_r2_author_chat_validation_crop_markers_and_no_circular_import(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # 1. Fresh subprocess imports of author/context succeed without circular import errors.
+    repo_root = Path(__file__).resolve().parents[1]
+    for module_name, extra_path in (
+        ("backend.app.author", str(repo_root)),
+        ("backend.app.context", str(repo_root)),
+        ("app.author", str(repo_root / "backend")),
+        ("app.context", str(repo_root / "backend")),
+    ):
+        env = {**os.environ, "PYTHONPATH": extra_path}
+        proc = subprocess.run(
+            [sys.executable, "-c", f"import {module_name}"],
+            cwd=str(repo_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Importing {module_name} failed: {proc.stderr}"
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        created = client.post(DRAFTS, json={}).json()
+        draft_id = created["id"]
+        tasks = f"{DRAFTS}/{draft_id}/tasks"
+
+        # 2. Validation rejections: markdown > 16000, chapterIndex 0 / 13, chapterOutline > 12 items.
+        invalid_contexts = [
+            {"chapterMarkdown": "字" * 16001},
+            {"chapterIndex": 0},
+            {"chapterIndex": 13},
+            {"chapterOutline": [f"第 {i} 章" for i in range(1, 14)]},
+        ]
+        for bad_ctx in invalid_contexts:
+            resp = client.post(
+                tasks,
+                json={"kind": "chat", "mode": "simulated", "question": "校验边界", "history": [], "context": bad_ctx},
+            )
+            assert resp.status_code == 422, f"Expected 422 for {bad_ctx!r}, got {resp.status_code}: {resp.text}"
+
+        manager = app.state.manager
+        original_send = manager.worker.send
+        dispatched: list[dict] = []
+
+        async def spy_send(kind, **extra):
+            if kind == "start":
+                dispatched.append(extra)
+            return await original_send(kind, **extra)
+
+        monkeypatch.setattr(manager.worker, "send", spy_send)
+
+        # 3. Explicit context: null is accepted and omits context when dispatching to worker.
+        resp_null = client.post(
+            tasks,
+            json={"kind": "chat", "mode": "simulated", "question": "显式传空上下文", "history": [], "context": None},
+        )
+        assert resp_null.status_code == 200, resp_null.text
+        done_null, _ = outcome(client, resp_null.json()["runId"])
+        assert done_null["status"] == "completed"
+        assert "context" not in dispatched[-1]["author"]
+        assert "已附带当前编辑" not in done_null["text"]
+
+        # 4. Exercise prompt/answer > 2000 chars are cropped with generic "内容较长" marker, while markdown keeps "正文较长".
+        long_prompt = "题目细节。" * 600
+        long_answer = "判分要点。" * 600
+        long_markdown = "章节正文。" * 1500
+        resp_crop = client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "裁剪长题卡与正文",
+                "history": [],
+                "context": {
+                    "chapterIndex": 1,
+                    "chapterTitle": "长内容章",
+                    "chapterMarkdown": long_markdown,
+                    "exercisePrompt": long_prompt,
+                    "exerciseAnswer": long_answer,
+                },
+            },
+        )
+        assert resp_crop.status_code == 200, resp_crop.text
+        done_crop, _ = outcome(client, resp_crop.json()["runId"])
+        assert done_crop["status"] == "completed"
+        sent_ctx = dispatched[-1]["author"]["context"]
+        assert sent_ctx["markdownTruncated"] is True
+        assert len(sent_ctx["chapterMarkdown"]) <= 6000
+        assert sent_ctx["chapterMarkdown"].endswith("...（正文较长，已按上限裁剪）")
+        assert len(sent_ctx["exercisePrompt"]) <= 2000
+        assert sent_ctx["exercisePrompt"].endswith("...（内容较长，已按上限裁剪）")
+        assert len(sent_ctx["exerciseAnswer"]) <= 2000
+        assert sent_ctx["exerciseAnswer"].endswith("...（内容较长，已按上限裁剪）")
+
+        # 5. Answer-only exercise card (blank prompt) still discloses 当前自测题卡 and separates prefix with blank line.
+        resp_answer_only = client.post(
+            tasks,
+            json={
+                "kind": "chat",
+                "mode": "simulated",
+                "question": "只有参考答案时也应披露题卡",
+                "history": [],
+                "context": {
+                    "chapterIndex": 1,
+                    "chapterTitle": "仅答案章",
+                    "chapterMarkdown": "简短正文。",
+                    "exercisePrompt": "",
+                    "exerciseAnswer": "先判空再计算。",
+                },
+            },
+        )
+        assert resp_answer_only.status_code == 200, resp_answer_only.text
+        done_answer_only, _ = outcome(client, resp_answer_only.json()["runId"])
+        assert done_answer_only["status"] == "completed"
+        assert "当前自测题卡" in done_answer_only["text"]
+        assert "（未连接真实模型）。\n\n" in done_answer_only["text"]

@@ -54,11 +54,15 @@ def truncate_utf8(text: str, max_bytes: int) -> str:
     return encoded[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def crop_markdown(text: str, max_chars: int = MAX_LESSON_CONTEXT_CHARS) -> tuple[str, bool]:
+def crop_markdown(
+    text: str,
+    max_chars: int = MAX_LESSON_CONTEXT_CHARS,
+    *,
+    marker: str = _LESSON_TRUNCATION_MARKER,
+) -> tuple[str, bool]:
     cleaned = text.strip()
     if len(cleaned) <= max_chars:
         return cleaned, False
-    marker = _LESSON_TRUNCATION_MARKER
     if max_chars <= len(marker) + 16:
         return cleaned[: max(0, max_chars)], True
     budget = max_chars - len(marker)

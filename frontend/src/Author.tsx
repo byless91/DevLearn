@@ -80,11 +80,12 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
   const [chapterAiOpen, setChapterAiOpen] = useState(false);
   const [exercisePreview, setExercisePreview] = useState(false);
   const [materialExpanded, setMaterialExpanded] = useState(() => Boolean(initial.document.material.trim()));
-  const [selectionLen, setSelectionLen] = useState(0);
+  const [selectionRange, setSelectionRange] = useState<[number, number] | null>(null);
   const [confirmDeleteChapter, setConfirmDeleteChapter] = useState(false);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
   const chatInput = useRef<HTMLTextAreaElement>(null);
   const chatPanel = useRef<HTMLDivElement>(null);
+  const chatIncludeContext = useRef(true);
   const askButton = useRef<HTMLButtonElement>(null);
   const restoreCaret = useRef(false);
   const outline = useRef<HTMLOListElement>(null);
@@ -259,9 +260,9 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
   }
 
   function select(id: string) {
+    clearSelection();
     setActive(id);
     setPicking(undefined);
-    setSelectionLen(0);
     setConfirmDeleteChapter(false);
     setExercisePreview(false);
     setShowOutline(false);
@@ -293,9 +294,9 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
     const remaining = document.chapters.filter((entry) => entry.id !== id);
     const nextActive = remaining[Math.min(pos, remaining.length - 1)].id;
     patch({ chapters: remaining });
+    clearSelection(id);
     setActive(nextActive);
     setPicking(undefined);
-    setSelectionLen(0);
     setConfirmDeleteChapter(false);
     setNotice("已删除章节，保存草稿后生效。");
   }
@@ -315,11 +316,16 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
     }
   }
 
+  function clearSelection(removeId?: string) {
+    if (removeId) delete carets.current[removeId];
+    const prev = carets.current[active];
+    if (prev && prev[1] > prev[0]) carets.current[active] = [prev[1], prev[1]];
+    setSelectionRange(null);
+  }
   function trackSelection(element: HTMLTextAreaElement) {
-    const start = element.selectionStart;
-    const end = element.selectionEnd;
+    const { selectionStart: start, selectionEnd: end } = element;
     carets.current[active] = [start, end];
-    setSelectionLen(Math.max(0, end - start));
+    setSelectionRange((prev) => (end > start ? (prev && prev[0] === start && prev[1] === end ? prev : [start, end]) : null));
   }
 
   function insertMarkdown(snippet: string) {
@@ -334,7 +340,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
     edit({ markdown: next });
     const caret = start + snippet.length;
     carets.current[active] = [caret, caret];
-    setSelectionLen(0);
+    setSelectionRange(null);
     requestAnimationFrame(() => {
       materialInput.current?.focus({ preventScroll: true });
       materialInput.current?.setSelectionRange(caret, caret);
@@ -404,10 +410,8 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
 
   const issueText = (cause: unknown) => cause instanceof Error ? cause.message : "暂时不可用，请重试。";
 
-  const selectionRange = selectionLen > 0 ? carets.current[active] : undefined;
-  const chatSelection = selectionRange && selectionRange[1] > selectionRange[0]
-    ? chapter.markdown.slice(selectionRange[0], selectionRange[1])
-    : "";
+  const selectionLen = selectionRange ? Math.max(0, selectionRange[1] - selectionRange[0]) : 0;
+  const chatSelection = selectionRange ? chapter.markdown.slice(selectionRange[0], selectionRange[1]) : "";
   const liveChatContext = buildAuthorChatContext(document, index, chatSelection);
 
   async function chat(includeContext: boolean) {
@@ -515,6 +519,7 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
       setConfirmDeleteChapter(false);
       setConfirmDeleteDraft(false);
       setPicking(undefined);
+      clearSelection();
       if (chapterPane.current) chapterPane.current.scrollTop = 0;
       window.scrollTo(0, 0);
     }
@@ -901,13 +906,8 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
           <textarea aria-label="本章正文" ref={(element) => { materialInput.current = element; field(active, "markdown")(element); }}
             className="author-material" rows={10} maxLength={16000} value={chapter.markdown} placeholder="输入本章阅读材料（支持 Markdown），选中片段可供 AI 补目标与关联"
             disabled={busy}
-            onSelect={(event) => trackSelection(event.currentTarget)}
-            onMouseUp={(event) => trackSelection(event.currentTarget)}
-            onKeyUp={(event) => trackSelection(event.currentTarget)}
-            onChange={(event) => {
-              edit({ markdown: event.target.value });
-              setSelectionLen(Math.max(0, event.currentTarget.selectionEnd - event.currentTarget.selectionStart));
-            }} />
+            onSelect={(e) => trackSelection(e.currentTarget)} onMouseUp={(e) => trackSelection(e.currentTarget)} onKeyUp={(e) => trackSelection(e.currentTarget)}
+            onChange={(e) => { edit({ markdown: e.target.value }); trackSelection(e.currentTarget); }} />
         </div>
         <fieldset disabled={busy}>
           <section aria-label="编辑本章自测" className="author-question">
@@ -1105,9 +1105,9 @@ export function Author({ guard, requestLeave, initial, packs, close, learn, onEx
       {!trial && <AuthorChatPanel turns={chatTurns} prompt={chatPrompt} setPrompt={setChatPrompt} answer={chatPartial}
         pending={assistant.pending === "chat"} error={chatError} input={chatInput} send={(includeContext) => void chat(includeContext)}
         cancel={() => void assistant.cancel().catch((cause) => setChatError(issueText(cause)))} close={() => toggleChat(false, true)}
-        mode={assistantMode} setMode={chooseAssistantMode} modeDisabled={Boolean(assistant.pending)}
-        config={tutorConfig} realBlocked={realBlocked} onOpenSettings={onOpenSettings}
-        chapterContext={liveChatContext} chapterDirty={dirty} />}
+        mode={assistantMode} setMode={chooseAssistantMode} modeDisabled={Boolean(assistant.pending)} config={tutorConfig}
+        realBlocked={realBlocked} onOpenSettings={onOpenSettings} chapterContext={liveChatContext} chapterDirty={dirty} rawSelection={chatSelection}
+        defaultIncludeContext={chatIncludeContext.current} onIncludeContextChange={(next) => { chatIncludeContext.current = next; }} />}
       </div>
     </div>
   </main>;

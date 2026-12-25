@@ -241,9 +241,9 @@ async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: P
             `已附带当前编辑的第 ${ctx.chapterIndex} 章${title ? `「${title}」` : ""}`,
             mdLen > 0 ? `正文 ${mdLen} 字${ctx.markdownTruncated ? "（已按预算裁剪）" : ""}` : "正文尚为空",
           ];
-          if (ctx.selectionExcerpt?.trim()) parts.push(`选中片段 ${ctx.selectionExcerpt.trim().length} 字`);
-          if (ctx.exercisePrompt?.trim()) parts.push("当前自测题卡");
-          return `[离线演示模板] ${parts.join("，")}（未连接真实模型）。\n`;
+          if (ctx.selectionExcerpt?.trim()) parts.push(`选中片段 ${Array.from(ctx.selectionExcerpt.trim()).length} 字`);
+          if (ctx.exercisePrompt?.trim() || ctx.exerciseAnswer?.trim()) parts.push("当前自测题卡");
+          return `[离线演示模板] ${parts.join("，")}（未连接真实模型）。\n\n`;
         })()
       : null;
     const lines = prompt.history.length

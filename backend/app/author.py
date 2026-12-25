@@ -202,29 +202,18 @@ class AuthorChat(AuthorModel):
     context: AuthorChatContext | None = None
 
 
-def _crop_chat_text(text: str, max_chars: int) -> tuple[str, bool]:
-    cleaned = text.strip()
-    if len(cleaned) <= max_chars:
-        return cleaned, False
-    marker = "\n\n...（正文较长，已按上限裁剪）"
-    budget = max(0, max_chars - len(marker))
-    candidate = cleaned[:budget]
-    for sep in ("\n\n", "\n"):
-        cut = candidate.rfind(sep)
-        if cut >= int(budget * 0.6):
-            candidate = candidate[:cut]
-            break
-    return candidate.rstrip() + marker, True
-
-
 def prepare_chat_payload(body: AuthorChat) -> dict[str, Any]:
     payload = body.model_dump(exclude={"mode", "context"})
     if body.context is None:
         return payload
+    # Function-local import avoids author -> context -> knowledge_notes -> author cycle.
+    from .context import crop_markdown
+
     ctx = body.context
-    md, truncated = _crop_chat_text(ctx.chapterMarkdown, MAX_CHAT_MARKDOWN_CHARS)
-    ex_prompt, _ = _crop_chat_text(ctx.exercisePrompt, MAX_CHAT_EXERCISE_CHARS)
-    ex_answer, _ = _crop_chat_text(ctx.exerciseAnswer, MAX_CHAT_EXERCISE_CHARS)
+    exercise_marker = "\n\n...（内容较长，已按上限裁剪）"
+    md, truncated = crop_markdown(ctx.chapterMarkdown, MAX_CHAT_MARKDOWN_CHARS)
+    ex_prompt, _ = crop_markdown(ctx.exercisePrompt, MAX_CHAT_EXERCISE_CHARS, marker=exercise_marker)
+    ex_answer, _ = crop_markdown(ctx.exerciseAnswer, MAX_CHAT_EXERCISE_CHARS, marker=exercise_marker)
     prepared: dict[str, Any] = {
         "courseTitle": ctx.courseTitle.strip(),
         "courseObjective": ctx.courseObjective.strip(),

@@ -727,3 +727,83 @@ test("P40-R1: author chat forwards live chapter context into model prompt and ke
   assert.doesNotMatch(serialized2, /未保存的实时草稿正文/);
   assert.doesNotMatch(serialized2, /"context":/);
 });
+
+test("P40-R2: offline author chat echoes exercise card when only exerciseAnswer is filled and separates prefix with blank line", async () => {
+  const { spawn } = await import("node:child_process");
+  const { createInterface } = await import("node:readline");
+  const { fileURLToPath } = await import("node:url");
+  const workerEntry = fileURLToPath(new URL("../agent/dist/index.js", import.meta.url));
+  const child = spawn(process.execPath, [workerEntry], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, PI_OFFLINE: "1" },
+  });
+  const rl = createInterface({ input: child.stdout });
+  const frames = [];
+  const exitPromise = new Promise((resolve) => child.once("exit", resolve));
+
+  try {
+    let started = false;
+    for await (const line of rl) {
+      const frame = JSON.parse(line);
+      if (!started) {
+        assert.equal(frame.type, "ready");
+        started = true;
+        child.stdin.write(
+          JSON.stringify({
+            v: 1,
+            type: "start",
+            runId: "run-p40r2-answer-only",
+            requestId: "req-p40r2-answer-only",
+            mode: "simulated",
+            context: {
+              project: "draft-1",
+              workspace: "practice-a",
+              step: "chat",
+              objective: "",
+              file: "",
+              selection: "",
+              version: 1,
+            },
+            question: "",
+            exercise: false,
+            author: {
+              kind: "chat",
+              question: "根据我的参考答案草拟一道题干",
+              history: [],
+              context: {
+                courseTitle: "边界测试入门",
+                courseObjective: "",
+                chapterOutline: ["空列表走查"],
+                chapterIndex: 1,
+                chapterTitle: "空列表走查",
+                chapterObjective: "",
+                chapterMarkdown: "处理空列表前先校验长度。",
+                markdownTruncated: false,
+                selectionExcerpt: "",
+                exercisePrompt: "",
+                exerciseAnswer: "先判断 len(xs) == 0，避免 ZeroDivisionError。",
+              },
+            },
+          }) + "\n",
+        );
+        continue;
+      }
+      frames.push(frame);
+      if (frame.type === "completed" || frame.type === "failed" || frame.type === "cancelled") {
+        child.stdin.end(JSON.stringify({ v: 1, type: "shutdown", requestId: "req-p40r2-stop" }) + "\n");
+        break;
+      }
+    }
+    const exitCode = await exitPromise;
+    assert.equal(exitCode, 0);
+  } finally {
+    rl.close();
+    if (!child.killed && child.exitCode === null) child.kill();
+  }
+
+  const deltas = frames.filter((frame) => frame.type === "delta").map((frame) => frame.payload.text);
+  assert.ok(deltas.length >= 2, `expected multi-chunk offline reply, got ${deltas.length}`);
+  assert.match(deltas[0], /当前自测题卡/);
+  assert.ok(deltas[0].endsWith("\n\n"), `expected prefix to end with blank line, got: ${JSON.stringify(deltas[0])}`);
+  assert.equal(frames.at(-1)?.type, "completed");
+});

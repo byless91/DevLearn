@@ -249,4 +249,22 @@ A1、B1–B4、C1、D1 全部可观察验收条件均已独立验证通过，未
   - 后端全量离线 `pytest`（`--ignore=test/test_launcher.py`）**158 passed, 2 skipped**（含新增 `test_p40_author_chat_live_chapter_context_crop_opt_out_and_redaction`：实时上下文、6000 字裁剪、`\0`/多余字段 422 拒绝、取消附带隔离、`runs.jsonl` 零泄露）；
   - 严格串行 Edge 回归：`node test/author_browser.mjs frontend/dist --p40` 与 `--p38` 全通过，并人工复核新截图 `test-results/p40-visual/p40-author-chat-context-1440.png`（实时未保存草稿识别、题卡感知、取消勾选隔离与排版正常）；
   - 全仓 Markdown 断链检查与暂存隐私扫描均 0 命中。
-- **复验结论**：P40（含 P40-R1 补充修订）保持 **`已复验待用户签核`**，建议签核。
+- **复验结论**：经独立只读复查发现若干边界细节后，已转入下方 §9 P40-R2 定点修补并完成全量复验。
+
+---
+
+## 9. P40-R2 独立只读复查与定点修补（2026-12-25）
+
+- **背景与分工**：应用户要求，由独立只读复核子代理对 `8d40979` 全量 15 个文件逐行审计，识别出 3 项中级缺陷（选区状态同步/等长换选/试学幽灵选区、试学往返重置 opt-out 开关、仅填参考答案时未披露题卡）及 3 项轻量细节与测试盲区。经用户批准后，全部编码与自测严格派发给长期专属执行子代理（`devlearn-longterm-executor`）实施，主会话负责方案裁决与独立复验。
+- **改动摘要**（10 个代码/测试/基线文件，零新表、零新路由、零新文件）：
+  - **正文选区与隐私开关修复**（[frontend/src/Author.tsx](../frontend/src/Author.tsx)）：将 `selectionLen` 替换为 `selectionRange: [number, number] | null`（`useState` 仍严格保持 37），`trackSelection` 与正文 `onChange` 同步维护 `carets` 与选区范围，切章/删章/插片段/进试学统一清理旧选区；保留 `{!trial && <AuthorChatPanel ... />}` 以守住「试学模式不挂载私有编课 DOM」既有隐私不变量（兼容 `--visual` 断言），并通过 `chatIncludeContext` ref 跨试学往返保留用户 opt-out 开关。
+  - **题卡透明披露、码点截断与 125% 缩放保护**（[frontend/src/AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[agent/src/index.ts](../agent/src/index.ts)、[frontend/src/author.css](../frontend/src/author.css)）：`hasEx` 与离线回显均改为检查 `exercisePrompt || exerciseAnswer`；选区改为按 Unicode 码点安全切片防 emoji 劈裂 500，并在摘要提示选区/题卡超限裁剪；离线回显前缀末尾改为 `\n\n` 独立成段；`.author-chat-composer textarea` 增加 `max-height: 180px` 防 125% 缩放遮挡发送按钮。
+  - **去重复用与基线收紧**（[backend/app/context.py](../backend/app/context.py)、[backend/app/author.py](../backend/app/author.py)、[tooling/structure_baseline.json](../tooling/structure_baseline.json)）：`crop_markdown` 新增可选 `marker` 关键字参数；删除 `author.py` 重复的 `_crop_chat_text`，改在 `prepare_chat_payload` 局部导入 `crop_markdown`（避开循环导入，题卡改用「内容较长」裁剪文案），同步将 `backend/app/author.py` 结构基线由 `910` 收紧至 **`899`**。
+  - **回归补齐**（[test/test_author.py](../test/test_author.py)、[test/author-session.test.mjs](../test/author-session.test.mjs)、[test/author_browser.mjs](../test/author_browser.mjs)）：补全独立导入防循环、`context: null`、越界 422、超长题卡裁剪文案、仅填答案回显、等长换选区、试学往返保 opt-out + 清幽灵选区及 125% 缩放布局断言。
+- **主会话独立复验结果（100% 离线）**：
+  - `ruff check`、`pnpm.cmd run lint`、`scripts/check_structure.py`、`pnpm.cmd build`、`export_api.py` + `openapi-typescript --check` 全通过（0 错误、0 漂移）；
+  - `node test/eval/run_eval.mjs` **16/16 PASS**；全仓 9 个 `node --test` **70/70 PASS**；
+  - 后端全量离线 `pytest`（`--ignore=test/test_launcher.py`）**159 passed, 2 skipped**；
+  - 严格串行 Edge 回归：`--p40`、`--visual`、`--p38` **全部通过**，并独立复核最新截图 `test-results/p40-visual/p40-author-chat-context-1440.png` 与 `p40-author-chat-125pct.png`；
+  - 全仓 Markdown 断链检查与暂存隐私扫描均 0 命中。
+- **最终验收建议**：P40（含 P40-R1、P40-R2 全部修订）维持 **`已复验待用户签核`**，已满足全部质量与护栏要求，建议签核。

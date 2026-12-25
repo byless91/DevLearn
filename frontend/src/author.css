@@ -705,7 +705,7 @@
   overflow-wrap: anywhere;
 }
 .author-chat-composer textarea {
-  min-height: 76px; width: 100%; padding: 9px 10px;
+  min-height: 76px; max-height: 180px; width: 100%; padding: 9px 10px;
   border-width: 1px; border-radius: var(--radius-control);
   font-size: var(--fs-sm); font-weight: var(--fw-regular);
 }
