@@ -231,18 +231,12 @@ def apply_dynamic_context_budget(
     lesson_context: dict | None,
     node_context: dict | None,
     graph_context: dict | None,
+    personal_knowledge_context: str | None = None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
 ) -> tuple[
-    list[dict] | None,
-    str | None,
-    str | None,
-    str | None,
-    dict | None,
-    dict | None,
-    dict | None,
-    dict | None,
-    dict | None,
+    list[dict] | None, str | None, str | None, str | None, dict | None,
+    dict | None, dict | None, dict | None, str | None, dict | None,
 ]:
     remaining = max(0, max_chars)
 
@@ -312,19 +306,23 @@ def apply_dynamic_context_budget(
             serialized = json.dumps(graph_context, ensure_ascii=False)
         remaining = max(0, remaining - len(serialized))
 
+    if personal_knowledge_context:
+        cleaned_pk = personal_knowledge_context.strip()
+        if cleaned_pk:
+            if len(cleaned_pk) > remaining:
+                cleaned_pk = trim_text_to_budget(cleaned_pk, remaining) if remaining >= 48 else None
+            personal_knowledge_context = cleaned_pk
+            if personal_knowledge_context:
+                remaining -= len(personal_knowledge_context)
+        else:
+            personal_knowledge_context = None
+
     if project_context:
         project_context = _trim_project_context(project_context, remaining)
 
     return (
-        referenced_context,
-        learner_context,
-        code_context,
-        test_summary,
-        exercise_context,
-        lesson_context,
-        node_context,
-        graph_context,
-        project_context,
+        referenced_context, learner_context, code_context, test_summary, exercise_context,
+        lesson_context, node_context, graph_context, personal_knowledge_context, project_context,
     )
 
 

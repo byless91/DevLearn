@@ -456,11 +456,9 @@ def extract_json_object(text: str) -> str:
 
 
 def parse_ai_json_response(
-    text: str,
-    *,
-    allowed_keys: set[str],
-    invalid_kind_message: str,
-) -> tuple[dict[str, Any], Literal["suggestion", "insufficient"], str]:
+    text: str, *, allowed_keys: set[str], invalid_kind_message: str,
+    valid_kinds: tuple[str, ...] = ("suggestion", "insufficient"), message_key: str = "feedback",
+) -> tuple[dict[str, Any], str, str]:
     raw = extract_json_object(text)
     try:
         parsed = json.loads(raw)
@@ -471,9 +469,9 @@ def parse_ai_json_response(
     if set(parsed.keys()) - allowed_keys:
         raise ValueError("模型输出包含未预期字段")
     kind = parsed.get("kind")
-    if kind not in ("suggestion", "insufficient"):
+    if kind not in valid_kinds:
         raise ValueError(invalid_kind_message)
-    raw_feedback = parsed.get("feedback")
+    raw_feedback = parsed.get(message_key)
     if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
         raise ValueError("缺少有效反馈说明")
     feedback = raw_feedback.strip()

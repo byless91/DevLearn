@@ -3,6 +3,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { AuthorPersonalWikiPrompt } from "./memory-prompts.js";
+
+export type { AuthorPersonalWikiPrompt };
 
 // Never forward a request (including authorization) to a provider-selected redirect.
 const workerFetch = globalThis.fetch;
@@ -172,6 +175,9 @@ export interface Start {
   author?: AuthorPrompt;
   referencedContext?: ReferencedContextItem[];
   learnerContext?: string;
+  personalKnowledgeContext?: string;
+  personalKnowledgeHitCount?: number;
+  compactOnly?: boolean;
   projectContext?: ProjectContext;
   lessonContext?: LessonContext;
   nodeContext?: NodeContext;
@@ -228,7 +234,8 @@ export type AuthorPrompt =
   | { kind: "chat"; question: string; history: { question: string; answer: string }[]; context?: AuthorChatContext }
   | AuthorGraphExtractPrompt
   | AuthorChapterAssistPrompt
-  | AuthorNodeMaterialPrompt;
+  | AuthorNodeMaterialPrompt
+  | AuthorPersonalWikiPrompt;
 
 async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: Publish) {
   if (prompt.kind === "chat") {
@@ -273,6 +280,10 @@ async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: P
     const { simulateNodeMaterial } = await import("./session.js");
     await delay(120, undefined, { signal });
     await emit("delta", { text: JSON.stringify(simulateNodeMaterial(prompt)) });
+  } else if (prompt.kind === "personal_wiki") {
+    const { simulatePersonalWiki } = await import("./memory-prompts.js");
+    await delay(120, undefined, { signal });
+    await emit("delta", { text: JSON.stringify(simulatePersonalWiki()) });
   }
 }
 export type Publish = (
@@ -308,21 +319,18 @@ async function execute(cmd: Start, signal: AbortSignal) {
       await emit("completed");
       return;
     }
+    if (cmd.compactOnly) {
+      if (cmd.mode !== "real") throw new Error("tool_policy");
+      const { compactTeachingSession } = await import("./session.js");
+      await compactTeachingSession(cmd, signal, emit);
+      await emit("completed");
+      return;
+    }
     if (cmd.selfCheckContext) {
       if (
-        cmd.exercise
-        || cmd.context.disk
-        || cmd.context.relation
-        || cmd.graphContext
-        || !cmd.nodeContext
-        || cmd.projectContext
-        || cmd.referencedContext?.length
-        || cmd.learnerContext
-        || cmd.lessonContext
-        || cmd.codeContext
-        || cmd.testSummary
-        || cmd.exerciseContext
-        || cmd.context.selection?.trim()
+        cmd.exercise || cmd.context.disk || cmd.context.relation || cmd.graphContext || !cmd.nodeContext
+        || cmd.projectContext || cmd.referencedContext?.length || cmd.learnerContext || cmd.personalKnowledgeContext
+        || cmd.lessonContext || cmd.codeContext || cmd.testSummary || cmd.exerciseContext || cmd.context.selection?.trim()
       ) {
         throw new Error("tool_policy");
       }
@@ -405,6 +413,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
           teachingStyle: cmd.teachingStyle,
           skillVersion: cmd.skillVersion,
           referencedContext: cmd.referencedContext,
+          personalKnowledgeHitCount: cmd.personalKnowledgeHitCount,
         })) {
           await delay(35, undefined, { signal });
           await emit("delta", { text });
@@ -431,6 +440,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
           skillVersion: cmd.skillVersion,
           referencedContext: cmd.referencedContext,
           learnerContext: cmd.learnerContext,
+          personalKnowledgeHitCount: cmd.personalKnowledgeHitCount,
         }),
         ...skillHint,
       ];

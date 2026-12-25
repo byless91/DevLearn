@@ -3262,6 +3262,125 @@
         }
       }
     },
+    "/api/memory/wiki/{pack_id}/{node_id}/synthesize": {
+      "post": {
+        "summary": "Start Personal Wiki Synthesis",
+        "operationId": "start_personal_wiki_synthesis_api_memory_wiki__pack_id___node_id__synthesize_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalWikiRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalWikiTaskView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memory/wiki/{pack_id}/{node_id}/tasks/{run_id}": {
+      "get": {
+        "summary": "Get Personal Wiki Task",
+        "operationId": "get_personal_wiki_task_api_memory_wiki__pack_id___node_id__tasks__run_id__get",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalWikiTaskView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pair": {
       "post": {
         "summary": "Pair",
@@ -3602,6 +3721,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionClearResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/compact": {
+      "post": {
+        "summary": "Compact Session Route",
+        "operationId": "compact_session_route_api_sessions_compact_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionCompactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -4295,6 +4452,31 @@
                 "type": "null"
               }
             ]
+          },
+          "knowledgeHits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeHit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgehits"
+          },
+          "compactionSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactionsummary"
           },
           "chapterAssistResult": {
             "anyOf": [
@@ -6306,6 +6488,99 @@
         ],
         "title": "HistoryView"
       },
+      "KnowledgeHit": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "wiki"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "packId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packid"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodeid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "cardKind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "misconception",
+                  "insight",
+                  "qa",
+                  "preference"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardkind"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "resolved",
+                  "archived"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "matchReason": {
+            "type": "string",
+            "title": "Matchreason"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "matchReason",
+          "excerpt"
+        ],
+        "title": "KnowledgeHit"
+      },
       "LegacyChoice": {
         "properties": {
           "endpoints": {
@@ -7382,6 +7657,31 @@
               }
             ]
           },
+          "knowledgeHits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeHit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgehits"
+          },
+          "compactionSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactionsummary"
+          },
           "result": {
             "anyOf": [
               {
@@ -8021,6 +8321,316 @@
           "legacy"
         ],
         "title": "PersonalNote"
+      },
+      "PersonalWikiRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode",
+            "default": "simulated"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PersonalWikiRequest"
+      },
+      "PersonalWikiResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "wiki",
+              "insufficient"
+            ],
+            "title": "Kind"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Gaps"
+          },
+          "sourceCount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sourcecount"
+          },
+          "currentRevision": {
+            "type": "string",
+            "title": "Currentrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "markdown",
+          "summary",
+          "sourceCount",
+          "currentRevision"
+        ],
+        "title": "PersonalWikiResult"
+      },
+      "PersonalWikiTaskView": {
+        "properties": {
+          "runId": {
+            "type": "string",
+            "title": "Runid"
+          },
+          "sessionId": {
+            "type": "string",
+            "title": "Sessionid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Context"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "running",
+              "cancelling",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/Metrics"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "piSession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pisession"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "checkResult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Execution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sessionEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionepoch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "stepTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steptitle"
+          },
+          "contextUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
+          },
+          "selfCheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelfCheckMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledgeHits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeHit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgehits"
+          },
+          "compactionSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactionsummary"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonalWikiResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "runId",
+          "sessionId",
+          "mode",
+          "context",
+          "status",
+          "seq",
+          "text",
+          "metrics",
+          "pending",
+          "tool",
+          "piSession",
+          "reason"
+        ],
+        "title": "PersonalWikiTaskView"
       },
       "PracticeState": {
         "properties": {
@@ -8859,6 +9469,93 @@
         ],
         "title": "SessionClearResponse"
       },
+      "SessionCompactRequest": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "workspace": {
+            "type": "string",
+            "pattern": "^(practice-[ab]|[0-9a-f]{32})$",
+            "title": "Workspace",
+            "default": "practice-a"
+          },
+          "step": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$",
+            "title": "Step",
+            "default": "tools"
+          },
+          "packVersion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packversion"
+          },
+          "node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "graph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "teachingStyle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "guided",
+                  "direct"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Teachingstyle"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated",
+              "real"
+            ],
+            "title": "Mode",
+            "default": "simulated"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SessionCompactRequest"
+      },
       "SessionResetRequest": {
         "properties": {
           "kind": {
@@ -9162,6 +9859,11 @@
             "title": "Includelessoncontext",
             "default": true
           },
+          "usePersonalKnowledge": {
+            "type": "boolean",
+            "title": "Usepersonalknowledge",
+            "default": true
+          },
           "references": {
             "items": {
               "$ref": "#/components/schemas/TutorReference"
@@ -9434,6 +10136,31 @@
                 "type": "null"
               }
             ]
+          },
+          "knowledgeHits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeHit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgehits"
+          },
+          "compactionSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactionsummary"
           }
         },
         "type": "object",
@@ -10663,6 +11390,31 @@
               }
             ]
           },
+          "knowledgeHits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KnowledgeHit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledgehits"
+          },
+          "compactionSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compactionsummary"
+          },
           "result": {
             "anyOf": [
               {
@@ -10929,6 +11681,28 @@
               }
             ],
             "title": "Reason"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tokensBefore": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokensbefore"
           }
         },
         "required": [

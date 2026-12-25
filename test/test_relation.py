@@ -230,9 +230,9 @@ def test_p1_archived_idempotency_and_shape(client):
     body = Start(key=key, step="messages", packVersion="1.0.0")
     digest = hashlib.sha256(body.model_dump_json(exclude={
         "relation", "disk", "testToken", "project", "node", "graph",
-        "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-        "codeContext", "codeContextPath", "testSummary", "coachAction",
-        "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
+        "teachingStyle", "includeLessonContext", "usePersonalKnowledge", "references",
+        "includeFullProjectDigest", "codeContext", "codeContextPath", "testSummary",
+        "coachAction", "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
     }).encode()).hexdigest()
     archived, _ = outcome(client, start(client, step="messages", packVersion="1.0.0"))
     archived["runId"] = "old-p1"

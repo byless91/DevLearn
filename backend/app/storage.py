@@ -21,11 +21,8 @@ LOG_REASONS = {
 }
 
 COMPACTION_LOG_REASONS = {
-    "threshold",
-    "overflow",
-    "manual",
-    "compaction_extension_failed",
-    "compaction_aborted",
+    "threshold", "overflow", "manual", "offline_mode", "too_short",
+    "compaction_extension_failed", "compaction_aborted",
 }
 
 KNOWN_SKILL_VERSIONS: tuple[str | None, ...] = (None, "1.0.0", "1.1.0")
@@ -268,6 +265,7 @@ class History:
             )
             if (
                 run.status == "completed"
+                and not getattr(run, "compact_only", False)
                 and run.body.relation is None
                 and run.body.testToken is None
                 and getattr(run.body, "node", None) is None
@@ -277,22 +275,19 @@ class History:
                     "INSERT INTO progress VALUES(?,?,?) ON CONFLICT(workspace,step) DO NOTHING",
                     (run.storage_scope, run.body.step, "learning"),
                 )
+        hits = getattr(run, "knowledge_hits", None)
         self.log_terminal(
             view,
             selection_size=len(run.body.selection.encode()),
             context_size=len(json.dumps(run.context, ensure_ascii=False).encode()),
             tool_result=run.tool_result or (run.tool["stage"] if run.tool else None),
             compaction_reason=getattr(run, "compaction_reason", None),
+            knowledge_hit_count=len(hits) if hits else None,
         )
 
     def log_terminal(
-        self,
-        view,
-        *,
-        selection_size=None,
-        context_size=None,
-        tool_result=None,
-        compaction_reason=None,
+        self, view, *, selection_size=None, context_size=None, tool_result=None,
+        compaction_reason=None, knowledge_hit_count=None,
     ):
         execution = view.get("execution") or {}
         context = view["context"]
@@ -325,6 +320,11 @@ class History:
             **(
                 {"compactionReason": compaction_reason}
                 if compaction_reason in COMPACTION_LOG_REASONS
+                else {}
+            ),
+            **(
+                {"knowledgeHitCount": knowledge_hit_count}
+                if isinstance(knowledge_hit_count, int) and knowledge_hit_count > 0
                 else {}
             ),
             **metrics,

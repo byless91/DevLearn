@@ -134,7 +134,7 @@ test("default offline evaluation passes all cases cleanly and never touches USER
       HOME: fakeHome,
     });
     assert.equal(res.code, 0, `Offline eval failed:\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
-    assert.ok(res.stdout.includes("16/16 通过"), `Expected 16/16 pass summary:\n${res.stdout}`);
+    assert.ok(res.stdout.includes("18/18 通过"), `Expected 18/18 pass summary:\n${res.stdout}`);
     assert.ok(res.stdout.includes("OK(6段)"), `Expected compaction 6-section verification:\n${res.stdout}`);
     assert.ok(res.stdout.includes("100% 离线"));
 

@@ -142,6 +142,20 @@ class SelfCheckMeta(BaseModel):
     providerKey: str | None = None
 
 
+class KnowledgeHit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["card", "wiki"]
+    id: str
+    packId: str | None = None
+    nodeId: str | None = None
+    title: str
+    cardKind: Literal["misconception", "insight", "qa", "preference"] | None = None
+    status: Literal["active", "resolved", "archived"] | None = None
+    matchReason: str
+    excerpt: str
+
+
 class State(BaseModel):
     runId: str
     sessionId: str
@@ -167,6 +181,8 @@ class State(BaseModel):
     contextUsage: ContextUsage | None = None
     compacted: bool | None = None
     selfCheck: SelfCheckMeta | None = None
+    knowledgeHits: list[KnowledgeHit] | None = None
+    compactionSummary: str | None = None
 
 
 class HistoryView(BaseModel):
@@ -211,6 +227,8 @@ class Compaction(Payload):
     stage: Literal["start", "end"]
     compacted: bool
     reason: str | None = None
+    summary: str | None = None
+    tokensBefore: int | None = None
 
 
 class Session(Payload):
@@ -305,6 +323,7 @@ EVENTS = {
 MAX_SELF_CHECK_QUESTION_CHARS = 1500
 MAX_SELF_CHECK_PRIOR_CHARS = 800
 MAX_SELF_CHECK_PREV_QUESTION_CHARS = 600
+MAX_COMPACTION_SUMMARY_CHARS = 4000
 NODE_CHECK_ACTIONS = ("node_check_ask", "node_check_answer", "node_check_explain")
 SELF_CHECK_ACTION_MAP: dict[str, Literal["ask", "answer", "explain"]] = {
     "node_check_ask": "ask",

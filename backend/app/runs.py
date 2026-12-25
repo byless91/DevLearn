@@ -25,6 +25,7 @@ from .context import (
 )
 from .contracts import (
     EVENTS,
+    MAX_COMPACTION_SUMMARY_CHARS,
     MAX_SELF_CHECK_PREV_QUESTION_CHARS,
     MAX_SELF_CHECK_PRIOR_CHARS,
     MAX_SELF_CHECK_QUESTION_CHARS,
@@ -55,6 +56,7 @@ from .knowledge_notes import (
 )
 from .packs import Packs
 from .project_sources import build_project_context, load_project_digest
+from .retrieval import retrieve_personal_knowledge
 from .storage import COMPACTION_LOG_REASONS, History
 from .tutor_settings import (
     SKILL,
@@ -105,6 +107,7 @@ class Start(BaseModel):
     ] | None = None
     selfCheckQuestionRunId: str | None = Field(default=None, min_length=1, max_length=64)
     includeLessonContext: bool = True
+    usePersonalKnowledge: bool = True
     references: list[TutorReference] = Field(default_factory=list, max_length=3)
     includeFullProjectDigest: bool = False
     projectDigestVersion: str | None = None
@@ -154,33 +157,18 @@ class Start(BaseModel):
 
 class Run:
     def __init__(
-        self,
-        body,
-        owner,
-        course: Course,
-        relation=None,
-        node_brief=None,
-        graph_brief=None,
-        *,
-        canonical_scope: str | None = None,
-        session_epoch: int | None = None,
-        question_text: str | None = None,
-        step_title: str | None = None,
-        self_check: dict | None = None,
+        self, body, owner, course: Course, relation=None, node_brief=None, graph_brief=None, *,
+        canonical_scope: str | None = None, session_epoch: int | None = None,
+        question_text: str | None = None, step_title: str | None = None, self_check: dict | None = None,
     ):
-        self.id = uuid.uuid4().hex
-        self.owner = owner
-        self.body = body
+        self.id, self.owner, self.body = uuid.uuid4().hex, owner, body
         self.context = course.snapshot(
             body.workspace, body.step, body.selection, body.version
         ).model_dump(exclude={"relation", "disk", "check", "projectDigest", "node", "graph"})
-        self.proposal = None
-        self.execution = None
-        self.check_result = None
-        self.file_identity = None
-        self.context_usage = None
-        self.compacted = None
+        self.proposal = self.execution = self.check_result = self.file_identity = None
+        self.context_usage = self.compacted = self.knowledge_hits = self.compaction_summary = None
         self.compaction_reason: str | None = None
+        self.compact_only = False
         if body.disk:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
@@ -188,62 +176,36 @@ class Run:
         self.canonical_scope = canonical_scope or canonical_course_scope(
             course.manifest.id, course.manifest.version, body.workspace
         )
-        self.session_epoch = session_epoch
-        self.question_text = question_text
+        self.session_epoch, self.question_text, self.self_check = session_epoch, question_text, self_check
         self.step_title = step_title if step_title is not None else self.context.get("title")
-        self.self_check = self_check
         if relation is not None:
             self.context["relation"] = relation.model_dump(exclude_none=True)
             self.scope += "/graph"
-            self.canonical_scope = canonical_scope or canonical_graph_scope(
-                relation.graphId or BUILTIN_GRAPH
-            )
+            self.canonical_scope = canonical_scope or canonical_graph_scope(relation.graphId or BUILTIN_GRAPH)
             self.step_title = None
         if graph_brief is not None:
             self.context["graph"] = graph_brief
-            self.context["title"] = graph_brief.get("nodeTitle") or graph_brief["packTitle"]
+            self.context["title"] = self.context["objective"] = graph_brief.get("nodeTitle") or graph_brief["packTitle"]
             self.context["file"] = ""
-            self.context["objective"] = graph_brief.get("nodeTitle") or graph_brief["packTitle"]
-            self.scope = f"graph/{graph_brief['packId']}"
-            self.storage_scope = self.scope
+            self.scope = self.storage_scope = f"graph/{graph_brief['packId']}"
             self.canonical_scope = canonical_scope or canonical_graph_scope(graph_brief["packId"])
             self.step_title = graph_brief.get("nodeTitle")
         if node_brief is not None:
             self.context["node"] = node_brief
-            self.context["title"] = node_brief["title"]
+            self.context["title"] = self.context["objective"] = node_brief["title"]
             self.context["file"] = ""
-            self.context["objective"] = node_brief["title"]
-            self.scope = f"node/{node_brief['packId']}/{node_brief['nodeId']}"
-            self.storage_scope = self.scope
-            self.canonical_scope = canonical_scope or canonical_node_scope(
-                node_brief["packId"], node_brief["nodeId"]
-            )
+            self.scope = self.storage_scope = f"node/{node_brief['packId']}/{node_brief['nodeId']}"
+            self.canonical_scope = canonical_scope or canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
             self.step_title = node_brief["title"]
-        self.seq = 0
-        self.events = deque()
-        self.sizes = deque()
-        self.event_bytes = 0
-        self.text_bytes = 0
+        self.seq = self.event_bytes = self.text_bytes = 0
+        self.events, self.sizes = deque(), deque()
         self.changed = asyncio.Event()
-        self.status = "starting"
-        self.text = ""
-        self.metrics = {
-            "firstTokenMs": None,
-            "totalMs": None,
-            "usage": None,
-            "cost": None,
-        }
+        self.status, self.text = "starting", ""
+        self.metrics = {"firstTokenMs": None, "totalMs": None, "usage": None, "cost": None}
         self.started = time.monotonic()
-        self.pending = None
-        self.pi_session = None
-        self.reason = None
+        self.pending = self.pi_session = self.reason = self.tool = self.tool_result = None
         self.timed_out = False
-        self.tool = None
-        self.tool_result = None
-        self.author_kind = None
-        self.author_validate = None
-        self.author_result = None
-        self.author_context_bytes = None
+        self.author_kind = self.author_validate = self.author_result = self.author_context_bytes = None
 
     def record(self, kind, data):
         if self.status in TERMINAL:
@@ -274,6 +236,9 @@ class Run:
                 raw_reason = data.get("reason")
                 if isinstance(raw_reason, str) and raw_reason in COMPACTION_LOG_REASONS:
                     self.compaction_reason = raw_reason
+                raw_summary = data.get("summary")
+                if isinstance(raw_summary, str) and raw_summary.strip():
+                    self.compaction_summary = raw_summary.strip()[:MAX_COMPACTION_SUMMARY_CHARS]
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
@@ -335,6 +300,8 @@ class Run:
             **({"contextUsage": self.context_usage} if self.context_usage is not None else {}),
             **({"compacted": self.compacted} if self.compacted is not None else {}),
             **({"selfCheck": self.self_check} if self.self_check is not None else {}),
+            **({"knowledgeHits": self.knowledge_hits} if self.knowledge_hits else {}),
+            **({"compactionSummary": self.compaction_summary} if self.compaction_summary else {}),
         )
 
 
@@ -861,6 +828,8 @@ class Manager:
             signature_fields.pop("projectDigestVersion", None)
         if body.includeLessonContext:
             signature_fields["includeLessonContext"] = True
+        if body.usePersonalKnowledge:
+            signature_fields["usePersonalKnowledge"] = True
         if not body.references:
             signature_fields["references"] = True
         if not body.includeFullProjectDigest:
@@ -880,9 +849,9 @@ class Manager:
                 expected = hashlib.sha256(
                     legacy.model_dump_json(exclude={
                         "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
-                        "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-                        "codeContext", "codeContextPath", "testSummary", "coachAction",
-                        "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
+                        "teachingStyle", "includeLessonContext", "usePersonalKnowledge", "references",
+                        "includeFullProjectDigest", "codeContext", "codeContextPath", "testSummary",
+                        "coachAction", "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
                     }).encode()
                 ).hexdigest()
             if archived[0] != expected:
@@ -1044,15 +1013,28 @@ class Manager:
             None if (relation is not None or checking or is_node_check)
             else build_learner_context(self, body, course, is_course=is_course_run, pack_id=learner_pack_id)
         )
+        pk_context, pk_hits = None, []
+        if body.usePersonalKnowledge and not checking and not is_node_check and relation is None:
+            seed_nodes = (
+                [body.node.nodeId] if body.node is not None
+                else ([body.graph.nodeId] if (body.graph is not None and body.graph.nodeId) else [])
+                if body.graph is not None
+                else (list(step_spec.knowledgeIds) if step_spec else [])
+            )
+            pk_query = " ".join(p for p in (ctx["question"], run.step_title or "") if p)
+            pk_context, pk_hits = retrieve_personal_knowledge(
+                self, pack_id=learner_pack_id, seed_node_ids=seed_nodes, query=pk_query,
+            )
         (
-            referenced_context, learner_context, auto_code, test_summary,
-            exercise_context, lesson_context, node_context, graph_context, project_context,
+            referenced_context, learner_context, auto_code, test_summary, exercise_context,
+            lesson_context, node_context, graph_context, pk_context, project_context,
         ) = apply_dynamic_context_budget(
             referenced_context=ctx["referenced_context"], learner_context=learner_context,
             code_context=auto_code, test_summary=test_summary, exercise_context=exercise_context,
             lesson_context=lesson_context, node_context=ctx["node_context"],
-            graph_context=ctx["graph_context"], project_context=project_context,
+            graph_context=ctx["graph_context"], personal_knowledge_context=pk_context, project_context=project_context,
         )
+        run.knowledge_hits = [h.model_dump() for h in pk_hits] if (pk_context and pk_hits) else None
         auto_code_path = auto_code_path if auto_code else None
         return dict(
             mode=body.mode,
@@ -1076,6 +1058,7 @@ class Manager:
             **({"guidance": course.steps[body.step].feedback} if (is_course_run and not course.built_in) else {}),
             **({"canSuggest": ctx["can_suggest"]} if ctx["current"] else {}),
             **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
+            **({"personalKnowledgeContext": pk_context, "personalKnowledgeHitCount": len(pk_hits)} if pk_context else {}),
             **({"projectContext": project_context} if project_context else {}),
             **({"lessonContext": lesson_context} if lesson_context else {}),
             **({"nodeContext": node_context} if node_context else {}),

@@ -13,10 +13,12 @@ const {
   authorGraphExtractPolicy,
   authorNodeMaterialPolicy,
   createAuthorSession,
+  PERSONAL_WIKI_POLICY,
   runAuthorPrompt,
   simulateChapterAssist,
   simulateGraphExtract,
   simulateNodeMaterial,
+  simulatePersonalWiki,
 } = await import("../agent/dist/session.js");
 import { createServer } from "node:http";
 
@@ -806,4 +808,94 @@ test("P40-R2: offline author chat echoes exercise card when only exerciseAnswer 
   assert.match(deltas[0], /当前自测题卡/);
   assert.ok(deltas[0].endsWith("\n\n"), `expected prefix to end with blank line, got: ${JSON.stringify(deltas[0])}`);
   assert.equal(frames.at(-1)?.type, "completed");
+});
+
+test("P41-B: personal_wiki offline mode returns insufficient and real stub streams 4-section Wiki JSON cleanly", async () => {
+  const offline = simulatePersonalWiki();
+  assert.equal(offline.kind, "insufficient");
+  assert.equal(offline.markdown, "");
+  assert.match(offline.summary, /离线演示模式/);
+  assert.match(PERSONAL_WIKI_POLICY, /## 核心直觉/);
+  assert.match(PERSONAL_WIKI_POLICY, /## 我踩过的坑/);
+  assert.match(PERSONAL_WIKI_POLICY, /## 与前置概念的区别/);
+  assert.match(PERSONAL_WIKI_POLICY, /## 实战备忘/);
+
+  const seenBodies = [];
+  const stubReply = JSON.stringify({
+    kind: "wiki",
+    markdown: "## 核心直觉\n\n缓存击穿是热点 key 过期瞬间被高并发打穿数据库。\n\n## 我踩过的坑\n\n曾误把击穿和穿透混为一谈。\n\n## 与前置概念的区别\n\n区别于缓存穿透（查不存在的数据）。\n\n## 实战备忘\n\n热点 key 结合互斥锁或逻辑过期。",
+    summary: "已整合 1 条笔记与 2 张记忆卡片，归并为 4 段个人 Wiki。",
+    gaps: ["可补充互斥锁超时兜底方案"],
+  });
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      seenBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(`data: ${JSON.stringify({ id: "cmpl-pw", object: "chat.completion.chunk", created: 1, model: "stub-pw", choices: [{ index: 0, delta: { role: "assistant", content: stubReply }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "cmpl-pw", object: "chat.completion.chunk", created: 1, model: "stub-pw", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 60, completion_tokens: 45, total_tokens: 105 } })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const prevCwd = process.cwd();
+  const tempRoot = await mkdtemp(join(tmpdir(), "devlearn-p41b-wiki-"));
+  try {
+    process.chdir(tempRoot);
+    const cmd = {
+      v: 1,
+      type: "start",
+      runId: "run-p41b-wiki",
+      requestId: "req-p41b-wiki",
+      mode: "real",
+      question: "",
+      exercise: false,
+      context: {
+        project: "node:agent-development:tools",
+        workspace: "practice-a",
+        step: "personal_wiki",
+        objective: "",
+        file: "",
+        selection: "",
+        version: 1,
+      },
+      providerConfig: {
+        provider: "custom",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        modelId: "stub-pw",
+        contextWindow: 32768,
+        requiresApiKey: true,
+      },
+      runtimeKey: "p41b-wiki-stub-key",
+      author: {
+        kind: "personal_wiki",
+        packTitle: "Agent 开发",
+        nodeTitle: "工具调用",
+        nodeSummary: "模型输出结构化工具请求并回填结果。",
+        prereqTitles: ["消息与角色"],
+        existingNote: "先前记录：注意 call_id 对应。",
+        cards: [
+          { kind: "misconception", status: "active", title: "漏传 call_id", content: "曾忘记按 tool_call_id 回填" },
+        ],
+      },
+    };
+    const frames = [];
+    await authorAssist(cmd, new AbortController().signal, async (type, payload) => frames.push([type, payload]));
+    assert.equal(seenBodies.length, 1);
+    const sys = JSON.stringify(seenBodies[0].messages.find((m) => m.role === "system")?.content ?? "");
+    assert.match(sys, /个人知识库 Wiki 整理助手/);
+    assert.match(sys, /## 我踩过的坑/);
+    const fullText = frames.filter(([t]) => t === "delta").map(([, p]) => p.text).join("");
+    const parsed = JSON.parse(fullText);
+    assert.equal(parsed.kind, "wiki");
+    assert.match(parsed.markdown, /## 核心直觉/);
+    assert.match(parsed.markdown, /## 实战备忘/);
+  } finally {
+    process.chdir(prevCwd);
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

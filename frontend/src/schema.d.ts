@@ -1017,6 +1017,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/wiki/{pack_id}/{node_id}/synthesize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Personal Wiki Synthesis */
+        post: operations["start_personal_wiki_synthesis_api_memory_wiki__pack_id___node_id__synthesize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/wiki/{pack_id}/{node_id}/tasks/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Personal Wiki Task */
+        get: operations["get_personal_wiki_task_api_memory_wiki__pack_id___node_id__tasks__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -1131,6 +1165,23 @@ export interface paths {
         put?: never;
         /** Clear Sessions */
         post: operations["clear_sessions_api_sessions_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compact Session Route */
+        post: operations["compact_session_route_api_sessions_compact_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1405,6 +1456,10 @@ export interface components {
             /** Compacted */
             compacted?: boolean | null;
             selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            /** Knowledgehits */
+            knowledgeHits?: components["schemas"]["KnowledgeHit"][] | null;
+            /** Compactionsummary */
+            compactionSummary?: string | null;
             chapterAssistResult?: components["schemas"]["ChapterAssistResult"] | null;
         };
         /** AuthorTurn */
@@ -2125,6 +2180,30 @@ export interface components {
              */
             sessionEpoch: number;
         };
+        /** KnowledgeHit */
+        KnowledgeHit: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "wiki";
+            /** Id */
+            id: string;
+            /** Packid */
+            packId?: string | null;
+            /** Nodeid */
+            nodeId?: string | null;
+            /** Title */
+            title: string;
+            /** Cardkind */
+            cardKind?: ("misconception" | "insight" | "qa" | "preference") | null;
+            /** Status */
+            status?: ("active" | "resolved" | "archived") | null;
+            /** Matchreason */
+            matchReason: string;
+            /** Excerpt */
+            excerpt: string;
+        };
         /** LegacyChoice */
         LegacyChoice: {
             /** Endpoints */
@@ -2465,6 +2544,10 @@ export interface components {
             /** Compacted */
             compacted?: boolean | null;
             selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            /** Knowledgehits */
+            knowledgeHits?: components["schemas"]["KnowledgeHit"][] | null;
+            /** Compactionsummary */
+            compactionSummary?: string | null;
             result?: components["schemas"]["NodeMaterialDraftResult"] | null;
         };
         /** NodeMaterialLessonRef */
@@ -2683,6 +2766,87 @@ export interface components {
             revision: string;
             /** Legacy */
             legacy: boolean;
+        };
+        /** PersonalWikiRequest */
+        PersonalWikiRequest: {
+            /**
+             * Mode
+             * @default simulated
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+        };
+        /** PersonalWikiResult */
+        PersonalWikiResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "wiki" | "insufficient";
+            /** Markdown */
+            markdown: string;
+            /** Summary */
+            summary: string;
+            /** Gaps */
+            gaps?: string[];
+            /** Sourcecount */
+            sourceCount: number;
+            /** Currentrevision */
+            currentRevision: string;
+        };
+        /** PersonalWikiTaskView */
+        PersonalWikiTaskView: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+            context: components["schemas"]["Context"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "starting" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+            /** Seq */
+            seq: number;
+            /** Text */
+            text: string;
+            metrics: components["schemas"]["Metrics"];
+            /** Pending */
+            pending: string | null;
+            /** Tool */
+            tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Pisession */
+            piSession: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Proposal */
+            proposal?: string | null;
+            checkResult?: components["schemas"]["CheckResult"] | null;
+            execution?: components["schemas"]["Execution"] | null;
+            /** Question */
+            question?: string | null;
+            /** Sessionepoch */
+            sessionEpoch?: number | null;
+            /** Scope */
+            scope?: string | null;
+            /** Steptitle */
+            stepTitle?: string | null;
+            contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Compacted */
+            compacted?: boolean | null;
+            selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            /** Knowledgehits */
+            knowledgeHits?: components["schemas"]["KnowledgeHit"][] | null;
+            /** Compactionsummary */
+            compactionSummary?: string | null;
+            result?: components["schemas"]["PersonalWikiResult"] | null;
         };
         /** PracticeState */
         PracticeState: {
@@ -3031,6 +3195,33 @@ export interface components {
             /** Removeddirs */
             removedDirs: number;
         };
+        /** SessionCompactRequest */
+        SessionCompactRequest: {
+            /** Project */
+            project?: string | null;
+            /**
+             * Workspace
+             * @default practice-a
+             */
+            workspace: string;
+            /**
+             * Step
+             * @default tools
+             */
+            step: string;
+            /** Packversion */
+            packVersion?: string | null;
+            node?: components["schemas"]["NodeRef"] | null;
+            graph?: components["schemas"]["GraphRef"] | null;
+            /** Teachingstyle */
+            teachingStyle?: ("guided" | "direct") | null;
+            /**
+             * Mode
+             * @default simulated
+             * @enum {string}
+             */
+            mode: "simulated" | "real";
+        };
         /** SessionResetRequest */
         SessionResetRequest: {
             /**
@@ -3126,6 +3317,11 @@ export interface components {
              * @default true
              */
             includeLessonContext: boolean;
+            /**
+             * Usepersonalknowledge
+             * @default true
+             */
+            usePersonalKnowledge: boolean;
             /** References */
             references?: components["schemas"]["TutorReference"][];
             /**
@@ -3191,6 +3387,10 @@ export interface components {
             /** Compacted */
             compacted?: boolean | null;
             selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            /** Knowledgehits */
+            knowledgeHits?: components["schemas"]["KnowledgeHit"][] | null;
+            /** Compactionsummary */
+            compactionSummary?: string | null;
         };
         /** TagChange */
         TagChange: {
@@ -3603,6 +3803,10 @@ export interface components {
             /** Compacted */
             compacted?: boolean | null;
             selfCheck?: components["schemas"]["SelfCheckMeta"] | null;
+            /** Knowledgehits */
+            knowledgeHits?: components["schemas"]["KnowledgeHit"][] | null;
+            /** Compactionsummary */
+            compactionSummary?: string | null;
             result?: components["schemas"]["GraphExtractResult"] | null;
         };
         /** ZoneRemove */
@@ -3705,6 +3909,10 @@ export interface components {
             compacted: boolean;
             /** Reason */
             reason?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Tokensbefore */
+            tokensBefore?: number | null;
         };
         /** CompactionFrame */
         CompactionFrame: {
@@ -6128,6 +6336,75 @@ export interface operations {
             };
         };
     };
+    start_personal_wiki_synthesis_api_memory_wiki__pack_id___node_id__synthesize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalWikiRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalWikiTaskView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_personal_wiki_task_api_memory_wiki__pack_id___node_id__tasks__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: string;
+                node_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalWikiTaskView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pair_api_pair_post: {
         parameters: {
             query?: never;
@@ -6350,6 +6627,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionClearResponse"];
+                };
+            };
+        };
+    };
+    compact_session_route_api_sessions_compact_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionCompactRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["State"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

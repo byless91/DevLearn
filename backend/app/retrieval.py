@@ -1,0 +1,365 @@
+"""Hybrid graph + FTS5 personal knowledge retrieval, wiki synthesis helpers, and manual compaction."""
+import hashlib
+import re
+import sqlite3
+import uuid
+from collections.abc import Iterable
+
+from fastapi import HTTPException
+
+from .author import parse_ai_gaps, parse_ai_json_response
+from .context import build_graph_context, build_node_context, trim_text_to_budget
+from .contracts import (
+    KnowledgeHit,
+    canonical_course_scope,
+    canonical_graph_scope,
+    canonical_node_scope,
+)
+from .knowledge import graph_for, knowledge_pack_for
+from .knowledge_notes import resolve_node_study
+from .memory import _load_catalog_titles, build_fts_query
+from .tutor_settings import SKILL, preferences, provider_config_for
+
+MAX_PERSONAL_KNOWLEDGE_CHARS = 1800
+MAX_PERSONAL_KNOWLEDGE_HITS = 6
+MAX_WIKI_MARKDOWN_CHARS = 32_000
+MAX_WIKI_MARKDOWN_BYTES = 32_768
+MAX_WIKI_CARDS = 20
+MAX_WIKI_NOTE_INPUT_CHARS = 6_000
+PREREQ_EDGE_KINDS = frozenset({"requires", "uses", "implements", "extends"})
+_CARD_KIND_LABELS = {"misconception": "误区", "insight": "心得", "qa": "问答", "preference": "约束"}
+_WS_RE = re.compile(r"\s+")
+_CARD_COLS = "c.id, c.pack_id, c.node_id, c.kind, c.title, c.content, c.status"
+
+
+def _collapse(text: str, limit: int) -> str:
+    cleaned = _WS_RE.sub(" ", text).strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(0, limit)] if limit <= 1 else cleaned[: limit - 1].rstrip() + "…"
+
+
+def trace_graph_1hop(
+    manager, pack_id: str | None, seed_node_ids: Iterable[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """Return deduplicated (direct, prereqs, neighbors) node IDs within 1 hop of seed nodes."""
+    direct = list(dict.fromkeys(raw.strip() for raw in seed_node_ids if isinstance(raw, str) and raw.strip()))
+    if not pack_id or not direct:
+        return direct, [], []
+    try:
+        gview = graph_for(manager, pack_id)
+    except HTTPException:
+        return direct, [], []
+    valid_ids, seen_direct = {node.id for node in gview.nodes}, set(direct)
+    prereqs: list[str] = []
+    seen_prereqs: set[str] = set()
+    for edge in gview.edges:
+        if (
+            edge.source in seen_direct and edge.kind in PREREQ_EDGE_KINDS
+            and edge.target in valid_ids and edge.target not in seen_direct and edge.target not in seen_prereqs
+        ):
+            seen_prereqs.add(edge.target)
+            prereqs.append(edge.target)
+    neighbors: list[str] = []
+    seen_neighbors: set[str] = set()
+    for edge in gview.edges:
+        cand = edge.target if edge.source in seen_direct else (edge.source if edge.target in seen_direct else None)
+        if cand and cand in valid_ids and cand not in seen_direct and cand not in seen_prereqs and cand not in seen_neighbors:
+            seen_neighbors.add(cand)
+            neighbors.append(cand)
+    return direct, prereqs, neighbors
+
+
+def _collect_fts_candidates(db: sqlite3.Connection, query: str) -> list[tuple[float, str, tuple]]:
+    fts_query = build_fts_query(query)
+    if not fts_query:
+        return []
+    cards = db.execute(
+        f"SELECT {_CARD_COLS}, bm25(knowledge_fts, 0, 0, 0, 0, 3.0, 1.0) AS score "
+        "FROM knowledge_fts JOIN memory_cards c ON knowledge_fts.doc_key = 'card:' || c.id "
+        "WHERE knowledge_fts.kind = 'card' AND c.status = 'active' AND knowledge_fts MATCH ? "
+        "ORDER BY score ASC, c.updated_at DESC, c.id DESC LIMIT 12",
+        (fts_query,),
+    ).fetchall()
+    notes = db.execute(
+        "SELECT n.pack_id, n.node_id, n.markdown, bm25(knowledge_fts, 0, 0, 0, 0, 3.0, 1.0) AS score "
+        "FROM knowledge_fts JOIN knowledge_notes n "
+        "ON knowledge_fts.doc_key = 'note:' || n.pack_id || ':' || n.node_id "
+        "WHERE knowledge_fts.kind = 'note' AND n.legacy = 0 AND trim(n.markdown) != '' AND knowledge_fts MATCH ? "
+        "ORDER BY score ASC, n.updated_at DESC LIMIT 8",
+        (fts_query,),
+    ).fetchall()
+    merged: list[tuple[float, str, tuple]] = [(float(r[7]), "card", r[:7]) for r in cards]
+    merged.extend((float(r[3]), "note", r[:3]) for r in notes)
+    merged.sort(key=lambda item: item[0])
+    return merged
+
+
+def _format_knowledge_context(
+    candidates: list[tuple[KnowledgeHit, str]], *, max_chars: int
+) -> tuple[str | None, list[KnowledgeHit]]:
+    if not candidates or max_chars <= 0:
+        return None, []
+    lines: list[str] = []
+    kept: list[KnowledgeHit] = []
+    used, total = 0, len(candidates)
+    for idx, (hit, raw_body) in enumerate(candidates):
+        tag = f"卡片·{_CARD_KIND_LABELS.get(hit.cardKind or '', '记忆')}" if hit.kind == "card" else "个人Wiki"
+        header = f"[{tag}｜{hit.matchReason}] {hit.title}："
+        sep = "\n" if lines else ""
+        avail = max_chars - used - len(sep) - len(header)
+        if avail < 24:
+            break
+        fair_share = max(180, (max_chars - used) // max(1, total - idx) - len(header) - 2)
+        item_cap = min(avail, 440 if hit.kind == "wiki" else 340, max(fair_share, min(avail, 220)))
+        body = _collapse(raw_body, item_cap)
+        if not body:
+            continue
+        entry = header + body
+        if used + len(sep) + len(entry) > max_chars:
+            trim_to = max_chars - used - len(sep) - len(header)
+            if trim_to < 24:
+                break
+            entry = header + _collapse(raw_body, trim_to)
+        lines.append(entry)
+        kept.append(hit)
+        used += len(sep) + len(entry)
+    return ("\n".join(lines), kept) if lines else (None, [])
+
+
+def retrieve_personal_knowledge(
+    manager, *, pack_id: str | None, seed_node_ids: Iterable[str], query: str,
+    max_chars: int = MAX_PERSONAL_KNOWLEDGE_CHARS, max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
+) -> tuple[str | None, list[KnowledgeHit]]:
+    """Retrieve active memory cards and personal wiki notes via 4-way graph + FTS5 ranking."""
+    db = manager.history.db
+    _, node_titles = _load_catalog_titles(db)
+    direct, prereqs, neighbors = trace_graph_1hop(manager, pack_id, seed_node_ids)
+    candidates: list[tuple[KnowledgeHit, str]] = []
+    seen: set[str] = set()
+
+    def add_card(row: tuple, match_reason: str) -> None:
+        if len(candidates) >= max_hits:
+            return
+        cid, c_pack, c_node, c_kind, title, content, status = row
+        key = f"card:{cid}"
+        if key in seen or status != "active" or not content.strip():
+            return
+        seen.add(key)
+        candidates.append((
+            KnowledgeHit(
+                kind="card", id=cid, packId=c_pack, nodeId=c_node, title=title,
+                cardKind=c_kind, status=status, matchReason=match_reason, excerpt=_collapse(content, 160),
+            ),
+            content,
+        ))
+
+    def add_wiki(w_pack: str, w_node: str, markdown: str, match_reason: str) -> None:
+        if len(candidates) >= max_hits:
+            return
+        key = f"wiki:{w_pack}:{w_node}"
+        if key in seen or not markdown.strip():
+            return
+        seen.add(key)
+        candidates.append((
+            KnowledgeHit(
+                kind="wiki", id=f"{w_pack}:{w_node}", packId=w_pack, nodeId=w_node,
+                title=node_titles.get((w_pack, w_node), w_node),
+                matchReason=match_reason, excerpt=_collapse(markdown, 160),
+            ),
+            markdown,
+        ))
+
+    def add_node_group(node_ids: list[str], misc_reason: str, wiki_reason: str, other_reason: str) -> None:
+        if not pack_id or not node_ids:
+            return
+        for nid in node_ids:
+            if len(candidates) >= max_hits:
+                return
+            for row in db.execute(
+                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind='misconception' "
+                "ORDER BY c.updated_at DESC, c.id DESC LIMIT 4",
+                (pack_id, nid),
+            ):
+                add_card(row, misc_reason)
+            note = db.execute(
+                "SELECT markdown FROM knowledge_notes WHERE pack_id=? AND node_id=? AND legacy=0 AND trim(markdown)!=''",
+                (pack_id, nid),
+            ).fetchone()
+            if note:
+                add_wiki(pack_id, nid, note[0], wiki_reason)
+            for row in db.execute(
+                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' "
+                "AND c.kind NOT IN ('preference','misconception') ORDER BY c.updated_at DESC, c.id DESC LIMIT 4",
+                (pack_id, nid),
+            ):
+                add_card(row, other_reason)
+
+    # 1. Global active preference cards (max 2)
+    for row in db.execute(
+        f"SELECT {_CARD_COLS} FROM memory_cards c "
+        "WHERE c.kind='preference' AND c.status='active' ORDER BY c.updated_at DESC, c.id DESC LIMIT 2"
+    ):
+        add_card(row, "学习约束")
+
+    # 2. Direct graph nodes; 3. 1-hop prerequisite nodes
+    add_node_group(direct, "本节误区", "个人 Wiki", "关联记忆")
+    add_node_group(prereqs, "前置误区", "前置 Wiki", "前置记忆")
+
+    # 4a. 1-hop neighbor nodes (cards)
+    if pack_id and neighbors and len(candidates) < max_hits:
+        for nid in neighbors:
+            if len(candidates) >= max_hits:
+                break
+            for row in db.execute(
+                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind!='preference' "
+                "ORDER BY c.updated_at DESC, c.id DESC LIMIT 3",
+                (pack_id, nid),
+            ):
+                add_card(row, "邻接图谱")
+
+    # 4b. Cross-course / cross-zone FTS5 BM25 search
+    if len(candidates) < max_hits and query.strip():
+        for _, kind, row in _collect_fts_candidates(db, query):
+            if len(candidates) >= max_hits:
+                break
+            if kind == "card":
+                add_card(row, "跨课记忆" if (pack_id and row[1] and row[1] != pack_id) else "相关记忆")
+            else:
+                add_wiki(row[0], row[1], row[2], "相关 Wiki")
+
+    return _format_knowledge_context(candidates, max_chars=max_chars)
+
+
+def build_personal_wiki_input(manager, pack_id: str, node_id: str) -> tuple[dict, int, str]:
+    node_view, _ = resolve_node_study(manager, pack_id, node_id)
+    existing_note = node_view.personal.markdown.strip()
+    cards = manager.history.db.execute(
+        "SELECT kind, status, title, content FROM memory_cards WHERE pack_id=? AND node_id=? AND status!='archived' "
+        "ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT ?",
+        (pack_id, node_id, MAX_WIKI_CARDS),
+    ).fetchall()
+    if not existing_note and not cards:
+        raise HTTPException(422, "当前知识点尚无个人笔记或关联记忆卡片，请先记录笔记或卡片后再整理。")
+    _, prereqs, _ = trace_graph_1hop(manager, pack_id, [node_id])
+    try:
+        titles = {n.id: n.title for n in graph_for(manager, pack_id).nodes}
+    except HTTPException:
+        titles = {}
+    payload = {
+        "kind": "personal_wiki",
+        "packTitle": node_view.packTitle,
+        "nodeTitle": node_view.title,
+        "nodeSummary": node_view.summary,
+        "prereqTitles": [titles.get(nid, nid) for nid in prereqs[:8]],
+        "existingNote": trim_text_to_budget(existing_note, MAX_WIKI_NOTE_INPUT_CHARS),
+        "cards": [{"kind": k, "status": s, "title": t, "content": c} for k, s, t, c in cards],
+    }
+    return payload, (1 if existing_note else 0) + len(cards), node_view.personal.revision
+
+
+def checked_personal_wiki(text: str, *, source_count: int, current_revision: str) -> dict:
+    parsed, kind, summary = parse_ai_json_response(
+        text, allowed_keys={"kind", "markdown", "summary", "gaps"},
+        invalid_kind_message="无效的个人 Wiki 整理结果类型",
+        valid_kinds=("wiki", "insufficient"), message_key="summary",
+    )
+    gaps = parse_ai_gaps(parsed)
+    base = {"summary": summary, "gaps": gaps, "sourceCount": source_count, "currentRevision": current_revision}
+    if kind == "insufficient":
+        return {"kind": "insufficient", "markdown": "", **base}
+    raw_md = parsed.get("markdown")
+    if not isinstance(raw_md, str) or "\0" in raw_md:
+        raise ValueError("缺少有效个人 Wiki 正文")
+    markdown = raw_md.replace("\r\n", "\n").strip()
+    if not markdown or len(markdown) > MAX_WIKI_MARKDOWN_CHARS or len(markdown.encode("utf-8")) > MAX_WIKI_MARKDOWN_BYTES:
+        raise ValueError("个人 Wiki 正文为空或超过容量上限")
+    return {"kind": "wiki", "markdown": markdown, **base}
+
+
+async def compact_session(manager, body, owner: str) -> dict:
+    from .runs import Run, Start
+
+    if body.node is not None and body.graph is not None:
+        raise HTTPException(422, "不能同时指定知识点与知识图谱会话")
+    async with manager.lock:
+        node_brief, graph_brief = None, None
+        if body.node is not None:
+            course = manager.course
+            node_view, _ = resolve_node_study(manager, body.node.packId, body.node.nodeId)
+            node_brief, _ = build_node_context(node_view, markdown=node_view.markdown)
+            canonical_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
+            step_title = node_brief["title"]
+        elif body.graph is not None:
+            course = manager.course
+            knowledge_pack_for(manager, body.graph.packId)
+            graph_brief, _ = build_graph_context(manager, body.graph)
+            canonical_scope, step_title = canonical_graph_scope(graph_brief["packId"]), graph_brief.get("nodeTitle")
+        else:
+            manager.workspaces.require(body.workspace)
+            course = manager.packs.course(body.project)
+            if not course.built_in and not body.workspace.startswith("practice-"):
+                raise HTTPException(422, "导入课程仅使用演示工作区")
+            if body.packVersion is not None and body.packVersion != course.manifest.version:
+                raise HTTPException(409, "课程版本已更新，请重新加载课程")
+            if body.step not in course.steps:
+                raise HTTPException(422, "课程步骤不存在")
+            canonical_scope = canonical_course_scope(course.manifest.id, course.manifest.version, body.workspace)
+            step_title = course.steps[body.step].title
+        if manager.active:
+            raise HTTPException(409, "当前已有执行中的任务，请等待完成或取消后再整理")
+        session_epoch, selected = manager.history.session_epoch(canonical_scope), preferences(manager.history.db)
+        is_course = body.node is None and body.graph is None
+        synth_body = Start(
+            key=uuid.uuid4(), mode=body.mode, workspace=body.workspace,
+            step=body.step if is_course else "tools",
+            packVersion=course.manifest.version if is_course else None,
+            project=body.project if is_course else None,
+            node=body.node, graph=body.graph, teachingStyle=body.teachingStyle, usePersonalKnowledge=False,
+        )
+        if body.mode == "real":
+            await manager.ensure_worker()
+        manager.prune_finished()
+        run = Run(
+            synth_body, owner, course, None, node_brief, graph_brief,
+            canonical_scope=canonical_scope, session_epoch=session_epoch, question_text=None, step_title=step_title,
+        )
+        run.compact_only = True
+        signature = hashlib.sha256(f"compact:{run.id}".encode()).hexdigest()
+        if body.mode == "simulated":
+            try:
+                manager.history.create(run, signature)
+            except sqlite3.Error as exc:
+                raise HTTPException(503, "无法保存整理任务，请检查应用数据目录") from exc
+            manager.runs[run.id] = run
+            run.record("started", {})
+            run.record("compaction", {"stage": "start", "compacted": False, "reason": "manual"})
+            run.record("compaction", {"stage": "end", "compacted": False, "reason": "offline_mode"})
+            run.record("delta", {"text": "当前为离线演示模式，无法调用模型整理会话上下文。请在「导师设置」配置并切换至真实模型后再试。"})
+            run.record("completed", {})
+            try:
+                manager.history.finish(run)
+            except sqlite3.Error:
+                pass
+            return run.view()
+
+        guided = body.teachingStyle == "guided" if body.teachingStyle is not None else selected.skillEnabled
+        skill_version = SKILL["version"] if (selected.skillEnabled and guided) else None
+        model_id, provider_config = selected.modelId, provider_config_for(selected)
+        run.execution = {
+            "provider": selected.provider, "requestedModel": model_id, "model": None, "skillVersion": skill_version,
+        }
+        try:
+            manager.history.create(run, signature)
+        except sqlite3.Error as exc:
+            raise HTTPException(503, "无法保存整理任务，请检查应用数据目录") from exc
+        manager.runs[run.id], manager.active = run, run.id
+        await manager.dispatch_worker(
+            run, mode="real", context=run.context, question="", exercise=False, compactOnly=True,
+            sessionScope=canonical_scope, sessionEpoch=session_epoch, modelId=model_id, providerConfig=provider_config,
+            **({"skillVersion": skill_version} if skill_version else {}),
+        )
+        return run.view()

@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import maintenance
 from .author import router as author_router
-from .contracts import CheckContext, CheckResult, HistoryView, State
+from .contracts import CheckContext, CheckResult, GraphRef, HistoryView, NodeRef, State
 from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
 from .exercise_runner import (
     CheckFailure,
@@ -47,6 +47,7 @@ from .knowledge_notes import router as knowledge_notes_router
 from .memory import router as memory_router
 from .packs import router as pack_router
 from .project_sources import router as project_source_router
+from .retrieval import compact_session
 from .runs import (
     Manager,
     canonical_course_scope,
@@ -271,6 +272,19 @@ class SessionClearResponse(BaseModel):
     removedDirs: int
 
 
+class SessionCompactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: ContentId | None = None
+    workspace: Workspace = "practice-a"
+    step: StepId = "tools"
+    packVersion: str | None = Field(default=None, max_length=32)
+    node: NodeRef | None = None
+    graph: GraphRef | None = None
+    teachingStyle: Literal["guided", "direct"] | None = None
+    mode: Literal["simulated", "real"] = "simulated"
+
+
 @app.post("/api/sessions/reset", response_model=SessionResetResponse)
 async def reset_session(body: SessionResetRequest, request: Request):
     manager = request.app.state.manager
@@ -306,6 +320,11 @@ async def reset_session(body: SessionResetRequest, request: Request):
 @app.post("/api/sessions/clear", response_model=SessionClearResponse)
 async def clear_sessions(request: Request):
     return await request.app.state.manager.clear_sessions(request.cookies.get("devlearn"))
+
+
+@app.post("/api/sessions/compact", response_model=State, response_model_exclude_unset=True)
+async def compact_session_route(body: SessionCompactRequest, request: Request):
+    return await compact_session(request.app.state.manager, body, request.cookies["devlearn"])
 
 
 class BackupResponse(FileResponse):

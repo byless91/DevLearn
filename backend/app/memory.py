@@ -13,6 +13,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .contracts import State
 from .course import ContentId, StepId
 from .knowledge import BUILTIN_GRAPHS, NodeId
 
@@ -477,3 +478,64 @@ async def get_memory_overview(
         misconception=int(stats[4] or 0), insight=int(stats[5] or 0), qa=int(stats[6] or 0), preference=int(stats[7] or 0), wikiCount=wiki_count,
     )
     return MemoryOverviewView(cards=cards, wikis=wikis, counts=counts)
+
+
+class PersonalWikiRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["simulated", "real"] = "simulated"
+
+
+class PersonalWikiResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["wiki", "insufficient"]
+    markdown: str
+    summary: str
+    gaps: list[str] = Field(default_factory=list)
+    sourceCount: int = Field(ge=0)
+    currentRevision: str
+
+
+class PersonalWikiTaskView(State):
+    result: PersonalWikiResult | None = None
+
+
+def _personal_wiki_run(request: Request, pack_id: ContentId, node_id: NodeId, run_id: str):
+    run = request.app.state.manager.runs.get(run_id)
+    if (
+        not run
+        or run.author_kind != "personal_wiki"
+        or run.context.get("project") != f"node:{pack_id}:{node_id}"
+        or run.owner != request.cookies.get("devlearn")
+    ):
+        raise HTTPException(404, "个人 Wiki 整理任务不存在")
+    return run
+
+
+@router.post("/wiki/{pack_id}/{node_id}/synthesize", response_model=PersonalWikiTaskView)
+async def start_personal_wiki_synthesis(
+    pack_id: ContentId, node_id: NodeId, body: PersonalWikiRequest, request: Request
+):
+    from .retrieval import build_personal_wiki_input, checked_personal_wiki
+
+    manager = request.app.state.manager
+
+    def prepare():
+        payload, source_count, revision = build_personal_wiki_input(manager, pack_id, node_id)
+        return payload, lambda text: PersonalWikiResult(
+            **checked_personal_wiki(text, source_count=source_count, current_revision=revision)
+        )
+
+    run = await manager.start_author(
+        request.cookies["devlearn"], f"node:{pack_id}:{node_id}", "personal_wiki", 1, prepare, mode=body.mode
+    )
+    return PersonalWikiTaskView(**run.view(), result=run.author_result)
+
+
+@router.get("/wiki/{pack_id}/{node_id}/tasks/{run_id}", response_model=PersonalWikiTaskView)
+async def get_personal_wiki_task(
+    pack_id: ContentId, node_id: NodeId, run_id: str, request: Request
+):
+    run = _personal_wiki_run(request, pack_id, node_id, run_id)
+    return PersonalWikiTaskView(**run.view(), result=run.author_result)

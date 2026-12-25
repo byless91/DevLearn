@@ -12,7 +12,7 @@
  */
 
 import http from "node:http";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { isIPv4, isIPv6 } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -34,6 +34,7 @@ const KIND_TAG_PREFIX = {
   lesson: "<lesson_markdown_context>",
   node: "<knowledge_node_context>",
   graph: "<knowledge_graph_context>",
+  personal_knowledge: "<personal_knowledge_context>",
   project: "<external_project_context",
 };
 
@@ -46,6 +47,7 @@ const KIND_LABELS = {
   lesson: "章节教材",
   node: "知识点微课",
   graph: "图谱上下文",
+  personal_knowledge: "个人知识库",
   project: "外部项目",
 };
 
@@ -59,6 +61,7 @@ const FORBIDDEN_PROMPT_TAGS = [
   "<lesson_markdown_context>",
   "<knowledge_node_context>",
   "<knowledge_graph_context>",
+  "<personal_knowledge_context>",
 ];
 
 const COMPACTION_HEADINGS = [
@@ -398,6 +401,7 @@ function inspectDynamicBlocks(blocks) {
     ["lesson", /<lesson_markdown_context>\n([\s\S]*?)\n<\/lesson_markdown_context>/],
     ["node", /<knowledge_node_context>\n([\s\S]*?)\n<\/knowledge_node_context>/],
     ["graph", /<knowledge_graph_context>\n([\s\S]*?)\n<\/knowledge_graph_context>/],
+    ["personal_knowledge", /<personal_knowledge_context>\n([\s\S]*?)\n<\/personal_knowledge_context>/],
     ["project", /<external_project_context[^>]*>\n([\s\S]*?)\n<\/external_project_context>/],
   ];
   const breakdown = [];
@@ -425,6 +429,7 @@ function runOfflineSimulation(evalCase, sessionMod) {
       skillVersion: cmd.skillVersion,
       referencedContext: cmd.referencedContext,
       learnerContext: cmd.learnerContext,
+      personalKnowledgeHitCount: cmd.personalKnowledgeHitCount,
     });
   }
   if (cmd.graphContext) {
@@ -432,6 +437,7 @@ function runOfflineSimulation(evalCase, sessionMod) {
       teachingStyle: cmd.teachingStyle,
       skillVersion: cmd.skillVersion,
       referencedContext: cmd.referencedContext,
+      personalKnowledgeHitCount: cmd.personalKnowledgeHitCount,
     }).join("");
   }
   return sessionMod.simulateCourseGuidance(cmd).join("");
@@ -649,6 +655,112 @@ async function verifyOfflineCompaction(evalCase, workRoot, sessionMod) {
   return failures;
 }
 
+async function verifyNoJsonlLeak(evalCase, workRoot, sessionMod, markers) {
+  const failures = [];
+  const prevOffline = process.env.PI_OFFLINE;
+  const leakRoot = await mkdtemp(join(workRoot, "pk-jsonl-"));
+  const seenSystems = [];
+  try {
+    process.env.PI_OFFLINE = "1";
+    const sdk = await import("../../agent/node_modules/@earendil-works/pi-coding-agent/dist/index.js");
+    const runtime = await sdk.ModelRuntime.create({
+      credentials: {
+        read: async () => undefined,
+        list: async () => [],
+        modify: async () => { throw new Error("writes disabled"); },
+        delete: async () => { throw new Error("delete disabled"); },
+      },
+      modelsPath: null,
+      allowModelNetwork: false,
+      refreshOnCreate: false,
+    });
+    runtime.registerProvider("eval-pk", {
+      baseUrl: "http://127.0.0.1:1",
+      api: "eval-pk-fixture",
+      models: [{
+        id: "eval-pk-stub",
+        name: "eval-pk-stub",
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 32768,
+        maxTokens: 1024,
+      }],
+      streamSimple(model, context) {
+        const sys = context.messages
+          .filter((m) => m.role === "system")
+          .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+          .join("\n");
+        seenSystems.push(sys);
+        const message = {
+          role: "assistant",
+          content: [{ type: "text", text: "已结合个人记忆给出最小引导。" }],
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          stopReason: "stop",
+          timestamp: Date.now(),
+          usage: {
+            input: 80,
+            output: 20,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 100,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+        };
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: "start", partial: { ...message, content: [] } };
+            yield { type: "done", reason: "stop", message };
+          },
+          async result() { return message; },
+        };
+      },
+    });
+    await runtime.setRuntimeApiKey("eval-pk", "EVAL_PK_FIXTURE_KEY");
+    const model = runtime.getModel("eval-pk", "eval-pk-stub");
+    const turnCmd = {
+      ...evalCase.cmd,
+      mode: "real",
+      exercise: false,
+      sessionScope: `eval-pk:${evalCase.id}`,
+      sessionEpoch: 0,
+      modelId: "eval-pk-stub",
+    };
+    const { session } = await sessionMod.createTeachingSession(turnCmd, leakRoot, runtime, model, []);
+    try {
+      await sessionMod.runPrompt(session, turnCmd, [], new AbortController().signal, async () => {});
+    } finally {
+      session.dispose();
+    }
+    const sys = seenSystems[0] || "";
+    if (!sys.includes("<personal_knowledge_context>")) {
+      failures.push("真实运行系统提示缺少 <personal_knowledge_context>");
+    }
+    const sessionsRoot = join(leakRoot, "sessions");
+    const dirs = await readdir(sessionsRoot);
+    let transcript = "";
+    for (const dir of dirs) {
+      const files = await readdir(join(sessionsRoot, dir));
+      for (const f of files.filter((name) => name.endsWith(".jsonl"))) {
+        transcript += await readFile(join(sessionsRoot, dir, f), "utf8");
+      }
+    }
+    if (transcript.includes("<personal_knowledge_context>")) {
+      failures.push("Pi .jsonl 持久化记录泄露了 <personal_knowledge_context> 标签");
+    }
+    for (const marker of markers) {
+      if (!sys.includes(marker)) failures.push(`系统提示未动态注入标记：${marker}`);
+      if (transcript.includes(marker)) failures.push(`Pi .jsonl 持久化记录泄露了个人知识标记：${marker}`);
+    }
+  } finally {
+    if (prevOffline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = prevOffline;
+  }
+  return failures;
+}
+
 async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
   const workRoot = await mkdtemp(join(tmpdir(), "devlearn-eval-"));
   const results = [];
@@ -756,6 +868,10 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
         } else {
           compactionStatus = "OK(6段)";
         }
+      }
+      if (Array.isArray(checks.testNoJsonlLeak) && checks.testNoJsonlLeak.length > 0) {
+        const leakFailures = await verifyNoJsonlLeak(evalCase, workRoot, sessionMod, checks.testNoJsonlLeak);
+        if (leakFailures.length > 0) failures.push(...leakFailures);
       }
 
       results.push({

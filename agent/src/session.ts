@@ -31,14 +31,29 @@ import {
   sessionRuntime,
   withManagedSession,
 } from "./session-runtime.js";
+import {
+  PERSONAL_KNOWLEDGE_POLICY,
+  PERSONAL_WIKI_POLICY,
+  buildPersonalWikiPrompt,
+  compactionSettingsForRun,
+  formatPersonalKnowledgeOfflineHint,
+  runManualCompaction,
+  sanitizeCompactionSummary,
+  simulatePersonalWiki,
+} from "./memory-prompts.js";
 
 export {
+  PERSONAL_KNOWLEDGE_POLICY,
+  PERSONAL_WIKI_POLICY,
+  buildPersonalWikiPrompt,
   compactionSettingsForWindow,
   createProviderRuntime,
   learningSession,
   observeRun,
   resolveProviderAddresses,
+  sanitizeCompactionSummary,
   sessionRuntime,
+  simulatePersonalWiki,
   withManagedSession,
 };
 
@@ -48,11 +63,8 @@ export const GUIDED_HINTS_SKILL_VERSION = "1.1.0";
 
 type CompactionFallbackReason = "compaction_extension_failed" | "compaction_aborted";
 const ALLOWED_COMPACTION_REASONS = new Set<string>([
-  "threshold",
-  "overflow",
-  "manual",
-  "compaction_extension_failed",
-  "compaction_aborted",
+  "threshold", "overflow", "manual", "offline_mode", "too_short",
+  "compaction_extension_failed", "compaction_aborted",
 ]);
 const sessionCompactionState = new WeakMap<AgentSession, { fallbackReason?: CompactionFallbackReason }>();
 
@@ -228,6 +240,7 @@ export function simulateNodeGuidance(
     skillVersion?: string;
     referencedContext?: ReferencedContextItem[];
     learnerContext?: string;
+    personalKnowledgeHitCount?: number;
   },
 ): string {
   const style = options?.teachingStyle ?? (options?.skillVersion ? "guided" : "direct");
@@ -239,6 +252,8 @@ export function simulateNodeGuidance(
   const refFocus = refNotice ? `\n${refNotice}` : "";
   const learnerNote = formatLearnerOfflineHint(options?.learnerContext);
   const learnerFocus = learnerNote ? `\n${learnerNote}` : "";
+  const pkHint = formatPersonalKnowledgeOfflineHint(options?.personalKnowledgeHitCount);
+  const pkFocus = pkHint ? `\n${pkHint}` : "";
   const questionFocus = options?.question?.trim()
     ? `\n针对你的问题「${options.question.trim().slice(0, 80)}」：`
     : "\n";
@@ -252,7 +267,7 @@ export function simulateNodeGuidance(
   const projectHint = projectContext && projectContext.files.length > 0
     ? "\n" + simulateProjectGuidance(projectContext)
     : "";
-  return `${lead}${selectionFocus}${refFocus}${learnerFocus}${questionFocus}${styleBody}${projectHint}`;
+  return `${lead}${selectionFocus}${refFocus}${learnerFocus}${pkFocus}${questionFocus}${styleBody}${projectHint}`;
 }
 
 export function simulateGraphGuidance(
@@ -262,6 +277,7 @@ export function simulateGraphGuidance(
     teachingStyle?: "guided" | "direct";
     skillVersion?: string;
     referencedContext?: ReferencedContextItem[];
+    personalKnowledgeHitCount?: number;
   },
 ): [string, string, string] {
   const style = options?.teachingStyle ?? (options?.skillVersion ? "guided" : "direct");
@@ -283,9 +299,9 @@ export function simulateGraphGuidance(
     part2 = `围绕你的问题「${question.trim().slice(0, 80)}」，建议先点击画布中的关键节点查看它与上下游的关系方向。`;
   }
   const refNotice = formatReferencedNotice(options?.referencedContext);
-  if (refNotice) {
-    part2 = `${refNotice}\n\n${part2}`;
-  }
+  if (refNotice) part2 = `${refNotice}\n\n${part2}`;
+  const pkHint = formatPersonalKnowledgeOfflineHint(options?.personalKnowledgeHitCount);
+  if (pkHint) part2 = `${pkHint}\n\n${part2}`;
   const part3 = style === "guided"
     ? "\n\n你可以先选定一条箭头方向，试着用一句话说明上游节点为下游节点提供了什么能力，再继续追问细节。"
     : "\n\n**速查要点**：沿图谱箭头方向可区分「依赖/包含/实现」职责边界；如需更深入的跨节点对比，可在「导师设置」配置并切换真实模型继续提问。";
@@ -419,9 +435,9 @@ export function simulateCourseGuidance(cmd: Start): [string, string, string] {
     part2Lines.push(refNotice);
   }
   const learnerNote = formatLearnerOfflineHint(cmd.learnerContext);
-  if (learnerNote) {
-    part2Lines.push(learnerNote);
-  }
+  if (learnerNote) part2Lines.push(learnerNote);
+  const pkHint = formatPersonalKnowledgeOfflineHint(cmd.personalKnowledgeHitCount);
+  if (pkHint) part2Lines.push(pkHint);
   if (context.selection?.trim() && !cmd.codeContextPath && !context.file?.endsWith(".py")) {
     part2Lines.push(`已结合你引用的正文片段（共 ${[...context.selection.trim()].length} 字）进行定位。`);
   } else if (activeCode) {
@@ -471,104 +487,58 @@ function packDynamicXmlBlock(
   return openTag + cut.trimEnd() + marker + closeTag;
 }
 
-type DynamicContextKind = "referenced" | "learner" | "code" | "test" | "exercise" | "lesson" | "node" | "graph" | "project";
+type DynamicContextKind =
+  | "referenced" | "learner" | "code" | "test" | "exercise"
+  | "lesson" | "node" | "graph" | "personal_knowledge" | "project";
 
 export function buildDynamicContextBlocks(
   cmd: Start,
   maxChars = MAX_DYNAMIC_CONTEXT_CHARS,
 ): { text: string; kinds: Set<DynamicContextKind> } {
   const candidates: { kind: DynamicContextKind; openTag: string; closeTag: string; content: string }[] = [];
+  const push = (kind: DynamicContextKind, openTag: string, closeTag: string, content: string) =>
+    candidates.push({ kind, openTag, closeTag, content });
   if (cmd.referencedContext && cmd.referencedContext.length > 0) {
     const refBody = cmd.referencedContext
       .map((item) => {
-        const safeKind = item.kind.replace(/["<>\r\n]/g, "");
-        const safeId = item.id.replace(/["<>\r\n]/g, "");
-        const safeLabel = item.label.replace(/["<>\r\n]/g, "");
+        const clean = (s: string) => s.replace(/["<>\r\n]/g, "");
         const suffix = item.truncated ? " [已裁剪]" : "";
-        return `<ref kind="${safeKind}" id="${safeId}" label="${safeLabel}">${suffix}\n${item.content.trim()}\n</ref>`;
+        return `<ref kind="${clean(item.kind)}" id="${clean(item.id)}" label="${clean(item.label)}">${suffix}\n${item.content.trim()}\n</ref>`;
       })
       .join("\n\n");
-    if (refBody.trim()) {
-      candidates.push({
-        kind: "referenced",
-        openTag: "<referenced_context>\n",
-        closeTag: "\n</referenced_context>",
-        content: refBody,
-      });
-    }
+    if (refBody.trim()) push("referenced", "<referenced_context>\n", "\n</referenced_context>", refBody);
   }
   if (cmd.learnerContext?.trim()) {
     const trimmedLearner = trimLearnerContext(cmd.learnerContext, MAX_LEARNER_CONTEXT_CHARS);
-    if (trimmedLearner) {
-      candidates.push({
-        kind: "learner",
-        openTag: "<learner_state>\n",
-        closeTag: "\n</learner_state>",
-        content: trimmedLearner,
-      });
-    }
+    if (trimmedLearner) push("learner", "<learner_state>\n", "\n</learner_state>", trimmedLearner);
   }
   if (!cmd.context.selection?.trim() && cmd.codeContext?.trim()) {
     const safePath = (cmd.codeContextPath || cmd.context.file || "current").replace(/["<>\r\n]/g, "");
-    candidates.push({
-      kind: "code",
-      openTag: `<current_code_context path="${safePath}">\n`,
-      closeTag: "\n</current_code_context>",
-      content: cmd.codeContext.trim(),
-    });
+    push("code", `<current_code_context path="${safePath}">\n`, "\n</current_code_context>", cmd.codeContext.trim());
   }
   if (cmd.testSummary?.trim()) {
-    candidates.push({
-      kind: "test",
-      openTag: "<recent_test_summary>\n",
-      closeTag: "\n</recent_test_summary>",
-      content: cmd.testSummary.trim(),
-    });
+    push("test", "<recent_test_summary>\n", "\n</recent_test_summary>", cmd.testSummary.trim());
   }
   if (cmd.exerciseContext?.prompt?.trim()) {
-    candidates.push({
-      kind: "exercise",
-      openTag: "<exercise_context>\n",
-      closeTag: "\n</exercise_context>",
-      content: JSON.stringify(cmd.exerciseContext),
-    });
+    push("exercise", "<exercise_context>\n", "\n</exercise_context>", JSON.stringify(cmd.exerciseContext));
   }
   if (cmd.lessonContext?.markdown?.trim()) {
     const lesson: LessonContext = cmd.lessonContext;
     const header = `章节：${lesson.title} (${lesson.stepId})${lesson.truncated ? " [已裁剪]" : ""}\n\n`;
-    candidates.push({
-      kind: "lesson",
-      openTag: "<lesson_markdown_context>\n",
-      closeTag: "\n</lesson_markdown_context>",
-      content: header + lesson.markdown.trim(),
-    });
+    push("lesson", "<lesson_markdown_context>\n", "\n</lesson_markdown_context>", header + lesson.markdown.trim());
   }
   if (cmd.nodeContext) {
-    candidates.push({
-      kind: "node",
-      openTag: "<knowledge_node_context>\n",
-      closeTag: "\n</knowledge_node_context>",
-      content: JSON.stringify(cmd.nodeContext),
-    });
+    push("node", "<knowledge_node_context>\n", "\n</knowledge_node_context>", JSON.stringify(cmd.nodeContext));
   }
   if (cmd.graphContext) {
-    candidates.push({
-      kind: "graph",
-      openTag: "<knowledge_graph_context>\n",
-      closeTag: "\n</knowledge_graph_context>",
-      content: JSON.stringify(cmd.graphContext),
-    });
+    push("graph", "<knowledge_graph_context>\n", "\n</knowledge_graph_context>", JSON.stringify(cmd.graphContext));
+  }
+  if (cmd.personalKnowledgeContext?.trim()) {
+    push("personal_knowledge", "<personal_knowledge_context>\n", "\n</personal_knowledge_context>", cmd.personalKnowledgeContext.trim());
   }
   if (cmd.projectContext) {
-    const openTag = cmd.projectContext.indexOnly
-      ? '<external_project_context mode="index">\n'
-      : "<external_project_context>\n";
-    candidates.push({
-      kind: "project",
-      openTag,
-      closeTag: "\n</external_project_context>",
-      content: JSON.stringify(cmd.projectContext),
-    });
+    const openTag = cmd.projectContext.indexOnly ? '<external_project_context mode="index">\n' : "<external_project_context>\n";
+    push("project", openTag, "\n</external_project_context>", JSON.stringify(cmd.projectContext));
   }
   const included: string[] = [];
   const kinds = new Set<DynamicContextKind>();
@@ -593,27 +563,14 @@ export function buildDynamicSystemPrompt(
 ): string {
   let effectivePolicy = policy;
   const dynamic = buildDynamicContextBlocks(cmd, maxExtraChars);
-  if (dynamic.kinds.has("referenced")) {
-    effectivePolicy += "\n\n" + referencedContextPolicy;
-  }
-  if (dynamic.kinds.has("learner")) {
-    effectivePolicy += "\n\n" + learnerContextPolicy;
-  }
-  if (dynamic.kinds.has("code") || dynamic.kinds.has("test")) {
-    effectivePolicy += "\n\n" + codeAndTestPolicy;
-  }
-  if (dynamic.kinds.has("exercise")) {
-    effectivePolicy += "\n\n" + exerciseContextPolicy;
-  }
-  if (dynamic.kinds.has("lesson")) {
-    effectivePolicy += "\n\n" + lessonContextPolicy;
-  }
-  if (dynamic.kinds.has("node")) {
-    effectivePolicy += "\n\n" + nodeContextPolicy;
-  }
-  if (dynamic.kinds.has("graph") || cmd.context.relation) {
-    effectivePolicy += "\n\n" + graphContextPolicy;
-  }
+  if (dynamic.kinds.has("referenced")) effectivePolicy += "\n\n" + referencedContextPolicy;
+  if (dynamic.kinds.has("learner")) effectivePolicy += "\n\n" + learnerContextPolicy;
+  if (dynamic.kinds.has("code") || dynamic.kinds.has("test")) effectivePolicy += "\n\n" + codeAndTestPolicy;
+  if (dynamic.kinds.has("exercise")) effectivePolicy += "\n\n" + exerciseContextPolicy;
+  if (dynamic.kinds.has("lesson")) effectivePolicy += "\n\n" + lessonContextPolicy;
+  if (dynamic.kinds.has("node")) effectivePolicy += "\n\n" + nodeContextPolicy;
+  if (dynamic.kinds.has("graph") || cmd.context.relation) effectivePolicy += "\n\n" + graphContextPolicy;
+  if (dynamic.kinds.has("personal_knowledge")) effectivePolicy += "\n\n" + PERSONAL_KNOWLEDGE_POLICY;
   if (dynamic.kinds.has("project")) {
     effectivePolicy += "\n\n" + (cmd.projectContext?.indexOnly ? projectIndexPolicy : projectContextPolicy);
   } else if (!cmd.projectContext && cmd.readOnlyCourse && !cmd.graphContext && !cmd.context.relation) {
@@ -812,7 +769,7 @@ export async function createTeachingSession(
   model: NonNullable<ReturnType<ModelRuntime["getModel"]>>,
   customTools: ToolDefinition[],
 ) {
-  const { compact, SettingsManager, loadSkills } =
+  const { compact, estimateTokens, SettingsManager, loadSkills } =
     await import("@earendil-works/pi-coding-agent");
   let skillBody: string | undefined;
   if (cmd.skillVersion) {
@@ -828,33 +785,21 @@ export async function createTeachingSession(
     skillBody = body;
   }
   const effectivePolicy = buildDynamicSystemPrompt(cmd, skillBody);
-  const settingsManager = SettingsManager.inMemory({
-    compaction: compactionSettingsForWindow(model.contextWindow ?? 32768),
-  });
   const compactionState: { fallbackReason?: CompactionFallbackReason } = {};
   const sessionManager = await learningSession(
     root,
-    cmd.nodeContext
-      ? `node:${cmd.nodeContext.packId}`
-      : cmd.graphContext
-        ? `graph:${cmd.graphContext.packId}`
-        : cmd.context.project,
-    cmd.nodeContext
-      ? cmd.nodeContext.nodeId
-      : cmd.graphContext
-        ? cmd.graphContext.packId
-        : cmd.context.workspace,
+    cmd.nodeContext ? `node:${cmd.nodeContext.packId}` : cmd.graphContext ? `graph:${cmd.graphContext.packId}` : cmd.context.project,
+    cmd.nodeContext ? cmd.nodeContext.nodeId : cmd.graphContext ? cmd.graphContext.packId : cmd.context.workspace,
     cmd.nodeContext || cmd.graphContext ? undefined : cmd.context.packVersion,
     cmd.skillVersion || (cmd.modelId && cmd.modelId !== DEFAULT_MODEL)
       ? JSON.stringify([cmd.modelId ?? DEFAULT_MODEL, cmd.skillVersion ?? null]) : undefined,
     cmd.sessionScope
-      ? {
-          scope: cmd.sessionScope,
-          epoch: cmd.sessionEpoch ?? 0,
-          ...(cmd.skillVersion ? { skillVersion: cmd.skillVersion } : {}),
-        }
+      ? { scope: cmd.sessionScope, epoch: cmd.sessionEpoch ?? 0, ...(cmd.skillVersion ? { skillVersion: cmd.skillVersion } : {}) }
       : undefined,
   );
+  const settingsManager = SettingsManager.inMemory({
+    compaction: compactionSettingsForRun(cmd, model.contextWindow ?? 32768, sessionManager, estimateTokens),
+  });
   const created = await sessionRuntime({
     root,
     runtime,
@@ -914,6 +859,18 @@ export async function teach(
   );
 }
 
+export async function compactTeachingSession(
+  cmd: Start,
+  signal: AbortSignal,
+  emit: Publish,
+) {
+  await withManagedSession(
+    cmd,
+    (root, runtime, model) => createTeachingSession(cmd, root, runtime, model, []),
+    (session) => runManualCompaction(session, cmd, signal, emit, LEARNING_COMPACTION_INSTRUCTIONS),
+  );
+}
+
 export async function createAuthorSession(
   cmd: Start,
   root: string,
@@ -928,7 +885,9 @@ export async function createAuthorSession(
         ? authorGraphExtractPolicy
         : cmd.author.kind === "chapter_assist"
           ? authorChapterAssistPolicy
-          : authorNodeMaterialPolicy;
+          : cmd.author.kind === "personal_wiki"
+            ? PERSONAL_WIKI_POLICY
+            : authorNodeMaterialPolicy;
   return sessionRuntime({
     root,
     runtime,
@@ -959,8 +918,10 @@ export async function runAuthorPrompt(
         : cmd.author.kind === "chapter_assist"
           ? "请按系统要求结合以下章节正文与专区知识点列表，提出学习目标、知识点关联与缺失概念建议，并仅输出单个 JSON 对象：\n" +
             JSON.stringify(cmd.author)
-          : "请按系统要求基于以下知识点上下文与参考材料起草微课教材，并仅输出单个 JSON 对象：\n" +
-            JSON.stringify(cmd.author);
+          : cmd.author.kind === "personal_wiki"
+            ? buildPersonalWikiPrompt(cmd.author)
+            : "请按系统要求基于以下知识点上下文与参考材料起草微课教材，并仅输出单个 JSON 对象：\n" +
+              JSON.stringify(cmd.author);
   await observeRun({
     session,
     model: cmd.providerConfig?.modelId ?? cmd.modelId ?? DEFAULT_MODEL,
@@ -1205,10 +1166,15 @@ export async function runPrompt(
       const fallbackReason = compactionState?.fallbackReason;
       if (compactionState) compactionState.fallbackReason = undefined;
       const compacted = Boolean(event.result) && !event.aborted && !event.errorMessage;
-      const estimated = (event.result as { estimatedTokensAfter?: unknown } | undefined)?.estimatedTokensAfter;
-      if (compacted && typeof estimated === "number" && Number.isFinite(estimated) && estimated >= 0) {
-        estimatedTokensAfterCompaction = Math.round(estimated);
+      const rawRes = event.result as { estimatedTokensAfter?: unknown; summary?: unknown; tokensBefore?: unknown } | undefined;
+      if (compacted && typeof rawRes?.estimatedTokensAfter === "number" && Number.isFinite(rawRes.estimatedTokensAfter) && rawRes.estimatedTokensAfter >= 0) {
+        estimatedTokensAfterCompaction = Math.round(rawRes.estimatedTokensAfter);
       }
+      const summary = compacted ? sanitizeCompactionSummary(rawRes?.summary) : undefined;
+      const tokensBefore =
+        compacted && typeof rawRes?.tokensBefore === "number" && Number.isFinite(rawRes.tokensBefore) && rawRes.tokensBefore >= 0
+          ? Math.round(rawRes.tokensBefore)
+          : undefined;
       const sanitizedReason =
         fallbackReason
         ?? (event.aborted ? "compaction_aborted" : sanitizeCompactionReason(event.reason));
@@ -1216,6 +1182,8 @@ export async function runPrompt(
         stage: "end",
         compacted,
         reason: sanitizedReason,
+        ...(summary ? { summary } : {}),
+        ...(tokensBefore !== undefined ? { tokensBefore } : {}),
       });
     },
     buildUsagePayload: (usage, usageSeen) => {
