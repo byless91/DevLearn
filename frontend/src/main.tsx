@@ -6,6 +6,7 @@ import { api, ApiError, authorizationRejected, pair } from "./api";
 import { extractAutoPairCode } from "./hashRoute";
 import { Workspace } from "./Workspace";
 import "./style.css";
+import "./memory.css";
 
 // Pairing generates 12 random bytes as an unpadded URL-safe token.
 const PAIR_CODE = /^[A-Za-z0-9_-]{16}$/;

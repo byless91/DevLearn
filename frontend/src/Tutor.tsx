@@ -2,10 +2,12 @@ import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as
 import { formatTestSummary } from "./LessonPane";
 import type { CheckCase, CheckResult } from "./ExercisePanel";
 import { api, ApiError, errorMessage } from "./api";
+import { MemoryCardPopover } from "./MemoryCardPopover";
 import type { GraphMentorContext } from "./Graph";
 import type { NodeMentorContext } from "./NodeStudy";
 import { formatDisplaySourceRef, type ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
+import { buildMemoryCaptureDraft, TutorMemoryContextToggle, useTutorMemory } from "./TutorMemoryStrip";
 import {
   clearAllExitedSelfCheck,
   clearExitedSelfCheckForScope,
@@ -199,6 +201,8 @@ export function Tutor(props: TutorProps) {
   const [busy, setBusy] = useState(false);
   const [cancellingRunId, setCancellingRunId] = useState<string>();
   const [resetting, setResetting] = useState(false);
+  const tutorMemory = useTutorMemory();
+  const selfTestRunIds = useRef(new Set<string>());
   const stream = useRef<EventSource | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const selfCheckActionBtnRef = useRef<HTMLButtonElement>(null);
@@ -542,18 +546,23 @@ export function Tutor(props: TutorProps) {
       const list = previous[key] ?? [];
       const idx = list.findIndex((entry) => entry.runId === run.runId);
       const resolvedQuestion = question || run.question || undefined;
+      const isSelfTest = selfTestRunIds.current.has(run.runId);
       if (idx >= 0) {
         const next = [...list];
         next[idx] = {
           ...next[idx],
           reply: run,
+          ...(isSelfTest ? { isSelfTestReview: true } : {}),
           ...(resolvedQuestion && !next[idx].question ? { question: resolvedQuestion } : {}),
         };
         return { ...previous, [key]: next.slice(-MAX_MEMORY_TURNS) };
       }
       return {
         ...previous,
-        [key]: [...list, { runId: run.runId, question: resolvedQuestion, reply: run }].slice(-MAX_MEMORY_TURNS),
+        [key]: [
+          ...list,
+          { runId: run.runId, question: resolvedQuestion, reply: run, ...(isSelfTest ? { isSelfTestReview: true } : {}) },
+        ].slice(-MAX_MEMORY_TURNS),
       };
     });
     if (!run.context.relation && !run.context.node && !run.context.graph && run.status === "completed") {
@@ -651,6 +660,9 @@ export function Tutor(props: TutorProps) {
         if (event.payload.stage === "start") {
           setCompactionByScope((prev) => ({ ...prev, [targetScope]: "compacting" }));
         } else if (event.payload.stage === "end") {
+          if (typeof event.payload.summary === "string" && event.payload.summary.trim()) {
+            current.compactionSummary = event.payload.summary;
+          }
           if (event.payload.compacted) {
             current.compacted = true;
             setCompactionByScope((prev) => ({ ...prev, [targetScope]: "compacted" }));
@@ -712,6 +724,31 @@ export function Tutor(props: TutorProps) {
       stream.current?.close();
     };
   }, []);
+
+  async function compactCurrentSession() {
+    if (busy || resetting || tutorMemory.compacting || selfCheckActive || turns.length === 0) return;
+    tutorMemory.setCompacting(true);
+    setBusy(true);
+    fail("");
+    try {
+      const body = props.showingGraph
+        ? { mode: actualMode, teachingStyle, graph: { packId: graphPackId, ...(props.graphContext?.nodeId ? { nodeId: props.graphContext.nodeId } : {}) } }
+        : props.nodeContext
+          ? { mode: actualMode, teachingStyle, node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId } }
+          : {
+              mode: actualMode, teachingStyle, workspace: props.workspace, step: props.step,
+              ...(props.project === "mini-agent" ? {} : { project: props.project }),
+              ...(props.packVersion ? { packVersion: props.packVersion } : {}),
+            };
+      const created: TutorReply = await api("/sessions/compact", body);
+      await attach(created, true);
+    } catch (e) {
+      fail(errorMessage(e));
+      setBusy(false);
+    } finally {
+      tutorMemory.setCompacting(false);
+    }
+  }
 
   async function resetCurrentSession() {
     if (busy || resetting || !canReset) return;
@@ -928,22 +965,15 @@ export function Tutor(props: TutorProps) {
         }
         : props.showingGraph
           ? {
-            key: crypto.randomUUID(),
-            mode: actualMode,
-            question: outgoing,
-            teachingStyle,
+            key: crypto.randomUUID(), mode: actualMode, question: outgoing, teachingStyle,
+            usePersonalKnowledge: tutorMemory.usePersonalKnowledge,
             ...(outgoingRefs ? { references: outgoingRefs } : {}),
-            graph: {
-              packId: graphPackId,
-              ...(props.graphContext?.nodeId ? { nodeId: props.graphContext.nodeId } : {}),
-            },
+            graph: { packId: graphPackId, ...(props.graphContext?.nodeId ? { nodeId: props.graphContext.nodeId } : {}) },
           }
           : props.nodeContext
             ? {
-              key: crypto.randomUUID(),
-              mode: actualMode,
-              question: outgoing,
-              teachingStyle,
+              key: crypto.randomUUID(), mode: actualMode, question: outgoing, teachingStyle,
+              usePersonalKnowledge: tutorMemory.usePersonalKnowledge,
               ...(outgoingSelection.trim() ? { selection: outgoingSelection } : {}),
               ...(outgoingRefs ? { references: outgoingRefs } : {}),
               projectDigestVersion: props.projectDigest?.fetchedAt ?? null,
@@ -951,35 +981,25 @@ export function Tutor(props: TutorProps) {
               node: { packId: props.nodeContext.packId, nodeId: props.nodeContext.nodeId },
             }
             : {
-              workspace: props.workspace,
-              step: props.step,
+              workspace: props.workspace, step: props.step,
               ...(props.project === "mini-agent" ? {} : { project: props.project }),
-              packVersion: props.packVersion,
-              key: crypto.randomUUID(),
-              selection: outgoingSelection,
-              version: props.version,
-              mode: actualMode,
-              exercise: false,
-              includeLessonContext: attachLesson,
+              packVersion: props.packVersion, key: crypto.randomUUID(),
+              selection: outgoingSelection, version: props.version, mode: actualMode, exercise: false,
+              includeLessonContext: attachLesson, usePersonalKnowledge: tutorMemory.usePersonalKnowledge,
               ...(outgoingRefs ? { references: outgoingRefs } : {}),
               projectDigestVersion: props.projectDigest?.fetchedAt ?? null,
               ...(includeFullDigest ? { includeFullProjectDigest: true } : {}),
               question: outgoing,
               ...(props.disk
-                ? {
-                  disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode },
-                  ...(tutorMode === "guided" ? { teachingStyle } : {}),
-                }
+                ? { disk: { revision: props.disk.revision, dirty: props.disk.dirty, tutorMode }, ...(tutorMode === "guided" ? { teachingStyle } : {}) }
                 : { teachingStyle }),
-              ...(attachAutoCode ? {
-                codeContext: props.autoCodeContext!.slice(0, 2048),
-                ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}),
-              } : {}),
+              ...(attachAutoCode ? { codeContext: props.autoCodeContext!.slice(0, 2048), ...(props.autoCodePath ? { codeContextPath: props.autoCodePath } : {}) } : {}),
               ...(summary ? { testSummary: summary } : {}),
               ...(outgoingPracticeState ? { practiceState: outgoingPracticeState } : {}),
               ...(coachAction ? { coachAction } : {}),
             };
       const created: TutorReply = await api("/runs", payload);
+      if (isSelfTestReview) selfTestRunIds.current.add(created.runId);
       if (fromInput) {
         setDrafts((previous) => ({ ...previous, [canonicalScope]: "" }));
       }
@@ -1318,6 +1338,10 @@ export function Tutor(props: TutorProps) {
     }
     return undefined;
   })();
+  const latestCompactionSummary = turns.reduceRight<string | undefined>(
+    (found, turn) => found ?? (turn.reply.compactionSummary?.trim() ? turn.reply.compactionSummary : undefined),
+    undefined,
+  );
   const compactionBannerState: "compacting" | "compacted" | null =
     compactionByScope[canonicalScope]
     ?? (turns.length > 0 && turns[turns.length - 1].reply.compacted ? "compacted" : null);
@@ -1357,84 +1381,61 @@ export function Tutor(props: TutorProps) {
         </div>
         <div className="tutor-header-actions">
           {showModelMode && (
-            <select
-              className="tutor-mode-select tutor-call-mode"
-              data-live={liveModelActive}
-              aria-label="调用方式"
-              title={liveModelActive ? providerSummary : "离线演示使用本地模板"}
-              disabled={busy}
-              value={actualMode}
-              onChange={(event) => {
-                const next = event.target.value === "real" ? "real" : "simulated";
-                setMode(next);
-                writeStoredTutorMode(next);
-              }}
-            >
+            <select className="tutor-mode-select tutor-call-mode" data-live={liveModelActive} aria-label="调用方式"
+              title={liveModelActive ? providerSummary : "离线演示使用本地模板"} disabled={busy} value={actualMode}
+              onChange={(event) => { const next = event.target.value === "real" ? "real" : "simulated"; setMode(next); writeStoredTutorMode(next); }}>
               <option value="simulated">离线演示</option>
               <option value="real">真实模型</option>
             </select>
           )}
           {props.onOpenSettings ? (
-            <button
-              type="button"
-              className="tutor-status-pill"
-              data-live={liveModelActive ? "true" : "false"}
-              title={statusPillTitle}
-              aria-label={`导师状态：${statusPillLabel}，打开导师设置`}
-              onClick={props.onOpenSettings}
-            >
+            <button type="button" className="tutor-status-pill" data-live={liveModelActive ? "true" : "false"}
+              title={statusPillTitle} aria-label={`导师状态：${statusPillLabel}，打开导师设置`} onClick={props.onOpenSettings}>
               <span className="tutor-status-dot" aria-hidden="true" />
               <span>{showModelMode ? "设置" : statusPillLabel}</span>
             </button>
           ) : (
-            <span
-              className="tutor-status-pill"
-              data-live={liveModelActive ? "true" : "false"}
-              title={statusPillTitle}
-            >
+            <span className="tutor-status-pill" data-live={liveModelActive ? "true" : "false"} title={statusPillTitle}>
               <span className="tutor-status-dot" aria-hidden="true" />
               <span>{statusPillLabel}</span>
             </span>
           )}
           {latestContextUsage && latestContextUsage.percent !== null && (
-            <span
-              className="tutor-context-pill"
-              data-warn={latestContextUsage.percent >= 70 ? "true" : undefined}
+            <span className="tutor-context-pill" data-warn={latestContextUsage.percent >= 70 ? "true" : undefined}
               title={`已用 ${(latestContextUsage.tokens ?? 0).toLocaleString()} / ${latestContextUsage.contextWindow.toLocaleString()} tokens · 超过 75% 后将在回答结束后自动压缩`}
-              aria-label={`上下文占用 ${Math.round(latestContextUsage.percent)}%`}
-            >
+              aria-label={`上下文占用 ${Math.round(latestContextUsage.percent)}%`}>
               {Math.round(latestContextUsage.percent)}%
             </span>
           )}
-          <button
-            type="button"
-            className="tutor-reset-btn"
-            disabled={busy || resetting || !canReset}
-            title="开启当前场景的新对话（不影响其他课程或知识点）"
-            onClick={() => void resetCurrentSession()}
-          >
+          {!selfCheckActive && (
+            <button type="button" className="tutor-compact-btn"
+              disabled={busy || resetting || tutorMemory.compacting || turns.length === 0}
+              title="压缩并整理当前会话上下文为工作记忆卡" onClick={() => void compactCurrentSession()}>
+              {tutorMemory.compacting ? "整理中…" : "整理一下"}
+            </button>
+          )}
+          <button type="button" className="tutor-reset-btn" disabled={busy || resetting || !canReset}
+            title="开启当前场景的新对话（不影响其他课程或知识点）" onClick={() => void resetCurrentSession()}>
             <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"><path d="M8 3H2v11h11V8M6 8l7-7 2 2-7 7-3 1z"/></svg>
             {resetting ? "重置中…" : "新对话"}
           </button>
           {props.onCloseGraphTutor && (
-            <button
-              type="button"
-              className="tutor-header-close"
-              onClick={props.onCloseGraphTutor}
-            >
-              收起导师
-            </button>
+            <button type="button" className="tutor-header-close" onClick={props.onCloseGraphTutor}>收起导师</button>
           )}
         </div>
       </header>
       <TutorThread
-        threadKey={canonicalScope}
-        turns={turns}
-        cancellingRunId={cancellingRunId}
-        compactionState={compactionBannerState}
-        showingGraph={props.showingGraph}
-        graphContext={props.graphContext}
-        nodeContext={props.nodeContext}
+        threadKey={canonicalScope} turns={turns} cancellingRunId={cancellingRunId}
+        compactionState={compactionBannerState} compactionSummary={latestCompactionSummary}
+        captureToast={tutorMemory.captureToast}
+        onCaptureMemory={(params) => tutorMemory.openCapture(buildMemoryCaptureDraft({
+          source: params.source, text: params.text, question: params.question,
+          titleHint: props.nodeContext?.title ?? props.graphContext?.nodeTitle ?? props.title,
+          target: props.saveNoteTargets?.[0],
+          courseId: !props.nodeContext && !props.showingGraph ? props.project : undefined,
+          stepId: !props.nodeContext && !props.showingGraph ? props.step : undefined,
+        }))}
+        showingGraph={props.showingGraph} graphContext={props.graphContext} nodeContext={props.nodeContext}
         offlineOnly={isNode || props.offlineOnly}
         projectDigest={props.projectDigest}
         courseQuestion={props.nodeContext ? undefined : props.courseQuestion}
@@ -1803,24 +1804,17 @@ export function Tutor(props: TutorProps) {
           actualMode={actualMode}
           providerLabel={configuredProviderLabel}
         >
+          <TutorMemoryContextToggle
+            checked={tutorMemory.usePersonalKnowledge}
+            disabled={busy}
+            onChange={tutorMemory.setUsePersonalKnowledge}
+          />
           {!boundLocal && (
             <div className="tutor-style-toggle" role="group" aria-label="教学风格">
-              <button
-                type="button"
-                className="tutor-style-btn"
-                aria-pressed={teachingStyle === "guided"}
-                onClick={() => setTeachingStyle("guided")}
-              >
-                分级引导
-              </button>
-              <button
-                type="button"
-                className="tutor-style-btn"
-                aria-pressed={teachingStyle === "direct"}
-                onClick={() => setTeachingStyle("direct")}
-              >
-                直接讲解
-              </button>
+              <button type="button" className="tutor-style-btn" aria-pressed={teachingStyle === "guided"}
+                onClick={() => setTeachingStyle("guided")}>分级引导</button>
+              <button type="button" className="tutor-style-btn" aria-pressed={teachingStyle === "direct"}
+                onClick={() => setTeachingStyle("direct")}>直接讲解</button>
             </div>
           )}
         </TutorContextBar>
@@ -2039,6 +2033,12 @@ export function Tutor(props: TutorProps) {
         )}
         {error && <p role="alert">{error}</p>}
       </form>
+      <MemoryCardPopover
+        draft={tutorMemory.captureDraft}
+        nodeOptions={props.saveNoteTargets}
+        onSaved={tutorMemory.notifyCardSaved}
+        onClose={tutorMemory.closeCapture}
+      />
     </aside>
   );
 }

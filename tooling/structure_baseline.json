@@ -8,15 +8,15 @@
   },
   "trackedHotspots": {
     "agent/src/session.ts": {
-      "maxLines": 1249,
-      "maxFunctionLines": 95
+      "maxLines": 1217,
+      "maxFunctionLines": 88
     },
     "backend/app/author.py": {
-      "maxLines": 899,
+      "maxLines": 897,
       "maxFunctionLines": 124
     },
     "backend/app/knowledge_notes.py": {
-      "maxLines": 709,
+      "maxLines": 705,
       "maxFunctionLines": 91
     },
     "backend/app/project_sources.py": {
@@ -24,23 +24,19 @@
       "maxFunctionLines": 70
     },
     "backend/app/runs.py": {
-      "maxLines": 1272,
+      "maxLines": 1255,
       "maxFunctionLines": 106
-    },
-    "backend/app/storage.py": {
-      "maxLines": 604,
-      "maxFunctionLines": 97
     },
     "backend/app/tutor_settings.py": {
       "maxLines": 711,
       "maxFunctionLines": 67
     },
     "backend/app/zone_bundles.py": {
-      "maxLines": 1629,
-      "maxFunctionLines": 240
+      "maxLines": 1626,
+      "maxFunctionLines": 236
     },
     "backend/app/zones.py": {
-      "maxLines": 1100,
+      "maxLines": 1099,
       "maxFunctionLines": 150
     },
     "frontend/src/Author.tsx": {
@@ -98,8 +94,8 @@
       "maxUseEffect": 4
     },
     "frontend/src/NodeStudy.tsx": {
-      "maxLines": 796,
-      "maxFunctionLines": 645,
+      "maxLines": 783,
+      "maxFunctionLines": 631,
       "maxUseState": 15,
       "maxUseEffect": 6
     },
@@ -111,7 +107,7 @@
     },
     "frontend/src/Tutor.tsx": {
       "maxLines": 2044,
-      "maxFunctionLines": 1877,
+      "maxFunctionLines": 1875,
       "maxUseState": 28,
       "maxUseEffect": 11
     },
@@ -122,14 +118,14 @@
       "maxUseEffect": 2
     },
     "frontend/src/TutorThread.tsx": {
-      "maxLines": 1290,
-      "maxFunctionLines": 619,
+      "maxLines": 1256,
+      "maxFunctionLines": 575,
       "maxUseState": 12,
       "maxUseEffect": 8
     },
     "frontend/src/Workspace.tsx": {
-      "maxLines": 2827,
-      "maxFunctionLines": 2674,
+      "maxLines": 2822,
+      "maxFunctionLines": 2668,
       "maxUseState": 79,
       "maxUseEffect": 28
     },

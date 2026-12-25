@@ -4,6 +4,7 @@ import { api, ApiError } from "./api";
 import { ActionMenu } from "./ActionMenu";
 import { LessonReading, ReadingSelectionPopover, useReadingSelectionAsk } from "./LessonReading";
 import { NodeMaterialAiAssist } from "./NodeMaterialAiAssist";
+import { PersonalWikiAssist } from "./PersonalWikiAssist";
 import {
   ProjectResourcesPanel,
   ResourceLinksEditor,
@@ -526,23 +527,11 @@ export function NodeStudyMain({
         <div className="inline-confirm" role="group" aria-label="确认恢复默认内容">
           <p>确认恢复默认教材和教材链接？此操作无法撤销。我的笔记不受影响。</p>
           <div className="actions">
-            <button
-              type="button"
-              className="danger"
-              disabled={busy}
-              onClick={() => void resetToDefault()}
-            >
+            <button type="button" className="danger" disabled={busy} onClick={() => void resetToDefault()}>
               {busy ? "正在恢复…" : "确认恢复默认"}
             </button>
-            <button
-              type="button"
-              ref={resetCancel}
-              disabled={busy}
-              onClick={() => {
-                setConfirmingReset(undefined);
-                editMaterial.current?.focus();
-              }}
-            >
+            <button type="button" ref={resetCancel} disabled={busy}
+              onClick={() => { setConfirmingReset(undefined); editMaterial.current?.focus(); }}>
               取消
             </button>
           </div>
@@ -551,21 +540,11 @@ export function NodeStudyMain({
 
       {notice && (
         <div className="node-study-notice" role="status" aria-live="polite"
-          onMouseEnter={() => setNoticeHovered(true)}
-          onMouseLeave={() => setNoticeHovered(false)}
+          onMouseEnter={() => setNoticeHovered(true)} onMouseLeave={() => setNoticeHovered(false)}
           onFocus={() => setNoticeFocused(true)}
-          onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setNoticeFocused(false);
-          }}>
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setNoticeFocused(false); }}>
           <span>{notice}</span>
-          <button
-            type="button"
-            className="node-study-notice-close"
-            aria-label="关闭提示"
-            onClick={() => setNotice("")}
-          >
-            ×
-          </button>
+          <button type="button" className="node-study-notice-close" aria-label="关闭提示" onClick={() => setNotice("")}>×</button>
         </div>
       )}
       {saveError && <p role="alert">{saveError}</p>}
@@ -776,6 +755,14 @@ export function NodeStudyMain({
                     </p>
                   )}
                 </section>
+                <PersonalWikiAssist
+                  node={node}
+                  disabled={busy || masteryBusy}
+                  settingsVersion={settingsVersion}
+                  onOpenSettings={onOpenSettings}
+                  onUpdated={onUpdated}
+                  onNotice={setNotice}
+                />
               </article>
             </div>
           )}

@@ -6,6 +6,7 @@ export type HashRoute =
   | { kind: "course"; zoneId: string; project: string; step: string; tab?: LessonTab }
   | { kind: "graph"; zoneId: string; nodeId?: string }
   | { kind: "node"; zoneId: string; packId: string; nodeId: string }
+  | { kind: "memory"; zoneId: string }
   | { kind: "content"; zoneId: string }
   | { kind: "author"; draftId: string };
 
@@ -47,6 +48,9 @@ export function parseHashRoute(rawHash: string): HashRoute | null {
   if (viewKind === "content" && segments.length === 3) {
     return { kind: "content", zoneId };
   }
+  if (viewKind === "memory" && segments.length === 3) {
+    return { kind: "memory", zoneId };
+  }
   if (viewKind === "graph" && segments.length === 3) {
     const nodeId = params.get("node") || undefined;
     return { kind: "graph", zoneId, nodeId };
@@ -75,6 +79,9 @@ export function formatHashRoute(route: HashRoute): string {
   if (route.kind === "content") {
     return `#/zone/${enc(route.zoneId)}/content`;
   }
+  if (route.kind === "memory") {
+    return `#/zone/${enc(route.zoneId)}/memory`;
+  }
   if (route.kind === "graph") {
     return `#/zone/${enc(route.zoneId)}/graph` + (route.nodeId ? `?node=${enc(route.nodeId)}` : "");
   }
@@ -96,6 +103,8 @@ export function sameHashRoute(a: HashRoute | null, b: HashRoute | null): boolean
       return b.kind === "author" && a.draftId === b.draftId;
     case "content":
       return b.kind === "content" && a.zoneId === b.zoneId;
+    case "memory":
+      return b.kind === "memory" && a.zoneId === b.zoneId;
     case "graph":
       return b.kind === "graph"
         && a.zoneId === b.zoneId

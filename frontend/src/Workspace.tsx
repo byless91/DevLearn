@@ -10,6 +10,7 @@ import { MarkdownImportDialog } from "./MarkdownImportDialog";
 import type { BundleInstalled } from "./ZoneBundleImportPanel";
 import { Graph, type GraphMentorContext, type Knowledge } from "./Graph";
 import { LocalContent, type Pack, type ZoneSummary } from "./LocalContent";
+import { MemoryVault } from "./MemoryVault";
 import { NodeStudyMain, NodeStudyRail, type FocusNotesRequest, type NodeStudyData } from "./NodeStudy";
 import { Author, type Draft as AuthorDraft } from "./Author";
 import { useChapterMarker } from "./AuthorPresentation";
@@ -169,6 +170,8 @@ export function Workspace() {
   const routeRef = useRef<HashRoute>(route);
   routeRef.current = route;
   const contentVisible = route.kind === "content";
+  const memoryVisible = route.kind === "memory";
+  const widePageVisible = contentVisible || memoryVisible;
   const graphVisible = route.kind === "graph";
   const nodeStudyPackId = route.kind === "node" ? route.packId : "";
   const nodeStudyNodeId = route.kind === "node" ? route.nodeId : "";
@@ -316,7 +319,7 @@ export function Workspace() {
   const [right, setRight] = useState(initialLayout.right);
   const [railCollapsed, setRailCollapsed] = useState(initialLayout.railCollapsed);
   const [rightCollapsed, setRightCollapsed] = useState(initialLayout.rightCollapsed);
-  const tutorRailApplicable = !contentVisible && !graphVisible;
+  const tutorRailApplicable = !widePageVisible && !graphVisible;
   const railCollapsedRef = useRef(railCollapsed);
   railCollapsedRef.current = railCollapsed;
   const rightCollapsedRef = useRef(rightCollapsed);
@@ -360,7 +363,7 @@ export function Workspace() {
   const chapter = course?.lessons.find((lesson) => lesson.id === step);
   const chapterNumber = course?.lessons.findIndex((lesson) => lesson.id === step);
   const chapterTrack = useRef<HTMLDivElement>(null);
-  const activeChapter = !graphVisible && !contentVisible && !nodeStudyTarget ? step : "";
+  const activeChapter = !graphVisible && !widePageVisible && !nodeStudyTarget ? step : "";
   useChapterMarker(chapterTrack, activeChapter, course?.lessons.map((lesson) => lesson.id).join("/") ?? "");
   const scope = course ? project + "/" + course.version + "/" + workspace : viewKey;
   const bufferKey = binding ? "disk/" + workspace : scope;
@@ -739,14 +742,14 @@ export function Workspace() {
 
     if (authorRef.current) setAuthor(undefined);
 
-    if (route.kind === "content") {
+    if (route.kind === "content" || route.kind === "memory") {
       const z = resolveZone(route.zoneId);
       setActiveZone(z);
       if (!returnFromContentRef.current) {
         setGraphPack(z);
         ensureCourseForZone(z);
       }
-      const normalized: HashRoute = { kind: "content", zoneId: z };
+      const normalized: HashRoute = { kind: route.kind, zoneId: z };
       if (!sameHashRoute(route, normalized) || !liveHashRoute) {
         navigate(normalized, { replace: true });
       }
@@ -896,10 +899,10 @@ export function Workspace() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [zoneDialogOpen, zoneBusy]);
   useEffect(() => {
-    if (!contentVisible) return;
+    if (!widePageVisible) return;
     if (lessonMainRef.current) lessonMainRef.current.scrollTop = 0;
     contentBack.current?.focus();
-  }, [contentVisible]);
+  }, [widePageVisible]);
 
   useEffect(() => {
     void api("/workspaces").then(setBindings).catch((error: Error) => setBindingError(error.message));
@@ -1171,8 +1174,8 @@ export function Workspace() {
     showGraph(last?.nodeId, last?.packId ?? activeZone);
   }
 
-  function openContent() {
-    if (routeRef.current.kind !== "content") {
+  function openWidePage(kind: "content" | "memory") {
+    if (routeRef.current.kind !== "content" && routeRef.current.kind !== "memory") {
       const prior = routeRef.current;
       returnFromContentRef.current = {
         route: prior,
@@ -1184,8 +1187,9 @@ export function Workspace() {
       };
     }
     setPanel("学习");
-    navigate({ kind: "content", zoneId: activeZone });
+    navigate({ kind, zoneId: activeZone });
   }
+  const openContent = () => openWidePage("content");
 
   function returnFromContent() {
     const origin = returnFromContentRef.current;
@@ -1328,10 +1332,10 @@ export function Workspace() {
   }
 
   function selectZone(nextZoneId: string, options?: { openGraph?: boolean; nextPacks?: Pack[]; replace?: boolean }) {
-    if (routeRef.current.kind === "content" && !options?.openGraph) {
+    if ((routeRef.current.kind === "content" || routeRef.current.kind === "memory") && !options?.openGraph) {
       setActiveZone(nextZoneId);
       setZoneDraftError("");
-      navigate({ kind: "content", zoneId: nextZoneId }, { replace: options?.replace });
+      navigate({ kind: routeRef.current.kind, zoneId: nextZoneId }, { replace: options?.replace });
       return;
     }
     graphSelfSyncedRef.current = null;
@@ -1818,7 +1822,7 @@ export function Workspace() {
       }
     : undefined;
 
-  const nodeStudyActive = Boolean(nodeStudyTarget && !contentVisible && !graphVisible);
+  const nodeStudyActive = Boolean(nodeStudyTarget && !widePageVisible && !graphVisible);
   const selectionScopeKey = nodeStudyActive && nodeStudyTarget
     ? `node/${nodeStudyTarget.packId}/${nodeStudyTarget.nodeId}`
     : lessonKey;
@@ -2054,35 +2058,29 @@ export function Workspace() {
     return result;
   }
 
-  const graphWide = Boolean(graphVisible && !contentVisible && !nodeStudyActive && !graphTutorOpen);
-  const shellView = contentVisible ? "content" : graphWide ? "graph-wide" : undefined;
+  const graphWide = Boolean(graphVisible && !widePageVisible && !nodeStudyActive && !graphTutorOpen);
+  const shellView = widePageVisible ? "content" : graphWide ? "graph-wide" : undefined;
   const hasCompletedLesson = Boolean(
     course && Object.values(course.progress).some((state) => state === "completed"),
   );
   const showOnboarding = Boolean(
-    !onboardingDismissed
-    && !graphVisible
-    && !contentVisible
-    && !nodeStudyTarget
-    && !author
-    && route.kind !== "author"
-    && course
-    && packsLoaded
-    && !hasCompletedLesson
-    && !allProjectPacks.some((item) => !item.builtIn)
-    && !zones.some((item) => item.zoneKind === "custom"),
+    !onboardingDismissed && !graphVisible && !widePageVisible && !nodeStudyTarget && !author
+    && route.kind !== "author" && course && packsLoaded && !hasCompletedLesson
+    && !allProjectPacks.some((item) => !item.builtIn) && !zones.some((item) => item.zoneKind === "custom"),
   );
   const headerContext = contentVisible
     ? "课程与内容"
-    : graphVisible
-      ? (knowledge ? `知识关系图谱 · ${knowledge.title}` : "知识关系图谱")
-      : nodeStudyTarget
-        ? `${nodeStudy?.packTitle ?? activeZoneInfo?.title ?? activeZone}　/　知识点 · ${nodeStudy?.title ?? nodeStudyTarget.nodeId}`
-        : course
-          ? `${domain}　/　${course.title}`
-          : activeZoneInfo
-            ? `${activeZoneInfo.title}　/　暂无课程`
-            : "工程学习空间";
+    : memoryVisible
+      ? "我的知识库"
+      : graphVisible
+        ? (knowledge ? `知识关系图谱 · ${knowledge.title}` : "知识关系图谱")
+        : nodeStudyTarget
+          ? `${nodeStudy?.packTitle ?? activeZoneInfo?.title ?? activeZone}　/　知识点 · ${nodeStudy?.title ?? nodeStudyTarget.nodeId}`
+          : course
+            ? `${domain}　/　${course.title}`
+            : activeZoneInfo
+              ? `${activeZoneInfo.title}　/　暂无课程`
+              : "工程学习空间";
 
   const zoneSwitcher = zones.length > 0 ? (
     <div className="app-header-zone">
@@ -2148,7 +2146,7 @@ export function Workspace() {
           </svg>
         </button>
       )}
-      {railCollapsed && !contentVisible && (
+      {railCollapsed && !widePageVisible && (
         <button type="button" className="app-header-back" ref={collapsedContentTrigger}
           onClick={() => requestLeave(openContent)}>课程与内容</button>
       )}
@@ -2165,9 +2163,9 @@ export function Workspace() {
         zoneSlot={zoneSwitcher}
         contextLabel={headerContext}
         rightSlot={layoutControls}
-        actionLabel={contentVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
-        actionRef={contentVisible ? contentBack : undefined}
-        onAction={contentVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? () => requestLeave(returnToGraphFromNode) : undefined}
+        actionLabel={widePageVisible ? "返回学习位置" : graphVisible ? "返回课程" : nodeStudyTarget ? "返回知识图谱" : undefined}
+        actionRef={widePageVisible ? contentBack : undefined}
+        onAction={widePageVisible ? returnFromContent : graphVisible ? returnToCourse : nodeStudyTarget ? () => requestLeave(returnToGraphFromNode) : undefined}
       />
       <div className="mobilebar" role="group" aria-label="学习工作台面板">
         <div className="mobilebar-tabs">
@@ -2185,31 +2183,21 @@ export function Workspace() {
       <div className="shell-body">
       <nav className={"rail pane " + (panel === "章节" ? "mobile-active" : "")}>
         <div className="rail-nav" role="navigation" aria-label="主导航">
-          <button
-            className="rail-link"
-            aria-pressed={!graphVisible && !contentVisible && !nodeStudyTarget}
+          <button className="rail-link" aria-pressed={!graphVisible && !widePageVisible && !nodeStudyTarget}
             onClick={() => requestLeave(() => {
-              if (contentVisible) {
-                returnFromContent();
-                return;
-              }
+              if (widePageVisible) { returnFromContent(); return; }
               setPanel("学习");
-              navigate({
-                kind: "course",
-                zoneId: activeZone,
-                project,
-                step: project ? step : "",
-                tab,
-              });
-            })}
-          >
+              navigate({ kind: "course", zoneId: activeZone, project, step: project ? step : "", tab });
+            })}>
             <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M2 5q5-2 10 0 5-2 10 0v14q-5-2-10 0-5-2-10 0zM12 5v14"/></svg>学习
           </button>
           <button className="rail-link" ref={graphNavButton} aria-pressed={graphVisible || nodeStudyActive} onClick={() => requestLeave(() => showGraph())}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M11 7 5 17m8-10 6 10M7 19h10M15 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M23 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>知识关系图谱</button>
+          <button className="rail-link" aria-pressed={memoryVisible}
+            onClick={() => requestLeave(() => openWidePage("memory"))}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>我的知识库</button>
           <button className="rail-link" ref={contentTrigger} aria-pressed={contentVisible}
             onClick={() => requestLeave(openContent)}><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>课程与内容</button>
         </div>
-        {contentVisible ? (
+        {widePageVisible ? (
           <section className="rail-recent" aria-label="最近学习">
             <small>最近学习</small>
             <strong>{returnFromContentRef.current?.title ?? course?.title ?? "暂无课程"}</strong>
@@ -2344,7 +2332,14 @@ export function Workspace() {
             onExportZone={openExportZoneDialog}
           />
         </div>
-        <div hidden={contentVisible}>
+        {memoryVisible && (
+          <MemoryVault
+            activeZone={activeZone}
+            activeZoneTitle={activeZoneInfo?.title ?? activeZone}
+            onOpenNodeNotes={(packId, nodeId) => handleOpenNoteTarget({ packId, nodeId, title: nodeId })}
+          />
+        )}
+        <div hidden={widePageVisible}>
         {loadError && <div role="alert"><p>{loadError}</p><button onClick={() => setRetry((n) => n + 1)}>重新加载课程</button></div>}
         {project && !course && !loadError && <p role="status">正在加载课程…</p>}
         <div hidden={!graphVisible}>

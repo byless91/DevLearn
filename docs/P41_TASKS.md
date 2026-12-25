@@ -1,6 +1,6 @@
 # P41 个人知识库闭环（记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡）
 
-**已批准实施** · 2026-12-25 · 起始提交 `2781628` · 前置阶段 [P40 已签核](P40_TASKS.md) · 兼容基线为已发布的 `v1.3.0`（SQLite `v14`）与当前源码版。
+**已复验待用户签核** · 2026-12-25 · 起始提交 `2781628` · 前置阶段 [P40 已签核](P40_TASKS.md) · 兼容基线为已发布的 `v1.3.0`（SQLite `v14`）与当前源码版。
 
 > 本阶段是 DevLearn 终期攻坚（**P40 → P41 → P42 → P43 / v2.0.0**）的核心产品与 Agent 记忆/检索闭环阶段。目标在不引入独立向量数据库或重型运行依赖的前提下，围绕**低学习成本、完全透明可控、严格隐私隔离**原则，落地「**学习 → 记忆沉淀 → 图谱关联组织 → 混合检索 → 个性化教学**」全链路闭环。
 
@@ -146,3 +146,41 @@
 - **B3（工作记忆卡与手动整理）**：`compaction_end` 透传 6 段摘要并落库回放；`POST /api/sessions/compact` 在本地 127.0.0.1 OpenAI 桩下触发 `session.compact()` 并返回摘要与更新后的 `contextUsage`；离线/短对话优雅说明不报错。
 - **C1（知识库管理与沉淀闭环）**：浏览器端到端走通「轻题卡点评一键存误区卡 → 划词存卡片 → 『我的知识库』搜索/筛选/标已掌握 → 知识点『AI 整理为个人 Wiki』强制 Diff 预览确认写入 → 新开课程提问命中前置误区并展示可点击来源条 → 压缩工作记忆卡展开与转存」。
 - **C2（工程门禁与桌面视觉）**：`ruff`、`pnpm run lint`、`scripts/check_structure.py`、`pnpm build`、OpenAPI 0 漂移、离线 Eval、全仓 Node 单测、全量离线 `pytest` 及严格串行 Edge `--p41` + 关键历史回归全绿；1280/1440 px 与 125% 缩放截图无溢出/裁切；全仓 Markdown 0 断链、暂存区隐私扫描 0 命中。
+
+---
+
+## 6. 交付清单、独立复验与验收建议（2026-12-25）
+
+### 6.1 分批提交与关键架构落点
+全部编码与自测均由长期专属执行子代理（`devlearn-longterm-executor`）按 **P41-A → P41-B → P41-C** 有序实施，主会话逐批代码审阅并独立复验：
+1. **P41-A**（提交 `a57655c`）：SQLite `v14 → v15` 迁移（修复原 `v14` 嵌套事务隐患）、`memory_cards` 主表与零 Trigger 中文 bigram FTS5 虚表 `knowledge_fts`、`maintenance.py` 备份恢复 `v15` 校验、全仓 4 写 + 3 删无损解绑生命周期钩子、`zone_bundles.py` 导出 0 泄露、`backend/app/memory.py` CRUD/搜索/总览 API 与 `test/test_memory.py`。
+2. **P41-B**（提交 `c6a8bc0`）：`backend/app/retrieval.py` 4 路图谱 1-hop + FTS5 混合 RAG（≤ 1,800 字，自动跳过 `archived`/`resolved` 卡片及未审阅的 `legacy = 1` 旧混合笔记，严守 D-09 不推断外发授权原则）、`personal_wiki` 合成只读预览 API、`State.knowledgeHits` 与 `State.compactionSummary` 透明回传（`runs.jsonl` 严格仅记整型 `knowledgeHitCount` 与白名单原因码）、`POST /api/sessions/compact` 手动整理（复用 D-01 `start` 帧 `compactOnly: true`）、`agent/src/memory-prompts.ts` 安全策略（防泄题高于 `preference`）与 `test/test_retrieval.py` / 18 条离线 Eval。
+3. **P41-C**（本交付提交）：左侧主导航第 4 项「我的知识库」（`#/zone/:zoneId/memory`）、`MemoryVault.tsx`、`MemoryCardPopover.tsx`、`PersonalWikiAssist.tsx`（行级 LCS Diff 预览 + 乐观锁显式确认写入 `target="personal"`）、`TutorMemoryStrip.tsx`（开关、可折叠来源条 + 一键「标为已掌握」、可折叠「工作记忆卡」与 3 处沉淀入口，离线演示回复禁存）、`memory.css`、同步收紧 `tooling/structure_baseline.json` 与更新 [DECISIONS.md](DECISIONS.md) / [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+### 6.2 结构棘轮与热点净瘦身核对
+所有 8 个新增源码文件均远低于 600 行新文件上限，且既有热点文件无一膨胀，**9 个既有热点在 P41 期间实现进一步净下降**（均已同步向下锁入 `tooling/structure_baseline.json`）：
+- `backend/app/storage.py`：604 → **593**（`__init__` 降至 85）
+- `backend/app/runs.py`：1272 → **1255**
+- `backend/app/knowledge_notes.py`：709 → **705**
+- `backend/app/zones.py`：1100 → **1099**；`backend/app/zone_bundles.py`：1629 → **1626**（`confirm_zone_bundle` 240 → **236**）；`backend/app/author.py`：899 → **897**
+- `agent/src/session.ts`：1249 → **1217**
+- `frontend/src/Workspace.tsx`：2827 → **2822**（`useState` 79 / `useEffect` 28 不变）；`frontend/src/NodeStudy.tsx`：796 → **783**；`frontend/src/TutorThread.tsx`：1290 → **1256**（最长函数 619 → **575**）；`frontend/src/Tutor.tsx`：2044 → **2044**（最长函数 1877 → **1875**）
+
+### 6.3 主会话独立离线复验结果（100% 离线）
+| 验证项 | 实测结果 |
+|---|---|
+| `ruff check` & `pnpm.cmd run lint` | 0 错误、0 警告 |
+| `scripts/check_structure.py` | 通过（64 文件扫描，26 项热点全部在收紧后基线内，`storage.py` 降至 593 行移出热点） |
+| `scripts/export_api.py --check` & `openapi-typescript --check` | 0 漂移 |
+| `pnpm.cmd build` | `agent` `tsc` + `frontend` `tsc --noEmit && vite build` 通过 |
+| `node test/eval/run_eval.mjs` | **18/18 PASS**（含个人记忆防泄题优先级与动态注入 0 落盘 `.jsonl`） |
+| 全仓 9 个 Node 单元测试 | **73/73 PASS**（含 `#/zone/:zoneId/memory`、`personal_wiki`、`onCompactionEnd` 摘要与手动压缩） |
+| 全量离线 `pytest`（跳过 `test/test_launcher.py`） | **173 passed, 2 skipped**（`test_tutor_settings.py` 原 `legacy=1` 隐私断言零修改通过） |
+| 严格串行 Edge 浏览器回归（7 套） | `--p41`、`--p40`、`--p34-a`、`--p34-b`、`--p26`、`--p22`、`--visual` **7/7 全通过** |
+| 高清截图视觉复核（4 张） | `p41-memory-vault-1440.png`、`p41-wiki-diff-1440.png`、`p41-tutor-rag-1440.png`、`p41-memory-125pct.png` 均暖纸白统一、无溢出/裁切 |
+| Markdown 断链 & 暂存区隐私扫描 | 0 断链；`STAGED_PRIVACY_HITS=0` |
+
+**未验证项（按既定边界跳过）**：`test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（保护日常 `127.0.0.1:8765` 实例）、真实外网付费模型调用与移动端专项验收。
+
+### 6.4 独立验收建议
+A1–A2、B1–B3、C1–C2 全部可观察验收条件均已独立复验通过，未发现过度设计、重复实现或残留冗余代码。**建议用户正式签核 P41**；签核后再按 [ROADMAP_P40_P43.md](ROADMAP_P40_P43.md) 推进 **P42（Agent 鲁棒性、量化 Eval 门禁、本地可观测 Trace 与只读 MCP）**。

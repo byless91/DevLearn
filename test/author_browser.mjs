@@ -8881,10 +8881,359 @@ async function verifyP40(service) {
   console.log("P40 lightweight Markdown exercise card, open-answer publish, static review honesty, legacy v1.3.0 ZIP downgrade, built-in mini-agent & 125% zoom passed");
 }
 
+async function verifyP41(service) {
+  const shots = resolve("test-results", "p41-visual");
+  await mkdir(shots, { recursive: true });
+  const stubKey = "p41-e2e-local-stub-key";
+  const seenStubBodies = [];
+
+  const stubServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.headers.authorization !== `Bearer ${stubKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "stub-p41" }] }));
+        return;
+      }
+      if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      seenStubBodies.push(parsed);
+      const sysText = (parsed.messages ?? [])
+        .filter((m) => m.role === "system" || m.role === "developer")
+        .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+        .join("\n");
+      let content = "已收到你的提问。记住先明确本次不做边界，再列出可重复验证的检查项。";
+      if (sysText.includes("个人知识库 Wiki 整理助手")) {
+        content = JSON.stringify({
+          kind: "wiki",
+          markdown: [
+            "## 核心直觉",
+            "",
+            "先锁定任务边界与验收标准，再交给编码代理执行。",
+            "",
+            "## 我踩过的坑",
+            "",
+            "曾经漏写验收条件导致 AI 顺手改动无关模块。",
+            "",
+            "## 与前置概念的区别",
+            "",
+            "编码代理负责执行循环，而规格文档负责约束边界与验收口径。",
+            "",
+            "## 实战备忘",
+            "",
+            "每次派工前核对：目标、本次不做、可观察检查命令。",
+          ].join("\n"),
+          summary: "已整合当前知识点的记忆卡片，整理为 4 段结构化个人 Wiki。",
+          gaps: ["后续可补充真实项目中的一次返工复盘"],
+        });
+      } else if (sysText.includes("context summarization assistant")) {
+        content = [
+          "## 已理解的概念",
+          "- 已理解规格说明需要明确「本次不做」与「可观察验收条件」。",
+          "## 误解与卡点（附章节）",
+          "- 第 1 章曾遗漏可观察验收条件，易导致验证含糊。",
+          "## 提示进度",
+          "- 已完成自测点评与二次追问。",
+          "## 学习者表述过的思路或假设",
+          "- 认为写清非目标能防止 AI 改无关文件。",
+          "## 引用过的源码或知识点",
+          "- coding-agent、spec-driven。",
+          "## 下一步待验证",
+          "- 尝试为下一章写出一条可自动执行的检查命令。",
+        ].join("\n");
+      } else if (sysText.includes("本章自测题卡")) {
+        content = "你准确抓住了「本次不做」能防止 AI 越界改动。还遗漏了关键一点：必须写清可观察验收条件，才能把完成标准转化为可重复验证的检查项。";
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+      res.write(`data: ${JSON.stringify({ id: "cmpl-p41", object: "chat.completion.chunk", created: 1700000000, model: "stub-p41", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "cmpl-p41", object: "chat.completion.chunk", created: 1700000000, model: "stub-p41", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 140, completion_tokens: 68, total_tokens: 208 } })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolveListen) => stubServer.listen(0, "127.0.0.1", resolveListen));
+  const stubPort = stubServer.address().port;
+  const page = await pair(service, false);
+  page.setDefaultTimeout(15000);
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Configure local 127.0.0.1 OpenAI-compatible stub in Tutor Settings.
+    const cfgStatus = await page.evaluate(async ({ port, key }) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const r = await fetch("/api/settings/tutor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          provider: "custom",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          modelId: "stub-p41",
+          apiKey: key,
+        }),
+      });
+      return r.status;
+    }, { port: stubPort, key: stubKey });
+    assert.equal(cfgStatus, 200);
+
+    // 1. Open Vibe Coding starter chapter 1 (has lightweight self-test card & links vibe-coding -> uses -> coding-agent).
+    await page.goto(service.base + "/#/zone/vibe-coding/course/vibe-coding-starter/spec-first");
+    await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true, level: 1 }).waitFor();
+    const tutor = page.locator(".tutor");
+    await tutor.getByLabel("调用方式").selectOption("real");
+
+    const selfTest = page.locator(".self-test");
+    await selfTest.locator("textarea").fill("写清楚本次不做可以防止 AI 乱改无关文件。");
+    await button(selfTest, "请导师点评").click();
+    const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await latestTurn.getByText(/已完成/).waitFor();
+    await latestTurn.getByText(/可观察验收条件/).waitFor();
+
+    // Save misconception card from self_test_review reply, binding to coding-agent (1-hop prereq of vibe-coding!).
+    await button(latestTurn, "存为误区卡片").click();
+    let dialog = page.getByRole("dialog", { name: "保存为记忆卡片" });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "误区纠偏" }).getAttribute("aria-pressed"), "true");
+    await dialog.locator('input[type="text"]').fill("规格遗漏验收条件");
+    await dialog.getByRole("button", { name: "保存卡片" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await tutor.locator(".tutor-memory-toast").getByText(/已保存误区纠偏卡片/).waitFor();
+
+    // 2. Select snippet inside real tutor reply -> floating popover "存为记忆卡片" (bind to coding-agent via API or select).
+    const responseBox = latestTurn.locator(".tutor-response");
+    await responseBox.evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const idx = node.textContent?.indexOf("可观察验收条件") ?? -1;
+        if (idx >= 0) {
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + "可观察验收条件".length);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+          break;
+        }
+      }
+    });
+    const floatBar = tutor.locator(".tutor-save-selection-popover");
+    await floatBar.waitFor();
+    await button(floatBar, "存为记忆卡片").click();
+    dialog = page.getByRole("dialog", { name: "保存为记忆卡片" });
+    await dialog.waitFor();
+    await dialog.locator('input[type="text"]').fill("划词摘记：先写验收口径");
+    await dialog.getByRole("button", { name: "保存卡片" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    // Seed a direct misconception card on coding-agent (1-hop prereq of vibe-coding) to exercise 1-hop graph RAG clearly.
+    await page.evaluate(async () => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const r = await fetch("/api/memory/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          kind: "misconception",
+          packId: "vibe-coding",
+          nodeId: "coding-agent",
+          title: "代理前置误区：未锁边界",
+          content: "直接把模糊需求丢给编码代理，容易导致顺手重构无关文件。",
+          source: "manual",
+        }),
+      });
+      if (!r.ok) throw new Error("seed coding-agent card failed: " + r.status);
+    });
+
+    // Offline reply MUST disable saving to memory cards!
+    await tutor.getByLabel("调用方式").selectOption("simulated");
+    await tutor.getByLabel("导师问题").fill("离线模式测试禁存卡片");
+    await button(tutor, "发送提问").click();
+    await tutor.locator('.tutor-turn[data-latest="true"]').getByText("离线示例 · 已完成", { exact: true }).waitFor();
+    assert.equal(await button(tutor.locator('.tutor-turn[data-latest="true"]'), "存为记忆卡片").isDisabled(), true);
+    await tutor.getByLabel("调用方式").selectOption("real");
+
+    // 3. Open "我的知识库" from left rail -> verify URL, cards, 2-char Chinese FTS5 search, filters, and create global preference card.
+    await button(page, "我的知识库").click();
+    await page.waitForFunction(() => window.location.hash === "#/zone/vibe-coding/memory");
+    const vault = page.getByRole("region", { name: "我的知识库" });
+    await vault.getByText("规格遗漏验收条件").waitFor();
+    await vault.getByText("划词摘记：先写验收口径").waitFor();
+    await vault.getByText("代理前置误区：未锁边界").waitFor();
+
+    const searchInput = vault.getByLabel("搜索记忆卡片与个人 Wiki");
+    await searchInput.fill("验收");
+    await vault.getByText("代理前置误区：未锁边界").waitFor({ state: "detached" });
+    await vault.getByText("规格遗漏验收条件").waitFor();
+    await vault.getByLabel("清空搜索").click();
+    await vault.getByText("代理前置误区：未锁边界").waitFor();
+
+    await button(vault, "活跃误区").click();
+    await vault.getByText("划词摘记：先写验收口径").waitFor({ state: "detached" });
+    await vault.getByText("规格遗漏验收条件").waitFor();
+    await vault.locator(".mem-filter-pill").first().click();
+    await vault.getByText("划词摘记：先写验收口径").waitFor();
+
+    await button(vault, "+ 新建记忆卡片").click();
+    dialog = page.getByRole("dialog", { name: "保存为记忆卡片" });
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "学习约束" }).click();
+    await dialog.getByText(/学习约束全局生效/).waitFor();
+    await dialog.locator('input[type="text"]').fill("偏好先给最小反例");
+    await dialog.locator("textarea").fill("讲解边界条件时先给 1 个最小反例。");
+    await dialog.getByRole("button", { name: "保存卡片" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await vault.getByText("偏好先给最小反例").waitFor();
+    await page.screenshot({ path: join(shots, "p41-memory-vault-1440.png") });
+
+    // 4. Jump from coding-agent card node chip into NodeStudy "我的笔记" -> AI synthesize Wiki -> verify Diff & zero premature DB write -> confirm write -> reload verify!
+    const codingAgentCard = vault.locator(".mem-card").filter({ hasText: "代理前置误区：未锁边界" });
+    await codingAgentCard.locator(".mem-node-chip").click();
+    await page.getByRole("tab", { name: /我的笔记/, selected: true }).waitFor();
+    await page.getByText("关联记忆卡片（1）").waitFor();
+    const beforeNodeState = await page.evaluate(async () =>
+      (await fetch("/api/knowledge/nodes/vibe-coding/coding-agent")).json());
+
+    await page.locator(".wiki-mode-select").selectOption("real");
+    await button(page, "AI 整理为个人 Wiki").click();
+    const diffPanel = page.getByRole("region", { name: "个人 Wiki 整理预览" });
+    await diffPanel.waitFor();
+    await diffPanel.getByText(/## 核心直觉/).waitFor();
+    await diffPanel.locator(".wiki-diff-line.is-add").first().waitFor();
+
+    // Before clicking confirm, DB personal note & material MUST remain untouched!
+    const midNodeState = await page.evaluate(async () =>
+      (await fetch("/api/knowledge/nodes/vibe-coding/coding-agent")).json());
+    assert.equal(midNodeState.personal.markdown, beforeNodeState.personal.markdown);
+    assert.equal(midNodeState.markdown, beforeNodeState.markdown);
+    await diffPanel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "p41-wiki-diff-1440.png") });
+
+    await button(diffPanel, "确认写入我的笔记").click();
+    await diffPanel.waitFor({ state: "detached" });
+    await page.getByText(/已将整理后的个人 Wiki 写入「我的笔记」/).waitFor();
+    await page.reload();
+    await page.getByRole("tab", { name: /我的笔记/ }).click();
+    await page.locator(".node-study-personal").getByText(/先锁定任务边界与验收标准/).waitFor();
+    const afterNodeState = await page.evaluate(async () =>
+      (await fetch("/api/knowledge/nodes/vibe-coding/coding-agent")).json());
+    assert.equal(afterNodeState.markdown, beforeNodeState.markdown);
+    assert.match(afterNodeState.personal.markdown, /## 实战备忘/);
+
+    // 5. Return to vibe-coding-starter chapter 1 -> ask real question -> verify RAG citations bar -> mark card resolved -> toggle off usePersonalKnowledge!
+    await page.goto(service.base + "/#/zone/vibe-coding/course/vibe-coding-starter/spec-first");
+    await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true, level: 1 }).waitFor();
+    await tutor.getByLabel("调用方式").selectOption("real");
+    await tutor.getByLabel("导师问题").fill("给编码代理写规格前最容易漏掉什么？");
+    await button(tutor, "发送提问").click();
+    const ragTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await ragTurn.getByText(/已完成/).waitFor();
+    const hitsBar = ragTurn.locator(".tutor-memory-hits");
+    await hitsBar.waitFor();
+    await hitsBar.locator(".tutor-memory-hits-toggle").click();
+    await hitsBar.getByText("学习约束").waitFor();
+    await hitsBar.getByText(/前置误区|本节误区/).first().waitFor();
+    await hitsBar.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "p41-tutor-rag-1440.png") });
+
+    // Mark first active hit card resolved inline.
+    const resolveBtn = hitsBar.getByRole("button", { name: "标为已掌握" }).first();
+    await resolveBtn.click();
+    await hitsBar.getByText("已掌握").first().waitFor();
+
+    // Uncheck "结合我的知识库" -> verify usePersonalKnowledge === false & zero citations bar.
+    const pkCheckbox = tutor.getByRole("checkbox", { name: "结合我的知识库" });
+    if (!(await pkCheckbox.isVisible())) {
+      await tutor.locator(".tutor-attachments summary").click();
+    }
+    await pkCheckbox.uncheck();
+    let capturedBody = null;
+    const reqHandler = (req) => {
+      if (req.url().endsWith("/api/runs") && req.method() === "POST") {
+        capturedBody = req.postDataJSON();
+      }
+    };
+    page.on("request", reqHandler);
+    await tutor.getByLabel("导师问题").fill("关闭知识库后直接解释规格要点");
+    await button(tutor, "发送提问").click();
+    const noRagTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await noRagTurn.getByText(/已完成/).waitFor();
+    page.off("request", reqHandler);
+    assert.equal(capturedBody?.usePersonalKnowledge, false);
+    assert.equal(await noRagTurn.locator(".tutor-memory-hits").count(), 0);
+    await pkCheckbox.check();
+
+    // 6. Click "整理一下" -> real compaction via 127.0.0.1 stub -> Working Memory Card renders, expands 6 sections, and opens capture dialog!
+    await button(tutor, "整理一下").click();
+    const wmCard = tutor.getByRole("region", { name: "工作记忆卡" });
+    await wmCard.waitFor();
+    await wmCard.locator(".tutor-wm-toggle").click();
+    await wmCard.getByText(/已理解的概念/).waitFor();
+    await wmCard.getByText(/下一步待验证/).waitFor();
+    await button(wmCard, "沉淀为记忆卡片").click();
+    dialog = page.getByRole("dialog", { name: "保存为记忆卡片" });
+    await dialog.waitFor();
+    assert.match(await dialog.locator("textarea").inputValue(), /已理解的概念/);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+
+    // 7. 125% zoom check on MemoryVault & Tutor rail (zero horizontal overflow, visible clickable controls).
+    const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
+    try {
+      await zoomCtx.addCookies(await page.context().cookies());
+      const zPage = await zoomCtx.newPage();
+      await zPage.goto(service.base + "/#/zone/vibe-coding/memory");
+      const zVault = zPage.getByRole("region", { name: "我的知识库" });
+      await zVault.waitFor();
+      await zVault.getByText("规格遗漏验收条件").waitFor();
+      await button(zVault, "全部专区").click();
+      await zVault.getByText("偏好先给最小反例").waitFor();
+      const vaultOverflow = await zPage.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+      assert.equal(vaultOverflow, false, "MemoryVault overflowed horizontally at 125% zoom");
+      await zPage.screenshot({ path: join(shots, "p41-memory-125pct.png") });
+
+      await zPage.goto(service.base + "/#/zone/vibe-coding/course/vibe-coding-starter/spec-first");
+      await zPage.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true, level: 1 }).waitFor();
+      const zTutor = zPage.locator(".tutor");
+      const zCompactBtn = button(zTutor, "整理一下");
+      await zCompactBtn.waitFor();
+      const zMetrics = await zPage.evaluate(() => {
+        const compactBtn = Array.from(document.querySelectorAll(".tutor button"))
+          .find((b) => b.textContent?.includes("整理一下"))?.getBoundingClientRect();
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          compactVisible: Boolean(compactBtn && compactBtn.top >= 0 && compactBtn.left >= 0 && compactBtn.right <= innerWidth && compactBtn.bottom <= innerHeight),
+        };
+      });
+      assert.equal(zMetrics.overflow, false, JSON.stringify(zMetrics));
+      assert.equal(zMetrics.compactVisible, true, JSON.stringify(zMetrics));
+    } finally {
+      await zoomCtx.close();
+    }
+
+    assert.ok(seenStubBodies.length >= 4, `expected local stub to serve real calls, got ${seenStubBodies.length}`);
+  } finally {
+    await page.context().close();
+    stubServer.closeAllConnections?.();
+    await new Promise((resolveClose) => stubServer.close(resolveClose));
+  }
+  console.log("P41 personal knowledge vault, card capture, FTS5 search, personal wiki diff, hybrid RAG citations, manual compaction working memory & 125% zoom passed");
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p40")) await verifyP40(service);
+  if (process.argv.includes("--p41")) await verifyP41(service);
+  else if (process.argv.includes("--p40")) await verifyP40(service);
   else if (process.argv.includes("--p38")) await verifyP38(service);
   else if (process.argv.includes("--p37-c")) await verifyP37_C(service);
   else if (process.argv.includes("--p37-b")) await verifyP37_B(service);

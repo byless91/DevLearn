@@ -56,6 +56,11 @@ test("parseHashRoute and formatHashRoute round-trip all 5 route kinds", () => {
       parsed: { kind: "content", zoneId: "vibe-coding" },
     },
     {
+      route: { kind: "memory", zoneId: "agent-development" },
+      hash: "#/zone/agent-development/memory",
+      parsed: { kind: "memory", zoneId: "agent-development" },
+    },
+    {
       route: { kind: "author", draftId: "draft-2026-01" },
       hash: "#/author/draft-2026-01",
       parsed: { kind: "author", draftId: "draft-2026-01" },
@@ -125,6 +130,7 @@ test("parseHashRoute returns null for empty, malformed, unknown, and #pair= hash
     "#/zone/only-one",
     "#/zone/agent-development/unknown",
     "#/zone/agent-development/content/extra",
+    "#/zone/agent-development/memory/extra",
     "#/zone/agent-development/graph/extra",
     "#/zone/agent-development/node/only-pack",
     "#/zone/agent-development/course/missing-step",
@@ -158,6 +164,9 @@ test("extractAutoPairCode matches strict 16-char URL-safe #pair= tokens only", (
 test("sameHashRoute compares all route kinds accurately including default tab equivalence", () => {
   assert.equal(sameHashRoute(null, null), true);
   assert.equal(sameHashRoute(null, { kind: "content", zoneId: "z" }), false);
+  assert.equal(sameHashRoute({ kind: "memory", zoneId: "z" }, { kind: "memory", zoneId: "z" }), true);
+  assert.equal(sameHashRoute({ kind: "memory", zoneId: "z" }, { kind: "memory", zoneId: "y" }), false);
+  assert.equal(sameHashRoute({ kind: "memory", zoneId: "z" }, { kind: "content", zoneId: "z" }), false);
   assert.equal(
     sameHashRoute(
       { kind: "course", zoneId: "z", project: "p", step: "s" },
