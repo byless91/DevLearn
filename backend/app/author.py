@@ -4,19 +4,21 @@ import hmac
 import json
 import re
 import sqlite3
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .contracts import CheckResult, State
-from .course import BUILTIN_GRAPH, ContentId, CourseResource, Manifest, SelfTest, StepId
-from .exercise_runner import (
-    CheckFailure,
-    check_failure_http,
-    execute_custom_check,
-    inspect_sources,
+from .contracts import State
+from .course import (
+    BUILTIN_GRAPH,
+    EXERCISE_TEXT_LIMIT,
+    ContentId,
+    CourseResource,
+    Manifest,
+    StepId,
+    normalize_legacy_exercise,
 )
 from .knowledge import knowledge_pack_for
 from .packs import MAX_FILE, MAX_TOTAL, Candidate, PackInfo
@@ -29,43 +31,27 @@ class AuthorModel(BaseModel):
 
 
 class DraftQuestion(AuthorModel):
-    kind: Literal["short_answer", "python_code"] = "short_answer"
-    prompt: str = Field(default="", max_length=1200)
-    answer: str = Field(default="", max_length=2000)
-    rationale: str = Field(default="", max_length=2000)
-    starterCode: str = Field(default="", max_length=16_000)
-    testCode: str = Field(default="", max_length=16_000)
-    transferPrompt: str = Field(default="", max_length=600)
-    transferPoints: str = Field(default="", max_length=1200)
+    prompt: str = Field(default="", max_length=EXERCISE_TEXT_LIMIT)
+    answer: str = Field(default="", max_length=EXERCISE_TEXT_LIMIT)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _downgrade_legacy(cls, data: Any) -> Any:
+        return normalize_legacy_exercise(data)
 
     @model_validator(mode="after")
     def no_null_bytes(self):
-        for value in (
-            self.prompt,
-            self.answer,
-            self.rationale,
-            self.starterCode,
-            self.testCode,
-            self.transferPrompt,
-            self.transferPoints,
-        ):
+        for value in (self.prompt, self.answer):
             if "\0" in value:
                 raise ValueError("自测题内容不能包含空字符")
-        self.transferPrompt = self.transferPrompt.strip()
-        self.transferPoints = self.transferPoints.strip()
+        self.answer = self.answer.strip()
         return self
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
-        if self.kind == "short_answer" and not self.starterCode and not self.testCode:
-            data.pop("kind", None)
-            data.pop("starterCode", None)
-            data.pop("testCode", None)
-        if not self.transferPrompt:
-            data.pop("transferPrompt", None)
-        if not self.transferPoints:
-            data.pop("transferPoints", None)
+        if not self.answer:
+            data.pop("answer", None)
         return data
 
 
@@ -146,7 +132,7 @@ class DraftDeleted(AuthorModel):
 class PublicationIssue(AuthorModel):
     field: Literal[
         "title", "objective", "source", "rights", "markdown", "knowledgeIds",
-        "prompt", "answer", "rationale", "starterCode", "testCode", "exercise",
+        "prompt", "exercise",
     ]
     chapterId: StepId | None = None
     message: str
@@ -174,23 +160,6 @@ class AuthorChat(AuthorModel):
     history: list[AuthorTurn] = Field(default_factory=list, max_length=4)
 
 
-class AuthorReview(DraftRevision):
-    kind: Literal["draft", "review", "add_tests", "fix_code"]
-    mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
-    chapterId: StepId
-    excerpt: str = Field(default="", max_length=4000)
-    intent: str = Field(default="", max_length=500)
-    exerciseKind: Literal["short_answer", "python_code"] = "short_answer"
-    testError: str = Field(default="", max_length=1500)
-
-    @model_validator(mode="after")
-    def no_null_in_review(self):
-        for value in (self.excerpt, self.intent, self.testError):
-            if "\0" in value:
-                raise ValueError("编课评审参数不能包含空字符")
-        return self
-
-
 class AuthorChapterAssist(DraftRevision):
     kind: Literal["chapter_assist"]
     mode: Literal["simulated", "real"] = Field(default_factory=lambda: "simulated")
@@ -206,7 +175,7 @@ class AuthorChapterAssist(DraftRevision):
         return self
 
 
-AuthorTask = Annotated[AuthorChat | AuthorReview | AuthorChapterAssist, Field(discriminator="kind")]
+AuthorTask = Annotated[AuthorChat | AuthorChapterAssist, Field(discriminator="kind")]
 
 
 class ChapterAssistAvailableNode(AuthorModel):
@@ -251,106 +220,8 @@ class ChapterAssistResult(AuthorModel):
     filteredCount: int = Field(default=0, ge=0)
 
 
-class ReviewInput(AuthorModel):
-    kind: Literal["draft", "review", "add_tests", "fix_code"]
-    exerciseKind: Literal["short_answer", "python_code"] = "short_answer"
-    title: str
-    objective: str
-    material: str
-    knowledge: list[str]
-    original: DraftQuestion | None = None
-    intent: str
-    testError: str = ""
-
-
-class ReviewResult(AuthorModel):
-    kind: Literal["suggestion", "insufficient", "keep"]
-    feedback: str = Field(min_length=1, max_length=1000)
-    quote: str | None = Field(default=None, min_length=1, max_length=500)
-    exercise: SelfTest | None = None
-
-    @model_validator(mode="after")
-    def validate_shape(self):
-        if (self.kind == "suggestion") != bool(self.exercise):
-            raise ValueError("只有候选题应包含完整答案")
-        if self.kind != "insufficient" and (not self.quote or not self.quote.strip()):
-            raise ValueError("候选和保留原题均需要原文依据")
-        return self
-
-
 class AuthorRunView(State):
-    result: ReviewResult | None = None
     chapterAssistResult: ChapterAssistResult | None = None
-
-
-class Adoption(DraftRevision):
-    chapterId: StepId
-    runId: str = Field(pattern=r"^[0-9a-f]{32}$")
-    testsOnly: bool = False
-
-
-TrialCode = Annotated[str, Field(min_length=1, max_length=16_000)]
-TrialRole = Literal["starter", "reference"]
-
-
-class DraftPythonInput(AuthorModel):
-    chapterId: StepId
-    action: Literal["single", "dual", "suggestion"]
-    candidateId: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-    role: TrialRole
-    code: TrialCode
-    testCode: TrialCode
-
-
-class DraftPythonInspection(DraftPythonInput):
-    scope: Literal["author"]
-    draftId: ContentId
-    starterCode: TrialCode | None = None
-
-
-class DraftPythonTest(DraftPythonInput):
-    confirmation: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-
-
-def validate_python_input(draft_id: str, body: DraftPythonInput, request: Request):
-    # A new chapter can be trialed before the editor saves it.
-    read_draft(request.app.state.manager.history.db, draft_id)
-    if (body.action == "suggestion") != (body.candidateId is not None):
-        raise HTTPException(422, "试跑动作与候选题不匹配")
-    validate_trial_code(body.code, body.testCode)
-
-
-def validate_trial_code(*sources: str):
-    if any("\0" in text for text in sources):
-        raise HTTPException(422, "代码和测试脚本不能包含空字符")
-    if any(not text.strip() for text in sources):
-        raise HTTPException(422, "请填写代码和测试脚本后再试跑")
-
-
-def trial_confirmation(draft_id: str, body: DraftPythonInput, role: TrialRole, code: str, request: Request):
-    snapshot = json.dumps([
-        draft_id, body.chapterId, body.action, body.candidateId, role,
-        hashlib.sha256(code.encode("utf-8")).hexdigest(),
-        hashlib.sha256(body.testCode.encode("utf-8")).hexdigest(),
-    ]).encode("ascii")
-    return hmac.new(request.cookies["devlearn"].encode("ascii"), snapshot, "sha256").hexdigest()
-
-
-async def inspect_draft_python(body: DraftPythonInspection, request: Request):
-    validate_python_input(body.draftId, body, request)
-    dual = body.action == "dual"
-    if dual != (body.starterCode is not None) or (dual and body.role != "reference"):
-        raise HTTPException(422, "双向校验必须包含参考实现和初始代码")
-    codes: list[tuple[TrialRole, str]] = [(body.role, body.code)]
-    if body.starterCode is not None:
-        validate_trial_code(body.starterCode)
-        codes.append(("starter", body.starterCode))
-    report = await inspect_sources([*codes, ("tests", body.testCode)])
-    if not report.syntaxErrors:
-        report.confirmations = [
-            trial_confirmation(body.draftId, body, role, code, request) for role, code in codes
-        ]
-    return report
 
 
 def read_draft(db, draft_id):
@@ -397,15 +268,8 @@ def publication_issues(document):
         for field, message in (("title", "填写章节名称"), ("markdown", "补充正文")):
             if not getattr(chapter, field).strip():
                 issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
-        if chapter.exercise:
-            required_exercise = (
-                (("prompt", "填写题目说明"), ("starterCode", "填写初始代码"), ("testCode", "填写测试脚本"))
-                if chapter.exercise.kind == "python_code"
-                else (("prompt", "填写题干"), ("answer", "填写参考答案"))
-            )
-            for field, message in required_exercise:
-                if not getattr(chapter.exercise, field).strip():
-                    issues.append(PublicationIssue(field=field, chapterId=chapter.id, message=f"第 {index} 章 · {message}"))
+        if chapter.exercise and not chapter.exercise.prompt.strip():
+            issues.append(PublicationIssue(field="prompt", chapterId=chapter.id, message=f"第 {index} 章 · 填写题干"))
     return issues
 
 
@@ -431,20 +295,7 @@ def _build_candidate(manager, draft, version: str) -> Candidate:
     for chapter in document.chapters:
         path = f"lessons/{chapter.id}.md"
         files[path] = chapter.markdown
-        exercise_payload = None
-        if chapter.exercise:
-            if chapter.exercise.kind == "python_code":
-                exercise_payload = chapter.exercise.model_dump()
-            else:
-                exercise_payload = {
-                    "prompt": chapter.exercise.prompt,
-                    "answer": chapter.exercise.answer,
-                    "rationale": chapter.exercise.rationale,
-                }
-                if chapter.exercise.transferPrompt:
-                    exercise_payload["transferPrompt"] = chapter.exercise.transferPrompt
-                if chapter.exercise.transferPoints:
-                    exercise_payload["transferPoints"] = chapter.exercise.transferPoints
+        exercise_payload = chapter.exercise.model_dump() if chapter.exercise else None
         chapter_objective = chapter.objective.strip()
         feedback_text = (
             f"对照本章材料核对目标：{chapter_objective}"
@@ -517,59 +368,6 @@ def publication_token(request, candidate, revision):
     return hmac.new(request.cookies["devlearn"].encode(), topic.encode(), "sha256").hexdigest()
 
 
-def _has_exercise_content(exercise: DraftQuestion | None) -> bool:
-    if exercise is None:
-        return False
-    return any(
-        value.strip()
-        for value in (
-            exercise.prompt,
-            exercise.answer,
-            exercise.rationale,
-            exercise.starterCode,
-            exercise.testCode,
-            exercise.transferPrompt,
-            exercise.transferPoints,
-        )
-    )
-
-
-def review_input(manager, draft_id, body):
-    draft = current_revision(manager.history.db, draft_id, body.revision)
-    chapter = next((entry for entry in draft.document.chapters if entry.id == body.chapterId), None)
-    if chapter is None:
-        raise HTTPException(404, "章节不存在")
-    if body.excerpt and body.excerpt not in chapter.markdown:
-        raise HTTPException(422, "选区与已保存的本章正文不一致")
-    material = body.excerpt or chapter.markdown
-    if len(material) > 4000:
-        raise HTTPException(422, "本章材料超过 4000 字，请在正文中选取一段后重试")
-    if body.kind in ("review", "add_tests", "fix_code") and not chapter.exercise:
-        raise HTTPException(422, "请先手写并保存题目，再请 Agent 审题或优化")
-    if body.kind == "review" and chapter.exercise and chapter.exercise.kind != body.exerciseKind:
-        raise HTTPException(422, "审题题型与已保存题目类型不一致")
-    if body.kind in ("add_tests", "fix_code"):
-        if body.exerciseKind != "python_code" or not chapter.exercise or chapter.exercise.kind != "python_code":
-            raise HTTPException(422, "补边界测试与修复代码题仅支持 Python 代码题")
-    if body.kind == "fix_code" and not body.testError.strip():
-        raise HTTPException(422, "请先附带最近一次试跑报错，再请 Agent 修复代码题")
-    validate_knowledge(manager, draft.document)
-    knowledge = knowledge_pack_for(manager, draft.document.knowledgePack)
-    names = {node.id: node.title for node in knowledge.nodes}
-    original = None if (body.kind == "draft" and not _has_exercise_content(chapter.exercise)) else chapter.exercise
-    return ReviewInput(
-        kind=body.kind,
-        exerciseKind=body.exerciseKind,
-        title=chapter.title,
-        objective=chapter.objective,
-        material=material,
-        knowledge=[names[id] for id in chapter.knowledgeIds],
-        original=original,
-        intent=body.intent,
-        testError=body.testError.strip() if body.kind == "fix_code" else "",
-    )
-
-
 FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```", re.IGNORECASE)
 
 
@@ -586,17 +384,46 @@ def extract_json_object(text: str) -> str:
     return raw
 
 
-def checked_review(text, data):
+def parse_ai_json_response(
+    text: str,
+    *,
+    allowed_keys: set[str],
+    invalid_kind_message: str,
+) -> tuple[dict[str, Any], Literal["suggestion", "insufficient"], str]:
     raw = extract_json_object(text)
-    result = ReviewResult.model_validate_json(raw)
-    normalized_material = data.material.replace("\r\n", "\n")
-    if result.quote and result.quote.replace("\r\n", "\n") not in normalized_material:
-        raise ValueError("出题依据不存在于所选原文")
-    if result.exercise and result.exercise.kind != data.exerciseKind:
-        raise ValueError("返回题型与请求题型不一致")
-    if result.kind == "keep" and (data.kind != "review" or not data.original):
-        raise ValueError("没有原题可保留")
-    return result
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("模型输出不是合法 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("模型输出必须是 JSON 对象")
+    if set(parsed.keys()) - allowed_keys:
+        raise ValueError("模型输出包含未预期字段")
+    kind = parsed.get("kind")
+    if kind not in ("suggestion", "insufficient"):
+        raise ValueError(invalid_kind_message)
+    raw_feedback = parsed.get("feedback")
+    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
+        raise ValueError("缺少有效反馈说明")
+    feedback = raw_feedback.strip()
+    if not feedback or len(feedback) > 1000:
+        raise ValueError("反馈说明长度无效")
+    return parsed, kind, feedback
+
+
+def parse_ai_gaps(parsed: dict[str, Any]) -> list[str]:
+    raw_gaps = parsed.get("gaps", [])
+    if raw_gaps is None:
+        raw_gaps = []
+    if not isinstance(raw_gaps, list):
+        raise ValueError("gaps 字段必须是数组")
+    gaps: list[str] = []
+    for item in raw_gaps:
+        if isinstance(item, str) and "\0" not in item:
+            cleaned_gap = item.strip()
+            if cleaned_gap and len(gaps) < 8:
+                gaps.append(cleaned_gap[:240])
+    return gaps
 
 
 def chapter_assist_input(manager, draft_id: ContentId, body: AuthorChapterAssist) -> ChapterAssistInput:
@@ -635,27 +462,11 @@ def chapter_assist_input(manager, draft_id: ContentId, body: AuthorChapterAssist
 
 
 def checked_chapter_assist(text: str, data: ChapterAssistInput) -> ChapterAssistResult:
-    raw = extract_json_object(text)
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("模型输出不是合法 JSON") from exc
-    if not isinstance(parsed, dict):
-        raise ValueError("模型输出必须是 JSON 对象")
-    allowed_keys = {"kind", "feedback", "objective", "knowledgeLinks", "missingConcepts"}
-    if set(parsed.keys()) - allowed_keys:
-        raise ValueError("模型输出包含未预期字段")
-
-    kind = parsed.get("kind")
-    if kind not in ("suggestion", "insufficient"):
-        raise ValueError("无效的章节辅助结果类型")
-
-    raw_feedback = parsed.get("feedback")
-    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
-        raise ValueError("缺少有效反馈说明")
-    feedback = raw_feedback.strip()
-    if not feedback or len(feedback) > 1000:
-        raise ValueError("反馈说明长度无效")
+    parsed, kind, feedback = parse_ai_json_response(
+        text,
+        allowed_keys={"kind", "feedback", "objective", "knowledgeLinks", "missingConcepts"},
+        invalid_kind_message="无效的章节辅助结果类型",
+    )
 
     if kind == "insufficient":
         return ChapterAssistResult(kind="insufficient", feedback=feedback)
@@ -979,11 +790,6 @@ async def publish_draft(draft_id: ContentId, body: PublicationConfirm, request: 
     return draft.model_copy(update={"publishedId": draft_id})
 
 
-@router.post("/{draft_id}/prepare-review", response_model=ReviewInput)
-async def prepare_review(draft_id: ContentId, body: AuthorReview, request: Request):
-    return review_input(request.app.state.manager, draft_id, body)
-
-
 def author_run(request, draft_id, run_id):
     run = request.app.state.manager.runs.get(run_id)
     if not run or not run.author_kind or run.context["project"] != draft_id or run.owner != request.cookies.get("devlearn"):
@@ -992,9 +798,8 @@ def author_run(request, draft_id, run_id):
 
 
 def _author_run_view(run) -> AuthorRunView:
-    if isinstance(run.author_result, ChapterAssistResult):
-        return AuthorRunView(**run.view(), chapterAssistResult=run.author_result)
-    return AuthorRunView(**run.view(), result=run.author_result)
+    assist = run.author_result if isinstance(run.author_result, ChapterAssistResult) else None
+    return AuthorRunView(**run.view(), chapterAssistResult=assist)
 
 
 @router.post("/{draft_id}/tasks", response_model=AuthorRunView)
@@ -1007,20 +812,13 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
         payload = body.model_dump(exclude={"mode"})
         run = await manager.start_author(request.cookies["devlearn"], draft_id, "chat", 1,
                                          lambda: (payload, None), mode=body.mode)
-    elif isinstance(body, AuthorChapterAssist):
+    else:
         def prepare_assist():
             data = chapter_assist_input(manager, draft_id, body)
             return data.model_dump(), lambda text: checked_chapter_assist(text, data)
 
         run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision,
                                          prepare_assist, mode=body.mode)
-    else:
-        def prepare():
-            data = review_input(manager, draft_id, body)
-            return data.model_dump(), lambda text: checked_review(text, data)
-
-        run = await manager.start_author(request.cookies["devlearn"], draft_id, body.chapterId, body.revision,
-                                         prepare, mode=body.mode)
     return _author_run_view(run)
 
 
@@ -1028,45 +826,3 @@ async def start_task(draft_id: ContentId, body: AuthorTask, request: Request):
 async def get_task(draft_id: ContentId, run_id: str, request: Request):
     run = author_run(request, draft_id, run_id)
     return _author_run_view(run)
-
-
-@router.post("/{draft_id}/adopt", response_model=DraftView)
-async def adopt_review(draft_id: ContentId, body: Adoption, request: Request):
-    manager = request.app.state.manager
-    run = author_run(request, draft_id, body.runId)
-    current = current_revision(manager.history.db, draft_id, body.revision)
-    result = run.author_result
-    if (run.status != "completed" or not isinstance(result, ReviewResult) or not result.exercise
-            or run.context["step"] != body.chapterId or run.context["version"] != body.revision):
-        raise HTTPException(409, "建议与当前章节或草稿修订不符，请重新拟题")
-    document = current.document
-    for chapter in document.chapters:
-        if chapter.id == body.chapterId:
-            if body.testsOnly:
-                if (
-                    not chapter.exercise
-                    or chapter.exercise.kind != "python_code"
-                    or result.exercise.kind != "python_code"
-                ):
-                    raise HTTPException(422, "仅采纳测试脚本只适用于 Python 代码题")
-                chapter.exercise = chapter.exercise.model_copy(
-                    update={"testCode": result.exercise.testCode}
-                )
-            else:
-                chapter.exercise = DraftQuestion.model_validate(result.exercise.model_dump())
-            return await save_draft(draft_id, DraftSave(revision=body.revision, document=document), request)
-    raise HTTPException(404, "章节不存在")
-
-
-@router.post("/{draft_id}/test-python", response_model=CheckResult)
-async def test_draft_python(draft_id: ContentId, body: DraftPythonTest, request: Request):
-    manager = request.app.state.manager
-    validate_python_input(draft_id, body, request)
-    expected = trial_confirmation(draft_id, body, body.role, body.code, request)
-    if not body.confirmation or not hmac.compare_digest(body.confirmation, expected):
-        raise HTTPException(409, "试跑内容已变化或缺少确认，请重新预检。")
-    try:
-        async with manager.page_check_semaphore:
-            return await execute_custom_check(body.code.encode("utf-8"), body.testCode.encode("utf-8"))
-    except CheckFailure as exc:
-        raise check_failure_http(exc) from exc

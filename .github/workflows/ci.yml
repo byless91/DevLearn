@@ -41,6 +41,13 @@ jobs:
         shell: pwsh
         run: pnpm install --frozen-lockfile
 
+      - name: Lint & structure guardrails
+        shell: pwsh
+        run: |
+          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+          pnpm run lint
+          backend/.venv/Scripts/python.exe scripts/check_structure.py
+
       - name: Build Agent Worker
         shell: pwsh
         run: pnpm --filter devlearn-agent build

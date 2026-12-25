@@ -5,8 +5,6 @@ import { chatMarkdownComponents, chatMarkdownElements, markdownRemarkPlugins } f
 import type { components } from "./schema";
 
 export type AuthorReply = components["schemas"]["AuthorRunView"];
-export type ReviewRequest = components["schemas"]["AuthorReview"];
-export type ReviewInput = components["schemas"]["ReviewInput"];
 export type ChatTurn = components["schemas"]["AuthorTurn"];
 export type AssistantMode = "simulated" | "real";
 export type AuthorTutorConfig = {
@@ -149,7 +147,7 @@ export function useAuthorStream() {
 }
 
 export function useAuthorTask(draftId: string) {
-  const [pending, setPending] = useState<"chat" | "review">();
+  const [pending, setPending] = useState<"chat">();
   const mounted = useRef(true);
   const stream = useAuthorStream();
 
@@ -158,8 +156,8 @@ export function useAuthorTask(draftId: string) {
     return () => { mounted.current = false; };
   }, []);
 
-  async function run(body: ReviewRequest | ChatRequest, append?: (text: string) => void): Promise<AuthorReply> {
-    setPending(body.kind === "chat" ? "chat" : "review");
+  async function run(body: ChatRequest, append?: (text: string) => void): Promise<AuthorReply> {
+    setPending("chat");
     const base = `/author/drafts/${draftId}/tasks`;
     try {
       return await stream.start<AuthorReply>(base, (runId) => `${base}/${runId}`, body, {
@@ -185,7 +183,7 @@ export const AUTHOR_ERROR_LABELS: Record<string, string> = {
   provider_network: "无法连接模型服务商端点，请检查 Base URL 与网络状态。",
   model_timeout: "模型响应超时，可重试或切回离线演示。",
   tool_policy: "本次请求触发了安全策略限制，已中止。",
-  invalid_author_result: "模型返回的题目格式不完整或原文引文未命中（可能因输出过长被截断），请重试。",
+  invalid_author_result: "模型返回的结构不完整或原文引文未命中（可能因输出过长被截断），请重试。",
   cancelled: "任务已取消，可继续编辑或重新发送。",
 };
 
@@ -253,7 +251,7 @@ export function AuthorModeControl({
         <span>
           {offlineNote ?? (showOfflineHint
             ? "离线演示模式 · 回复为本地模板示例，不连接真实模型"
-            : "离线演示模式 · 仅做材料检查，不自动生成题目")}
+            : "离线演示模式 · 仅做材料检查，不自动生成建议")}
         </span>
         {onOpenSettings && (
           <button type="button" className="author-offline-config-btn" disabled={disabled} onClick={onOpenSettings}>
@@ -306,7 +304,7 @@ export function AuthorChatPanel({ turns, prompt, setPrompt, answer, pending, err
     <header><h2>问 Agent</h2><button type="button" onClick={close}>返回正文</button></header>
     <div className="author-chat-log" ref={logRef} aria-live="polite">
       {turns.length === 0 && !pending && !answer && (
-        <p className="author-chat-empty">可在此查问概念、找示例或斟酌表达。回答仅供参考，不会自动修改章节正文。</p>
+        <p className="author-chat-empty">可在此查问概念、找示例或请 Agent 帮忙草拟自测题卡，点「复制回答」即可直接粘贴进章节或题卡。</p>
       )}
       {turns.map((turn, index) => <article key={index} className="author-chat-turn">
         <div className="author-chat-question">

@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -106,57 +106,93 @@ class CourseResource(BaseModel):
         return validate_https_url(value, "学习资源链接必须是合法的 HTTPS 地址")
 
 
+EXERCISE_TEXT_LIMIT = 4000
+LEGACY_EXERCISE_FIELDS = frozenset(
+    {"kind", "starterCode", "testCode", "rationale", "transferPrompt", "transferPoints"}
+)
+
+
+def _append_fenced_python(prompt: str, starter_code: str, limit: int = EXERCISE_TEXT_LIMIT) -> str:
+    base = prompt.rstrip()
+    if len(base) > limit:
+        return prompt
+    code = starter_code.replace("\r\n", "\n").strip("\n")
+    prefix = f"{base}\n\n```python\n" if base else "```python\n"
+    suffix = "\n```"
+    combined = f"{prefix}{code}{suffix}"
+    if len(combined) <= limit:
+        return combined
+    trunc_suffix = "\n# ...\n```"
+    avail = limit - len(prefix) - len(trunc_suffix)
+    if avail > 0:
+        return f"{prefix}{code[:avail].rstrip()}{trunc_suffix}"
+    min_block = "\n\n```python\n# ...\n```" if base else "```python\n# ...\n```"
+    if len(base) + len(min_block) <= limit:
+        return f"{base}{min_block}"
+    keep_base = max(0, limit - len(min_block))
+    return f"{base[:keep_base].rstrip()}{min_block}"[:limit]
+
+
+def normalize_legacy_exercise(data: Any) -> Any:
+    """Smoothly downgrade known legacy v1.3.0 exercise fields into lightweight Markdown cards."""
+    if not isinstance(data, dict):
+        return data
+    if not (LEGACY_EXERCISE_FIELDS & data.keys()):
+        return data
+    cleaned = dict(data)
+    legacy_values = {key: cleaned.pop(key, None) for key in LEGACY_EXERCISE_FIELDS}
+    for value in legacy_values.values():
+        if isinstance(value, str) and "\0" in value:
+            raise ValueError("自测题内容不能包含空字符")
+
+    kind = legacy_values["kind"]
+    starter_code = legacy_values["starterCode"]
+    if kind == "python_code" and isinstance(starter_code, str) and starter_code.strip():
+        raw_prompt = cleaned.get("prompt", "")
+        if isinstance(raw_prompt, str):
+            cleaned["prompt"] = _append_fenced_python(raw_prompt, starter_code)
+
+    rationale = legacy_values["rationale"]
+    if isinstance(rationale, str) and rationale.strip():
+        rat = rationale.replace("\r\n", "\n").strip()
+        raw_answer = cleaned.get("answer", "")
+        if isinstance(raw_answer, str):
+            ans = raw_answer.replace("\r\n", "\n").strip()
+            if len(ans) <= EXERCISE_TEXT_LIMIT:
+                merged = f"{ans}\n\n**判断依据 / 解析**\n{rat}" if ans else rat
+                if len(merged) > EXERCISE_TEXT_LIMIT:
+                    merged = merged[: EXERCISE_TEXT_LIMIT - 1].rstrip() + "…"
+                cleaned["answer"] = merged
+    return cleaned
+
+
 class SelfTest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["short_answer", "python_code"] = "short_answer"
-    prompt: str = Field(min_length=1, max_length=1200)
-    answer: str = Field(default="", max_length=2000)
-    rationale: str = Field(default="", max_length=2000)
-    starterCode: str = Field(default="", max_length=16_000)
-    testCode: str = Field(default="", max_length=16_000)
-    transferPrompt: str = Field(default="", max_length=600)
-    transferPoints: str = Field(default="", max_length=1200)
+    prompt: str = Field(min_length=1, max_length=EXERCISE_TEXT_LIMIT)
+    answer: str = Field(default="", max_length=EXERCISE_TEXT_LIMIT)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _downgrade_legacy(cls, data: Any) -> Any:
+        return normalize_legacy_exercise(data)
 
     @model_validator(mode="after")
     def validate_exercise(self):
-        for value in (
-            self.prompt,
-            self.answer,
-            self.rationale,
-            self.starterCode,
-            self.testCode,
-            self.transferPrompt,
-            self.transferPoints,
-        ):
+        for value in (self.prompt, self.answer):
             if "\0" in value:
                 raise ValueError("自测题内容不能包含空字符")
         self.prompt = self.prompt.strip()
-        self.rationale = self.rationale.strip()
-        self.transferPrompt = self.transferPrompt.strip()
-        self.transferPoints = self.transferPoints.strip()
+        self.answer = self.answer.strip()
         if not self.prompt:
             raise ValueError("请填写题干")
-        if self.kind == "short_answer":
-            self.answer = self.answer.strip()
-            if not self.answer:
-                raise ValueError("简答自测必须填写参考答案")
-        else:
-            if not self.starterCode.strip() or not self.testCode.strip():
-                raise ValueError("Python 代码题必须填写初始代码与测试脚本")
         return self
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
-        if self.kind == "short_answer" and not self.starterCode and not self.testCode:
-            data.pop("kind", None)
-            data.pop("starterCode", None)
-            data.pop("testCode", None)
-        if not self.transferPrompt:
-            data.pop("transferPrompt", None)
-        if not self.transferPoints:
-            data.pop("transferPoints", None)
+        if not self.answer:
+            data.pop("answer", None)
         return data
 
 

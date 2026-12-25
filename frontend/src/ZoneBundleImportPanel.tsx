@@ -381,18 +381,11 @@ export function ZoneBundleImportPanel({
                     <strong>{course.title}</strong>
                     <small>
                       {course.id} · v{course.version} · {course.lessonCount} 章
-                      {course.hasPythonExercise ? " · 含 Python 代码题" : ""}
                     </small>
                   </li>
                 ))}
               </ul>
             </div>
-          )}
-
-          {preview.pythonExerciseCount > 0 && (
-            <p className="bundle-export-python-note" role="note">
-              此专区包包含 {preview.pythonExerciseCount} 道外部 Python 代码自测题；导入后不会自动执行任何代码，学习时须显式确认来源可信才会运行。
-            </p>
           )}
 
           {preview.notedNodeCount > 0 && (

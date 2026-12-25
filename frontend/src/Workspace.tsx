@@ -304,7 +304,6 @@ export function Workspace() {
     version: number;
     source: "editor" | "reading";
   }>({ key: "", selection: "", version: 1, source: "editor" });
-  const trustedTests = useRef(new Map<string, string>());
   const [scratchResetTick, setScratchResetTick] = useState(0);
   const [codeChangeTick, setCodeChangeTick] = useState(0);
   const [pageChecks, setPageChecks] = useState<Record<string, PageCheck>>({});
@@ -1797,22 +1796,12 @@ export function Workspace() {
         path: course.file,
       };
     }
-    if (chapter.exercise?.kind === "python_code") {
-      const customKey = `custom-py/${course.id}/${course.version}/${chapter.id}`;
-      const code = ensureScratchBuffer(buffers.current, customKey, chapter.exercise.starterCode ?? "").text;
-      return {
-        context: extractAutoCodeContext(code),
-        path: "solution.py",
-      };
-    }
     return { context: "", path: undefined as string | undefined };
   }, [course, chapter, chapterNumber, binding, bufferKey, diskFile?.text, scratchResetTick, codeChangeTick]);
   // lessonKey includes project, pack version, workspace and question. Reset replaces the buffer.
   const pageCheck = pageChecks[lessonKey];
   const checked = pageCheck?.snapshot;
-  const activeBuffer = chapter?.exercise?.kind === "python_code" && course && !course.builtIn
-    ? buffers.current.get(`custom-py/${course.id}/${course.version}/${chapter.id}`)
-    : draft;
+  const activeBuffer = draft;
   const staleCheck = checked && (checked.buffer !== activeBuffer || checked.version !== activeBuffer?.version)
     ? "代码已修改，需重新测试"
     : checked?.left ? "已切换章节，需重新测试" : "";
@@ -2580,7 +2569,6 @@ export function Workspace() {
             projectDigest={projectDigest}
             includeFullProjectDigest={includeFullProjectDigest}
             onIncludeFullProjectDigestChange={(include) => setIncludeFullProjectDigestFor(`course:${project}`, include)}
-            trustedTests={trustedTests.current}
             onProjectDigestChange={updateCourseDigest}
             onResetScratch={resetScratch}
             onSelectTab={(nextTab) => { setChange(undefined); selectTab(nextTab); }}
@@ -2669,7 +2657,7 @@ export function Workspace() {
           onOpenNoteTarget={handleOpenNoteTarget}
           step={step} lessons={lessonSummaries} file={course?.file} plainReading={plainReading}
           hasLessonContent={Boolean(chapter?.markdown?.trim())}
-          hasPagePractice={Boolean(course?.builtIn || chapter?.exercise?.kind === "python_code")}
+          hasPagePractice={Boolean(course?.builtIn)}
           chapterNumber={chapterNumber} chapterObjective={chapter?.objective}
           title={chapter?.title}
           packVersion={chapter ? course?.version : undefined} courseQuestion={course?.question}

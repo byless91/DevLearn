@@ -1,6 +1,8 @@
+import re
+import uuid
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 
 class RelationEndpoint(BaseModel):
@@ -27,7 +29,7 @@ class RelationSnapshot(BaseModel):
 
 
 class CheckContext(BaseModel):
-    checkId: Literal["messages", "loop", "tools", "guardrails", "context", "custom-python"]
+    checkId: Literal["messages", "loop", "tools", "guardrails", "context"]
     checkerVersion: str
     revision: str
 
@@ -44,26 +46,6 @@ class CheckCase(BaseModel):
 class CheckResult(CheckContext):
     passed: bool
     cases: list[CheckCase] = Field(min_length=1, max_length=8)
-
-
-PythonSource = Literal["starter", "reference", "tests"]
-
-
-class PythonLocation(BaseModel):
-    source: PythonSource
-    line: int = Field(ge=1)
-
-
-class PythonFinding(PythonLocation):
-    category: Literal["file", "command", "network", "dynamic", "native"]
-
-
-class PythonInspection(BaseModel):
-    findings: list[PythonFinding] = Field(max_length=12)
-    syntaxErrors: list[PythonLocation] = Field(max_length=3)
-    omitted: int = Field(ge=0)
-    testDigest: str | None = None
-    confirmations: list[str] = Field(default_factory=list, max_length=2)
 
 
 class CheckBrief(BaseModel):
@@ -304,3 +286,125 @@ WireEvent = Annotated[
     Field(discriminator="type"),
 ]
 wire = TypeAdapter(WireEvent)
+
+TERMINAL = {"completed", "failed", "cancelled"}
+EVENTS = {
+    "started",
+    "delta",
+    "session",
+    "usage",
+    "compaction",
+    "tool",
+    "approval",
+    "approved",
+    "rejected",
+    "proposal",
+    "checked",
+} | TERMINAL
+
+MAX_SELF_CHECK_QUESTION_CHARS = 1500
+MAX_SELF_CHECK_PRIOR_CHARS = 800
+MAX_SELF_CHECK_PREV_QUESTION_CHARS = 600
+NODE_CHECK_ACTIONS = ("node_check_ask", "node_check_answer", "node_check_explain")
+SELF_CHECK_ACTION_MAP: dict[str, Literal["ask", "answer", "explain"]] = {
+    "node_check_ask": "ask",
+    "node_check_answer": "answer",
+    "node_check_explain": "explain",
+}
+_SELF_CHECK_INSUFFICIENT_TAG_RE = re.compile(r"^[\[【]\s*教材依据不足\s*[\]】]")
+_SELF_CHECK_INSUFFICIENT_LEAD_RE = re.compile(
+    r"^(?:当前|现有|已保存|该知识点(?:的)?)?教材(?:内容|正文)?(?:确实)?(?:缺少|不足以|不够|没有|无法)[^。！？\n]{0,48}(?:依据|出题|机制|支撑|判断|题目)"
+)
+_SELF_CHECK_INSUFFICIENT_REFUSAL_RE = re.compile(
+    r"(?:请先补充教材|补充教材后再|无法(?:设计|生成|提出|出)[^。！？\n]{0,16}(?:自检题|题目|机制题)|缺少[^。！？\n]{0,24}(?:出题依据|机制依据|判断依据))"
+)
+
+
+class GraphRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    packId: str = Field(default="agent-development", pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    nodeId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
+
+
+class TutorReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: Literal["chapter", "node", "project_file"]
+    id: str = Field(min_length=1, max_length=240)
+    packId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
+
+    @field_validator("id")
+    @classmethod
+    def no_control_chars(cls, value: str) -> str:
+        if "\0" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("引用标识不能包含控制字符")
+        return value
+
+
+class PracticeState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempts: int = Field(default=0, ge=0, le=999)
+    helpCount: int = Field(default=0, ge=0, le=999)
+    streak: int = Field(default=0, ge=0, le=999)
+    hintLevel: int = Field(default=0, ge=0, le=4)
+    failedLabel: str | None = Field(default=None, max_length=120)
+
+    @field_validator("failedLabel")
+    @classmethod
+    def clean_failed_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\0" in value or any(ord(ch) < 32 for ch in value):
+            raise ValueError("失败用例名称不能包含控制字符")
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class ApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    callId: uuid.UUID
+    allow: bool
+
+
+def canonical_course_scope(project: str, pack_version: str, workspace: str) -> str:
+    return f"course:{project}:{pack_version}:{workspace}"
+
+
+def canonical_node_scope(pack_id: str, node_id: str) -> str:
+    return f"node:{pack_id}:{node_id}"
+
+
+def canonical_graph_scope(pack_id: str) -> str:
+    return f"graph:{pack_id}"
+
+
+def is_insufficient_self_check_question(text: str) -> bool:
+    """Detect when a self-check ask turn returned no valid question due to insufficient material."""
+    trimmed = text.strip() if isinstance(text, str) else ""
+    if not trimmed:
+        return True
+    cleaned = trimmed.lstrip("*_#>` \t\r\n")
+    if not cleaned:
+        return True
+    if _SELF_CHECK_INSUFFICIENT_TAG_RE.match(cleaned):
+        return True
+    if _SELF_CHECK_INSUFFICIENT_LEAD_RE.search(cleaned):
+        return True
+    if "？" not in cleaned and "?" not in cleaned and _SELF_CHECK_INSUFFICIENT_REFUSAL_RE.search(cleaned):
+        return True
+    return False
+
+
+def run_self_check_provider_key(archived: dict) -> str:
+    sc = archived.get("selfCheck")
+    if isinstance(sc, dict):
+        pk = sc.get("providerKey")
+        if isinstance(pk, str) and pk:
+            return pk
+    if archived.get("mode") == "simulated":
+        return "simulated"
+    execution = archived.get("execution")
+    provider = execution.get("provider") if isinstance(execution, dict) else None
+    return f"real:{provider or ''}"

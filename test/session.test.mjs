@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   authorAssist,
-  authorReviewPolicyFor,
+  authorChapterAssistPolicy,
   buildDynamicContextBlocks,
   buildDynamicSystemPrompt,
   buildExpressionGuidance,
@@ -1292,17 +1292,15 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
         model: parsed.model,
       });
       if (req.url === "/v1/chat/completions") {
-        const isAuthorReview = JSON.stringify(parsed.messages ?? []).includes("评审以下章节数据");
-        const replyText = isAuthorReview
+        const isAuthorAssist = JSON.stringify(parsed.messages ?? []).includes("提出学习目标、知识点关联与缺失概念建议");
+        const replyText = isAuthorAssist
           ? JSON.stringify({
               kind: "suggestion",
               feedback: "本地桩模型建议：基于原文第 05 行配对调用 ID。",
               quote: "tool.request call_id=c-18",
-              exercise: {
-                prompt: "c-18 对应哪一条工具请求？",
-                answer: "对应 tool.request call_id=c-18",
-                rationale: "原文明确给出 call_id=c-18。",
-              },
+              objective: "按 call_id 配对工具请求与返回结果",
+              knowledgeLinks: [{ nodeId: "tools", reason: "原文涉及工具调用", quote: "tool.request call_id=c-18" }],
+              missingConcepts: [],
             })
           : "来自本地 OpenAI 兼容桩服务的流式回答。";
         const firstHalf = replyText.slice(0, Math.ceil(replyText.length / 2));
@@ -1461,13 +1459,13 @@ test("P15-A createProviderRuntime, teach, and authorAssist stream through Pi SDK
           selection: "",
         },
         author: {
-          kind: "draft",
+          kind: "chapter_assist",
           title: "核对调用",
-          objective: "配对调用 ID",
+          currentObjective: "配对调用 ID",
           material: "tool.request call_id=c-18",
-          knowledge: ["工具调用"],
-          original: null,
-          intent: "生成一道配对题",
+          availableNodes: [{ id: "tools", title: "工具调用", type: "concept", summary: "调用工具" }],
+          existingKnowledgeIds: [],
+          intent: "生成学习目标与关联建议",
         },
       },
       new AbortController().signal,
@@ -2140,126 +2138,99 @@ test("P25-B simulateProjectGuidance and dynamic system prompt cover static refer
   assert.ok(fullSys.includes("<external_project_context>\n"));
 });
 
-test("P27-C: custom python_code 4-level coaching, transfer scaffold/fallback, and reading self_test_review", () => {
-  const customEx = {
-    kind: "python_code",
-    prompt: "实现 safe_sum(nums)，空列表返回 0。",
-    rationale: "优先处理空输入再求和。",
-    transferPrompt: "如果 nums 里有 None 会怎样？",
-    transferPoints: "会抛出 TypeError。",
-  };
-  const baseCustomCmd = {
+test("P40: lightweight exercise card static review (with/without answer), honesty boundary, and non-builtin isolation", () => {
+  const baseReadingCmd = {
     v: 1,
     type: "start",
-    runId: "p27c-1",
-    requestId: "req-p27c-1",
+    runId: "p40-card-1",
+    requestId: "req-p40-card-1",
     mode: "simulated",
     exercise: false,
     teachingStyle: "guided",
     skillVersion: "1.1.0",
     readOnlyCourse: true,
-    exerciseContext: customEx,
-    testSummary: "本步测试未通过（通过 1/2）；失败用例「test_empty」；详情：断言未通过",
     context: {
       project: "custom-course",
       packVersion: "1.0.0",
       workspace: "practice-a",
-      step: "safe-sum",
-      title: "安全求和",
-      objective: "处理空列表边界",
+      step: "spec-first",
+      title: "规格先行",
+      objective: "把模糊需求收束为可观察验收条件",
       file: "reading.txt",
       selection: "",
       version: 1,
     },
-    question: "帮我排查 test_empty",
+    question: "可以防止 AI 顺手改别的模块",
   };
 
-  // 1. 4-level progressive coaching produces distinct offline guidance & embeds <exercise_context> in dynamic prompt.
-  const levelOutputs = [];
-  for (const action of ["diagnose", "locate", "example", "suggest"]) {
-    const cmd = { ...baseCustomCmd, coachAction: action };
-    const sys = buildDynamicSystemPrompt(cmd);
-    assert.ok(sys.includes("<exercise_context>"));
-    assert.ok(sys.includes("禁止复述教材答案或给出可直接粘贴的完整解法"));
-    const out = simulateCourseGuidance(cmd).join("");
-    assert.ok(out.trim().length > 20);
-    levelOutputs.push(out);
-  }
-  assert.equal(new Set(levelOutputs).size, 4, "Each of the 4 coaching levels should produce distinct guidance");
-
-  // 2. Author-supplied transferPrompt / transferPoints & dynamic fallback when omitted.
-  const authoredTransferSys = buildDynamicSystemPrompt({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined });
-  assert.ok(authoredTransferSys.includes("如果 nums 里有 None 会怎样？"));
-  for (const coachAction of ["transfer", "transfer_answer", "explain"]) {
-    const cmd = { ...baseCustomCmd, coachAction, testSummary: undefined };
-    const system = buildDynamicSystemPrompt(cmd);
-    const exerciseData = system.split("<exercise_context>\n").at(-1).split("\n</exercise_context>")[0];
-    for (const value of Object.values(customEx).slice(1)) {
-      assert.ok(exerciseData.includes(value));
-      assert.equal(system.split(value).length - 1, 1);
-      assert.ok(!buildDynamicSystemPrompt(cmd, undefined, 10).includes(value));
-    }
-  }
-  const authoredTransferOffline = simulateCourseGuidance({ ...baseCustomCmd, coachAction: "transfer", testSummary: undefined }).join("");
-  assert.ok(authoredTransferOffline.includes("如果 nums 里有 None 会怎样？"));
-
-  const fallbackCmd = {
-    ...baseCustomCmd,
-    coachAction: "transfer",
-    testSummary: undefined,
-    exerciseContext: { kind: "python_code", prompt: "实现 clamp(x, lo, hi)" },
-  };
-  const fallbackSys = buildDynamicSystemPrompt(fallbackCmd);
-  assert.ok(fallbackSys.includes("现场出 1 道单变量迁移情境预测题"));
-  const fallbackOffline = simulateCourseGuidance(fallbackCmd).join("");
-  assert.ok(fallbackOffline.includes("先预测一下"));
-
-  // 3. Reading self_test_review: dynamic prompt forbids verbatim answer reciting; offline never leaks answer.
-  const reviewCmd = {
-    ...baseCustomCmd,
+  // 1. Reading self_test_review with optional reference answer: forbids verbatim reciting & marks static check honesty.
+  const reviewWithAnswerCmd = {
+    ...baseReadingCmd,
     coachAction: "self_test_review",
-    testSummary: undefined,
     exerciseContext: {
       kind: "short_answer",
       prompt: "为什么需要 Non-Goals？",
       answer: "INTERNAL_SECRET_REFERENCE_ANSWER_88",
-      rationale: "避免代理越界重构",
     },
-    context: { ...baseCustomCmd.context, step: "spec-first", title: "规格先行" },
-    question: "可以防止 AI 顺手改别的模块",
   };
-  const reviewSys = buildDynamicSystemPrompt(reviewCmd);
+  const reviewSys = buildDynamicSystemPrompt(reviewWithAnswerCmd);
   assert.ok(reviewSys.includes("<exercise_context>"));
-  assert.ok(reviewSys.includes("禁止直接照搬或背诵参考答案"));
-  assert.ok(reviewSys.includes("绝不宣称已自动标记章节完成"));
-  const reviewOffline = simulateCourseGuidance(reviewCmd).join("");
+  assert.ok(reviewSys.includes("禁止直接照搬或背诵"));
+  assert.ok(reviewSys.includes("AI 静态判断不等于代码实际运行验证"));
+  assert.ok(reviewSys.includes("绝不虚构“测试已通过”"));
+  assert.ok(reviewSys.includes("不宣称已自动标记章节完成"));
+  const reviewOffline = simulateCourseGuidance(reviewWithAnswerCmd).join("");
   assert.ok(reviewOffline.includes("离线演示模式下不直接透露参考答案"));
+  assert.ok(reviewOffline.includes("静态点评不等于代码实际运行验证"));
   assert.ok(!reviewOffline.includes("INTERNAL_SECRET_REFERENCE_ANSWER_88"));
 
-  // 4. Custom python_code chapter whose step ID collides with Mini Agent ("tools") MUST NOT hit Mini Agent clues/transfer.
+  // 2. Open-ended code card without reference answer works cleanly without requiring answer.
+  const openCodeCardCmd = {
+    ...baseReadingCmd,
+    coachAction: "self_test_review",
+    exerciseContext: {
+      kind: "short_answer",
+      prompt: "指出下方代码在空列表输入时的缺陷：\n\n```python\ndef avg(xs):\n    return sum(xs) / len(xs)\n```",
+    },
+    question: "我觉得会返回 None",
+  };
+  const openSys = buildDynamicSystemPrompt(openCodeCardCmd);
+  assert.ok(openSys.includes("<exercise_context>"));
+  assert.ok(openSys.includes("若未提供参考答案则仅依据原题与本章上下文客观分析"));
+  assert.ok(openSys.includes("AI 静态判断不等于代码实际运行验证"));
+
+  // 3. Non-builtin course whose step ID collides with Mini Agent ("tools") MUST NOT hit externalized Mini Agent coaching.json clues/transfer.
   const collisionCmd = {
-    ...baseCustomCmd,
+    ...baseReadingCmd,
     context: {
-      ...baseCustomCmd.context,
+      ...baseReadingCmd.context,
       project: "course-custom-collision",
       step: "tools",
-      title: "自定义工具求和",
+      title: "自定义工具章",
     },
     coachAction: "locate",
   };
   const collisionLocateSys = buildDynamicSystemPrompt(collisionCmd);
   const collisionLocateOffline = simulateCourseGuidance(collisionCmd).join("");
-  assert.ok(!collisionLocateSys.includes("execute_tool"), "Custom course step 'tools' must not inherit Mini Agent execute_tool clues");
+  assert.ok(!collisionLocateSys.includes("execute_tool"), "Custom course step 'tools' must not inherit Mini Agent coaching.json clues");
   assert.ok(!collisionLocateOffline.includes("execute_tool"));
-  assert.ok(collisionLocateOffline.includes("对照题目说明与当前代码"));
 
-  const collisionTransferCmd = { ...collisionCmd, coachAction: "transfer", testSummary: undefined };
-  const collisionTransferSys = buildDynamicSystemPrompt(collisionTransferCmd);
-  const collisionTransferOffline = simulateCourseGuidance(collisionTransferCmd).join("");
-  assert.ok(collisionTransferSys.includes("如果 nums 里有 None 会怎样？"));
-  assert.ok(!collisionTransferSys.includes("to_int"), "Custom course step 'tools' must not inherit Mini Agent transfer question");
-  assert.ok(collisionTransferOffline.includes("如果 nums 里有 None 会怎样？"));
-  assert.ok(!collisionTransferOffline.includes("to_int"));
+  // 4. Builtin Mini Agent still reads externalized content/project-packs/mini-agent/coaching.json identically.
+  const builtinCmd = {
+    ...baseReadingCmd,
+    readOnlyCourse: false,
+    coachAction: "transfer",
+    context: {
+      ...baseReadingCmd.context,
+      project: "mini-agent",
+      step: "tools",
+      title: "工具调用",
+    },
+  };
+  const builtinTransferSys = buildDynamicSystemPrompt(builtinCmd);
+  const builtinTransferOffline = simulateCourseGuidance(builtinCmd).join("");
+  assert.ok(builtinTransferSys.includes("to_int"));
+  assert.ok(builtinTransferOffline.includes("to_int"));
 });
 
 test("P27-B live fix: createProviderRuntime scales maxTokens to 8192 for 32K contextWindow", async () => {
@@ -2654,16 +2625,7 @@ test("P34-B: buildDynamicSystemPrompt injects unified expression rules & presets
   });
   assert.ok(!selfCheckPrompt.includes("## 表达与排版规范（窄侧栏阅读）"));
   assert.ok(!selfCheckPrompt.includes(EXPRESSION_STYLE_POLICIES.deep));
-  const authorPrompt = authorReviewPolicyFor({
-    kind: "draft",
-    exerciseKind: "short_answer",
-    title: "测试",
-    objective: "目标",
-    material: "材料",
-    knowledge: [],
-    intent: "",
-  });
-  assert.ok(!authorPrompt.includes("## 表达与排版规范（窄侧栏阅读）"));
+  assert.ok(!authorChapterAssistPolicy.includes("## 表达与排版规范（窄侧栏阅读）"));
 
   // 5. learningSession hash key stays completely identical regardless of expressionStyle.
   const root = await mkdtemp(join(tmpdir(), "devlearn-p34b-session-key-"));

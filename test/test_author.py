@@ -99,7 +99,9 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert [pack["id"] for pack in client.get("/api/packs").json()].count(project) == 1
         view = client.get(f"/api/projects/{project}?workspace=practice-a").json()
         assert view["version"] == "1.0.0"
-        assert view["lessons"][0]["exercise"] == chapter["exercise"]
+        assert view["lessons"][0]["exercise"]["prompt"] == chapter["exercise"]["prompt"]
+        assert "结果 B" in view["lessons"][0]["exercise"]["answer"]
+        assert "两条记录共享 ID" in view["lessons"][0]["exercise"]["answer"]
         assert view["file"] == "reading.txt" and "本机阅读课" in view["starter"]
         assert view["progress"][chapter["id"]] == "new"
         graph = client.get("/api/knowledge/graph").json()
@@ -107,7 +109,7 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert client.post("/api/progress", json={"workspace": "practice-a", "step": chapter["id"],
                      "project": project, "packVersion": "1.0.0"}).status_code == 200
 
-        # P11-A: in-place edit, assistant review prep, and re-publication bumps patch version while preserving chapter progress.
+        # P11-A: in-place edit and re-publication bumps patch version while preserving chapter progress.
         document["title"] = "本机阅读课（修订版）"
         chapter["markdown"] = "请求 B 对应结果 B（已补充说明）。"
         chapter["knowledgeIds"] = ["tools", "python"]
@@ -115,10 +117,6 @@ def test_author_publication_conflict_failure_retry_and_learning(tmp_path, monkey
         assert updated_draft.status_code == 200, updated_draft.text
         assert updated_draft.json()["revision"] == 4
         assert updated_draft.json()["publishedId"] == project
-        assert client.post(
-            path + "/prepare-review",
-            json={"kind": "review", "chapterId": chapter["id"], "revision": 4},
-        ).status_code == 200
         repreview = client.post(path + "/publication", json={"revision": 4})
         assert repreview.status_code == 200, repreview.text
         assert repreview.json()["issues"] == []
@@ -178,38 +176,13 @@ def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, m
         chapter.update(title="工具", objective="匹配两条记录", markdown="请求 B 对应结果 B。", knowledgeIds=["tools"])
         document["chapters"].append({"id": "other"})
         assert client.post(path, json={"document": document, "revision": 1}).status_code == 200
-        review = {"kind": "draft", "chapterId": chapter["id"], "revision": 2, "intent": "核对 ID"}
-        assert client.post(path + "/prepare-review", json={**review, "excerpt": "不在原文"}).status_code == 422
-        preview = client.post(path + "/prepare-review", json=review).json()
-        assert preview["material"] == chapter["markdown"] and preview["knowledge"] == ["工具调用"]
-        assert preview["intent"] == "核对 ID"
 
-        def respond(run, text):
-            def events():
-                manager.receive({"runId": run, "type": "delta", "payload": {"text": text}})
-                manager.receive({"runId": run, "type": "completed", "payload": {}})
-            client.portal.call(events)
-            return client.get(f"{tasks}/{run}").json()
+        # P40: removed legacy exercise review/adopt/test-python endpoints are unavailable (404/405).
+        assert client.post(path + "/prepare-review", json={}).status_code in {404, 405}
+        assert client.post(path + "/adopt", json={}).status_code in {404, 405}
+        assert client.post(path + "/test-python", json={}).status_code in {404, 405}
+        assert client.post(tasks, json={"kind": "draft", "chapterId": chapter["id"], "revision": 2}).status_code == 422
 
-        exercise = {"prompt": "哪条结果和请求 B 相配？", "answer": "结果 B", "rationale": "依据原文"}
-        candidate = {"kind": "suggestion", "feedback": "请核对依据。", "quote": chapter["markdown"], "exercise": exercise}
-        for invalid in ("错误格式", json.dumps({**candidate, "quote": "假引文"})):
-            run = client.post(tasks, json=review).json()["runId"]
-            assert calls[-1][1]["author"] == preview
-            result = respond(run, invalid)
-            assert (result["status"], result["reason"], result["result"]) == ("failed", "invalid_author_result", None)
-        run = client.post(tasks, json=review).json()["runId"]
-        assert respond(run, json.dumps(candidate))["result"] == candidate
-        assert client.get(path).json()["document"]["chapters"][0]["exercise"] is None
-        adoption = {"runId": run, "chapterId": chapter["id"], "revision": 2}
-        assert client.post(path + "/adopt", json={**adoption, "chapterId": "other"}).status_code == 409
-        assert client.post(path, json={"document": document, "revision": 2}).status_code == 200
-        assert client.post(path + "/adopt", json=adoption).status_code == 409
-        run = client.post(tasks, json={**review, "revision": 3}).json()["runId"]
-        respond(run, json.dumps(candidate))
-        result = client.post(path + "/adopt", json={**adoption, "runId": run, "revision": 3}).json()
-        assert result["document"]["chapters"][0]["exercise"] == exercise
-        assert result["document"]["chapters"][1]["exercise"] is None
         assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM runs").fetchone()[0]) == 0
         assert client.portal.call(lambda: manager.history.db.execute("SELECT count(*) FROM progress").fetchone()[0]) == 0
 
@@ -217,32 +190,43 @@ def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, m
 def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, monkeypatch):
     import pytest
 
-    from backend.app.author import ReviewInput, checked_review
+    from backend.app.author import (
+        ChapterAssistInput,
+        checked_chapter_assist,
+    )
 
     material = '05  +134ms  tool.request    call_id=c-18  tool=count_chars  text="Pi SDK"'
-    draft_data = ReviewInput(
-        kind="draft",
-        title="核对返回",
-        objective="配对调用 ID",
-        material=material,
-        knowledge=["工具调用"],
-        original=None,
-        intent="核对 ID",
-    )
-    exercise = {"prompt": "c-18 对应哪个输入？", "answer": "Pi SDK", "rationale": "第 05 行记录了 c-18"}
-    suggestion = {"kind": "suggestion", "feedback": "请核对原行。", "quote": material, "exercise": exercise}
+    assist_input = ChapterAssistInput.model_validate({
+        "kind": "chapter_assist",
+        "title": "核对返回",
+        "currentObjective": "",
+        "material": material,
+        "availableNodes": [{"id": "tools", "title": "工具调用", "type": "concept", "summary": "调用工具"}],
+        "existingKnowledgeIds": [],
+        "intent": "核对 ID",
+    })
+    suggestion = {
+        "kind": "suggestion",
+        "feedback": "请核对原行。",
+        "objective": "能够按 call_id 核对工具请求",
+        "knowledgeLinks": [{"nodeId": "tools", "reason": "第 05 行记录了工具请求", "quote": material}],
+        "missingConcepts": [],
+    }
 
+    expected = {
+        **suggestion,
+        "knowledgeLinks": [{"nodeId": "tools", "title": "工具调用", "reason": "第 05 行记录了工具请求", "quote": material}],
+        "filteredCount": 0,
+    }
     fenced_json = f"  ```json\n{json.dumps(suggestion, ensure_ascii=False)}\n```  "
     fenced_plain = f"```\n{json.dumps(suggestion, ensure_ascii=False)}\n```"
-    assert checked_review(fenced_json, draft_data).model_dump() == suggestion
-    assert checked_review(fenced_plain, draft_data).model_dump() == suggestion
+    assert checked_chapter_assist(fenced_json, assist_input).model_dump() == expected
+    assert checked_chapter_assist(fenced_plain, assist_input).model_dump() == expected
 
     with pytest.raises(ValueError):
-        checked_review(json.dumps({**suggestion, "quote": "编造的引文"}), draft_data)
+        checked_chapter_assist("这里没有任何 JSON 对象", assist_input)
     with pytest.raises(ValueError):
-        checked_review(json.dumps({"kind": "keep", "feedback": "保留", "quote": material, "exercise": None}), draft_data)
-    with pytest.raises(ValueError):
-        checked_review(f"```json\n```json\n{json.dumps(suggestion, ensure_ascii=False)}\n```\n```", draft_data)
+        checked_chapter_assist(json.dumps({**suggestion, "unexpectedKey": 1}, ensure_ascii=False), assist_input)
 
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
     with TestClient(app, base_url=BASE) as client:
@@ -269,7 +253,7 @@ def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, 
 
         started = client.post(
             tasks,
-            json={"kind": "draft", "mode": "real", "chapterId": chapter["id"], "revision": 2, "intent": "SECRET_INTENT_77"},
+            json={"kind": "chapter_assist", "mode": "real", "chapterId": chapter["id"], "revision": 2, "intent": "SECRET_INTENT_77"},
         )
         assert started.status_code == 200, started.text
         run_view = started.json()
@@ -304,7 +288,7 @@ def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, 
         assert done["mode"] == "real"
         assert done["execution"]["model"] == "glm-5.3-flashx"
         assert done["metrics"]["usage"] == usage_payload["usage"]
-        assert done["result"] == suggestion
+        assert done["chapterAssistResult"] == expected
 
         # Intercept forbidden tool / approval events as tool_policy
         for forbidden in (
@@ -465,330 +449,89 @@ def test_author_minimal_required_publish_and_conditional_exercise(tmp_path, monk
             json={"workspace": "practice-a", "step": ch_id, "project": draft_id, "packVersion": "1.0.0"},
         ).status_code == 200
 
-        # 3. Conditional exercise checks: short_answer requires prompt+answer (rationale optional); python_code requires prompt+starterCode+testCode.
-        doc["chapters"][0]["exercise"] = {"kind": "short_answer", "prompt": "本章讲了什么？", "answer": "", "rationale": ""}
+        # 3. P40 lightweight exercise card: only prompt is required; answer is optional Markdown.
+        doc["chapters"][0]["exercise"] = {"prompt": "", "answer": "只有答案缺少题干"}
         rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
-        partial_sa = client.post(f"{path}/publication", json={"revision": rev}).json()
-        assert [(i["field"], i["chapterId"]) for i in partial_sa["issues"]] == [("answer", ch_id)]
+        missing_prompt = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert [(item["field"], item["chapterId"]) for item in missing_prompt["issues"]] == [("prompt", ch_id)]
 
-        doc["chapters"][0]["exercise"] = {"kind": "short_answer", "prompt": "本章讲了什么？", "answer": "最小必填发布", "rationale": ""}
+        doc["chapters"][0]["exercise"] = {"prompt": "本章讲了什么？", "answer": ""}
         rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
-        ok_sa = client.post(f"{path}/publication", json={"revision": rev}).json()
-        assert ok_sa["issues"] == [], ok_sa["issues"]
-        assert client.post(f"{path}/publish", json={"revision": rev, "token": ok_sa["token"]}).status_code == 200
+        open_card = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert open_card["issues"] == [], open_card["issues"]
+        assert client.post(f"{path}/publish", json={"revision": rev, "token": open_card["token"]}).status_code == 200
+        open_view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
+        assert open_view["lessons"][0]["exercise"]["prompt"] == "本章讲了什么？"
+        assert not open_view["lessons"][0]["exercise"].get("answer")
+
+        doc["chapters"][0]["exercise"] = {"prompt": "本章讲了什么？", "answer": "最小必填发布"}
+        rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
+        ok_card = client.post(f"{path}/publication", json={"revision": rev}).json()
+        assert ok_card["issues"] == [], ok_card["issues"]
+        assert client.post(f"{path}/publish", json={"revision": rev, "token": ok_card["token"]}).status_code == 200
         sa_view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
-        assert sa_view["lessons"][0]["exercise"] == {"prompt": "本章讲了什么？", "answer": "最小必填发布", "rationale": ""}
+        assert sa_view["lessons"][0]["exercise"] == {"prompt": "本章讲了什么？", "answer": "最小必填发布"}
 
-        doc["chapters"][0]["exercise"] = {"kind": "python_code", "prompt": "实现 f(x)", "starterCode": "", "testCode": ""}
-        rev = client.post(path, json={"revision": rev, "document": doc}).json()["revision"]
-        partial_py = client.post(f"{path}/publication", json={"revision": rev}).json()
-        assert {i["field"] for i in partial_py["issues"]} == {"starterCode", "testCode"}
+        bad_doc = json.loads(json.dumps(doc))
+        bad_doc["chapters"][0]["exercise"] = {"prompt": "题干", "bogusField": 123}
+        assert client.post(path, json={"revision": rev, "document": bad_doc}).status_code == 422
 
 
-def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_scaffold(tmp_path, monkeypatch):
+def test_p40_legacy_python_code_draft_downgrades_smoothly_on_read_and_publish(tmp_path, monkeypatch):
+    import sqlite3
+
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
     with TestClient(app, base_url=BASE) as client:
         pair(client)
-        manager = app.state.manager
-        calls = []
-
-        async def fake_send(kind, **extra):
-            calls.append((kind, extra))
-
-        monkeypatch.setattr(manager.worker, "send", fake_send)
-
         created = client.post(DRAFTS, json={}).json()
         draft_id = created["id"]
-        path = f"{DRAFTS}/{draft_id}"
-        tasks = f"{path}/tasks"
-        doc = created["document"]
-        ch = doc["chapters"][0]
-        ch_id = ch["id"]
-        quote = "当输入列表为空时返回 0，否则返回元素求和。"
-        doc["title"] = "Python 编题升级测试"
-        ch.update(
-            title="列表求和",
-            objective="实现安全求和并处理空列表",
-            markdown=f"规则说明：{quote}",
-            knowledgeIds=["python"],
-            exercise=None,
-        )
-        rev = client.post(path, json={"revision": 1, "document": doc}).json()["revision"]
+        ch_id = created["document"]["chapters"][0]["id"]
 
-        # 1. Reject add_tests / fix_code when no exercise exists or wrong kind or missing testError.
-        assert client.post(
-            f"{path}/prepare-review",
-            json={"kind": "add_tests", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev},
-        ).status_code == 422
-        assert client.post(
-            f"{path}/prepare-review",
-            json={"kind": "fix_code", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev, "testError": "err"},
-        ).status_code == 422
-
-        def finish_run(run_id, payload):
-            def push():
-                manager.receive({"runId": run_id, "type": "delta", "payload": {"text": json.dumps(payload, ensure_ascii=False)}})
-                manager.receive({"runId": run_id, "type": "completed", "payload": {}})
-            client.portal.call(push)
-            return client.get(f"{tasks}/{run_id}").json()
-
-        # 2. python_code draft rejects mismatched short_answer return as invalid_author_result.
-        bad_run = client.post(
-            tasks,
-            json={"kind": "draft", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
-        ).json()["runId"]
-        bad_done = finish_run(bad_run, {
-            "kind": "suggestion",
-            "feedback": "错误题型",
-            "quote": quote,
-            "exercise": {"kind": "short_answer", "prompt": "空列表返回什么？", "answer": "0", "rationale": "规则"},
-        })
-        assert (bad_done["status"], bad_done["reason"], bad_done["result"]) == ("failed", "invalid_author_result", None)
-
-        # 3. Valid python_code draft with 5-piece set + transferPrompt/transferPoints succeeds and adopts cleanly.
-        py_exercise = {
-            "kind": "python_code",
-            "prompt": "实现 safe_sum(nums)，空列表返回 0，否则返回总和。",
-            "starterCode": "def safe_sum(nums):\n    # TODO\n    raise NotImplementedError\n",
-            "testCode": "def test_basic():\n    assert safe_sum([1, 2]) == 3\n",
-            "answer": "def safe_sum(nums):\n    return sum(nums) if nums else 0\n",
-            "rationale": "注意空列表分支。",
-            "transferPrompt": "如果 nums 里混入了 None，直接 sum(nums) 会发生什么？",
-            "transferPoints": "会抛出 TypeError；需在求和前过滤或校验类型。",
+        legacy_doc = {
+            **created["document"],
+            "title": "旧草稿兼容课",
+            "chapters": [
+                {
+                    "id": ch_id,
+                    "title": "旧 Python 题章节",
+                    "objective": "兼容读取旧草稿",
+                    "markdown": "旧草稿正文内容。",
+                    "knowledgeIds": ["python"],
+                    "exercise": {
+                        "kind": "python_code",
+                        "prompt": "实现 safe_sum(nums)。",
+                        "starterCode": "def safe_sum(nums):\n    raise NotImplementedError\n",
+                        "testCode": "def test_empty():\n    assert safe_sum([]) == 0\n",
+                        "answer": "def safe_sum(nums):\n    return sum(nums) if nums else 0\n",
+                        "rationale": "空列表返回 0。",
+                        "transferPrompt": "如果含 None 会怎样？",
+                        "transferPoints": "抛出 TypeError。",
+                    },
+                    "resources": [],
+                }
+            ],
         }
-        draft_run = client.post(
-            tasks,
-            json={"kind": "draft", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
-        ).json()["runId"]
-        assert calls[-1][1]["author"]["exerciseKind"] == "python_code"
-        draft_done = finish_run(draft_run, {
-            "kind": "suggestion",
-            "feedback": "已按规则生成 Python 5 件套与迁移题。",
-            "quote": quote,
-            "exercise": py_exercise,
-        })
-        assert draft_done["status"] == "completed"
-        assert draft_done["result"]["exercise"]["transferPrompt"] == py_exercise["transferPrompt"]
+        with sqlite3.connect(tmp_path / "learning.db") as conn:
+            conn.execute(
+                "UPDATE course_drafts SET document = ? WHERE id = ?",
+                (json.dumps(legacy_doc, ensure_ascii=False), draft_id),
+            )
+            conn.commit()
 
-        adopted = client.post(f"{path}/adopt", json={"runId": draft_run, "chapterId": ch_id, "revision": rev})
-        assert adopted.status_code == 200, adopted.text
-        rev = adopted.json()["revision"]
-        saved_ex = adopted.json()["document"]["chapters"][0]["exercise"]
-        assert saved_ex["kind"] == "python_code"
-        assert saved_ex["transferPrompt"] == py_exercise["transferPrompt"]
-        assert saved_ex["transferPoints"] == py_exercise["transferPoints"]
+        loaded = client.get(f"{DRAFTS}/{draft_id}")
+        assert loaded.status_code == 200, loaded.text
+        ex = loaded.json()["document"]["chapters"][0]["exercise"]
+        assert "实现 safe_sum(nums)。" in ex["prompt"]
+        assert "```python\ndef safe_sum(nums):" in ex["prompt"]
+        assert "return sum(nums) if nums else 0" in ex["answer"]
+        assert "空列表返回 0。" in ex["answer"]
+        assert set(ex.keys()) == {"prompt", "answer"}
 
-        # 4. One inspection binds both runs to the same test script.
-        body = {"chapterId": ch_id, "action": "dual", "role": "reference",
-                "code": saved_ex["answer"], "testCode": saved_ex["testCode"]}
-        inspect = client.post("/api/exercises/inspect", json={
-            **body, "scope": "author", "draftId": path.rsplit("/", 1)[-1], "starterCode": saved_ex["starterCode"],
-        })
-        assert inspect.status_code == 200, inspect.text
-        reference_confirmation, starter_confirmation = inspect.json()["confirmations"]
-        ans_check = client.post(
-            f"{path}/test-python",
-            json={**body, "confirmation": reference_confirmation},
-        )
-        assert ans_check.status_code == 200 and ans_check.json()["passed"] is True
-        starter_check = client.post(
-            f"{path}/test-python",
-            json={**body, "code": saved_ex["starterCode"], "role": "starter", "confirmation": starter_confirmation},
-        )
-        assert starter_check.status_code == 200 and starter_check.json()["passed"] is False
-
-        # 5. add_tests + testsOnly=True adoption updates ONLY testCode while preserving prompt/starterCode/answer/transfer.
-        add_tests_preview = client.post(
-            f"{path}/prepare-review",
-            json={"kind": "add_tests", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev},
-        )
-        assert add_tests_preview.status_code == 200
-        assert add_tests_preview.json()["original"]["starterCode"] == py_exercise["starterCode"]
-        add_run = client.post(
-            tasks,
-            json={"kind": "add_tests", "exerciseKind": "python_code", "mode": "real", "chapterId": ch_id, "revision": rev},
-        ).json()["runId"]
-        expanded_tests = (
-            "def test_basic():\n    assert safe_sum([1, 2]) == 3\n\n"
-            "def test_empty():\n    assert safe_sum([]) == 0\n\n"
-            "def test_negative():\n    assert safe_sum([-2, 5]) == 3\n"
-        )
-        add_done = finish_run(add_run, {
-            "kind": "suggestion",
-            "feedback": "补充了空列表与负数用例。",
-            "quote": quote,
-            "exercise": {
-                **py_exercise,
-                "prompt": "即便模型改了题干，testsOnly 也不应覆盖作者原题干",
-                "testCode": expanded_tests,
-            },
-        })
-        assert add_done["status"] == "completed"
-        partial_adopted = client.post(
-            f"{path}/adopt",
-            json={"runId": add_run, "chapterId": ch_id, "revision": rev, "testsOnly": True},
-        )
-        assert partial_adopted.status_code == 200, partial_adopted.text
-        rev = partial_adopted.json()["revision"]
-        after_partial = partial_adopted.json()["document"]["chapters"][0]["exercise"]
-        assert after_partial["testCode"] == expanded_tests
-        assert after_partial["prompt"] == py_exercise["prompt"]
-        assert after_partial["starterCode"] == py_exercise["starterCode"]
-        assert after_partial["transferPrompt"] == py_exercise["transferPrompt"]
-
-        # 6. fix_code requires non-empty testError (422 if blank) and forwards trimmed testError to worker.
-        assert client.post(
-            f"{path}/prepare-review",
-            json={"kind": "fix_code", "exerciseKind": "python_code", "chapterId": ch_id, "revision": rev, "testError": "   "},
-        ).status_code == 422
-        fix_preview = client.post(
-            f"{path}/prepare-review",
-            json={
-                "kind": "fix_code",
-                "exerciseKind": "python_code",
-                "chapterId": ch_id,
-                "revision": rev,
-                "testError": "  AssertionError: test_empty failed  ",
-            },
-        )
-        assert fix_preview.status_code == 200
-        assert fix_preview.json()["testError"] == "AssertionError: test_empty failed"
-
-        # 7. Publish preserves transferPrompt & transferPoints in installed course snapshot.
-        pub_preview = client.post(f"{path}/publication", json={"revision": rev}).json()
-        assert pub_preview["issues"] == []
-        pub = client.post(f"{path}/publish", json={"revision": rev, "token": pub_preview["token"]})
-        assert pub.status_code == 200, pub.text
-        view = client.get(f"/api/projects/{draft_id}?workspace=practice-a").json()
-        pub_ex = view["lessons"][0]["exercise"]
-        assert pub_ex["kind"] == "python_code"
-        assert pub_ex["transferPrompt"] == py_exercise["transferPrompt"]
-        assert pub_ex["transferPoints"] == py_exercise["transferPoints"]
-        assert pub_ex["testCode"] == expanded_tests
-
-        # 8. Blank saved exercise is omitted as original=None on kind="draft" prepare-review.
-        blank_draft = client.post(DRAFTS, json={}).json()
-        blank_path = f"{DRAFTS}/{blank_draft['id']}"
-        blank_doc = blank_draft["document"]
-        blank_ch = blank_doc["chapters"][0]
-        blank_ch.update(
-            title="空题草稿",
-            objective="测试空白题过滤",
-            markdown="规则：空输入返回空列表。",
-            exercise={"kind": "python_code", "prompt": "", "starterCode": "", "testCode": "", "answer": "", "rationale": ""},
-        )
-        blank_rev = client.post(blank_path, json={"revision": 1, "document": blank_doc}).json()["revision"]
-        blank_preview = client.post(
-            f"{blank_path}/prepare-review",
-            json={"kind": "draft", "exerciseKind": "python_code", "chapterId": blank_ch["id"], "revision": blank_rev},
-        )
-        assert blank_preview.status_code == 200
-        assert blank_preview.json()["original"] is None
-
-    # 9. checked_review tolerates prose-wrapped ```json``` fences & CRLF quote normalization while still rejecting fabricated quotes.
-    import pytest
-
-    from backend.app.author import ReviewInput, checked_review
-
-    crlf_material = "第一行说明\r\n第二行关键约束"
-    review_data = ReviewInput(
-        kind="draft",
-        exerciseKind="short_answer",
-        title="换行核对",
-        objective="检查引号与换行",
-        material=crlf_material,
-        knowledge=[],
-        original=None,
-        intent="",
-    )
-    valid_payload = {
-        "kind": "suggestion",
-        "feedback": "基于原文两行拟题。",
-        "quote": "第一行说明\n第二行关键约束",
-        "exercise": {"kind": "short_answer", "prompt": "第二行约束是什么？", "answer": "关键约束", "rationale": "见原文"},
-    }
-    wrapped_fence = f"以下是评审结果：\n```json\n{json.dumps(valid_payload, ensure_ascii=False)}\n```\n请查收。"
-    assert checked_review(wrapped_fence, review_data).quote == "第一行说明\n第二行关键约束"
-
-    wrapped_plain = f"评审结果如下：{json.dumps(valid_payload, ensure_ascii=False)}（完毕）"
-    assert checked_review(wrapped_plain, review_data).exercise.answer == "关键约束"
-
-    with pytest.raises(ValueError):
-        checked_review(json.dumps({**valid_payload, "quote": "不存在的编造引文"}, ensure_ascii=False), review_data)
-
-
-
-
-
-def test_python_inspection_is_read_only_and_binds_unsaved_trial(tmp_path, monkeypatch):
-    from unittest.mock import patch
-
-    from backend.app import author
-    from backend.app.exercise_runner import CheckFailure
-
-    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
-    with TestClient(app, base_url=BASE) as client:
-        endpoint = "/api/exercises/inspect"
-        assert client.post(endpoint, json={}, headers={"Origin": BASE}).status_code == 403
-        pair(client)
-        draft = client.post(DRAFTS, json={}).json()
-        other = client.post(DRAFTS, json={}).json()
-        path = f"{DRAFTS}/{draft['id']}/test-python"
-        marker = tmp_path / "inspection-side-effect"
-        body = {
-            "chapterId": "unsaved-chapter", "action": "suggestion", "candidateId": "a" * 32,
-            "role": "reference",
-            "code": "# open('comment')\nexample = 'eval(42)'\nfrom pathlib import Path\n"
-                    f"Path({str(marker)!r}).write_text('test')\nraise RuntimeError('not executed')\n",
-            "testCode": "import shutil, os, urllib.request, ctypes\nshutil.rmtree('sample')\n"
-                        "os.system('sample')\nurllib.request.urlopen('sample')\nctypes.CDLL('sample')\n"
-                        "eval('sample')\n",
-        }
-        req = {**body, "scope": "author", "draftId": draft["id"]}
-        for headers in ({"Origin": "http://example.invalid"}, {"X-CSRF-Token": "invalid"}, {"Host": "example.invalid"}):
-            assert client.post(endpoint, json=req, headers=headers).status_code == 403
-        report = client.post(endpoint, json=req)
-        assert report.status_code == 200, report.text
-        assert [(hit["source"], hit["category"], hit["line"]) for hit in report.json()["findings"]] == [
-            ("reference", "file", 4), ("tests", "file", 2), ("tests", "command", 3),
-            ("tests", "network", 4), ("tests", "native", 5), ("tests", "dynamic", 6),
-        ]
-        assert "not executed" not in report.text
-        assert not marker.exists()
-        assert client.get(f"{DRAFTS}/{draft['id']}").json() == draft
-        assert not app.state.manager.page_passes
-
-        def changed(**changes):
-            return {**body, "confirmation": report.json()["confirmations"][0], **changes}
-
-        calls = []
-        execute = author.execute_custom_check
-
-        async def spy(*args):
-            calls.append(args)
-            return await execute(*args)
-
-        monkeypatch.setattr(author, "execute_custom_check", spy)
-        for invalid in [body, changed(code="pass"), changed(testCode="pass"), changed(role="starter"),
-                        changed(chapterId="other"), changed(candidateId="b" * 32),
-                        changed(action="single", candidateId=None)]:
-            assert client.post(path, json=invalid).status_code == 409
-        assert client.post(f"{DRAFTS}/{other['id']}/test-python", json=changed()).status_code == 409
-        assert calls == []
-
-        broken = client.post(endpoint, json={**req, "code": "pass\ndef broken(:\n"})
-        assert broken.json()["syntaxErrors"] == [{"source": "reference", "line": 2}]
-        assert broken.json()["confirmations"] == []
-        many = client.post(endpoint, json={**req, "code": "open('sample')\n" * 14, "testCode": "pass"})
-        assert len(many.json()["findings"]) == 12 and many.json()["omitted"] == 2
-        valid = {**req, "code": "def f(): return 7", "testCode": "assert f() == 7"}
-        with patch("backend.app.author.inspect_sources", side_effect=CheckFailure("check_timeout")):
-            timeout = client.post(endpoint, json=valid)
-            assert timeout.status_code == 422 and "预检超时" in timeout.json()["detail"]
-        confirmation = client.post(endpoint, json=valid).json()["confirmations"][0]
-        accepted = client.post(path, json=changed(code=valid["code"], testCode=valid["testCode"], confirmation=confirmation))
-        assert accepted.status_code == 200 and accepted.json()["passed"]
-        assert len(calls) == 1
+        saved = client.post(f"{DRAFTS}/{draft_id}", json={"revision": 1, "document": loaded.json()["document"]})
+        assert saved.status_code == 200, saved.text
+        preview = client.post(f"{DRAFTS}/{draft_id}/publication", json={"revision": 2}).json()
+        assert preview["issues"] == []
+        assert client.post(f"{DRAFTS}/{draft_id}/publish", json={"revision": 2, "token": preview["token"]}).status_code == 200
 
 
 def test_author_draft_create_with_initial_chapters_and_rejections(tmp_path, monkeypatch):
@@ -1079,7 +822,6 @@ def test_p37_c_chapter_assist_api_offline_stub_and_revision_guard(tmp_path, monk
             assert sim_start.status_code == 200, sim_start.text
             sim_view = wait_author_task(client, draft_id, sim_start.json()["runId"])
             assert sim_view["status"] == "completed"
-            assert sim_view["result"] is None
             ca = sim_view["chapterAssistResult"]
             assert ca["kind"] == "insufficient"
             assert ca["objective"] == ""
@@ -1128,7 +870,7 @@ def test_p37_c_chapter_assist_api_offline_stub_and_revision_guard(tmp_path, monk
             assert real_start.status_code == 200, real_start.text
             real_view = wait_author_task(client, draft_id, real_start.json()["runId"])
             assert real_view["status"] == "completed", real_view
-            assert real_view["result"] is None
+            assert "result" not in real_view
             res = real_view["chapterAssistResult"]
             assert res["kind"] == "suggestion"
             assert res["objective"] == "能够核对工具调用请求与返回结果并定位关键字段。"

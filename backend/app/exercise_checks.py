@@ -1,12 +1,9 @@
 """Versioned bundled checks. This process waits for its parent to grant execution."""
-import ast
 import asyncio
 import hashlib
 import json
 import os
 import sys
-import traceback
-import types
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -146,86 +143,6 @@ def evaluate(raw: bytes, check_id: str):
     return results
 
 
-def _clip(text: str, limit: int = 100) -> str:
-    compact = " ".join(text.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[: limit - 1] + "…"
-
-
-def _last_lineno(error: BaseException, filename: str) -> int | None:
-    lineno = None
-    for frame in traceback.extract_tb(error.__traceback__):
-        if frame.filename == filename:
-            lineno = frame.lineno
-    return lineno
-
-
-def custom_failure_detail(error: Exception, stage: str) -> str:
-    if isinstance(error, SyntaxError):
-        source = "测试脚本" if (error.filename == "test_exercise.py" or stage == "test") else "代码"
-        return _clip(f"{source}语法错误（第 {error.lineno} 行）" if error.lineno else f"{source}语法错误")
-    if isinstance(error, NotImplementedError):
-        return "练习尚未实现"
-    if isinstance(error, AssertionError):
-        first_line = str(error).strip().splitlines()[0].strip() if str(error).strip() else ""
-        lineno = _last_lineno(error, "test_exercise.py")
-        if first_line and lineno:
-            return _clip(f"第 {lineno} 行断言未通过：{first_line}")
-        if first_line:
-            return _clip(f"断言未通过：{first_line}")
-        if lineno:
-            return _clip(f"断言未通过（测试脚本第 {lineno} 行）")
-        return "断言未通过"
-    err_name = type(error).__name__[:40]
-    sol_line = _last_lineno(error, "solution.py")
-    if sol_line:
-        return _clip(f"运行异常：{err_name}（第 {sol_line} 行）")
-    test_line = _last_lineno(error, "test_exercise.py")
-    if test_line:
-        return _clip(f"测试异常：{err_name}（测试脚本第 {test_line} 行）")
-    return _clip(f"运行异常：{err_name}")
-
-
-def evaluate_custom(solution_raw: bytes, test_raw: bytes):
-    solution_ns = {"__name__": "__exercise__"}
-    try:
-        exec(compile(solution_raw, "solution.py", "exec"), solution_ns)
-    except Exception as error:
-        return [{"name": "加载练习代码", "passed": False, "detail": custom_failure_detail(error, "solution")}]
-    test_ns = {"__name__": "__exercise_test__"}
-    for key, value in solution_ns.items():
-        if not key.startswith("_"):
-            test_ns[key] = value
-    inherited = dict(test_ns)
-    try:
-        exec(compile(test_raw, "test_exercise.py", "exec"), test_ns)
-    except Exception as error:
-        return [{"name": "自编测试校验", "passed": False, "detail": custom_failure_detail(error, "test")}]
-    test_funcs = [
-        (key, value)
-        for key, value in test_ns.items()
-        if key.startswith("test_")
-        and isinstance(value, types.FunctionType)
-        and (key not in inherited or value is not inherited[key])
-    ][:8]
-    if not test_funcs:
-        return [{"name": "自编测试校验", "passed": True, "detail": None}]
-    results = []
-    for key, callback in test_funcs:
-        try:
-            outcome = callback()
-            if asyncio.iscoroutine(outcome):
-                asyncio.run(outcome)
-            passed = True
-            detail = None
-        except Exception as error:
-            passed = False
-            detail = custom_failure_detail(error, "test")
-        results.append({"name": key[:80], "passed": passed, "detail": detail})
-    return results
-
-
 def _read_verified(filename: str, expected: str) -> bytes | None:
     snapshot = Path(filename)
     raw = snapshot.read_bytes()
@@ -235,80 +152,18 @@ def _read_verified(filename: str, expected: str) -> bytes | None:
     return raw
 
 
-def _call_name(node):
-    parts = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
-    return ".".join(reversed(parts))
-
-
-def _call_category(name):
-    if name in {"eval", "exec", "compile", "__import__", "importlib.import_module"}:
-        return "dynamic"
-    if name == "os.system" or name == "os.popen" or name.startswith(("os.exec", "os.spawn", "subprocess.")):
-        return "command"
-    if name.startswith(("socket.", "urllib.", "http.client.", "requests.", "httpx.")):
-        return "network"
-    if name.startswith("ctypes."):
-        return "native"
-    if name in {
-        "open", "io.open", "shutil.rmtree", "shutil.copy", "shutil.copy2", "shutil.move",
-        "os.open", "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.makedirs",
-        "os.rename", "os.replace", "os.listdir", "os.scandir", "os.chmod",
-    } or name.rsplit(".", 1)[-1] in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink"}:
-        return "file"
-    return None
-
-
-def inspect_python(sources):
-    findings = []
-    syntax_errors = []
-    omitted = 0
-    for source, code in sources:
-        try:
-            tree = ast.parse(code)
-        except SyntaxError as error:
-            syntax_errors.append({"source": source, "line": error.lineno or 1})
-            continue
-        matches = {
-            (node.lineno, category)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and (category := _call_category(_call_name(node.func)))
-        }
-        for line, category in sorted(matches):
-            if len(findings) < 12:
-                findings.append({"source": source, "category": category, "line": line})
-            else:
-                omitted += 1
-    return {"findings": findings, "syntaxErrors": syntax_errors, "omitted": omitted}
-
-
 def main():
     if sys.stdin.buffer.read(1) != b"1":
         return 3
     args = sys.argv[1:]
-    if args == ["inspect-python"]:
-        results = inspect_python(json.loads(sys.stdin.buffer.read()))
-    elif len(args) == 5 and args[0] == "custom-python":
-        _, sol_file, sol_expected, test_file, test_expected = args
-        sol_raw = _read_verified(sol_file, sol_expected)
-        test_raw = _read_verified(test_file, test_expected)
-        if sol_raw is None or test_raw is None:
-            return 4
-        with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
-            results = evaluate_custom(sol_raw, test_raw)
-    elif len(args) == 3:
-        check_id, filename, expected = args
-        raw = _read_verified(filename, expected)
-        if raw is None:
-            return 4
-        with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
-            results = evaluate(raw, check_id)
-    else:
+    if len(args) != 3:
         return 5
+    check_id, filename, expected = args
+    raw = _read_verified(filename, expected)
+    if raw is None:
+        return 4
+    with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
+        results = evaluate(raw, check_id)
     print(json.dumps(results, ensure_ascii=True), flush=True)
     return 0
 

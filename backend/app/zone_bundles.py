@@ -18,7 +18,14 @@ from unicodedata import category, normalize
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from . import project_sources
 from .course import (
@@ -84,7 +91,15 @@ class BundleCourseMeta(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     version: str = Field(pattern=r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
     lessonCount: int = Field(ge=1, le=12)
-    hasPythonExercise: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_fields(cls, data):
+        if isinstance(data, dict) and "hasPythonExercise" in data:
+            cleaned = dict(data)
+            cleaned.pop("hasPythonExercise", None)
+            return cleaned
+        return data
 
 
 class ZoneBundleManifest(BaseModel):
@@ -176,7 +191,6 @@ class ZoneBundlePreview(BaseModel):
     nodeCount: int
     notedNodeCount: int
     courses: list[BundleCourseMeta]
-    pythonExerciseCount: int
     conflict: Literal["none", "builtin", "existing_custom"]
     existingTitle: str | None = None
     existingVersion: str | None = None
@@ -221,7 +235,6 @@ class ZoneBundleExportSummary(BaseModel):
     nodeCount: int
     notedNodeCount: int
     courses: list[BundleCourseMeta]
-    pythonExerciseCount: int
     privacyNotice: str
 
 
@@ -312,20 +325,13 @@ def _zone_courses(manager, zone_id: str) -> list[Course]:
     ]
 
 
-def _course_meta(course: Course) -> tuple[BundleCourseMeta, int]:
-    py_count = sum(
-        1
-        for lesson in course.lessons
-        if lesson.exercise is not None and lesson.exercise.kind == "python_code"
-    )
-    meta = BundleCourseMeta(
+def _course_meta(course: Course) -> BundleCourseMeta:
+    return BundleCourseMeta(
         id=course.manifest.id,
         title=course.manifest.title,
         version=course.manifest.version,
         lessonCount=len(course.lessons),
-        hasPythonExercise=py_count > 0,
     )
-    return meta, py_count
 
 
 def _load_materials(db, zone_id: str) -> dict[str, tuple[str, list[CourseResource]]]:
@@ -475,12 +481,7 @@ def build_zone_bundle_summary(manager, zone_id: ContentId) -> ZoneBundleExportSu
         for node in pack.nodes
         if _resolve_node_doc_for_export(zone_id, node.id, overrides) is not None
     )
-    courses_meta: list[BundleCourseMeta] = []
-    python_exercise_total = 0
-    for course in _zone_courses(manager, zone_id):
-        meta, py_count = _course_meta(course)
-        courses_meta.append(meta)
-        python_exercise_total += py_count
+    courses_meta = [_course_meta(course) for course in _zone_courses(manager, zone_id)]
     return ZoneBundleExportSummary(
         zoneId=zone_id,
         title=pack.title,
@@ -489,7 +490,6 @@ def build_zone_bundle_summary(manager, zone_id: ContentId) -> ZoneBundleExportSu
         nodeCount=len(pack.nodes),
         notedNodeCount=noted_count,
         courses=courses_meta,
-        pythonExerciseCount=python_exercise_total,
         privacyNotice=PRIVACY_NOTICE,
     )
 
@@ -576,8 +576,7 @@ def export_zone_bundle(
 
     courses_meta: list[BundleCourseMeta] = []
     for course in selected_courses:
-        meta, _ = _course_meta(course)
-        courses_meta.append(meta)
+        courses_meta.append(_course_meta(course))
         course_files = _load_portable_course_files(manager, zone_id, export_version, course)
         entries.update(course_files)
 
@@ -634,7 +633,6 @@ class _ParsedCourse:
     starter_text: str
     lesson_texts: dict[str, str]
     meta: BundleCourseMeta
-    python_exercise_count: int
 
 
 @dataclass(frozen=True)
@@ -643,7 +641,6 @@ class _ParsedBundle:
     zone_doc: CustomZoneDocument
     node_notes: dict[str, tuple[str, list[CourseResource]]]
     courses: list[_ParsedCourse]
-    python_exercise_count: int
 
 
 @dataclass(frozen=True)
@@ -898,7 +895,6 @@ def _validate_bundle_files(files: dict[str, bytes]) -> _ParsedBundle:
         raise HTTPException(422, f"单个专区包最多包含 {MAX_BUNDLE_COURSES} 门课程")
 
     parsed_courses: list[_ParsedCourse] = []
-    total_python_exercises = 0
     for course_id in sorted(course_groups):
         course_files = course_groups[course_id]
         if "manifest.json" not in course_files:
@@ -965,18 +961,11 @@ def _validate_bundle_files(files: dict[str, bytes]) -> _ParsedBundle:
                 "lessons": [lesson.model_copy(update={"checkId": None}) for lesson in course_manifest.lessons],
             }
         )
-        py_count = sum(
-            1
-            for lesson in sanitized_manifest.lessons
-            if lesson.exercise is not None and lesson.exercise.kind == "python_code"
-        )
-        total_python_exercises += py_count
         meta = BundleCourseMeta(
             id=sanitized_manifest.id,
             title=sanitized_manifest.title,
             version=sanitized_manifest.version,
             lessonCount=len(sanitized_manifest.lessons),
-            hasPythonExercise=py_count > 0,
         )
         parsed_courses.append(
             _ParsedCourse(
@@ -986,7 +975,6 @@ def _validate_bundle_files(files: dict[str, bytes]) -> _ParsedBundle:
                 starter_text=starter_text,
                 lesson_texts=lesson_texts,
                 meta=meta,
-                python_exercise_count=py_count,
             )
         )
 
@@ -1008,7 +996,6 @@ def _validate_bundle_files(files: dict[str, bytes]) -> _ParsedBundle:
         zone_doc=zone_doc,
         node_notes=node_notes,
         courses=parsed_courses,
-        python_exercise_count=total_python_exercises,
     )
 
 
@@ -1170,7 +1157,6 @@ def _store_bundle_preview(
         nodeCount=len(parsed.zone_doc.nodes),
         notedNodeCount=len(parsed.node_notes),
         courses=[item.meta for item in parsed.courses],
-        pythonExerciseCount=parsed.python_exercise_count,
         conflict=conflict,
         existingTitle=existing_title,
         existingVersion=existing_version,

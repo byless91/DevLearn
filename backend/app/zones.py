@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .author import DraftDocument, extract_json_object
+from .author import DraftDocument, parse_ai_gaps, parse_ai_json_response
 from .contracts import State
 from .course import BUILTIN_PROJECTS, ContentId, StepId
 from .knowledge import (
@@ -900,39 +900,12 @@ def graph_extract_input(manager, zone_id: ContentId, body: ZoneGraphExtractReque
 
 
 def checked_graph_extract(text: str, data: GraphExtractInput) -> GraphExtractResult:
-    raw = extract_json_object(text)
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("模型输出不是合法 JSON") from exc
-    if not isinstance(parsed, dict):
-        raise ValueError("模型输出必须是 JSON 对象")
-    allowed_keys = {"kind", "feedback", "nodes", "edges", "gaps"}
-    if set(parsed.keys()) - allowed_keys:
-        raise ValueError("模型输出包含未预期字段")
-
-    kind = parsed.get("kind")
-    if kind not in ("suggestion", "insufficient"):
-        raise ValueError("无效的提取结果类型")
-
-    raw_feedback = parsed.get("feedback")
-    if not isinstance(raw_feedback, str) or "\0" in raw_feedback:
-        raise ValueError("缺少有效反馈说明")
-    feedback = raw_feedback.strip()
-    if not feedback or len(feedback) > 1000:
-        raise ValueError("反馈说明长度无效")
-
-    raw_gaps = parsed.get("gaps", [])
-    if raw_gaps is None:
-        raw_gaps = []
-    if not isinstance(raw_gaps, list):
-        raise ValueError("gaps 字段必须是数组")
-    gaps: list[str] = []
-    for item in raw_gaps:
-        if isinstance(item, str) and "\0" not in item:
-            cleaned_gap = item.strip()
-            if cleaned_gap and len(gaps) < 8:
-                gaps.append(cleaned_gap[:240])
+    parsed, kind, feedback = parse_ai_json_response(
+        text,
+        allowed_keys={"kind", "feedback", "nodes", "edges", "gaps"},
+        invalid_kind_message="无效的提取结果类型",
+    )
+    gaps = parse_ai_gaps(parsed)
 
     if kind == "insufficient":
         return GraphExtractResult(

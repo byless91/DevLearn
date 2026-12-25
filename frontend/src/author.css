@@ -553,9 +553,14 @@
   padding: 18px 20px; margin-top: 6px;
 }
 .author-question h3 { margin: 0 0 10px; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
-.author-question label { display: grid; gap: 4px; margin-block: 10px; }
-.author-review { margin-top: 12px; }
-.author-review blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
+.author-question-field { display: grid; gap: 6px; margin-block: 10px; }
+.author .author-question-field .author-label-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+}
+.author .author-question-field .author-label-row label {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0;
+  font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--detail);
+}
 .author-chat-shell {
   min-width: 0; height: 100%; min-height: 0; overflow: hidden;
   background: var(--panel-tint); border-inline-start: 1px solid var(--line);
@@ -610,27 +615,6 @@
   background: var(--surface);
   border: 1px solid var(--control-hover-line);
   border-radius: var(--radius-control);
-}
-.author-review-result-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.author-review-result-head h3 {
-  margin: 0;
-}
-.author-offline-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--warning-surface);
-  border: 1px solid #fcd34d;
-  color: var(--warning);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
 }
 .author-metrics { display: block; margin: 6px 0 2px; color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
 .author .author-chat header button, .author .author-chat-log button { color: var(--accent); font-size: var(--fs-sm); }
@@ -933,224 +917,46 @@
   border-color: var(--control-hover-line);
   color: var(--accent-strong);
 }
-.author-code-textarea {
+.author-question-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.author .author-snippet-btn {
+  padding: 2px 9px;
+  font-size: var(--fs-xs);
+  background: var(--surface);
+  border: 1px solid var(--field-line);
+  color: var(--detail);
+}
+.author .author-snippet-btn:hover:not(:disabled) {
+  background: var(--selection);
+  border-color: var(--control-hover-line);
+  color: var(--accent-strong);
+}
+.author-char-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+}
+.author-markdown-textarea {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: 1.6;
   tab-size: 4;
 }
-.author-python-actions {
-  margin: 10px 0 0;
-}
-.author-transfer-details {
-  margin: 12px 0 8px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-}
-.author-transfer-details > summary {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--detail);
-  list-style: none;
-}
-.author-transfer-details > summary::-webkit-details-marker { display: none; }
-.author-transfer-details > summary::before {
-  content: "▸";
-  margin-inline-end: 6px;
-  color: var(--muted);
-  display: inline-block;
-  transition: transform 120ms ease;
-}
-.author-transfer-details[open] > summary::before {
-  transform: rotate(90deg);
-}
-.author-transfer-details > summary > span:first-child {
-  flex: 1 1 auto;
-}
-.author-transfer-filled {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--selection);
-  border: 1px solid var(--control-hover-line);
-  color: var(--accent-strong);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-}
-.author-transfer-fields {
+.author-question-preview {
   margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
 }
-.author-intent-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: -4px 0 10px;
-}
-.author .author-intent-chip {
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
+.author-question-preview .self-test {
+  margin-top: 0;
   background: var(--surface);
-  border: 1px solid var(--field-line);
-  color: var(--detail);
-  box-shadow: none;
 }
-.author .author-intent-chip:hover:not(:disabled) {
-  background: var(--selection);
-  border-color: var(--control-hover-line);
-  color: var(--accent-strong);
-}
-.author-dual-check {
+.author-question-footer {
+  align-items: center;
   margin-top: 10px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--warning);
-  border-radius: var(--radius-control);
-}
-.author-dual-check[data-passed="true"] {
-  border-inline-start-color: var(--success);
-}
-.author-dual-check-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--fs-sm);
-}
-.author-dual-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-}
-.author-dual-pill.is-ok {
-  background: var(--success-surface);
-  color: var(--success);
-  border: 1px solid rgba(21, 128, 61, 0.25);
-}
-.author-dual-pill.is-warn {
-  background: var(--warning-surface);
-  color: var(--warning);
-  border: 1px solid rgba(180, 83, 9, 0.25);
-}
-.author-dual-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 5px;
-  font-size: var(--fs-sm);
-}
-.author-dual-list li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 10px;
-  padding: 5px 8px;
-  border-radius: var(--radius-control);
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  color: var(--detail);
-}
-.author-dual-list li[data-ok="true"] {
-  color: var(--success);
-  background: var(--success-surface);
-  border-color: rgba(21, 128, 61, 0.18);
-}
-.author-dual-list li[data-ok="false"] {
-  color: var(--danger);
-  background: var(--danger-surface);
-  border-color: rgba(190, 18, 60, 0.2);
-}
-.author-dual-error {
-  margin: 8px 0 0;
-  font-size: var(--fs-sm);
-  color: var(--danger);
-}
-.author-fix-trigger-row {
-  margin: 8px 0 0;
-}
-.author-exercise-preview {
-  margin: 10px 0;
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  display: grid;
-  gap: 10px;
-}
-.author-exercise-preview-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-}
-.author-exercise-preview-head h4 {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text);
-}
-.author-exercise-kind-badge {
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  background: var(--pane);
-  color: var(--detail);
-  border: 1px solid var(--line);
-}
-.author-preview-block {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.author-preview-label {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  color: var(--muted);
-}
-.author-preview-code {
-  margin: 0;
-  padding: 9px 11px;
-  max-width: 100%;
-  overflow-x: auto;
-  background: var(--canvas);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  line-height: 1.55;
-  color: var(--text);
-  white-space: pre;
-}
-.author-preview-transfer {
-  display: grid;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-}
-.author-suggestion-test {
-  margin: 8px 0;
-  display: grid;
-  gap: 8px;
-}
-.author-review-quote-actions,
-.author-review-adopt-actions {
-  margin: 8px 0 0;
 }
 
 /* P37-C: Chapter AI assist (objective & knowledge links) */

@@ -8416,18 +8416,19 @@ async function verifyP38(service) {
   await button(list, "关联知识点 1 / 2").press("Enter");
   await page.getByRole("heading", { name: "第 2 章 · 用状态码决定下一步" }).waitFor();
   await button(list, "自测 0 / 2").press("Enter");
-  await button(page, "添加自测题").and(page.locator(":focus")).waitFor();
-  await button(page, "添加自测题").click();
-  await page.getByLabel("题干").fill("只填题干");
+  await button(page, "添加自测题卡").and(page.locator(":focus")).waitFor();
+  await button(page, "添加自测题卡").click();
   await button(list, "自测 0 / 2").press("Enter");
-  await page.getByLabel("参考答案").and(page.locator(":focus")).waitFor();
+  await page.getByLabel(/题目（Markdown）/).and(page.locator(":focus")).waitFor();
   assert.equal(modelRequests.length, 0);
   await page.screenshot({ path: join(screenshots, "completion-guide-1440.png") });
   await button(page, "保存草稿").click();
   await waitDraftSaved(page);
   await button(page, "发布到本机").click();
-  await page.getByRole("region", { name: "发布检查" }).getByText(/填写参考答案/).waitFor();
+  await page.getByRole("region", { name: "发布检查" }).getByText(/填写题干/).waitFor();
   await button(page, "返回草稿").click();
+  await page.getByLabel(/题目（Markdown）/).fill("只填题干即可发布开放思考题");
+  await button(list, "自测 1 / 2").waitFor();
   page.once("dialog", dialog => dialog.accept());
   await button(page, "移除自测题").click();
   await button(page, "保存草稿").click();
@@ -8574,10 +8575,193 @@ async function verifyP38(service) {
   console.log("P38 keyboard menu and guide, scoped creation, optional editor hints, share preselection, failure and recovery, native 125% passed");
 }
 
+async function verifyP40(service) {
+  const { execFileSync } = await import("node:child_process");
+  const shots = resolve("test-results", "p40-visual");
+  await mkdir(shots, { recursive: true });
+  const page = await pair(service, false);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 1. Built-in mini-agent intact: Monaco editor + inline page check still works.
+  await page.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
+  await page.locator(".code-surface .monaco-editor").waitFor();
+  await button(page, "运行测试").click();
+  const drawer = page.locator(".code-test-drawer");
+  await drawer.waitFor();
+  await drawer.getByText(/未通过 · 0 \/ 2/).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  // 2. Creator lightweight Markdown card: no python_code / multi-action AI review UI; open card (blank answer) previews & publishes cleanly.
+  await button(page, "课程与内容").click();
+  await creatorAction(page, "新建阅读课", true);
+  await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await button(page, "课程设置").click();
+  const settings = page.getByRole("complementary", { name: "课程设置" });
+  await settings.getByLabel(/课程名称/).fill("P40 轻量题卡实战课");
+  await button(settings, "关闭设置").click();
+
+  await page.getByLabel("章节名称").fill("空列表与边界走查");
+  await page.getByLabel("本章正文").fill("## 边界意识\n\n处理集合聚合前必须先检查空输入，否则会触发除零异常。");
+
+  const questionSection = page.getByRole("region", { name: "编辑本章自测" });
+  assert.equal(await button(questionSection, "添加 Python 代码题").count(), 0);
+  assert.equal(await button(questionSection, "按本章目标拟题").count(), 0);
+  assert.equal(await button(questionSection, "双向试跑校验").count(), 0);
+
+  await button(questionSection, "添加自测题卡").click();
+  const promptText = [
+    "指出下方函数在传入空列表 `[]` 时会发生什么，并给出一种稳妥改法：",
+    "",
+    "```python",
+    "def avg(xs):",
+    "    return sum(xs) / len(xs)",
+    "```",
+  ].join("\n");
+  await questionSection.getByLabel(/题目（Markdown）/).fill(promptText);
+  // Leave reference answer blank (open-ended thinking card).
+  await page.screenshot({ path: join(shots, "p40-author-card-1440.png") });
+
+  await button(questionSection, "预览效果").click();
+  const previewCard = questionSection.locator(".author-question-preview .self-test");
+  await previewCard.locator(".self-test-prompt pre code").getByText(/def avg\(xs\):/).waitFor();
+  assert.equal(await previewCard.locator(".monaco-editor").count(), 0);
+  assert.equal(await button(previewCard, "查看参考答案").count(), 0);
+  await page.screenshot({ path: join(shots, "p40-author-preview-1440.png") });
+  await button(questionSection, "编辑题卡").click();
+
+  // Author chat panel still works and exposes Copy Reply.
+  await button(page, "问 Agent").click();
+  const chatAside = page.getByRole("complementary", { name: "问 Agent" });
+  await chatAside.getByLabel("编课问题").fill("帮我草拟一道关于空列表边界的轻量思考题");
+  await button(chatAside, "发送编课问题").click();
+  await button(chatAside, "复制回答").waitFor();
+  await button(chatAside, "返回正文").click();
+
+  await button(page, "保存草稿").click();
+  await waitDraftSaved(page);
+  await button(page, "发布到本机").click();
+  await page.locator('.author-publish-card[data-state="ready"]').waitFor();
+  await button(page, "确认发布").click();
+  await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
+  await button(page, "开始学习").click();
+
+  // 3. Learner view: shared Markdown code card (distinct background, NO Monaco), monospace Tab toggle, open-ended static review with honesty boundary.
+  await page.getByRole("heading", { name: "空列表与边界走查", exact: true, level: 1 }).waitFor();
+  const selfTest = page.locator(".self-test");
+  await selfTest.locator(".self-test-prompt pre code").getByText(/def avg\(xs\):/).waitFor();
+  assert.equal(await page.locator(".monaco-editor").count(), 0);
+  assert.equal(await button(page, "运行测试").count(), 0);
+  assert.equal(await button(selfTest, "查看参考答案").count(), 0);
+  const codeCardBg = await selfTest.locator(".self-test-prompt pre").evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.equal(codeCardBg, "rgb(241, 239, 233)");
+
+  const modeBtn = selfTest.locator(".self-test-mode-btn");
+  assert.equal(await modeBtn.getAttribute("aria-pressed"), "true");
+  const answerInput = selfTest.getByLabel("我的作答");
+  await answerInput.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("if not xs: return 0.0 # 空列表直接返回默认值避免 ZeroDivisionError");
+  assert.match(await answerInput.inputValue(), /^    if not xs:/);
+
+  await button(selfTest, "请导师点评").click();
+  const tutor = page.locator(".mentor");
+  await tutor.getByText(/静态点评不等于代码实际运行验证/).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(shots, "p40-learner-open-card-1440.png") });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(shots, "p40-learner-open-card-1280.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 4. Add Markdown reference answer, re-publish, verify collapsible reference renders Markdown cleanly.
+  await button(page, "课程与内容").click();
+  const draftRow = (await openContentTask(page, "编课草稿")).locator(".course-row").filter({ hasText: "P40 轻量题卡实战课" });
+  await button(draftRow, "继续编课").click();
+  await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
+  await page.getByLabel(/参考答案或判分要点/).fill("1. 传入 `[]` 会触发 `ZeroDivisionError`。\n2. 可先判空并返回默认值或抛出明确的 `ValueError`。");
+  await button(page, "保存草稿").click();
+  await waitDraftSaved(page);
+  await button(page, "更新已发布课程").click();
+  await button(page, "确认更新发布").click();
+  await button(page, "开始学习").click();
+  await page.getByRole("heading", { name: "空列表与边界走查", exact: true, level: 1 }).waitFor();
+  const refBtn = button(page.locator(".self-test"), "查看参考答案");
+  assert.equal(await refBtn.getAttribute("aria-expanded"), "false");
+  await refBtn.click();
+  const refRegion = page.getByRole("region", { name: "参考答案与判分要点" });
+  await refRegion.locator("code").filter({ hasText: "ZeroDivisionError" }).waitFor();
+
+  // 5. Legacy v1.3.0 .devlearn-zone.zip with python_code/starterCode/testCode/rationale/hasPythonExercise imports with zero errors & renders downgraded Markdown card.
+  const tmpZipDir = await mkdtemp(join(tmpdir(), "devlearn-p40-legacy-"));
+  const legacyZipPath = join(tmpZipDir, "legacy-v130.devlearn-zone.zip");
+  try {
+    const pyScript = [
+      "import hashlib, json, sys, zipfile",
+      "out = sys.argv[1]",
+      "files = {",
+      "  'zone/graph.json': json.dumps({'title':'旧包兼容专区','version':'1.0.0','summary':'v1.3.0 格式兼容验证','nodes':[{'id':'n1','title':'安全求和','type':'concept','summary':'空列表防护'}],'edges':[],'sources':{}}, ensure_ascii=False),",
+      "  'courses/legacy-py/manifest.json': json.dumps({'id':'legacy-py','title':'旧版 Python 题降级课','version':'1.0.0','source':'历史导出','rights':'MIT','knowledgePack':'legacy-p40-zone','knowledgeVersion':'1.0.0','starter':'starter/reading.txt','question':'哪里会出错？','lessons':[{'id':'safe-sum','title':'安全求和降级章','objective':'处理空列表','document':'lessons/safe-sum.md','knowledgeIds':['n1'],'feedback':'检查空列表','exercise':{'kind':'python_code','prompt':'实现 `safe_sum(nums)` 返回元素之和。','starterCode':'def safe_sum(nums):\\n    raise NotImplementedError\\n','testCode':'def test_empty():\\n    assert safe_sum([]) == 0\\n','answer':'```python\\ndef safe_sum(nums):\\n    return sum(nums) if nums else 0\\n```','rationale':'先判空再求和。','transferPrompt':'若含 None 呢？','transferPoints':'校验类型'}}]}, ensure_ascii=False),",
+      "  'courses/legacy-py/starter/reading.txt': 'legacy starter',",
+      "  'courses/legacy-py/lessons/safe-sum.md': '## 旧课正文\\n\\n旧包兼容测试正文。',",
+      "}",
+      "checksums = {k: hashlib.sha256(v.encode('utf-8')).hexdigest() for k, v in files.items()}",
+      "bundle = {'schemaVersion':1,'bundleId':'legacy-p40-bundle','zoneId':'legacy-p40-zone','title':'旧包兼容专区','version':'1.0.0','summary':'v1.3.0 格式兼容验证','author':'tester','license':'MIT','exportedAt':'2026-12-20T00:00:00Z','tags':['legacy'],'courses':[{'id':'legacy-py','title':'旧版 Python 题降级课','version':'1.0.0','lessonCount':1,'hasPythonExercise':True}],'filesSha256':checksums}",
+      "with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:",
+      "  zf.writestr('bundle.json', json.dumps(bundle, ensure_ascii=False))",
+      "  for k, v in files.items(): zf.writestr(k, v.encode('utf-8'))",
+    ].join("\n");
+    const pyBin = resolve("backend", ".venv", "Scripts", "python.exe");
+    execFileSync(pyBin, ["-c", pyScript, legacyZipPath], { stdio: "pipe" });
+
+    await button(page, "课程与内容").click();
+    await creatorAction(page, "导入已有内容");
+    const importPanel = page.getByRole("region", { name: "导入专区包" });
+    await importPanel.waitFor();
+    await importPanel.locator('input[type="file"]').setInputFiles(legacyZipPath);
+    const previewBox = importPanel.locator(".bundle-import-preview");
+    await previewBox.waitFor();
+    await previewBox.getByText("旧包兼容专区", { exact: true }).waitFor();
+    assert.equal(await previewBox.getByText(/Python 代码自测题/).count(), 0);
+    await button(previewBox, "确认导入专区").click();
+    await importPanel.getByText(/专区已导入：旧包兼容专区/).waitFor();
+    await button(importPanel, "立即进入图谱").click();
+    await page.getByRole("button", { name: "学习", exact: true }).click();
+    await page.getByRole("heading", { name: "安全求和降级章", exact: true, level: 1 }).waitFor();
+    const legacyCard = page.locator(".self-test");
+    await legacyCard.locator(".self-test-prompt pre code").getByText(/def safe_sum\(nums\):/).waitFor();
+    assert.equal(await page.locator(".monaco-editor").count(), 0);
+    await button(legacyCard, "查看参考答案").click();
+    const legacyRef = page.getByRole("region", { name: "参考答案与判分要点" });
+    await legacyRef.getByText(/先判空再求和/).waitFor();
+    await page.screenshot({ path: join(shots, "p40-legacy-downgrade-1440.png") });
+  } finally {
+    await rm(tmpZipDir, { recursive: true, force: true });
+  }
+
+  // 6. Native 125% zoom & zero horizontal overflow check on lightweight Markdown card.
+  const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
+  try {
+    await zoomCtx.addCookies(await page.context().cookies());
+    const zPage = await zoomCtx.newPage();
+    await zPage.goto(service.base + "/#/zone/legacy-p40-zone/course/legacy-py/safe-sum");
+    await zPage.getByRole("heading", { name: "安全求和降级章", exact: true, level: 1 }).waitFor();
+    await zPage.locator(".self-test-prompt pre code").getByText(/def safe_sum\(nums\):/).waitFor();
+    assert.ok(await zPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await zPage.screenshot({ path: join(shots, "p40-learner-125pct.png") });
+  } finally {
+    await zoomCtx.close();
+  }
+
+  await page.context().close();
+  console.log("P40 lightweight Markdown exercise card, open-answer publish, static review honesty, legacy v1.3.0 ZIP downgrade, built-in mini-agent & 125% zoom passed");
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p38")) await verifyP38(service);
+  if (process.argv.includes("--p40")) await verifyP40(service);
+  else if (process.argv.includes("--p38")) await verifyP38(service);
   else if (process.argv.includes("--p37-c")) await verifyP37_C(service);
   else if (process.argv.includes("--p37-b")) await verifyP37_B(service);
   else if (process.argv.includes("--p37-a")) await verifyP37_A(service);
@@ -8755,18 +8939,17 @@ try {
     await button(reopened, "应用到本章（1）").press("Enter");
   }
   await button(reopened, "01　核对返回").press("Enter");
-  await button(reopened, "添加自测题").press("Enter");
-  await reopened.getByLabel("题干").fill("哪一项属于第二次请求？");
-  await reopened.getByLabel("参考答案").fill("返回 B");
-  await reopened.getByLabel("判断依据").fill("用调用 ID 匹配两条记录。");
+  await button(reopened, "添加自测题卡").press("Enter");
+  await reopened.getByLabel(/题目（Markdown）/).fill("哪一项属于第二次请求？");
+  await reopened.getByLabel(/参考答案或判分要点/).fill("返回 B\n\n用调用 ID 匹配两条记录。");
   await button(reopened, "试学本章").press("Enter");
-  assert.equal(await reopened.getByRole("heading", { name: "参考答案", exact: true }).count(), 0);
+  assert.equal(await reopened.getByRole("heading", { name: "参考答案 / 判分要点", exact: true }).count(), 0);
   await reopened.getByLabel("我的作答").fill("我认为是 B。");
   await reopened.screenshot({ path: join(screenshots, "trial-before-answer.png") });
   await button(reopened, "查看参考答案").press("Enter");
-  await reopened.getByRole("region", { name: "答案与依据" }).getByText("返回 B", { exact: true }).waitFor();
+  await reopened.getByRole("region", { name: "参考答案与判分要点" }).getByText("返回 B", { exact: true }).waitFor();
   await button(reopened, "返回编辑").press("Enter");
-  await reopened.getByLabel("参考答案").fill("返回 B 属于第二次请求");
+  await reopened.getByLabel(/参考答案或判分要点/).fill("返回 B 属于第二次请求");
   await button(reopened, "试学本章").press("Enter");
   await button(reopened, "查看参考答案").press("Enter");
   await reopened.getByText("返回 B 属于第二次请求", { exact: true }).waitFor();
@@ -8907,9 +9090,9 @@ try {
   const minDraftRow = (await openContentTask(afterRemove, "编课草稿")).locator(".course-row").filter({ hasText: "极简纯阅读课" });
   await button(minDraftRow, "继续编课").click();
   await afterRemove.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
-  await button(afterRemove, "添加自测题").click();
-  await afterRemove.getByLabel("题干").fill("最小发布需要填几项核心必填？");
-  await afterRemove.getByLabel("参考答案").fill("课程名称、章节名称与章节正文 3 项。");
+  await button(afterRemove, "添加自测题卡").click();
+  await afterRemove.getByLabel(/题目（Markdown）/).fill("最小发布需要填几项核心必填？");
+  await afterRemove.getByLabel(/参考答案或判分要点/).fill("课程名称、章节名称与章节正文 3 项。");
   await afterRemove.keyboard.press("Control+s");
   await waitDraftSaved(afterRemove);
   await button(afterRemove, "更新已发布课程").click();
@@ -8918,10 +9101,9 @@ try {
   await button(afterRemove, "开始学习").click();
   await afterRemove.getByRole("heading", { name: "第一章：极简起步", exact: true }).waitFor();
   await button(afterRemove, "查看参考答案").click();
-  const answerRegion = afterRemove.getByRole("region", { name: "答案与依据" });
-  await answerRegion.getByRole("heading", { name: "参考答案", exact: true }).waitFor();
+  const answerRegion = afterRemove.getByRole("region", { name: "参考答案与判分要点" });
+  await answerRegion.getByRole("heading", { name: "参考答案 / 判分要点", exact: true }).waitFor();
   await answerRegion.getByText("课程名称、章节名称与章节正文 3 项。", { exact: true }).waitFor();
-  assert.equal(await answerRegion.getByRole("heading", { name: "判断依据", exact: true }).count(), 0);
   console.log("Author minimal publish, save feedback and empty optional rendering passed", service.base);
 
   await button(afterRemove, "课程与内容").click();

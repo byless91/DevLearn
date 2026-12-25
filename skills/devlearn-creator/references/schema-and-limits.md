@@ -1,6 +1,6 @@
 # DevLearn 专区包契约与硬限制（schemaVersion: 1）
 
-本文档与 DevLearn 后端校验器（`zone_bundles.py`、`course.py`、`knowledge.py`、`knowledge_notes.py`、`exercise_checks.py`、`packs.py`）保持 100% 契约对齐，供外部 Agent 与开发者精确核对。
+本文档与 DevLearn 后端校验器（`zone_bundles.py`、`course.py`、`knowledge.py`、`knowledge_notes.py`、`packs.py`）保持 100% 契约对齐，供外部 Agent 与开发者精确核对。
 
 ---
 
@@ -50,7 +50,7 @@
 | 单个微课文件 `zone/nodes/*.md` | ≤ 32 KiB（32,768 B） | 含顶部资源注释与 Markdown 正文 |
 | 其他单个文件（JSON、原稿、章节） | ≤ 64 KiB（65,536 B） | 注：网页草稿单章上限 16,000 字符，建议章节正文控制在 16,000 字符内 |
 | 单专区包含课程数 | 0–8 门 | 可先只做图谱不含课程，最多 8 门 |
-| 单课程章节数 | 1–12 章 | 每章最多 1 道自测题 |
+| 单课程章节数 | 1–12 章 | 每章最多 1 张轻量自测题卡 |
 | 图谱节点 / 关系 / 引证来源 | 节点 1–60 / 关系 0–200 / 来源 0–60 | 每节点或关系最多引用 4 条来源（不可重复） |
 | 每处学习资源链接 `resources` | 0–8 条 | 课程级、章节级、微课顶部各独立计数 |
 | `bundle.json` 标签 `tags` | 0–12 个 | 每个 1–32 字符，去重、无控制字符 |
@@ -78,7 +78,7 @@
 | `repository` | string \| null | 否 | 同 `homepage` | 作者填写 |
 | `tags` | list[string] | 否 | 0–12 项，每项 1–32 字符，去重 | 作者填写 |
 | `exportedAt` | string | 成品必填 | 1–64 字符（UTC ISO 8601） | **`build` 自动重算** |
-| `courses` | list[object] | 成品必填 | `[{id, title, version, lessonCount, hasPythonExercise}]` | **`build` 自动重算** |
+| `courses` | list[object] | 成品必填 | `[{id, title, version, lessonCount}]`（旧包中的 `hasPythonExercise` 读取时自动宽容忽略） | **`build` 自动重算** |
 | `filesSha256` | dict[str,str] | 成品必填 | 全部非 `bundle.json` 文件的 64 位小写 SHA-256 | **`build` 自动重算** |
 
 > 源目录校验（`validate <dir>`）会忽略派生字段 `exportedAt`/`courses`/`filesSha256` 的旧值，方便把导出的 ZIP 解压修改后直接重建；成品 ZIP 校验（`validate <file.zip>`）则严格核验所有派生字段与 SHA-256。
@@ -97,7 +97,7 @@
 - `title`（必填，1–160 字符）
 - `url`（必填，合法 `https://` URL，≤ 512 字符）
 - `version`（可选，默认 `"自定义"`，1–100 字符）
-- `verifiedAt`（可选，默认当天日期，格式 `YYYY-MM-DD` 的合法公历日期）
+- `verifiedAt`（可选，默认当天日期，严格 `YYYY-MM-DD` 合法公历日期）
 - `rights`（可选，默认 `"用户自建引证"`，1–160 字符）
 
 **`FlexibleNode`**（`extra="forbid"`）：
@@ -156,43 +156,17 @@
 - `knowledgeIds`（可选，默认 `[]`，每一项必须存在于 `zone/graph.json` 的 `nodes` 中）
 - `feedback`（必填，1–400 字符，自查核对要点）
 - `checkId`（禁止手动使用；仅内置特权课程使用，`build` 与导入端会强制置为 `null`）
-- `exercise`（可选，`SelfTest` 对象或 `null`）
+- `exercise`（可选，轻量 Markdown 题卡对象或 `null`）
 - `resources`（可选，0–8 条 `CourseResource`）
 
-**`SelfTest`**（`extra="forbid"`，所有字段禁止含 `\0`）：
-- `kind`（可选，默认 `"short_answer"`，枚举 `"short_answer"` 或 `"python_code"`）
-- `prompt`（必填，1–1200 字符，去空白非空）
-- `answer`（`short_answer` 必填 1–2000 字符；`python_code` 强烈建议填参考实现，≤ 2000 字符，**Guided 模式下不会泄露给学习者**）
-- `rationale`（可选，≤ 2000 字符，判断依据/讲解要点）
-- `starterCode`（`python_code` 必填，1–16,000 字符，去空白非空）
-- `testCode`（`python_code` 必填，1–16,000 字符，去空白非空）
-- `transferPrompt`（可选，≤ 600 字符，做对后「换个情境试试」的迁移追问题干）
-- `transferPoints`（可选，≤ 1200 字符，AI 导师在迁移追问时的核对要点）
+**`SelfTest`（通用轻量 Markdown 题卡，所有字段禁止含 `\0`）**：
+- `prompt`（必填，1–4000 字符，普通 Markdown，支持代码块、代码填空、简答、选择、纠错等所有题型）
+- `answer`（**可选**，0–4000 字符，参考答案或判分要点 Markdown；开放思考题可直接省略或留空；为空时序列化省略）
+- **历史旧包兼容白名单**：读取旧包中的 `kind`、`starterCode`、`testCode`、`rationale`、`transferPrompt`、`transferPoints` 时会自动平滑降级（旧 `python_code` 的 `starterCode` 自动拼入 `prompt` 代码块、旧 `rationale` 合入 `answer`）并发出温和 `warning`；`build` 统一输出干净轻量题卡；白名单外任意未知字段仍触发 `extra="forbid"` 报错。
 
 ---
 
-## 4. Python 代码题运行契约（极易踩坑）
-
-DevLearn 执行自编 Python 题（`exercise_checks.py`）与 `devlearn_pack.py test-exercises --run-code` 严格共享以下语义：
-
-1. **隔离解释器**：以 `python -I -S -B` 在临时目录运行，**禁用 site-packages（只能使用 Python 标准库，严禁 `import pytest`、`numpy`、`requests` 等第三方包）**。
-2. **命名空间注入（勿 `import solution`）**：
-   - 先执行 `starterCode` / 学员代码（文件名 `solution.py`，`__name__ == "__exercise__"`）。
-   - 将 `solution.py` 中所有**不以 `_` 开头的顶层符号**自动复制到 `test_exercise.py` 的全局命名空间。
-   - 因此 `testCode` 中**直接调用被测函数或类**（如 `assert parse_line(...) == ...`），**严禁写 `import solution` 或 `from solution import ...`**！
-3. **测试用例收集**：
-   - 收集 `testCode` 中新定义的前 **8 个**以 `test_` 开头的函数依次执行；
-   - 支持 `async def test_...()`（自动调用 `asyncio.run(...)`）；
-   - 若未定义任何 `test_*` 函数，则仅在加载 `test_exercise.py` 时执行顶层断言，返回单条「自编测试校验」。
-4. **资源与静默输出限制**：单次总超时 **5 秒**，结构化 JSON 结果输出上限 **4 KiB**；运行期间用户代码的 `stdout` / `stderr` 重定向到空设备（不要靠 `print` 验证结果，用 `assert`）。
-5. **双向有效标准**：
-   - 参考实现（`answer`）必须 **100% 通过全部测试**；
-   - 初始代码（`starterCode`）必须 **至少有一项测试失败**（常见写法为函数体写 `raise NotImplementedError("TODO")`）。
-6. **AST 风险预检分类**：DevLearn 在运行前会对代码做静态 AST 扫描并标出 5 类敏感调用——`dynamic`（`eval`/`exec`/`compile`/`__import__`/`importlib.import_module`）、`command`（`os.system`/`os.popen`/`os.exec*`/`os.spawn*`/`subprocess.*`）、`network`（`socket.*`/`urllib.*`/`http.client.*`/`requests.*`/`httpx.*`）、`native`（`ctypes.*`）、`file`（`open`/`io.open`/`shutil.*`/`os.open`/`os.remove` 等及 `*.read_text`/`write_text` 等）。优质练习题应保持纯内存计算，避免触发无谓的安全告警。
-
----
-
-## 5. GitHub URL 分发与安全升级规则
+## 4. GitHub URL 分发与安全升级规则
 
 - **GitHub 直链导入**：用户可在 DevLearn 粘贴公开仓库根链接或 `/tree/<branch>/<subdir>` 链接导入。
   - GitHub 导入只拉取白名单内的文件（仓库根目录允许保留 `README.md`、`.github/` 等，不同于本地 `devlearn_pack.py` 要求源目录干净）；

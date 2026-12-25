@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import Markdown from "react-markdown";
 import {
   editorialReadingMarkdownElements,
@@ -368,7 +368,53 @@ function ProgressiveHints({
   </details>;
 }
 
-function SelfTest({
+function applyCodeTabIndent(
+  event: ReactKeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  apply: (next: string) => void,
+) {
+  if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  const textarea = event.currentTarget;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const indent = "    ";
+  if (!event.shiftKey && start === end) {
+    const next = value.slice(0, start) + indent + value.slice(end);
+    const caret = start + indent.length;
+    textarea.value = next;
+    textarea.setSelectionRange(caret, caret);
+    apply(next);
+    return;
+  }
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  const nextNewline = value.indexOf("\n", blockEnd);
+  const lineEnd = nextNewline === -1 ? value.length : nextNewline;
+  const lines = value.slice(lineStart, lineEnd).split("\n");
+  if (!event.shiftKey) {
+    const updated = lines.map((line) => indent + line);
+    const next = value.slice(0, lineStart) + updated.join("\n") + value.slice(lineEnd);
+    const nextStart = start + indent.length;
+    const nextEnd = end + updated.length * indent.length;
+    textarea.value = next;
+    textarea.setSelectionRange(nextStart, nextEnd);
+    apply(next);
+    return;
+  }
+  const removed = lines.map((line) => line.match(/^(?: {1,4}|\t)/)?.[0].length ?? 0);
+  const totalRemoved = removed.reduce((sum, count) => sum + count, 0);
+  if (!totalRemoved) return;
+  const updated = lines.map((line, idx) => (removed[idx] ? line.slice(removed[idx]) : line));
+  const next = value.slice(0, lineStart) + updated.join("\n") + value.slice(lineEnd);
+  const nextStart = Math.max(lineStart, start - removed[0]);
+  const nextEnd = Math.max(nextStart, end - totalRemoved);
+  textarea.value = next;
+  textarea.setSelectionRange(nextStart, nextEnd);
+  apply(next);
+}
+
+export function SelfTest({
   exercise,
   editorial = false,
   onReviewSelfTest,
@@ -381,77 +427,88 @@ function SelfTest({
 }) {
   const [visible, setVisible] = useState(false);
   const [attempt, setAttempt] = useState("");
-  if (exercise.kind === "python_code") {
-    const hasReference = Boolean(exercise.answer?.trim() || exercise.rationale?.trim());
-    return (
-      <section className="self-test self-test-python-preview" aria-label="Python 代码练习">
-        <h2>Python 代码练习</h2>
-        <div className="self-test-text">{exercise.prompt}</div>
-        {exercise.starterCode && (
-          <div className="self-test-code-block">
-            <div className="self-test-code-bar">
-              <span>solution.py</span>
-              <small>初始代码预览</small>
-            </div>
-            <pre><code>{exercise.starterCode}</code></pre>
-          </div>
-        )}
-        <p className="muted">发布后，学习者可在页面编辑器中作答并在 5 秒限时临时目录一键运行测试脚本。</p>
-        {hasReference && (
-          <>
-            <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}>
-              {visible ? "收起参考实现" : "查看参考实现"}
-            </button>
-            {visible && (
-              <div aria-label="参考实现与思路" role="region" className="self-test-python-ref">
-                {exercise.answer?.trim() && (
-                  <>
-                    <h3>参考实现</h3>
-                    <pre><code>{exercise.answer}</code></pre>
-                  </>
-                )}
-                {exercise.rationale?.trim() && (
-                  <>
-                    <h3>解题思路</h3>
-                    <div className="self-test-text">{exercise.rationale}</div>
-                  </>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-    );
-  }
+  const [codeMode, setCodeMode] = useState(() => /```/.test(exercise.prompt));
   const canReview = Boolean(!editorial && onReviewSelfTest);
   const hasAttempt = Boolean(attempt.trim());
-  return <section className="self-test" aria-label="本章自测">
-    <h2>本章自测</h2>
-    <div className="self-test-text">{exercise.prompt}</div>
-    <label>我的作答<textarea rows={3} value={attempt} onChange={(event) => setAttempt(event.target.value)} /></label>
-    <div className="self-test-actions">
-      {canReview && (
-        <button
-          type="button"
-          className="primary self-test-review-btn"
-          disabled={!hasAttempt || tutorBusy}
-          title={hasAttempt ? "将我的作答发给右侧导师点评" : "请先在「我的作答」中输入你的思考"}
-          onClick={() => onReviewSelfTest?.(attempt.trim())}
-        >
-          {tutorBusy ? "导师回复中…" : "请导师点评"}
-        </button>
+  const hasAnswer = Boolean(exercise.answer?.trim());
+  return (
+    <section className="self-test" aria-label="本章自测">
+      <div className="self-test-head">
+        <h2>本章自测</h2>
+        <span className="self-test-tag">{hasAnswer ? "可选自测" : "开放思考"}</span>
+      </div>
+      <div className="self-test-prompt">
+        <Markdown
+          skipHtml
+          remarkPlugins={markdownRemarkPlugins}
+          allowedElements={readingMarkdownElements}
+          components={readingMarkdownComponents}
+          unwrapDisallowed
+        >{exercise.prompt}</Markdown>
+      </div>
+      <div className="self-test-composer">
+        <div className="self-test-composer-bar">
+          <label htmlFor="self-test-attempt-input">我的作答</label>
+          <button
+            type="button"
+            className="self-test-mode-btn"
+            aria-pressed={codeMode}
+            title="切换为等宽字体并支持 Tab 缩进"
+            onClick={() => setCodeMode((prev) => !prev)}
+          >
+            {codeMode ? "等宽 / 代码输入：开" : "等宽 / 代码输入"}
+          </button>
+        </div>
+        <textarea
+          id="self-test-attempt-input"
+          className={codeMode ? "self-test-input is-code" : "self-test-input"}
+          rows={codeMode ? 5 : 3}
+          spellCheck={!codeMode}
+          placeholder={codeMode ? "输入代码片段、修改方案或排查结论（支持 Tab 缩进）…" : "写下你的思路、判断或改法；也可以跳过继续学习…"}
+          value={attempt}
+          onKeyDown={(event) => {
+            if (codeMode) applyCodeTabIndent(event, attempt, setAttempt);
+          }}
+          onChange={(event) => setAttempt(event.target.value)}
+        />
+      </div>
+      <div className="self-test-actions">
+        {canReview && (
+          <button
+            type="button"
+            className="primary self-test-review-btn"
+            disabled={!hasAttempt || tutorBusy}
+            title={hasAttempt ? "将我的作答发给右侧导师点评" : "请先在「我的作答」中输入你的思考"}
+            onClick={() => onReviewSelfTest?.(attempt.trim())}
+          >
+            {tutorBusy ? "导师回复中…" : "请导师点评"}
+          </button>
+        )}
+        {hasAnswer && (
+          <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}>
+            {visible ? "收起参考答案" : "查看参考答案"}
+          </button>
+        )}
+        {!editorial && (
+          <span className="self-test-skip-note">
+            {hasAnswer ? "可随时跳过本题继续学习" : "本题无固定答案，可请导师点评或跳过"}
+          </span>
+        )}
+      </div>
+      {hasAnswer && visible && (
+        <div aria-label="参考答案与判分要点" role="region" className="self-test-reference">
+          <h3>参考答案 / 判分要点</h3>
+          <div className="self-test-answer-body">
+            <Markdown
+              skipHtml
+              remarkPlugins={markdownRemarkPlugins}
+              allowedElements={readingMarkdownElements}
+              components={readingMarkdownComponents}
+              unwrapDisallowed
+            >{exercise.answer ?? ""}</Markdown>
+          </div>
+        </div>
       )}
-      <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}>
-        {visible ? "收起参考答案" : "查看参考答案"}
-      </button>
-    </div>
-    {visible && <div aria-label="答案与依据" role="region">
-      <h3>参考答案</h3><div className="self-test-text">{exercise.answer ?? ""}</div>
-      {exercise.rationale?.trim() && (
-        <>
-          <h3>判断依据</h3><div className="self-test-text">{exercise.rationale}</div>
-        </>
-      )}
-    </div>}
-  </section>;
+    </section>
+  );
 }

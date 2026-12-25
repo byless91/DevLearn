@@ -2,7 +2,6 @@
 import asyncio
 import ctypes
 import hashlib
-import json
 import os
 import subprocess
 import sys
@@ -16,7 +15,7 @@ from tempfile import TemporaryDirectory
 from fastapi import HTTPException
 from pydantic import TypeAdapter
 
-from .contracts import CheckCase, CheckContext, CheckResult, PythonInspection
+from .contracts import CheckCase, CheckContext, CheckResult
 from .workspaces import Workspaces, read_checked, same_version
 
 CHECKER = Path(__file__).with_name("exercise_checks.py").resolve()
@@ -164,15 +163,15 @@ def check_failure_http(exc: CheckFailure) -> HTTPException:
     return HTTPException(503, "本地 Python 测试暂不可用，请重试。")
 
 
-async def _run_child(snapshots: list[tuple[str, bytes]], build_args, payload: bytes = b"") -> bytes:
+async def _run_child(snapshots: list[tuple[str, bytes]], build_args) -> bytes:
     process = None
     try:
         with TemporaryDirectory(prefix="devlearn-check-") as directory, Job() as job:
             try:
                 paths = []
-                for filename, payload in snapshots:
+                for filename, content in snapshots:
                     target = Path(directory) / filename
-                    target.write_bytes(payload)
+                    target.write_bytes(content)
                     paths.append(target)
                 env = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "WINDIR"}}
                 env.update(TEMP=directory, TMP=directory)
@@ -187,7 +186,7 @@ async def _run_child(snapshots: list[tuple[str, bytes]], build_args, payload: by
                 # The trusted entry waits for this byte before loading the exercise.
                 job.assign(process.pid)
                 async def exchange():
-                    process.stdin.write(b"1" + payload)
+                    process.stdin.write(b"1")
                     await process.stdin.drain()
                     process.stdin.close()
                     return await bounded_output(process)
@@ -231,29 +230,3 @@ async def execute_page_check(check_id: str, solution_raw: bytes) -> CheckResult:
     revision = hashlib.sha256(solution_raw).hexdigest()
     check = CheckContext(checkId=check_id, checkerVersion=CHECKER_VERSION, revision=revision)
     return await execute_check(check, solution_raw)
-
-
-async def execute_custom_check(solution_raw: bytes, test_raw: bytes) -> CheckResult:
-    solution_sha = hashlib.sha256(solution_raw).hexdigest()
-    test_sha = hashlib.sha256(test_raw).hexdigest()
-    check = CheckContext(checkId="custom-python", checkerVersion=CHECKER_VERSION, revision=solution_sha)
-    return await _run_checker(
-        check,
-        [("solution.py", solution_raw), ("test_exercise.py", test_raw)],
-        lambda paths: [check.checkId, str(paths[0]), solution_sha, str(paths[1]), test_sha],
-    )
-
-
-async def inspect_sources(sources: list[tuple[str, str]]) -> PythonInspection:
-    payload = json.dumps(sources, ensure_ascii=False).encode("utf-8")
-    output = await _run_child([], lambda _: ["inspect-python"], payload)
-    try:
-        return PythonInspection.model_validate_json(output)
-    except ValueError as exc:
-        raise CheckFailure("check_bad_result") from exc
-
-
-def inspection_failure_http(exc: CheckFailure) -> HTTPException:
-    if str(exc) == "check_timeout":
-        return HTTPException(422, "预检超时。请精简代码或重新预检。")
-    return HTTPException(503, "本机预检暂不可用，请重试。")

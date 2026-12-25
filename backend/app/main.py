@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import logging
 import os
 import shutil
 import socket
@@ -14,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -23,17 +24,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import maintenance
-from .author import DraftPythonInspection, inspect_draft_python
 from .author import router as author_router
-from .contracts import CheckContext, CheckResult, HistoryView, PythonInspection, State
+from .contracts import CheckContext, CheckResult, HistoryView, State
 from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
 from .exercise_runner import (
     CheckFailure,
     check_failure_http,
-    execute_custom_check,
     execute_page_check,
-    inspect_sources,
-    inspection_failure_http,
 )
 from .folder_picker import FolderPicker
 from .knowledge import (
@@ -97,8 +94,10 @@ def schedule_browser_open(
             if not stop.is_set():
                 try:
                     opener(target_url)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger("devlearn").debug(
+                        "auto-open browser skipped: %s", type(exc).__name__
+                    )
             return
 
     thread = threading.Thread(
@@ -399,39 +398,6 @@ class CheckPreview(BaseModel):
     check: CheckContext
 
 
-class LessonPythonInspection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    scope: Literal["lesson"]
-    project: ContentId
-    step: StepId
-    packVersion: str = Field(max_length=32)
-
-
-@app.post("/api/exercises/inspect", response_model=PythonInspection)
-async def inspect_exercise(
-    body: Annotated[LessonPythonInspection | DraftPythonInspection, Field(discriminator="scope")],
-    request: Request,
-):
-    manager = request.app.state.manager
-    try:
-        async with manager.page_check_semaphore:
-            if isinstance(body, DraftPythonInspection):
-                return await inspect_draft_python(body, request)
-            course = manager.packs.course(body.project)
-            if body.packVersion != course.manifest.version:
-                raise HTTPException(409, "课程版本已更新，请重新加载课程")
-            spec = course.steps.get(body.step)
-            exercise = spec.exercise if spec else None
-            if course.built_in or not exercise or exercise.kind != "python_code":
-                raise HTTPException(422, "当前章节没有需要确认的 Python 代码题")
-            report = await inspect_sources([("starter", exercise.starterCode), ("tests", exercise.testCode)])
-            report.testDigest = hashlib.sha256(exercise.testCode.encode("utf-8")).hexdigest()
-            return report
-    except CheckFailure as exc:
-        raise inspection_failure_http(exc) from exc
-
-
 class PageExerciseRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -439,8 +405,6 @@ class PageExerciseRun(BaseModel):
     step: StepId
     packVersion: str | None = Field(default=None, max_length=32)
     code: str = Field(min_length=1, max_length=32_768)
-    trustedCustomTest: bool = False
-    testDigest: str | None = Field(default=None, max_length=64)
 
 
 @app.post("/api/exercises/run", response_model=CheckResult)
@@ -459,23 +423,6 @@ async def run_page_exercise(body: PageExerciseRun, request: Request):
         if course.built_in and spec.checkId is not None:
             async with manager.page_check_semaphore:
                 result = await execute_page_check(spec.checkId, raw)
-            manager.record_page_check(
-                request.cookies["devlearn"],
-                course.manifest.id,
-                course.manifest.version,
-                body.step,
-                result.passed,
-                hashlib.sha256(raw).hexdigest(),
-            )
-            return result
-        if spec.exercise is not None and spec.exercise.kind == "python_code":
-            if not body.trustedCustomTest:
-                raise HTTPException(422, "运行自编 Python 测试前请先确认来源可信")
-            script = spec.exercise.testCode.encode("utf-8")
-            if not body.packVersion or body.testDigest != hashlib.sha256(script).hexdigest():
-                raise HTTPException(409, "测试脚本已变化或缺少确认信息，请保留答案并重新载入课程。")
-            async with manager.page_check_semaphore:
-                result = await execute_custom_check(raw, script)
             manager.record_page_check(
                 request.cookies["devlearn"],
                 course.manifest.id,

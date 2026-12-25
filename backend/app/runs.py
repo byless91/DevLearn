@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import json
-import re
 import sqlite3
 import time
 import uuid
@@ -14,28 +13,48 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import Worker
-from .contracts import DiskContext, NodeRef, State, wire
+from .context import (
+    apply_dynamic_context_budget,
+    build_exercise_context,
+    build_graph_context,
+    build_learner_context,
+    build_lesson_context,
+    build_node_context,
+    resolve_references,
+    trim_text_to_budget,
+)
+from .contracts import (
+    EVENTS,
+    MAX_SELF_CHECK_PREV_QUESTION_CHARS,
+    MAX_SELF_CHECK_PRIOR_CHARS,
+    MAX_SELF_CHECK_QUESTION_CHARS,
+    NODE_CHECK_ACTIONS,
+    SELF_CHECK_ACTION_MAP,
+    TERMINAL,
+    ApprovalRequest,
+    DiskContext,
+    GraphRef,
+    NodeRef,
+    PracticeState,
+    State,
+    TutorReference,
+    canonical_course_scope,
+    canonical_graph_scope,
+    canonical_node_scope,
+    is_insufficient_self_check_question,
+    run_self_check_provider_key,
+    wire,
+)
 from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
 from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
-from .knowledge import (
-    BUILTIN_GRAPHS,
-    RELATION_LABELS,
-    RelationRef,
-    graph_for,
-    relation_for,
-)
+from .knowledge import BUILTIN_GRAPHS, RelationRef, relation_for
 from .knowledge_notes import (
     is_self_check_material_sufficient,
     resolve_node_study,
     saved_node_material,
 )
 from .packs import Packs
-from .project_sources import (
-    build_project_context,
-    is_sensitive_project_path,
-    is_skipped_project_path,
-    load_project_digest,
-)
+from .project_sources import build_project_context, load_project_digest
 from .storage import COMPACTION_LOG_REASONS, History
 from .tutor_settings import (
     SKILL,
@@ -55,79 +74,11 @@ from .workspaces import (
 )
 
 router = APIRouter(prefix="/api/runs")
-TERMINAL = {"completed", "failed", "cancelled"}
-EVENTS = {
-    "started",
-    "delta",
-    "session",
-    "usage",
-    "compaction",
-    "tool",
-    "approval",
-    "approved",
-    "rejected",
-    "proposal",
-    "checked",
-} | TERMINAL
 
 
 class DiskInput(FileVersion):
     tutorMode: Literal["guided", "assist"] = "guided"
     dirty: bool = False
-
-
-class GraphRef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    packId: ContentId = BUILTIN_GRAPH
-    nodeId: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,39}$")
-
-
-class TutorReference(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    kind: Literal["chapter", "node", "project_file"]
-    id: str = Field(min_length=1, max_length=240)
-    packId: ContentId | None = None
-
-    @field_validator("id")
-    @classmethod
-    def no_control_chars(cls, value: str) -> str:
-        if "\0" in value or any(ord(ch) < 32 for ch in value):
-            raise ValueError("引用标识不能包含控制字符")
-        return value
-
-
-def canonical_course_scope(project: str, pack_version: str, workspace: str) -> str:
-    return f"course:{project}:{pack_version}:{workspace}"
-
-
-def canonical_node_scope(pack_id: str, node_id: str) -> str:
-    return f"node:{pack_id}:{node_id}"
-
-
-def canonical_graph_scope(pack_id: str) -> str:
-    return f"graph:{pack_id}"
-
-
-class PracticeState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    attempts: int = Field(default=0, ge=0, le=999)
-    helpCount: int = Field(default=0, ge=0, le=999)
-    streak: int = Field(default=0, ge=0, le=999)
-    hintLevel: int = Field(default=0, ge=0, le=4)
-    failedLabel: str | None = Field(default=None, max_length=120)
-
-    @field_validator("failedLabel")
-    @classmethod
-    def clean_failed_label(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if "\0" in value or any(ord(ch) < 32 for ch in value):
-            raise ValueError("失败用例名称不能包含控制字符")
-        cleaned = value.strip()
-        return cleaned or None
 
 
 class Start(BaseModel):
@@ -199,347 +150,6 @@ class Start(BaseModel):
         ):
             raise ValueError("代码上下文路径必须是安全的相对路径")
         return cleaned
-
-
-MAX_LESSON_CONTEXT_CHARS = 3000
-MAX_REFERENCED_CONTEXT_CHARS = 6000
-MAX_LEARNER_CONTEXT_CHARS = 400
-MAX_DYNAMIC_CONTEXT_CHARS = 8000
-MAX_SELF_CHECK_QUESTION_CHARS = 1500
-MAX_SELF_CHECK_PRIOR_CHARS = 800
-MAX_SELF_CHECK_PREV_QUESTION_CHARS = 600
-NODE_CHECK_ACTIONS = ("node_check_ask", "node_check_answer", "node_check_explain")
-SELF_CHECK_ACTION_MAP: dict[str, Literal["ask", "answer", "explain"]] = {
-    "node_check_ask": "ask",
-    "node_check_answer": "answer",
-    "node_check_explain": "explain",
-}
-_SELF_CHECK_INSUFFICIENT_TAG_RE = re.compile(r"^[\[【]\s*教材依据不足\s*[\]】]")
-_SELF_CHECK_INSUFFICIENT_LEAD_RE = re.compile(
-    r"^(?:当前|现有|已保存|该知识点(?:的)?)?教材(?:内容|正文)?(?:确实)?(?:缺少|不足以|不够|没有|无法)[^。！？\n]{0,48}(?:依据|出题|机制|支撑|判断|题目)"
-)
-_SELF_CHECK_INSUFFICIENT_REFUSAL_RE = re.compile(
-    r"(?:请先补充教材|补充教材后再|无法(?:设计|生成|提出|出)[^。！？\n]{0,16}(?:自检题|题目|机制题)|缺少[^。！？\n]{0,24}(?:出题依据|机制依据|判断依据))"
-)
-
-
-def is_insufficient_self_check_question(text: str) -> bool:
-    """Detect when a self-check ask turn returned no valid question due to insufficient material."""
-    trimmed = text.strip() if isinstance(text, str) else ""
-    if not trimmed:
-        return True
-    cleaned = trimmed.lstrip("*_#>` \t\r\n")
-    if not cleaned:
-        return True
-    if _SELF_CHECK_INSUFFICIENT_TAG_RE.match(cleaned):
-        return True
-    if _SELF_CHECK_INSUFFICIENT_LEAD_RE.search(cleaned):
-        return True
-    if "？" not in cleaned and "?" not in cleaned and _SELF_CHECK_INSUFFICIENT_REFUSAL_RE.search(cleaned):
-        return True
-    return False
-
-
-def _run_self_check_provider_key(archived: dict) -> str:
-    sc = archived.get("selfCheck")
-    if isinstance(sc, dict):
-        pk = sc.get("providerKey")
-        if isinstance(pk, str) and pk:
-            return pk
-    if archived.get("mode") == "simulated":
-        return "simulated"
-    execution = archived.get("execution")
-    provider = execution.get("provider") if isinstance(execution, dict) else None
-    return f"real:{provider or ''}"
-_BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
-_LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
-
-
-def _truncate_learner_context(text: str, max_chars: int = MAX_LEARNER_CONTEXT_CHARS) -> str:
-    cleaned = text.strip()
-    if len(cleaned) <= max_chars:
-        return cleaned
-    if max_chars <= 1:
-        return cleaned[: max(0, max_chars)]
-    return cleaned[: max_chars - 1].rstrip() + "…"
-
-
-def _validate_project_file_ref(raw_path: str) -> str:
-    if (
-        not raw_path
-        or "\\" in raw_path
-        or raw_path.startswith("/")
-        or raw_path.endswith("/")
-        or ":" in raw_path
-        or "//" in raw_path
-        or "\0" in raw_path
-        or any(ord(ch) < 32 for ch in raw_path)
-    ):
-        raise HTTPException(422, "项目文件路径格式无效")
-    parts = raw_path.split("/")
-    if any(part in {"", ".", ".."} for part in parts):
-        raise HTTPException(422, "项目文件路径包含不支持的相对片段")
-    if is_sensitive_project_path(raw_path):
-        raise HTTPException(422, "出于安全原因，禁止引用敏感或凭据文件")
-    if is_skipped_project_path(raw_path):
-        raise HTTPException(422, "该路径属于跳过目录或不支持的文件类型")
-    return raw_path
-
-
-def _cap_referenced_items(
-    items: list[dict],
-    max_chars: int = MAX_REFERENCED_CONTEXT_CHARS,
-) -> list[dict]:
-    if not items or max_chars <= 0:
-        return []
-    total = sum(len(item["content"]) for item in items)
-    if total <= max_chars:
-        return items
-    budgets = [0] * len(items)
-    remaining_indices = list(range(len(items)))
-    budget_left = max_chars
-    while remaining_indices:
-        share = budget_left // len(remaining_indices)
-        settled = [idx for idx in remaining_indices if len(items[idx]["content"]) <= share]
-        if not settled:
-            extra = budget_left % len(remaining_indices)
-            for pos, idx in enumerate(remaining_indices):
-                budgets[idx] = share + (1 if pos < extra else 0)
-            break
-        for idx in settled:
-            size = len(items[idx]["content"])
-            budgets[idx] = size
-            budget_left -= size
-        remaining_indices = [idx for idx in remaining_indices if idx not in settled]
-    capped: list[dict] = []
-    for idx, item in enumerate(items):
-        limit = budgets[idx]
-        content = item["content"]
-        if len(content) <= limit:
-            capped.append(item)
-        else:
-            cropped, _ = _crop_markdown(content, limit)
-            capped.append({**item, "content": cropped, "truncated": True})
-    return capped
-
-
-def _truncate_utf8(text: str, max_bytes: int) -> str:
-    encoded = text.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return text
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def _crop_markdown(text: str, max_chars: int = MAX_LESSON_CONTEXT_CHARS) -> tuple[str, bool]:
-    cleaned = text.strip()
-    if len(cleaned) <= max_chars:
-        return cleaned, False
-    marker = _LESSON_TRUNCATION_MARKER
-    if max_chars <= len(marker) + 16:
-        return cleaned[: max(0, max_chars)], True
-    budget = max_chars - len(marker)
-    candidate = cleaned[:budget]
-    for sep in ("\n\n", "\n"):
-        cut = candidate.rfind(sep)
-        if cut >= int(budget * 0.6):
-            candidate = candidate[:cut]
-            break
-    return candidate.rstrip() + marker, True
-
-
-def _trim_text_to_budget(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    if max_chars <= len(_BUDGET_TRUNCATION_MARKER) + 16:
-        return text[: max(0, max_chars)]
-    budget = max_chars - len(_BUDGET_TRUNCATION_MARKER)
-    candidate = text[:budget]
-    cut = candidate.rfind("\n")
-    if cut >= int(budget * 0.7):
-        candidate = candidate[:cut]
-    return candidate.rstrip() + _BUDGET_TRUNCATION_MARKER
-
-
-def _json_str_len(text: str) -> int:
-    return len(json.dumps(text, ensure_ascii=False)) - 2
-
-
-def _trim_json_str(text: str, max_json_chars: int) -> str:
-    if _json_str_len(text) <= max_json_chars:
-        return text
-    if max_json_chars <= _json_str_len(_BUDGET_TRUNCATION_MARKER) + 16:
-        out = text[: max(0, max_json_chars)]
-        while out and _json_str_len(out) > max_json_chars:
-            out = out[: -max(1, (_json_str_len(out) - max_json_chars + 1) // 2)]
-        return out
-    candidate = _trim_text_to_budget(text, max_json_chars)
-    while _json_str_len(candidate) > max_json_chars and len(candidate) > len(_BUDGET_TRUNCATION_MARKER):
-        excess = _json_str_len(candidate) - max_json_chars
-        base = (
-            candidate[: -len(_BUDGET_TRUNCATION_MARKER)]
-            if candidate.endswith(_BUDGET_TRUNCATION_MARKER)
-            else candidate
-        )
-        next_len = max(0, len(base) - max(1, excess))
-        candidate = base[:next_len].rstrip() + _BUDGET_TRUNCATION_MARKER
-    return candidate
-
-
-def _apply_dynamic_context_budget(
-    *,
-    referenced_context: list[dict] | None = None,
-    learner_context: str | None = None,
-    code_context: str | None,
-    test_summary: str | None,
-    exercise_context: dict | None = None,
-    lesson_context: dict | None,
-    node_context: dict | None,
-    graph_context: dict | None,
-    project_context: dict | None,
-    max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
-) -> tuple[
-    list[dict] | None,
-    str | None,
-    str | None,
-    str | None,
-    dict | None,
-    dict | None,
-    dict | None,
-    dict | None,
-    dict | None,
-]:
-    remaining = max(0, max_chars)
-
-    if referenced_context:
-        ref_total = sum(len(item["content"]) for item in referenced_context)
-        if ref_total > remaining:
-            referenced_context = _cap_referenced_items(referenced_context, remaining) if remaining >= 64 else None
-        if referenced_context:
-            remaining = max(0, remaining - sum(len(item["content"]) for item in referenced_context))
-
-    if learner_context:
-        learner_context = _truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS)
-        if len(learner_context) > remaining:
-            learner_context = _truncate_learner_context(learner_context, remaining) if remaining >= 32 else None
-        if learner_context:
-            remaining -= len(learner_context)
-
-    if code_context:
-        if len(code_context) > remaining:
-            code_context = _trim_text_to_budget(code_context, remaining) if remaining >= 32 else None
-        if code_context:
-            remaining -= len(code_context)
-
-    if test_summary:
-        if len(test_summary) > remaining:
-            test_summary = _trim_text_to_budget(test_summary, remaining) if remaining >= 32 else None
-        if test_summary:
-            remaining -= len(test_summary)
-
-    if exercise_context:
-        serialized = json.dumps(exercise_context, ensure_ascii=False)
-        if len(serialized) > remaining:
-            if remaining >= 64:
-                trimmed = dict(exercise_context)
-                for key in ("transferPoints", "rationale", "answer", "transferPrompt", "prompt"):
-                    if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining:
-                        break
-                    val = trimmed.get(key)
-                    if isinstance(val, str) and val:
-                        other_len = len(json.dumps({**trimmed, key: ""}, ensure_ascii=False))
-                        avail = max(0, remaining - other_len)
-                        if avail >= 24:
-                            trimmed[key] = _trim_json_str(val, avail)
-                        elif key != "prompt":
-                            trimmed.pop(key, None)
-                exercise_context = trimmed if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining else None
-            else:
-                exercise_context = None
-        if exercise_context:
-            remaining = max(0, remaining - len(json.dumps(exercise_context, ensure_ascii=False)))
-
-    if lesson_context:
-        md = lesson_context["markdown"]
-        if len(md) > remaining:
-            if remaining >= 64:
-                cropped, _ = _crop_markdown(md, remaining)
-                lesson_context = {**lesson_context, "markdown": cropped, "truncated": True}
-            else:
-                lesson_context = None
-        if lesson_context:
-            remaining -= len(lesson_context["markdown"])
-
-    if node_context:
-        serialized = json.dumps(node_context, ensure_ascii=False)
-        if len(serialized) > remaining:
-            base_len = len(json.dumps({**node_context, "markdown": ""}, ensure_ascii=False))
-            md_budget = max(0, remaining - base_len)
-            node_context = {
-                **node_context,
-                "markdown": _trim_text_to_budget(node_context["markdown"], md_budget),
-            }
-            serialized = json.dumps(node_context, ensure_ascii=False)
-        remaining = max(0, remaining - len(serialized))
-
-    if graph_context:
-        serialized = json.dumps(graph_context, ensure_ascii=False)
-        if len(serialized) > remaining and graph_context.get("neighbors"):
-            trimmed_neighbors = list(graph_context["neighbors"])
-            while trimmed_neighbors and len(json.dumps({**graph_context, "neighbors": trimmed_neighbors}, ensure_ascii=False)) > remaining:
-                trimmed_neighbors.pop()
-            graph_context = {**graph_context, "neighbors": trimmed_neighbors}
-            serialized = json.dumps(graph_context, ensure_ascii=False)
-        remaining = max(0, remaining - len(serialized))
-
-    if project_context:
-        serialized = json.dumps(project_context, ensure_ascii=False)
-        if len(serialized) > remaining:
-            is_index_only = bool(project_context.get("indexOnly"))
-            skeleton = {
-                "sourceType": project_context["sourceType"],
-                "sourceRef": project_context["sourceRef"],
-                "tree": "",
-                **({"indexOnly": True} if is_index_only else {}),
-                "files": [
-                    {
-                        "path": f["path"],
-                        "reason": f["reason"],
-                        **({"bytes": f["bytes"]} if "bytes" in f else {}),
-                        "content": "",
-                    }
-                    for f in project_context.get("files", [])
-                ],
-            }
-            overhead = len(json.dumps(skeleton, ensure_ascii=False))
-            avail = max(0, remaining - overhead)
-            raw_tree = project_context.get("tree", "")
-            raw_tree_jlen = _json_str_len(raw_tree)
-            tree_budget = min(raw_tree_jlen, avail if is_index_only else (max(200, avail // 4) if avail >= 120 else avail))
-            trimmed_tree = _trim_json_str(raw_tree, tree_budget) if tree_budget > 0 else ""
-            avail = max(0, avail - _json_str_len(trimmed_tree))
-            trimmed_files = []
-            for item in project_context.get("files", []):
-                content = "" if is_index_only else item.get("content", "")
-                if avail >= 64 and content:
-                    kept = _trim_json_str(content, min(_json_str_len(content), avail))
-                    avail = max(0, avail - _json_str_len(kept))
-                else:
-                    kept = ""
-                trimmed_files.append({
-                    "path": item["path"],
-                    "reason": item["reason"],
-                    **({"bytes": item["bytes"]} if "bytes" in item else {}),
-                    "content": kept,
-                })
-            project_context = {
-                "sourceType": project_context["sourceType"],
-                "sourceRef": project_context["sourceRef"],
-                "tree": trimmed_tree,
-                **({"indexOnly": True} if is_index_only else {}),
-                "files": trimmed_files,
-            }
-
-    return referenced_context, learner_context, code_context, test_summary, exercise_context, lesson_context, node_context, graph_context, project_context
 
 
 class Run:
@@ -1054,149 +664,6 @@ class Manager:
             )
             return run
 
-    def _resolve_references(
-        self,
-        body: Start,
-        course: Course,
-        loaded_digest: tuple | None,
-    ) -> list[dict] | None:
-        if not body.references:
-            return None
-        resolved: list[dict] = []
-        seen: set[tuple[str, str | None, str]] = set()
-        digest_files: dict[str, dict] = {}
-        if loaded_digest is not None:
-            for entry in loaded_digest[1].get("files", []):
-                path = entry.get("path")
-                if isinstance(path, str):
-                    digest_files[path] = entry
-        for ref in body.references:
-            if ref.kind == "chapter":
-                if body.node is not None or body.graph is not None or body.relation is not None:
-                    raise HTTPException(422, "当前场景不支持引用课程章节")
-                if ref.packId is not None:
-                    raise HTTPException(422, "章节引用不支持指定知识专区参数")
-                if ref.id not in course.steps:
-                    raise HTTPException(422, f"引用的课程章节不存在：{ref.id}")
-                dedup_key = ("chapter", None, ref.id)
-                if dedup_key in seen:
-                    continue
-                seen.add(dedup_key)
-                lesson = next((item for item in course.lessons if item.id == ref.id), None)
-                title = lesson.title if lesson else course.steps[ref.id].title
-                markdown = (lesson.markdown.strip() if lesson and lesson.markdown else "") or course.steps[ref.id].objective
-                resolved.append({
-                    "kind": "chapter",
-                    "id": ref.id,
-                    "label": f"章节：{title}",
-                    "content": markdown,
-                    "truncated": False,
-                })
-            elif ref.kind == "node":
-                target_pack = ref.packId or (
-                    body.node.packId
-                    if body.node is not None
-                    else body.graph.packId
-                    if body.graph is not None
-                    else course.manifest.knowledgePack
-                )
-                dedup_key = ("node", target_pack, ref.id)
-                if dedup_key in seen:
-                    continue
-                try:
-                    gview = graph_for(self, target_pack)
-                except HTTPException as exc:
-                    if exc.status_code == 404:
-                        raise HTTPException(422, f"引用的知识专区不存在：{target_pack}") from exc
-                    raise
-                if not any(item.id == ref.id for item in gview.nodes):
-                    raise HTTPException(422, f"引用的知识点不存在：{ref.id}")
-                seen.add(dedup_key)
-                nview, _ = resolve_node_study(self, target_pack, ref.id)
-                content = f"所属专区：{nview.packTitle}\n简介：{nview.summary}\n\n{nview.markdown.strip()}"
-                resolved.append({
-                    "kind": "node",
-                    "id": nview.nodeId,
-                    "label": f"知识点：{nview.title}",
-                    "content": content,
-                    "truncated": False,
-                })
-            elif ref.kind == "project_file":
-                if ref.packId is not None:
-                    raise HTTPException(422, "项目文件引用不支持指定知识专区参数")
-                safe_path = _validate_project_file_ref(ref.id)
-                if loaded_digest is None:
-                    raise HTTPException(422, "当前尚未同步项目读码，无法引用项目文件")
-                entry = digest_files.get(safe_path)
-                if entry is None:
-                    raise HTTPException(422, f"引用的项目文件不在已同步清单中：{safe_path}")
-                dedup_key = ("project_file", None, safe_path)
-                if dedup_key in seen:
-                    continue
-                seen.add(dedup_key)
-                resolved.append({
-                    "kind": "project_file",
-                    "id": safe_path,
-                    "label": f"文件：{safe_path}",
-                    "content": str(entry.get("content", "")),
-                    "truncated": False,
-                })
-        return _cap_referenced_items(resolved, MAX_REFERENCED_CONTEXT_CHARS) or None
-
-    def _build_learner_context(
-        self,
-        body: Start,
-        course: Course,
-        *,
-        is_course: bool,
-        pack_id: str | None,
-    ) -> str | None:
-        lines: list[str] = []
-
-        # 1. Immediate practice state first so failure streak & hint progress are never crowded out.
-        if is_course and body.practiceState is not None:
-            ps = body.practiceState
-            parts: list[str] = []
-            if ps.attempts > 0:
-                parts.append(f"本步有效测试 {ps.attempts} 次")
-            if ps.helpCount > 0:
-                parts.append(f"求助 {ps.helpCount} 次")
-            if ps.streak > 0:
-                if ps.failedLabel:
-                    parts.append(f"同一用例「{ps.failedLabel}」连续失败 {ps.streak} 次")
-                else:
-                    parts.append(f"同一用例连续失败 {ps.streak} 次")
-            if ps.hintLevel > 0:
-                parts.append(f"已看 {ps.hintLevel}/4 级提示")
-            if parts:
-                lines.append("本次练习状态：" + "，".join(parts))
-
-        # 2. Completed chapters in current course/workspace (read-only progress query).
-        if is_course:
-            progress_map = self.history.progress(course.storage_scope(body.workspace))
-            completed_titles = [
-                lesson.title for lesson in course.lessons if progress_map.get(lesson.id) == "completed"
-            ]
-            if completed_titles:
-                lines.append("本课已完成章节：" + "、".join(completed_titles))
-
-        # 3. Mastered knowledge nodes in current zone/pack (read-only node_mastery query; never read notes).
-        if pack_id:
-            mastered_ids = set(self.history.mastered_nodes(pack_id))
-            if mastered_ids:
-                try:
-                    gview = graph_for(self, pack_id)
-                except HTTPException:
-                    gview = None
-                if gview is not None:
-                    mastered_titles = [node.title for node in gview.nodes if node.id in mastered_ids]
-                    if mastered_titles:
-                        lines.append("当前专区已学知识点：" + "、".join(mastered_titles))
-
-        if not lines:
-            return None
-        return _truncate_learner_context("\n".join(lines), MAX_LEARNER_CONTEXT_CHARS)
-
     def _resolve_self_check_context(
         self,
         body: Start,
@@ -1218,7 +685,7 @@ class Manager:
                     isinstance(turn, dict)
                     and turn.get("status") == "completed"
                     and turn.get("mode") == body.mode
-                    and _run_self_check_provider_key(turn) == current_provider_key
+                    and run_self_check_provider_key(turn) == current_provider_key
                     and isinstance(turn.get("text"), str)
                     and turn["text"].strip()
                     and isinstance(turn.get("selfCheck"), dict)
@@ -1232,7 +699,7 @@ class Manager:
                 "askIndex": len(matching_asks),
             }
             if matching_asks:
-                ask_payload["previousQuestion"] = _trim_text_to_budget(
+                ask_payload["previousQuestion"] = trim_text_to_budget(
                     matching_asks[-1]["text"].strip(), MAX_SELF_CHECK_PREV_QUESTION_CHARS
                 )
             return ask_payload
@@ -1264,14 +731,14 @@ class Manager:
             raise HTTPException(422, "该次出题因教材依据不足未生成有效题目，请补充教材后重新出题")
         if (
             archived.get("mode") != body.mode
-            or _run_self_check_provider_key(archived) != current_provider_key
+            or run_self_check_provider_key(archived) != current_provider_key
         ):
             raise HTTPException(409, "当前调用方式或模型服务商已变更，原自检题不跨模式沿用，请重新出题")
         if q_meta.get("materialDigest") != current_material_digest:
             raise HTTPException(409, "知识点教材已更新，原自检题已过期，请重新出题")
         payload: dict = {
             "action": action,
-            "questionText": _trim_text_to_budget(
+            "questionText": trim_text_to_budget(
                 archived["text"].strip(), MAX_SELF_CHECK_QUESTION_CHARS
             ),
         }
@@ -1285,7 +752,7 @@ class Manager:
                     isinstance(turn, dict)
                     and turn.get("status") == "completed"
                     and turn.get("mode") == body.mode
-                    and _run_self_check_provider_key(turn) == current_provider_key
+                    and run_self_check_provider_key(turn) == current_provider_key
                     and isinstance(t_meta, dict)
                     and t_meta.get("action") == "answer"
                     and t_meta.get("questionRunId") == question_run_id
@@ -1295,445 +762,397 @@ class Manager:
                     and isinstance(turn.get("text"), str)
                     and turn["text"].strip()
                 ):
-                    payload["previousAnswer"] = _trim_text_to_budget(
+                    payload["previousAnswer"] = trim_text_to_budget(
                         turn["question"].strip(), MAX_SELF_CHECK_PRIOR_CHARS
                     )
-                    payload["previousFeedback"] = _trim_text_to_budget(
+                    payload["previousFeedback"] = trim_text_to_budget(
                         turn["text"].strip(), MAX_SELF_CHECK_PRIOR_CHARS
                     )
                     break
         return payload
 
+    def _validate_start_request(self, body: Start, course: Course, *, bound: bool, checking: bool, is_node_check: bool):
+        if not is_node_check and body.question is not None and not body.question.strip():
+            raise HTTPException(422, "问题内容不能为空")
+        if body.selfCheckQuestionRunId is not None and body.coachAction not in ("node_check_answer", "node_check_explain"):
+            raise HTTPException(422, "仅知识点自检作答或看讲解时支持指定题目标识")
+        step_spec = course.steps.get(body.step) if (body.node is None and body.graph is None and body.relation is None) else None
+        has_exercise = bool(step_spec and step_spec.exercise)
+        if is_node_check:
+            if body.node is None:
+                raise HTTPException(422, "知识点自检仅适用于知识点学习页")
+            if (
+                bound or checking or body.relation is not None or body.graph is not None or body.disk is not None
+                or body.exercise or bool(body.selection) or bool(body.references) or body.includeFullProjectDigest
+                or "projectDigestVersion" in body.model_fields_set or body.codeContext is not None
+                or body.codeContextPath is not None or body.testSummary is not None or body.practiceState is not None
+                or body.project is not None or body.packVersion is not None
+            ):
+                raise HTTPException(422, "知识点自检仅基于当前已保存教材，不支持附加项目源码、引用、选区或练习参数")
+            if body.coachAction == "node_check_answer":
+                if not (body.question or "").strip():
+                    raise HTTPException(422, "请先输入你的自检作答后再提交")
+                if not body.selfCheckQuestionRunId:
+                    raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
+            elif body.coachAction == "node_check_explain" and not body.selfCheckQuestionRunId:
+                raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
+        elif body.coachAction:
+            if bound or checking or body.disk or body.node or body.graph or body.relation or body.exercise or not (body.question or "").strip():
+                raise HTTPException(422, "教学动作仅适用于页面练习或本章自测，且须提供有效输入")
+            if body.coachAction == "self_test_review":
+                if not has_exercise or body.testSummary is not None or body.practiceState is not None:
+                    raise HTTPException(422, "导师点评仅适用于配置了本章自测题卡的章节，不支持附带代码测试参数")
+            else:
+                if not course.built_in:
+                    raise HTTPException(422, "教学动作仅适用于内置代码页面练习")
+                if body.coachAction not in ("transfer", "transfer_answer", "explain") and not (body.testSummary or "").strip():
+                    raise HTTPException(422, "教学动作排查时须附带测试结果")
+                if body.coachAction in ("transfer", "transfer_answer", "explain") and (
+                    (body.testSummary and ("未通过" in body.testSummary or "失败" in body.testSummary))
+                    or (body.practiceState is not None and body.practiceState.streak > 0)
+                ):
+                    raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
+        if body.node is not None and (
+            bound or checking or body.relation is not None or body.graph is not None or body.disk is not None
+            or body.exercise or body.codeContext is not None or body.codeContextPath is not None
+            or body.testSummary is not None or body.practiceState is not None
+        ):
+            raise HTTPException(422, "知识点学习提问不支持本机写盘、测试或关系解释参数")
+        if body.graph is not None and (
+            bound or checking or body.relation is not None or body.node is not None or body.disk is not None
+            or body.exercise or body.selection or body.codeContext is not None or body.codeContextPath is not None
+            or body.testSummary is not None or body.question is None or body.includeFullProjectDigest or body.practiceState is not None
+        ):
+            raise HTTPException(422, "图谱自由提问仅支持只读问答与问题正文")
+        if body.node is None and body.graph is None and body.relation is None and not course.built_in and (
+            bound or checking or body.exercise or body.disk
+        ):
+            raise HTTPException(422, "非内置代码课仅支持只读原稿与问答，不支持本机写盘或检查工具")
+        if checking and (
+            not bound or body.mode != "simulated" or body.relation or body.graph or body.disk or body.selection
+            or body.exercise or body.question is not None or body.version != 1 or body.packVersion is None
+            or body.teachingStyle is not None or body.codeContext is not None or body.codeContextPath is not None
+            or body.testSummary is not None or body.references or body.includeFullProjectDigest or body.practiceState is not None
+        ):
+            raise HTTPException(422, "测试需要本机练习和有效的单次授权")
+        if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
+            raise HTTPException(422, "本机练习提问需要当前文件版本")
+        if bound and body.mode != "simulated" and not (body.disk is not None and body.disk.tutorMode == "guided"):
+            raise HTTPException(422, "本机工作区仅在只读 Guided 模式下支持真实模型")
+        return step_spec
+
+    def _resolve_idempotency_and_step(self, body: Start, owner: str, course: Course) -> tuple[str | None, dict | None]:
+        key = (owner, body.key)
+        if key in self.keys:
+            existing = self.runs[self.keys[key]]
+            if existing.body != body:
+                raise HTTPException(409, "提交键已用于其他参数")
+            return None, existing.view()
+        signature_fields = {
+            field: True
+            for field in (
+                "relation", "disk", "testToken", "project", "node", "graph",
+                "teachingStyle", "codeContext", "codeContextPath", "testSummary",
+                "coachAction", "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
+            )
+            if getattr(body, field) is None
+        }
+        if "projectDigestVersion" in body.model_fields_set:
+            signature_fields.pop("projectDigestVersion", None)
+        if body.includeLessonContext:
+            signature_fields["includeLessonContext"] = True
+        if not body.references:
+            signature_fields["references"] = True
+        if not body.includeFullProjectDigest:
+            signature_fields["includeFullProjectDigest"] = True
+        if body.relation and body.relation.graphId is None:
+            signature_fields["relation"] = {"graphId"}
+        signature = hashlib.sha256(body.model_dump_json(exclude=signature_fields).encode()).hexdigest()
+        archived = self.history.by_key(body.key)
+        if archived:
+            expected = signature
+            if (
+                "packVersion" not in archived[1]["context"] and body.packVersion is None
+                and body.relation is None and body.node is None and body.graph is None
+            ):
+                # Preserve P0 idempotency with its original field order and default question.
+                legacy = body.model_copy(update={"question": body.question or "请用两句话解释当前步骤中的 await。"})
+                expected = hashlib.sha256(
+                    legacy.model_dump_json(exclude={
+                        "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
+                        "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
+                        "codeContext", "codeContextPath", "testSummary", "coachAction",
+                        "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
+                    }).encode()
+                ).hexdigest()
+            if archived[0] != expected:
+                raise HTTPException(409, "提交键已用于其他参数")
+            return None, archived[1]
+        is_course_target = body.node is None and body.graph is None and body.relation is None
+        if is_course_target and body.packVersion is not None and body.packVersion != course.manifest.version:
+            raise HTTPException(409, "课程版本已更新，请重新加载课程")
+        if is_course_target and body.step not in course.steps:
+            raise HTTPException(422, "课程步骤不存在")
+        if body.coachAction in ("transfer", "transfer_answer", "explain"):
+            if not self.has_page_pass(owner, course.manifest.id, course.manifest.version, body.step):
+                raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
+            if body.coachAction in ("transfer_answer", "explain"):
+                scope_for_transfer = canonical_course_scope(course.manifest.id, course.manifest.version, body.workspace)
+                epoch_for_transfer = self.history.session_epoch(scope_for_transfer)
+                transfer_key = (owner, course.manifest.id, course.manifest.version, body.step, epoch_for_transfer)
+                if transfer_key not in self.transfer_issued:
+                    raise HTTPException(422, "请先点击「换个情境试试」获取迁移题，再提交作答或查看解释")
+        return signature, None
+
+    def _load_start_contexts(
+        self,
+        body: Start,
+        course: Course,
+        selected,
+        *,
+        checking: bool,
+        is_node_check: bool,
+    ) -> dict:
+        relation = None
+        node_brief = None
+        node_context = None
+        graph_brief = None
+        graph_context = None
+        question = body.question or course.manifest.question
+        current = None
+        can_suggest = False
+        if body.disk is not None:
+            if body.packVersion is None:
+                raise HTTPException(422, "本机练习需要课程版本")
+            assist = body.disk.tutorMode == "assist"
+            if assist and body.disk.dirty:
+                raise HTTPException(409, "请先保存或处理编辑草稿，再请求修改建议")
+            with file_errors(), self.workspaces.target(body.workspace, write=assist) as path:
+                current = read_checked(path)
+            same_version(current, body.disk.revision)
+            if body.selection and not body.disk.dirty and body.selection not in current.text:
+                raise HTTPException(422, "选区与已保存文件不一致")
+            can_suggest = assist and suggested_edit(body.step, current.text, body.selection) is not None
+        if body.relation is not None:
+            if (
+                body.selection or body.exercise
+                or body.question is not None or body.version != 1
+                or body.teachingStyle is not None or body.codeContext is not None
+                or body.codeContextPath is not None or body.testSummary is not None
+                or body.references or body.includeFullProjectDigest or body.practiceState is not None
+            ):
+                raise HTTPException(422, "图谱关系解释仅接受指定关系参数")
+            relation = relation_for(self, body.relation)
+            question = "请解释这条有方向的知识关系。"
+        if body.graph is not None:
+            graph_brief, graph_context = build_graph_context(self, body.graph)
+            question = body.question
+        current_provider_key = provider_identity_key(
+            body.mode,
+            selected.provider if body.mode == "real" else None,
+            selected.baseUrl if body.mode == "real" else None,
+        )
+        loaded_digest = None
+        self_check_context = None
+        self_check_material_digest = None
+        question_text_for_run: str | None = None
+        if body.node is not None:
+            node_view, node_payload = resolve_node_study(self, body.node.packId, body.node.nodeId)
+            if is_node_check:
+                saved_material = saved_node_material(node_view)
+                if not is_self_check_material_sufficient(saved_material):
+                    raise HTTPException(422, "当前知识点缺少有效已保存教材，请先补充教材后再出题")
+                self_check_material_digest = node_view.materialDigest
+                node_brief, node_context = build_node_context(node_view, markdown=saved_material)
+                node_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
+                node_epoch = self.history.session_epoch(node_scope)
+                self_check_context = self._resolve_self_check_context(
+                    body,
+                    node_brief,
+                    node_scope,
+                    node_epoch,
+                    self_check_material_digest,
+                    current_provider_key,
+                )
+                if body.coachAction == "node_check_answer":
+                    question = body.question.strip()
+                    question_text_for_run = question
+                elif body.coachAction == "node_check_explain":
+                    question = "请基于当前知识点已保存教材讲解这道自检题。"
+                else:
+                    question = "请基于当前知识点已保存教材出一道自检题。"
+            else:
+                node_brief, node_context = build_node_context(node_view, markdown=node_view.markdown)
+                question = body.question or f"请用通俗语言解释「{node_view.title}」的核心要点。"
+                if node_view.digest is not None and node_payload is not None:
+                    loaded_digest = (node_view.digest, node_payload)
+        if body.node is None and body.graph is None and not checking and relation is None:
+            loaded_digest = load_project_digest(self.history.db, course.manifest.id)
+        # Omitted by older clients; explicit null means the user saw no project.
+        if "projectDigestVersion" in body.model_fields_set and body.projectDigestVersion != (
+            loaded_digest[0].fetchedAt if loaded_digest else None
+        ):
+            raise HTTPException(409, "项目缓存已变更，请刷新后重新核对附带内容")
+        referenced_context = None if is_node_check else resolve_references(self, body, course, loaded_digest)
+        return {
+            "relation": relation,
+            "node_brief": node_brief,
+            "node_context": node_context,
+            "graph_brief": graph_brief,
+            "graph_context": graph_context,
+            "question": question,
+            "current": current,
+            "can_suggest": can_suggest,
+            "current_provider_key": current_provider_key,
+            "loaded_digest": loaded_digest,
+            "self_check_context": self_check_context,
+            "self_check_material_digest": self_check_material_digest,
+            "question_text_for_run": question_text_for_run,
+            "referenced_context": referenced_context,
+        }
+
+    def _build_dispatch_payload(
+        self, body: Start, course: Course, step_spec, selected, run: Run, ctx: dict, *,
+        checking: bool, is_node_check: bool, canonical_scope: str, session_epoch: int | None,
+        step_index: int | None, model_id: str | None, provider_config: dict | None,
+        effective_style: str, skill_version: str | None,
+    ) -> dict:
+        relation, loaded_digest = ctx["relation"], ctx["loaded_digest"]
+        project_context = (
+            build_project_context(*loaded_digest, include_full=body.includeFullProjectDigest)
+            if (loaded_digest and not is_node_check) else None
+        )
+        auto_code = (
+            body.codeContext.strip()
+            if body.codeContext and not body.selection.strip() and not relation and body.node is None and body.graph is None
+            else None
+        )
+        auto_code_path = body.codeContextPath if auto_code else None
+        test_summary = (
+            body.testSummary.strip()
+            if body.testSummary and body.testSummary.strip() and not relation and body.node is None and body.graph is None
+            else None
+        )
+        is_course_run = body.node is None and body.graph is None and relation is None and not checking
+        lesson_context = build_lesson_context(course, body.step) if (is_course_run and body.includeLessonContext) else None
+        exercise_context = build_exercise_context(step_spec, body.coachAction) if is_course_run else None
+        learner_pack_id = (
+            body.node.packId if body.node is not None else body.graph.packId if body.graph is not None
+            else course.manifest.knowledgePack if is_course_run else None
+        )
+        learner_context = (
+            None if (relation is not None or checking or is_node_check)
+            else build_learner_context(self, body, course, is_course=is_course_run, pack_id=learner_pack_id)
+        )
+        (
+            referenced_context, learner_context, auto_code, test_summary,
+            exercise_context, lesson_context, node_context, graph_context, project_context,
+        ) = apply_dynamic_context_budget(
+            referenced_context=ctx["referenced_context"], learner_context=learner_context,
+            code_context=auto_code, test_summary=test_summary, exercise_context=exercise_context,
+            lesson_context=lesson_context, node_context=ctx["node_context"],
+            graph_context=ctx["graph_context"], project_context=project_context,
+        )
+        auto_code_path = auto_code_path if auto_code else None
+        return dict(
+            mode=body.mode,
+            context={key: value for key, value in run.context.items() if key != "projectDigest"},
+            question=ctx["question"],
+            exercise=body.exercise,
+            **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None and not is_node_check else {}),
+            **({"teachingStyle": effective_style} if not relation and not checking and not is_node_check else {}),
+            **({"expressionStyle": selected.expressionStyle} if not checking and not is_node_check else {}),
+            **({"stepIndex": step_index} if step_index is not None else {}),
+            **({"referencedContext": referenced_context} if referenced_context else {}),
+            **({"learnerContext": learner_context} if learner_context else {}),
+            **({"codeContext": auto_code} if auto_code else {}),
+            **({"codeContextPath": auto_code_path} if auto_code_path else {}),
+            **({"coachAction": body.coachAction} if body.coachAction else {}),
+            **({"selfCheckContext": ctx["self_check_context"]} if ctx["self_check_context"] else {}),
+            **({"testSummary": test_summary} if test_summary else {}),
+            **({"exerciseContext": exercise_context} if exercise_context else {}),
+            **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),
+            **({"skillVersion": skill_version} if skill_version else {}),
+            **({"guidance": course.steps[body.step].feedback} if (is_course_run and not course.built_in) else {}),
+            **({"canSuggest": ctx["can_suggest"]} if ctx["current"] else {}),
+            **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
+            **({"projectContext": project_context} if project_context else {}),
+            **({"lessonContext": lesson_context} if lesson_context else {}),
+            **({"nodeContext": node_context} if node_context else {}),
+            **({"graphContext": graph_context} if graph_context else {}),
+            **({"readOnlyCourse": True} if (body.node is not None or body.graph is not None or relation is not None or not course.built_in) else {}),
+        )
+
     async def start(self, body, owner):
         async with self.lock:
             course = (
-                self.course
-                if (body.node is not None or body.graph is not None or body.relation is not None)
+                self.course if (body.node is not None or body.graph is not None or body.relation is not None)
                 else self.packs.course(body.project)
             )
             self.workspaces.require(body.workspace)
-            bound = body.workspace not in DEMO_IDS
-            checking = body.testToken is not None
+            bound, checking = body.workspace not in DEMO_IDS, body.testToken is not None
             is_node_check = body.coachAction in NODE_CHECK_ACTIONS
-            if not is_node_check and body.question is not None and not body.question.strip():
-                raise HTTPException(422, "问题内容不能为空")
-            if body.selfCheckQuestionRunId is not None and body.coachAction not in (
-                "node_check_answer",
-                "node_check_explain",
-            ):
-                raise HTTPException(422, "仅知识点自检作答或看讲解时支持指定题目标识")
-            step_spec = (
-                course.steps.get(body.step)
-                if (body.node is None and body.graph is None and body.relation is None)
-                else None
-            )
-            has_custom_python = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "python_code")
-            has_short_answer = bool(step_spec and step_spec.exercise and step_spec.exercise.kind == "short_answer")
-            if is_node_check:
-                if body.node is None:
-                    raise HTTPException(422, "知识点自检仅适用于知识点学习页")
-                if (
-                    bound
-                    or checking
-                    or body.relation is not None
-                    or body.graph is not None
-                    or body.disk is not None
-                    or body.exercise
-                    or bool(body.selection)
-                    or bool(body.references)
-                    or body.includeFullProjectDigest
-                    or "projectDigestVersion" in body.model_fields_set
-                    or body.codeContext is not None
-                    or body.codeContextPath is not None
-                    or body.testSummary is not None
-                    or body.practiceState is not None
-                    or body.project is not None
-                    or body.packVersion is not None
-                ):
-                    raise HTTPException(422, "知识点自检仅基于当前已保存教材，不支持附加项目源码、引用、选区或练习参数")
-                if body.coachAction == "node_check_answer":
-                    if not (body.question or "").strip():
-                        raise HTTPException(422, "请先输入你的自检作答后再提交")
-                    if not body.selfCheckQuestionRunId:
-                        raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
-                elif body.coachAction == "node_check_explain":
-                    if not body.selfCheckQuestionRunId:
-                        raise HTTPException(422, "缺少对应的自检题目标识，请重新出题")
-            elif body.coachAction:
-                if (
-                    bound or checking or body.disk or body.node or body.graph
-                    or body.relation or body.exercise or not (body.question or "").strip()
-                ):
-                    raise HTTPException(422, "教学动作仅适用于页面练习或本章自测，且须提供有效输入")
-                if body.coachAction == "self_test_review":
-                    if not has_short_answer or body.testSummary is not None or body.practiceState is not None:
-                        raise HTTPException(422, "导师点评仅适用于配置了简答自测题的章节，不支持附带代码测试参数")
-                else:
-                    if not (course.built_in or has_custom_python):
-                        raise HTTPException(422, "教学动作仅适用于内置或自编 Python 页面练习")
-                    if (
-                        body.coachAction not in ("transfer", "transfer_answer", "explain")
-                        and not (body.testSummary or "").strip()
-                    ):
-                        raise HTTPException(422, "教学动作排查时须附带测试结果")
-                    if (
-                        body.coachAction in ("transfer", "transfer_answer", "explain")
-                        and (
-                            (body.testSummary and ("未通过" in body.testSummary or "失败" in body.testSummary))
-                            or (body.practiceState is not None and body.practiceState.streak > 0)
-                        )
-                    ):
-                        raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
-            if body.node is not None and (
-                bound or checking or body.relation is not None or body.graph is not None
-                or body.disk is not None or body.exercise
-                or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
-                or body.practiceState is not None
-            ):
-                raise HTTPException(422, "知识点学习提问不支持本机写盘、测试或关系解释参数")
-            if body.graph is not None and (
-                bound or checking or body.relation is not None or body.node is not None
-                or body.disk is not None or body.exercise or body.selection
-                or body.codeContext is not None or body.codeContextPath is not None
-                or body.testSummary is not None or body.question is None
-                or body.includeFullProjectDigest or body.practiceState is not None
-            ):
-                raise HTTPException(422, "图谱自由提问仅支持只读问答与问题正文")
-            if body.node is None and body.graph is None and body.relation is None and not course.built_in and (
-                bound or checking or body.exercise or body.disk
-            ):
-                raise HTTPException(422, "非内置代码课仅支持只读原稿与问答，不支持本机写盘或检查工具")
-            if checking and (
-                not bound or body.mode != "simulated" or body.relation or body.graph or body.disk
-                or body.selection or body.exercise or body.question is not None or body.version != 1
-                or body.packVersion is None or body.teachingStyle is not None
-                or body.codeContext is not None or body.codeContextPath is not None or body.testSummary is not None
-                or body.references or body.includeFullProjectDigest or body.practiceState is not None
-            ):
-                raise HTTPException(422, "测试需要本机练习和有效的单次授权")
-            if not checking and ((body.disk is not None) != (bound and body.relation is None) or (bound and body.exercise)):
-                raise HTTPException(422, "本机练习提问需要当前文件版本")
-            if bound and body.mode != "simulated":
-                if not (body.disk is not None and body.disk.tutorMode == "guided"):
-                    raise HTTPException(422, "本机工作区仅在只读 Guided 模式下支持真实模型")
-            key = (owner, body.key)
-            if key in self.keys:
-                existing = self.runs[self.keys[key]]
-                if existing.body != body:
-                    raise HTTPException(409, "提交键已用于其他参数")
-                return existing.view()
-            signature_fields = {
-                field: True
-                for field in (
-                    "relation", "disk", "testToken", "project", "node", "graph",
-                    "teachingStyle", "codeContext", "codeContextPath", "testSummary",
-                    "coachAction", "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
-                )
-                if getattr(body, field) is None
-            }
-            if "projectDigestVersion" in body.model_fields_set:
-                signature_fields.pop("projectDigestVersion", None)
-            if body.includeLessonContext:
-                signature_fields["includeLessonContext"] = True
-            if not body.references:
-                signature_fields["references"] = True
-            if not body.includeFullProjectDigest:
-                signature_fields["includeFullProjectDigest"] = True
-            if body.relation and body.relation.graphId is None:
-                signature_fields["relation"] = {"graphId"}
-            signature = hashlib.sha256(
-                body.model_dump_json(exclude=signature_fields).encode()
-            ).hexdigest()
-            archived = self.history.by_key(body.key)
-            if archived:
-                expected = signature
-                if (
-                    "packVersion" not in archived[1]["context"]
-                    and body.packVersion is None
-                    and body.relation is None
-                    and body.node is None
-                    and body.graph is None
-                ):
-                    # Preserve P0 idempotency with its original field order and default question.
-                    legacy = body.model_copy(
-                        update={
-                            "question": body.question
-                            or "请用两句话解释当前步骤中的 await。"
-                        }
-                    )
-                    expected = hashlib.sha256(
-                        legacy.model_dump_json(exclude={
-                            "packVersion", "relation", "disk", "testToken", "project", "node", "graph",
-                            "teachingStyle", "includeLessonContext", "references", "includeFullProjectDigest",
-                            "codeContext", "codeContextPath", "testSummary", "coachAction",
-                            "selfCheckQuestionRunId", "projectDigestVersion", "practiceState",
-                        }).encode()
-                    ).hexdigest()
-                if archived[0] != expected:
-                    raise HTTPException(409, "提交键已用于其他参数")
-                return archived[1]
-            if (
-                body.node is None
-                and body.graph is None
-                and body.relation is None
-                and body.packVersion is not None
-                and body.packVersion != course.manifest.version
-            ):
-                raise HTTPException(409, "课程版本已更新，请重新加载课程")
-            if body.node is None and body.graph is None and body.relation is None and body.step not in course.steps:
-                raise HTTPException(422, "课程步骤不存在")
-            if body.coachAction in ("transfer", "transfer_answer", "explain"):
-                if not self.has_page_pass(owner, course.manifest.id, course.manifest.version, body.step):
-                    raise HTTPException(422, "请先通过当前章节的页面测试，再进入迁移情境练习")
-                if body.coachAction in ("transfer_answer", "explain"):
-                    scope_for_transfer = canonical_course_scope(
-                        course.manifest.id, course.manifest.version, body.workspace
-                    )
-                    epoch_for_transfer = self.history.session_epoch(scope_for_transfer)
-                    transfer_key = (
-                        owner,
-                        course.manifest.id,
-                        course.manifest.version,
-                        body.step,
-                        epoch_for_transfer,
-                    )
-                    if transfer_key not in self.transfer_issued:
-                        raise HTTPException(422, "请先点击「换个情境试试」获取迁移题，再提交作答或查看解释")
-            relation = None
-            node_brief = None
-            node_context = None
-            graph_brief = None
-            graph_context = None
-            question = body.question or course.manifest.question
-            current = None
-            can_suggest = False
-            if body.disk is not None:
-                if body.packVersion is None:
-                    raise HTTPException(422, "本机练习需要课程版本")
-                assist = body.disk.tutorMode == "assist"
-                if assist and body.disk.dirty:
-                    raise HTTPException(409, "请先保存或处理编辑草稿，再请求修改建议")
-                with file_errors(), self.workspaces.target(body.workspace, write=assist) as path:
-                    current = read_checked(path)
-                same_version(current, body.disk.revision)
-                if body.selection and not body.disk.dirty and body.selection not in current.text:
-                    raise HTTPException(422, "选区与已保存文件不一致")
-                can_suggest = assist and suggested_edit(body.step, current.text, body.selection) is not None
-            if body.relation is not None:
-                if (
-                    body.selection or body.exercise
-                    or body.question is not None or body.version != 1
-                    or body.teachingStyle is not None or body.codeContext is not None
-                    or body.codeContextPath is not None or body.testSummary is not None
-                    or body.references or body.includeFullProjectDigest or body.practiceState is not None
-                ):
-                    raise HTTPException(422, "图谱关系解释仅接受指定关系参数")
-                relation = relation_for(self, body.relation)
-                question = "请解释这条有方向的知识关系。"
-            if body.graph is not None:
-                gview = graph_for(self, body.graph.packId)
-                titles = {n.id: n.title for n in gview.nodes}
-                selected_node = None
-                neighbors = []
-                if body.graph.nodeId is not None:
-                    selected_node = next((n for n in gview.nodes if n.id == body.graph.nodeId), None)
-                    if selected_node is None:
-                        raise HTTPException(404, "该知识点不存在")
-                    direct_edges = [
-                        e for e in gview.edges if e.source == selected_node.id or e.target == selected_node.id
-                    ]
-                    neighbors = [
-                        {
-                            "id": e.id,
-                            "source": titles.get(e.source, e.source),
-                            "label": RELATION_LABELS[e.kind],
-                            "target": titles.get(e.target, e.target),
-                            "reason": e.reason,
-                        }
-                        for e in direct_edges[:12]
-                    ]
-                graph_brief = {
-                    "packId": gview.packId,
-                    "packTitle": gview.title,
-                    **({"nodeId": selected_node.id, "nodeTitle": selected_node.title} if selected_node else {}),
-                }
-                graph_context = {
-                    "packId": gview.packId,
-                    "packTitle": gview.title,
-                    "packSummary": gview.summary[:240],
-                    **(
-                        {
-                            "node": {
-                                "id": selected_node.id,
-                                "title": selected_node.title,
-                                "type": selected_node.type,
-                                "summary": selected_node.summary,
-                            }
-                        }
-                        if selected_node
-                        else {}
-                    ),
-                    "neighbors": neighbors,
-                    **(
-                        {
-                            "nodesOverview": [
-                                {"id": n.id, "title": n.title, "type": n.type}
-                                for n in gview.nodes[:20]
-                            ]
-                        }
-                        if not selected_node
-                        else {}
-                    ),
-                }
-                question = body.question
+            step_spec = self._validate_start_request(body, course, bound=bound, checking=checking, is_node_check=is_node_check)
+            signature, existing_view = self._resolve_idempotency_and_step(body, owner, course)
+            if existing_view is not None:
+                return existing_view
             selected = preferences(self.history.db)
-            current_provider_key = provider_identity_key(
-                body.mode,
-                selected.provider if body.mode == "real" else None,
-                selected.baseUrl if body.mode == "real" else None,
-            )
-            loaded_digest = None
-            self_check_context = None
-            self_check_material_digest = None
-            question_text_for_run: str | None = None
-            if body.node is not None:
-                node_view, node_payload = resolve_node_study(self, body.node.packId, body.node.nodeId)
-                node_brief = {
-                    "packId": node_view.packId,
-                    "packTitle": node_view.packTitle,
-                    "nodeId": node_view.nodeId,
-                    "title": node_view.title,
-                    "type": node_view.type,
-                }
-                if is_node_check:
-                    saved_material = saved_node_material(node_view)
-                    if not is_self_check_material_sufficient(saved_material):
-                        raise HTTPException(422, "当前知识点缺少有效已保存教材，请先补充教材后再出题")
-                    self_check_material_digest = node_view.materialDigest
-                    node_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
-                    node_epoch = self.history.session_epoch(node_scope)
-                    self_check_context = self._resolve_self_check_context(
-                        body,
-                        node_brief,
-                        node_scope,
-                        node_epoch,
-                        self_check_material_digest,
-                        current_provider_key,
-                    )
-                    node_context = {
-                        **node_brief,
-                        "summary": node_view.summary,
-                        "markdown": _truncate_utf8(saved_material, 8 * 1024),
-                    }
-                    if body.coachAction == "node_check_answer":
-                        question = body.question.strip()
-                        question_text_for_run = question
-                    elif body.coachAction == "node_check_explain":
-                        question = "请基于当前知识点已保存教材讲解这道自检题。"
-                        question_text_for_run = None
-                    else:
-                        question = "请基于当前知识点已保存教材出一道自检题。"
-                        question_text_for_run = None
-                else:
-                    node_context = {
-                        **node_brief,
-                        "summary": node_view.summary,
-                        "markdown": _truncate_utf8(node_view.markdown, 8 * 1024),
-                    }
-                    question = body.question or f"请用通俗语言解释「{node_view.title}」的核心要点。"
-                    if node_view.digest is not None and node_payload is not None:
-                        loaded_digest = (node_view.digest, node_payload)
-            if body.node is None and body.graph is None and not checking and relation is None:
-                loaded_digest = load_project_digest(self.history.db, course.manifest.id)
-            # Omitted by older clients; explicit null means the user saw no project.
-            if "projectDigestVersion" in body.model_fields_set and body.projectDigestVersion != (
-                loaded_digest[0].fetchedAt if loaded_digest else None
-            ):
-                raise HTTPException(409, "项目缓存已变更，请刷新后重新核对附带内容")
-            referenced_context = None if is_node_check else self._resolve_references(body, course, loaded_digest)
+            ctx = self._load_start_contexts(body, course, selected, checking=checking, is_node_check=is_node_check)
             if self.active:
                 raise HTTPException(409, "当前已有执行中的提问")
-            project_context = (
-                build_project_context(*loaded_digest, include_full=body.includeFullProjectDigest)
-                if (loaded_digest and not is_node_check) else None
-            )
-            check_ticket = None
+            check_ticket, current = None, ctx["current"]
             if checking:
                 with file_errors():
                     check_ticket, current = self.checks.confirm(body.testToken, body.workspace, body.step, owner)
             else:
                 await self.ensure_worker()
             self.prune_finished()
-            if relation is not None:
-                canonical_scope = canonical_graph_scope(relation.graphId or BUILTIN_GRAPH)
-            elif graph_brief is not None:
-                canonical_scope = canonical_graph_scope(graph_brief["packId"])
-            elif node_brief is not None:
-                canonical_scope = canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
-            else:
-                canonical_scope = canonical_course_scope(
-                    course.manifest.id, course.manifest.version, body.workspace
-                )
+            relation, graph_brief, node_brief = ctx["relation"], ctx["graph_brief"], ctx["node_brief"]
+            canonical_scope = (
+                canonical_graph_scope(relation.graphId or BUILTIN_GRAPH) if relation is not None
+                else canonical_graph_scope(graph_brief["packId"]) if graph_brief is not None
+                else canonical_node_scope(node_brief["packId"], node_brief["nodeId"]) if node_brief is not None
+                else canonical_course_scope(course.manifest.id, course.manifest.version, body.workspace)
+            )
             session_epoch = None if checking else self.history.session_epoch(canonical_scope)
-            step_index = None
-            step_title = None
+            step_index, step_title = None, None
             if body.node is None and body.graph is None and relation is None and not checking:
                 lesson_ids = [lesson.id for lesson in course.lessons]
-                if body.step in lesson_ids:
-                    step_index = lesson_ids.index(body.step) + 1
+                step_index = lesson_ids.index(body.step) + 1 if body.step in lesson_ids else None
                 step_title = course.steps[body.step].title
             run = Run(
-                body,
-                owner,
-                course,
-                relation,
-                node_brief,
-                graph_brief,
-                canonical_scope=canonical_scope,
-                session_epoch=session_epoch,
-                question_text=(
-                    None
-                    if checking
-                    else question_text_for_run
-                    if is_node_check
-                    else question
-                ),
+                body, owner, course, relation, node_brief, graph_brief,
+                canonical_scope=canonical_scope, session_epoch=session_epoch,
+                question_text=(None if checking else ctx["question_text_for_run"] if is_node_check else ctx["question"]),
                 step_title=step_title,
             )
-            if is_node_check and self_check_material_digest is not None:
+            if is_node_check and ctx["self_check_material_digest"] is not None:
                 run.self_check = {
                     "action": SELF_CHECK_ACTION_MAP[body.coachAction],
-                    "questionRunId": (
-                        run.id if body.coachAction == "node_check_ask" else body.selfCheckQuestionRunId
-                    ),
-                    "materialDigest": self_check_material_digest,
+                    "questionRunId": run.id if body.coachAction == "node_check_ask" else body.selfCheckQuestionRunId,
+                    "materialDigest": ctx["self_check_material_digest"],
                     "status": "ready",
-                    "providerKey": current_provider_key,
+                    "providerKey": ctx["current_provider_key"],
                 }
-            if loaded_digest and not is_node_check:
-                digest_view = loaded_digest[0]
+            if ctx["loaded_digest"] and not is_node_check:
+                digest_view = ctx["loaded_digest"][0]
                 run.context["projectDigest"] = {
-                    "sourceType": digest_view.sourceType,
-                    "sourceRef": digest_view.sourceRef,
-                    "fileCount": len(digest_view.files),
-                    "totalBytes": digest_view.totalBytes,
+                    "sourceType": digest_view.sourceType, "sourceRef": digest_view.sourceRef,
+                    "fileCount": len(digest_view.files), "totalBytes": digest_view.totalBytes,
                 }
             model_id = selected.modelId if body.mode == "real" else None
             provider_config = provider_config_for(selected) if body.mode == "real" else None
-            guided = (
-                body.teachingStyle == "guided"
-                if body.teachingStyle is not None
-                else selected.skillEnabled
-            )
+            guided = body.teachingStyle == "guided" if body.teachingStyle is not None else selected.skillEnabled
             effective_style = "guided" if guided else "direct"
             skill_version = (
-                SKILL["version"]
-                if selected.skillEnabled and guided and not relation and not checking and not is_node_check
+                SKILL["version"] if selected.skillEnabled and guided and not relation and not checking and not is_node_check
                 else None
             )
             if model_id or skill_version:
-                run.execution = {"provider": selected.provider if model_id else None,
-                                 "requestedModel": model_id, "model": None, "skillVersion": skill_version}
+                run.execution = {
+                    "provider": selected.provider if model_id else None,
+                    "requestedModel": model_id, "model": None, "skillVersion": skill_version,
+                }
             if current:
                 run.file_identity = current.file_identity
             if check_ticket:
@@ -1744,132 +1163,25 @@ class Manager:
                 result = previous.get("checkResult") if previous and previous["status"] == "completed" else None
                 if result and result["revision"] == body.disk.revision:
                     run.context["disk"]["lastCheck"] = {key: result[key] for key in ("checkId", "checkerVersion", "passed")}
-            auto_code = (
-                body.codeContext.strip()
-                if body.codeContext and not body.selection.strip() and not relation and body.node is None and body.graph is None
-                else None
-            )
-            auto_code_path = body.codeContextPath if auto_code else None
-            test_summary = (
-                body.testSummary.strip()
-                if body.testSummary and body.testSummary.strip() and not relation and body.node is None and body.graph is None
-                else None
-            )
-            lesson_context = None
-            if body.node is None and body.graph is None and relation is None and not checking and body.includeLessonContext:
-                current_lesson = next((item for item in course.lessons if item.id == body.step), None)
-                if current_lesson and current_lesson.markdown.strip():
-                    cropped_md, was_truncated = _crop_markdown(current_lesson.markdown, MAX_LESSON_CONTEXT_CHARS)
-                    lesson_context = {
-                        "stepId": current_lesson.id,
-                        "title": current_lesson.title,
-                        "markdown": cropped_md,
-                        "truncated": was_truncated,
-                    }
-            is_course_run = body.node is None and body.graph is None and relation is None and not checking
-            exercise_context = None
-            if is_course_run and step_spec and step_spec.exercise:
-                ex = step_spec.exercise
-                if ex.kind == "python_code":
-                    exercise_context = {
-                        "kind": "python_code",
-                        "prompt": ex.prompt,
-                        **({"rationale": ex.rationale} if ex.rationale else {}),
-                        **({"transferPrompt": ex.transferPrompt} if ex.transferPrompt else {}),
-                        **({"transferPoints": ex.transferPoints} if ex.transferPoints else {}),
-                    }
-                else:
-                    exercise_context = {
-                        "kind": "short_answer",
-                        "prompt": ex.prompt,
-                        **({"rationale": ex.rationale} if ex.rationale else {}),
-                        **({"answer": ex.answer} if body.coachAction == "self_test_review" and ex.answer else {}),
-                        **({"transferPrompt": ex.transferPrompt} if ex.transferPrompt else {}),
-                        **({"transferPoints": ex.transferPoints} if ex.transferPoints else {}),
-                    }
-            learner_pack_id = (
-                body.node.packId
-                if body.node is not None
-                else body.graph.packId
-                if body.graph is not None
-                else course.manifest.knowledgePack
-                if is_course_run
-                else None
-            )
-            learner_context = (
-                None
-                if (relation is not None or checking or is_node_check)
-                else self._build_learner_context(
-                    body,
-                    course,
-                    is_course=is_course_run,
-                    pack_id=learner_pack_id,
-                )
-            )
-            (
-                referenced_context,
-                learner_context,
-                auto_code,
-                test_summary,
-                exercise_context,
-                lesson_context,
-                node_context,
-                graph_context,
-                project_context,
-            ) = _apply_dynamic_context_budget(
-                referenced_context=referenced_context,
-                learner_context=learner_context,
-                code_context=auto_code,
-                test_summary=test_summary,
-                exercise_context=exercise_context,
-                lesson_context=lesson_context,
-                node_context=node_context,
-                graph_context=graph_context,
-                project_context=project_context,
-            )
-            auto_code_path = auto_code_path if auto_code else None
-            dispatch_fields = dict(
-                mode=body.mode,
-                context={key: value for key, value in run.context.items() if key != "projectDigest"},
-                question=question,
-                exercise=body.exercise,
-                **({"sessionScope": canonical_scope, "sessionEpoch": session_epoch} if session_epoch is not None and not is_node_check else {}),
-                **({"teachingStyle": effective_style} if not relation and not checking and not is_node_check else {}),
-                **({"expressionStyle": selected.expressionStyle} if not checking and not is_node_check else {}),
-                **({"stepIndex": step_index} if step_index is not None else {}),
-                **({"referencedContext": referenced_context} if referenced_context else {}),
-                **({"learnerContext": learner_context} if learner_context else {}),
-                **({"codeContext": auto_code} if auto_code else {}),
-                **({"codeContextPath": auto_code_path} if auto_code_path else {}),
-                **({"coachAction": body.coachAction} if body.coachAction else {}),
-                **({"selfCheckContext": self_check_context} if self_check_context else {}),
-                **({"testSummary": test_summary} if test_summary else {}),
-                **({"exerciseContext": exercise_context} if exercise_context else {}),
-                **({"modelId": model_id, "providerConfig": provider_config} if model_id else {}),
-                **({"skillVersion": skill_version} if skill_version else {}),
-                **({"guidance": course.steps[body.step].feedback} if (body.node is None and body.graph is None and relation is None and not course.built_in) else {}),
-                **({"canSuggest": can_suggest} if current else {}),
-                **({"exerciseFeedback": course.steps[body.step].feedback} if body.exercise else {}),
-                **({"projectContext": project_context} if project_context else {}),
-                **({"lessonContext": lesson_context} if lesson_context else {}),
-                **({"nodeContext": node_context} if node_context else {}),
-                **({"graphContext": graph_context} if graph_context else {}),
-                **({"readOnlyCourse": True} if (body.node is not None or body.graph is not None or relation is not None or not course.built_in) else {}),
+            ctx["current"] = current
+            dispatch_fields = self._build_dispatch_payload(
+                body, course, step_spec, selected, run, ctx,
+                checking=checking, is_node_check=is_node_check, canonical_scope=canonical_scope,
+                session_epoch=session_epoch, step_index=step_index, model_id=model_id,
+                provider_config=provider_config, effective_style=effective_style, skill_version=skill_version,
             )
             if not check_ticket:
-                frame_bytes = len(
-                    json.dumps(
-                        {"v": 1, "type": "start", "runId": run.id, "requestId": "0" * 32, **dispatch_fields},
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                )
+                frame_bytes = len(json.dumps(
+                    {"v": 1, "type": "start", "runId": run.id, "requestId": "0" * 32, **dispatch_fields},
+                    ensure_ascii=False,
+                ).encode("utf-8"))
                 if frame_bytes >= 240 * 1024:
                     raise HTTPException(422, "项目上下文体积超出传输上限，请排除部分文件后重新读取")
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
                 raise HTTPException(503, "无法保存任务，请检查应用数据目录")
-            self.keys[key] = run.id
+            self.keys[(owner, body.key)] = run.id
             self.runs[run.id] = run
             self.active = run.id
             if check_ticket:
@@ -1919,12 +1231,6 @@ async def cancel(run_id: str, request: Request):
             manager.cancel_grace, lambda: asyncio.create_task(manager.stop_slow(run.id))
         )
     return {"status": run.status}
-
-
-class ApprovalRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    callId: uuid.UUID
-    allow: bool
 
 
 @router.post("/{run_id}/approval")

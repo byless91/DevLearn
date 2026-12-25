@@ -30,11 +30,11 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 | 你想做什么 | DevLearn 提供的能力 |
 |---|---|
 | **理清知识脉络** | 在宽屏交互式图谱中切换或自建学习专区、拖拽整理布局、打个人标签；点开任意知识点，在顶部「教材 / 我的笔记」直达视图读微课、记私密笔记、查看关联章节进度，并手动标记「已学」点亮图谱徽章。 |
-| **动手学、不只看** | 内置 `Mini Agent`（5 步 Python 编程实战）与 `Vibe Coding 实战入门`，也支持任意自编阅读课与 Python 代码题；代码题可直接在页面编辑运行，失败时逐级引导排查，通过后可点「换个情境试试」做迁移追问。 |
+| **动手学、不只看** | 内置 `Mini Agent`（5 步 Python 编程实战，支持页面编辑器运行测试、分级排错与「换个情境试试」迁移追问）与 `Vibe Coding 实战入门`；自编课与导入课统一采用通用轻量 Markdown 题卡（支持代码块卡片、等宽输入、可选参考答案、导师静态点评与无阻拦跳过），旧版含 Python 题的专区包导入自动平滑降级阅读。 |
 | **检验真懂还是假懂** | 在知识点页点「让导师考考我」，AI 仅基于当前已保存教材出一道隔离自检题（不读私人笔记、不强行打分或改「已学」状态），帮你发现理解盲区。 |
 | **结合真实项目读码** | 在章节或知识点页展开「项目读码」，按「选源 → 预览清单按需勾选 → 确认使用」安全读取公开 GitHub 仓库、本机只读目录或静态 HTTPS 参考文档，再一键引用交给导师对照讲解。 |
 | **拥有懂进度的 AI 导师** | 按课程 / 知识点 / 图谱分别保持连续对话，长对话自动按学习要点压缩；支持正文或代码划选引用、`@` 点读资料、导师回复划词存摘记；可在「导师设置」自由组合「分级引导 / 直接讲解」与「通俗易懂 / 只看重点 / 深入原理」三档表达偏好。 |
-| **把笔记做成可分享课程** | 支持在网页端直接把 Markdown 教程一键拆章建稿、用 AI 辅助建图/补目标/编题/起草微课并导出 `.devlearn-zone.zip`；也支持用独立 **`devlearn-creator` Skill** 在外部 AI Agent 中零依赖白箱出包。 |
+| **把笔记做成可分享课程** | 支持在网页端直接把 Markdown 教程一键拆章建稿、用 AI 辅助建图 / 补目标与关联 / 起草微课、粘贴轻量 Markdown 题卡并导出 `.devlearn-zone.zip`；也支持用独立 **`devlearn-creator` Skill** 在外部 AI Agent 中零依赖白箱出包。 |
 
 ---
 
@@ -71,7 +71,7 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 
 ### 第 3 步：练习、自检、记笔记
 
-- **代码练习与纠偏**：在 `Mini Agent` 或自编 Python 题中直接编辑并运行测试；卡住时点「问导师排查」获得不直接剧透的分级提示，全部通过后点「换个情境试试」检验自己是否真的理解。
+- **动手练习与轻量化自测**：在内置 `Mini Agent` 中直接编辑并运行 5 步 Python 检查，失败时点「问导师排查」获得不直接剧透的分级提示，全部通过后点「换个情境试试」做迁移追问；在阅读课与自编课中，通过轻量 Markdown 题卡作答（支持代码等宽输入与 Tab 缩进），完成后可点「请导师点评」或随时跳过继续学习。
 - **知识点微课与私人笔记分离**：在知识点页顶部切换「教材」与「我的笔记」——「教材」用于沉淀可复用、可分享的讲解，「我的笔记」存放你的私人想法和导师划词摘记，**默认既不发给 AI 提问，也不会随专区包导出**。
 - **章节进度可逆**：章末可随时「标记完成」或「取消完成」（不会丢失代码、笔记与对话）；图谱中会区分「已接触」（完成过关联章节）与「已学」（你在知识点页手动确认掌握）。
 
@@ -85,9 +85,9 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 
 1. 打开「课程与内容 → **创建内容 ▾**」（顶栏可随时展开「创作指南」查看简明步骤）：
    - **从 Markdown 创建**：粘贴或选择本地 `.md` 文件，离线按 `##` 拆章并预览调整，一键建稿；
-   - **新建阅读课**：从空白草稿开始，逐章编写正文与简答 / Python 代码自测题；
+   - **新建阅读课**：从空白草稿开始，逐章编写正文与可选轻量 Markdown 自测题卡（支持代码块、填空、简答、选择或留空参考答案的开放思考题，并支持即时预览）；
    - **新建学习专区**：创建新专区后可直接从图谱详情区一步进入建课。
-2. **按需启用 AI 创作辅助（需配置真实模型）**：图谱编辑器「AI 提取节点与关系」、编课页「AI 补目标与关联」与 AI 编题/双向试跑修复、知识点页「AI 起草微课」——均只读取你显式选中的材料，**绝不读取私人笔记**，经人工确认才生效。
+2. **按需启用 AI 创作辅助（需配置真实模型）**：图谱编辑器「AI 提取节点与关系」、编课页「AI 补目标与关联」、知识点页「AI 起草微课」以及右上角自由问答「问 Agent」（回答可一键复制粘贴进题卡）——均只读取你显式选中的材料，**绝不读取私人笔记**，经人工确认才生效。
 3. **试学、发布与分享**：用章节目录「完善建议」查漏补缺 → 点「试学本章」验收 → 点「发布到本机」→ 在发布成功条直接一步点「导出专区包」下载 `.devlearn-zone.zip`（微课正文需手动勾选才会导出）。后续改稿直接从「编课草稿」原地更新发布，保留已有进度。
 
 ### 路径二：在外部 AI Agent 中独立出包（`devlearn-creator` Skill）
@@ -98,15 +98,13 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 2. **低黑箱白箱出包**：让外部 Agent 按 Skill 内置的契约参考（`references/`）与纯标准库脚本 `scripts/devlearn_pack.py` 走四阶段流程（定纲 → 1 章样章确认 → 确定性校验/题测 → 打包），产出的 `.devlearn-zone.zip` 可直接拖进 DevLearn「课程与内容 → 创建内容 ▾ → 导入已有内容 → 专区包」预览导入（同样支持粘贴公开 GitHub 仓库 URL 导入）。
 
 <details>
-<summary>查看 devlearn_pack.py 提供的 5 个零依赖白箱命令</summary>
+<summary>查看 devlearn_pack.py 提供的 4 个零依赖白箱命令</summary>
 
 ```bash
-python scripts/devlearn_pack.py init ./my-zone --with-python              # 生成含 Python 题与微课的合法起步骨架
-python scripts/devlearn_pack.py validate ./my-zone --json                 # 一次性列出全部结构、枚举、引用与体积错误
-python scripts/devlearn_pack.py test-exercises ./my-zone --json           # 默认只读静态 AST 预检（不执行代码）
-python scripts/devlearn_pack.py test-exercises ./my-zone --run-code --json # 授权后以 python -I -S -B 双向验题
-python scripts/devlearn_pack.py check-upgrade ./v1.zip ./my-zone --json   # 升级前核查 ID 稳定与删节点 409 风险
-python scripts/devlearn_pack.py build ./my-zone ./my-zone-v1.0.0.devlearn-zone.zip --json
+python -I -S scripts/devlearn_pack.py init ./my-zone                           # 生成含轻量 Markdown 题卡与微课的合法起步骨架
+python -I -S scripts/devlearn_pack.py validate ./my-zone --json                # 一次性列出全部结构、枚举、引用与体积错误
+python -I -S scripts/devlearn_pack.py check-upgrade ./v1.zip ./my-zone --json  # 升级前核查 ID 稳定与删节点 409 风险
+python -I -S scripts/devlearn_pack.py build ./my-zone ./my-zone-v1.0.0.devlearn-zone.zip --json
 ```
 
 </details>
@@ -174,7 +172,7 @@ $env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
 
 - **仅限本机单人访问**：服务独占绑定 `127.0.0.1:8765`，启用一次性配对码（`#pair=` 加载即擦除）、`HttpOnly; SameSite=Strict` Cookie、`X-CSRF-Token` 与 `Host`/`Origin` 白名单，**切勿暴露到局域网或公网**。
 - **密钥零入库与防 SSRF**：独立 DPAPI 凭据存储（同 Windows 账户程序仍须信任）；自定义模型端点与参考文档直读仅允许公网 `https://`（拦截私网与云元数据地址）或本机回环。
-- **代码自测执行边界**：内置与自编 Python 检查在临时目录经 Windows Job Object（5 s 超时、4 KiB 输出上限）与隔离解释器（`-I -S -B`）运行，**并非操作系统级沙箱**，仍以当前 Windows 用户权限执行；运行他人分享的自编 Python 题前请展开核对测试脚本。
+- **代码自测执行边界**：仅内置 `Mini Agent` 课程在临时目录经 Windows Job Object（5 s 超时、4 KiB 输出上限）与隔离解释器（`-I -S -B`）运行受控 Python 检查，**并非操作系统级沙箱**，仍以当前 Windows 用户权限执行；所有自编与导入课程统一采用静态轻量 Markdown 题卡，服务端绝不执行外部自定义 Python 测试脚本。
 
 ---
 
@@ -199,6 +197,9 @@ pnpm.cmd dev
 
 ```powershell
 Remove-Item Env:DEVLEARN_TEST_REAL, Env:DEVLEARN_EVAL_LIVE -ErrorAction SilentlyContinue
+.\backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+pnpm.cmd run lint
+.\backend\.venv\Scripts\python.exe scripts/check_structure.py
 pnpm.cmd build
 .\backend\.venv\Scripts\python.exe scripts/export_api.py
 pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
@@ -242,6 +243,7 @@ node test/author_browser.mjs frontend/dist --p37-a
 node test/author_browser.mjs frontend/dist --p37-b
 node test/author_browser.mjs frontend/dist --p37-c
 node test/author_browser.mjs frontend/dist --p38
+node test/author_browser.mjs frontend/dist --p40
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --p21-c --desktop
 node test/author_browser.mjs frontend/dist --p21-d
@@ -258,5 +260,5 @@ node test/course_browser.mjs frontend/dist
 
 - **课程制作与外部创课**：[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md) · [创课样章](docs/CONTENT_AUTHORING.md) · [外部 Agent 创课 Skill（devlearn-creator）](skills/devlearn-creator/SKILL.md)
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P39）](docs/PHASE_INDEX.md) · 最近阶段：[P37](docs/P37_TASKS.md) · [P38](docs/P38_TASKS.md) · [P39 与 v1.3.0 发布记录](docs/P39_TASKS.md)
+- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P40）](docs/PHASE_INDEX.md) · 最近阶段：[P38](docs/P38_TASKS.md) · [P39 与 v1.3.0 发布记录](docs/P39_TASKS.md) · [P40 工程护栏、轻量化编题与引擎解耦](docs/P40_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

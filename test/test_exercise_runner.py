@@ -273,13 +273,12 @@ from pathlib import Path
 assert all(name not in os.environ for name in {names!r})
 assert Path.cwd() == Path(os.environ["TEMP"]) == Path(os.environ["TMP"])
 assert not list(Path.cwd().iterdir())
-def solution():
-    return 1
+def build_messages(question, reply):
+    return [{{"role": "user", "content": question}}, {{"role": "assistant", "content": reply}}]
 """
-    tests = b"assert solution() == 1"
 
     def run(source=code):
-        return asyncio.run(exercise_runner.execute_custom_check(source.encode(), tests))
+        return asyncio.run(exercise_runner.execute_page_check("messages", source.encode()))
 
     assert run().passed
     with pytest.raises(exercise_runner.CheckFailure, match="check_output_limit"):

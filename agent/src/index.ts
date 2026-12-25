@@ -32,12 +32,9 @@ export interface LessonContext {
 }
 
 export interface ExerciseContext {
-  kind: "short_answer" | "python_code";
+  kind: "short_answer";
   prompt: string;
-  rationale?: string;
   answer?: string;
-  transferPrompt?: string;
-  transferPoints?: string;
 }
 
 export interface NodeContext {
@@ -182,27 +179,6 @@ export interface Start {
   readOnlyCourse?: boolean;
 }
 
-export type AuthorReviewPrompt = {
-  kind: "draft" | "review" | "add_tests" | "fix_code";
-  exerciseKind?: "short_answer" | "python_code";
-  title: string;
-  objective: string;
-  material: string;
-  knowledge: string[];
-  original?: {
-    kind?: "short_answer" | "python_code";
-    prompt: string;
-    answer: string;
-    rationale: string;
-    starterCode?: string;
-    testCode?: string;
-    transferPrompt?: string;
-    transferPoints?: string;
-  } | null;
-  intent: string;
-  testError?: string;
-};
-
 export type AuthorGraphExtractPrompt = {
   kind: "graph_extract";
   zoneTitle: string;
@@ -236,38 +212,9 @@ export type AuthorNodeMaterialPrompt = {
 
 export type AuthorPrompt =
   | { kind: "chat"; question: string; history: { question: string; answer: string }[] }
-  | AuthorReviewPrompt
   | AuthorGraphExtractPrompt
   | AuthorChapterAssistPrompt
   | AuthorNodeMaterialPrompt;
-
-function simulateReview(prompt: AuthorReviewPrompt) {
-  const lines = prompt.material.split(/\r?\n/).filter((line) => line.trim());
-  if (!prompt.objective.trim() || !lines.length) {
-    return {
-      kind: "insufficient",
-      feedback:
-        "当前为离线演示模式，且本章缺少可观察的学习目标或正文材料。请先补齐后再试，或点击「导师设置」配置 OpenAI / DeepSeek / Ollama 等真实模型。",
-      quote: null,
-      exercise: null,
-    };
-  }
-  const actionHint =
-    prompt.kind === "add_tests"
-      ? "不自动补写 Python 边界测试脚本"
-      : prompt.kind === "fix_code"
-        ? "不自动根据试跑报错修复代码题"
-        : prompt.exerciseKind === "python_code"
-          ? "不自动生成或改写 Python 代码题"
-          : "不自动生成或改写题目";
-  return {
-    kind: "insufficient",
-    feedback:
-      `当前为离线演示模式，${actionHint}（避免示例假题写入课程）。请点击「导师设置」配置 OpenAI / DeepSeek / Ollama 或自定义端点并切换至真实模型。`,
-    quote: null,
-    exercise: null,
-  };
-}
 
 async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: Publish) {
   if (prompt.kind === "chat") {
@@ -298,9 +245,6 @@ async function simulateAuthor(prompt: AuthorPrompt, signal: AbortSignal, emit: P
     const { simulateNodeMaterial } = await import("./session.js");
     await delay(120, undefined, { signal });
     await emit("delta", { text: JSON.stringify(simulateNodeMaterial(prompt)) });
-  } else {
-    await delay(150, undefined, { signal });
-    await emit("delta", { text: JSON.stringify(simulateReview(prompt)) });
   }
 }
 export type Publish = (

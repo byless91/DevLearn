@@ -1,6 +1,6 @@
 # P40 工程护栏、编题体系彻底减负与引擎基础解耦
 
-**已批准实施** · 2026-12-25 · 起始提交 `029f6a8` · 前置阶段 [P39 已签核](P39_TASKS.md) · 兼容基线为已发布的 `v1.3.0` 与当前源码版。
+**已复验待用户签核** · 2026-12-25 · 起始提交 `029f6a8` · 前置阶段 [P39 已签核](P39_TASKS.md) · 兼容基线为已发布的 `v1.3.0` 与当前源码版。
 
 > 本阶段是 DevLearn 终期攻坚路线（**P40 护栏与大瘦身 → P41 个人知识库 Wiki/卡片/图谱/RAG → P42 鲁棒性/Eval 门禁/本地 Trace/只读 MCP → P43 收尾与 v2.0.0**）的首步。核心目标：**先立止胀护栏，再彻底砍掉自编课重型编题与试跑链路（统一为通用轻量 Markdown 题卡并平滑兼容旧包），顺势完成 Agent/后端引擎基础解耦与历史残留清理**，在进入 P41 个人知识库闭环前让代码库显著净瘦身并把结构基线锁定在新低点。
 
@@ -175,3 +175,60 @@
 
 - **2026-12-25** · 完成全仓编题链路、引擎结构、热点指标与存量 lint 调研，形成 P40 方案书（状态：**`方案待批准`**），同步登记至 [AGENTS.md](../AGENTS.md) 与 [阶段档案总索引](PHASE_INDEX.md)，同时将终期攻坚路线与 P41–P43 初步说明写入 [ROADMAP_P40_P43.md](ROADMAP_P40_P43.md)。
 - **2026-12-25** · 用户明确批准 P40 方案（含开发期 `ruff` / `eslint` 依赖与 6 个独立职责新增文件），状态更新为 **`已批准实施`**，按 P40-A → P40-B/C → P40-D 依次推进实施并由主会话独立复验。
+- **2026-12-25** · 完成 P40-A（`50cccb1`）及 P40-B/C/D 全部实施、视觉截图复核与全量离线独立复验，状态更新为 **`已复验待用户签核`**。
+
+---
+
+## 7. 交付摘要与独立复验报告（2026-12-25）
+
+### 7.1 交付概况与结构瘦身实测（A1 / C1）
+
+前端视觉与交互改动前已按规范通读本环境安装的 `frontend-design` 技能（脱敏路径：`~/.gemini/config/skills/frontend-design/SKILL.md`），遵循 [D-06](DECISIONS.md) 暖纸白体系并完成桌面 1440 px / 1280 px 与原生 125% 缩放截图核对。
+
+- **净瘦身效果**：自 `2a99723` 起，生产源码与 Skill 目录（`backend/app`、`agent/src`、`frontend/src`、`skills/devlearn-creator`）共删减 `5,685` 行、新增 `1,790` 行，连同 3 个拆分新文件（`agent/src/session-runtime.ts` 426 行、`backend/app/context.py` 564 行、`content/project-packs/mini-agent/coaching.json` 143 行）合计实现净瘦身约 **2,762 行**；全仓总变更（含删除归档目录 `design-preview/` 与 `docs/p8-visual/`、同步测试与 CI）净减少超 4,700 行。
+- **热点基线已下调锁定**（[tooling/structure_baseline.json](../tooling/structure_baseline.json)）：
+
+| 热点文件 | P40 前行数 / 最长函数 | P40 后锁定值（行数 / 最长函数） | 净变化 |
+|---|---:|---:|---:|
+| `agent/src/session.ts` | 1,856 / 129 | **1,243 / 95** | -613 行 / -34 行 |
+| `backend/app/runs.py` | 1,966 / 573 | **1,272 / 106** | -694 行 / -467 行 |
+| `backend/app/author.py` | 1,072 / 140 | **828 / 124** | -244 行 / -16 行 |
+| `frontend/src/Author.tsx` | 1,946 / 1,686（43 `useState`） | **1,104 / 1,072（37 `useState`）** | -842 行 / -6 `useState` |
+| `frontend/src/LessonPane.tsx` | 1,448 / 1,173 | **1,246 / 972** | -202 行 / -201 行 |
+| `skills/devlearn-creator/scripts/devlearn_pack.py` | 2,326 | **1,821** | -505 行 |
+
+- **关键 TypeScript 调用链与类型收敛**：
+  - Worker 运行时：`agent/src/index.ts` → `agent/src/session.ts`（显式 re-export 原有 28 项公开符号，懒加载 `content/project-packs/mini-agent/coaching.json`）→ `agent/src/session-runtime.ts`（`withManagedSession` / `observeRun` / `createProviderRuntime`）；`ExerciseContext` 收窄为 `{ kind: "short_answer"; prompt: string; answer?: string }`，`AuthorPrompt` 移除 `AuthorReviewPrompt`。
+  - 前端请求层：`frontend/src/api.ts` 统一 `withTimeout` / `parseJsonBody` / `throwApiFailure` 供 `api` / `apiBlob` / `apiUploadBinary` 复用，全仓显式 `any` 归零。
+  - 前端编题与题卡：`Author.tsx` 复用 `LessonReading.tsx` 导出的 `SelfTest`（`Question = components["schemas"]["SelfTest"]`）实现编辑/预览双态轻量 Markdown 题卡；`AuthorAssistant.tsx` 仅移除 `ReviewRequest` / `ReviewInput`，完整保留被 `ChapterAiAssist`、`GraphAiAssist`、`NodeMaterialAiAssist` 复用的全部共享导出；`LessonPane.tsx` 与 `Workspace.tsx` 将页面可运行练习收窄为 `Boolean(course?.builtIn)`，移除 `PythonTrustPanel`、`usePythonInspection`、`trustedTests` 与 `renderCustomPythonExercise`。
+
+### 7.2 独立离线验证清单（A1 / B1–B4 / C1 / D1）
+
+全部自动化验证在 **100% 离线环境**下执行（清除 `DEVLEARN_TEST_REAL` 与 `DEVLEARN_EVAL_LIVE`，未触发任何外网真实模型调用，未触碰 `127.0.0.1:8765` 日常实例）：
+
+| 验收项 | 实际执行命令 | 结果 |
+|---|---|---|
+| 静态检查与结构护栏（A1 正向） | `ruff check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py`；`pnpm.cmd run lint`；`python scripts/check_structure.py` | 全部 0 错误通过（57 源文件、27 热点均在锁定基线内） |
+| 静态检查与结构护栏（A1 负向） | 依次临时注入：`runs.py` +1 行、`security.py` 未使用 `import math`、`api.ts` 显式 `any`，验证阻断后还原复跑 | 3/3 明确报错阻断（`lines 1274 exceeds baseline 1272`、`F401`、`no-explicit-any`），还原后全部恢复 exit 0 |
+| 构建与 OpenAPI 契约（B1 / D1） | `pnpm.cmd build`；`python scripts/export_api.py`；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | 0 错误、0 漂移；`/api/exercises/inspect` 及 `/prepare-review`、`/adopt`、`/test-python` 已从 OpenAPI 移除 |
+| 离线教学质量评测（D1） | `node test/eval/run_eval.mjs` | **16/16 PASS**（含新增 `lightweight-code-card-static-review` 静态点评诚实边界用例） |
+| Node 全量单元测试（C1 / D1） | `node --experimental-strip-types --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | **68/68 PASS** |
+| 后端全量离线 `pytest`（B1–B3 / D1） | `python -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q` | **157 passed, 2 skipped**（2 项真实外网模型用例按离线约束跳过；含开放题卡发布/点评、旧 `python_code` 草稿与已安装快照及 v1.3.0 ZIP 平滑降级、Skill 双向契约对齐测试） |
+| 零依赖外部 Skill 隔离冒烟（B4） | 复制 `skills/devlearn-creator/` 至仓库外临时目录，清空 `PYTHONPATH`，以 `python -I -S` 依次执行 `init → validate --json → build --json → validate <zip> --json → check-upgrade <zip> <dir> --json` | 全流程 `ok: true` 通过 |
+| 严格串行 Edge 浏览器回归（B2 / B3 / D1） | 严格串行依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p40`、`--p38`、`--p37-c`、`--p37-a`、`--p34-a`、`--p34-b`、`--p22` 及 `node test/course_browser.mjs frontend/dist` | **8/8 套件全通过**；期间通过 `--p40` 实机复核并顺手修复了 4 处细节（`<label>` 内嵌按钮的 a11y 关联、`.workbench-chapter .lesson-guide pre` 优先级覆盖、`Tab` 缩进光标同步竞态、必填徽章排版对齐） |
+| 视觉截图复核（D-06 / 125% 缩放） | 人工逐张核验本机 `test-results/p40-visual/` 下 6 张截图（`p40-author-card-1440.png`、`p40-author-preview-1440.png`、`p40-learner-open-card-1440.png`、`p40-learner-open-card-1280.png`、`p40-legacy-downgrade-1440.png`、`p40-learner-125pct.png`） | 暖纸白卡片与 `#f1efe9` 代码块卡片层次清晰、中文排版与焦点正常、1280/1440 px 与 125% 缩放均零横向溢出 |
+| 全仓 Markdown 断链 & 暂存隐私扫描（D1） | 全仓 Markdown 相对路径扫描 + 提交前暂存 diff 隐私扫描 | `MD_LINKS_CHECKED=1013 BROKEN=0`；`STAGED_PRIVACY_HITS=0` |
+
+### 7.3 未验证项与风险说明
+
+- **未验证项（按本机约定跳过）**：
+  - `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（保护用户日常运行的 `127.0.0.1:8765` 实例）；
+  - 真实外网模型调用（`DEVLEARN_TEST_REAL` / `DEVLEARN_EVAL_LIVE` 严格禁用；真实协议链路已由本机 `127.0.0.1` OpenAI 兼容桩验证）；
+  - 移动端专项视觉与实机交互（按 2026-12-13 用户决定延期至全项目桌面端收敛后统一评估）。
+- **残留风险提示**：
+  - 历史旧课程包中的 `testCode` 与 `transferPrompt` / `transferPoints` 在只读降级时会被优雅忽略，不再执行自编 Python 测试脚本（已按用户拍板边界执行，内置 `mini-agent` 保留不动）；
+  - `docs/assets/author-ai-exercise.png` 仍为 v1.3.0 历史截图，待后续发布 `v2.0.0`（P43）时连同 P41/P42 新界面一并刷新。
+
+### 7.4 独立验收建议
+
+A1、B1–B4、C1、D1 全部可观察验收条件均已独立验证通过，未发现过度设计、重复实现或残留冗余代码。**建议用户签核 P40**；签核后再按 [ROADMAP_P40_P43.md](ROADMAP_P40_P43.md) 正式立项 P41（个人知识库闭环：记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡）。

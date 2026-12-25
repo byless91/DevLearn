@@ -1,112 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import type { components } from "./schema";
-
-type PythonInspection = components["schemas"]["PythonInspection"];
-type InspectionInput = components["schemas"]["LessonPythonInspection"] | components["schemas"]["DraftPythonInspection"];
-type InspectionState<T> = { body: T; loading: boolean; report?: PythonInspection; error?: string };
-
-export function usePythonInspection<T extends InspectionInput>(scope: string) {
-  const [state, setState] = useState<InspectionState<T>>();
-  const request = useRef<AbortController | null>(null);
-
-  useLayoutEffect(() => {
-    setState(undefined);
-    return () => {
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [scope]);
-
-  function clear() {
-    request.current?.abort();
-    request.current = null;
-    setState(undefined);
-  }
-
-  async function start(body: T) {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setState({ body, loading: true });
-    try {
-      const report: PythonInspection = await api("/exercises/inspect", body, "POST", { signal: controller.signal });
-      if (request.current === controller) setState({ body, report, loading: false });
-    } catch (cause) {
-      if (request.current === controller) setState({ body, error: errorMessage(cause), loading: false });
-    } finally {
-      if (request.current === controller) request.current = null;
-    }
-  }
-  return { state, clear, start };
-}
-
-const sourceLabels = { starter: "初始代码", reference: "参考实现", tests: "测试脚本" };
-const findingLabels = {
-  file: "文件或目录操作", command: "系统命令", network: "网络调用", dynamic: "动态执行", native: "原生调用",
-};
-type PythonSource = { source: keyof typeof sourceLabels; code: string };
-
-export function PythonTrustPanel({ label, confirmLabel, inspection, sources, description, onConfirm, onCancel, onRetry }: {
-  label: string;
-  confirmLabel: string;
-  inspection: InspectionState<InspectionInput>;
-  sources: PythonSource[];
-  description?: ReactNode;
-  onConfirm: () => void;
-  onCancel: () => void;
-  onRetry: () => void;
-}) {
-  const heading = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
-  const { report, loading, error } = inspection;
-  const syntax = report?.syntaxErrors ?? [];
-  const findings = report?.findings ?? [];
-  return (
-    <div className="python-trust-banner" role="region" aria-label={label}
-      onKeyDown={event => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onCancel();
-        }
-      }}>
-      <p ref={heading} tabIndex={-1}><strong>运行前核对代码</strong></p>
-      {description}
-      <p>确认后，代码将以当前 Windows 用户权限运行，可以访问该账户能访问的文件和网络。请只运行可信内容。</p>
-      {loading && <p role="status">正在本机预检…</p>}
-      {error && <p role="alert">{error}</p>}
-      {syntax.map(({ source, line }) =>
-        <p role="alert" key={source}>{sourceLabels[source]}第 {line} 行有语法错误，请修正后重新预检。</p>
-      )}
-      {report && (
-        <>
-          {!syntax.length && !findings.length && <p>预检未发现直接可见的敏感操作。仍需核对代码并确认。</p>}
-          {findings.length > 0 && <p><strong>发现需要核对的操作</strong></p>}
-          {report.omitted > 0 && <p>另有 {report.omitted} 处未列出，请核对完整内容。</p>}
-          {sources.map(({source, code}) => {
-            const matches = findings.filter(item => item.source === source);
-            const expanded = matches.length > 0 || syntax.some(item => item.source === source);
-            return (
-              <details key={source} open={expanded}>
-                <summary>{source === "tests" ? "查看完整测试脚本" : sourceLabels[source]}</summary>
-                {matches.length > 0 && <ul>{matches.map(({ category, line }) =>
-                  <li key={category + line}>{findingLabels[category]} · 第 {line} 行</li>
-                )}</ul>}
-                <pre>{code}</pre>
-              </details>
-            );
-          })}
-          <p>预检可能遗漏别名和动态调用。</p>
-        </>
-      )}
-      <div className="actions">
-        {report && !syntax.length && <button type="button" className="primary" onClick={onConfirm}>{confirmLabel}</button>}
-        {error && <button type="button" className="primary" onClick={onRetry}>重新预检</button>}
-        <button type="button" onClick={onCancel}>取消</button>
-      </div>
-    </div>
-  );
-}
 
 type CheckRun = components["schemas"]["State"];
 type CheckPreview = components["schemas"]["CheckPreview"];
@@ -206,7 +100,7 @@ export function CheckResultCard({
           </strong>
           {result && !running && (
             <small className="page-check-meta">
-              {result.checkId === "custom-python" ? "自编 Python 测试" : `内置检查 ${result.checkId}`}
+              {`内置检查 ${result.checkId}`}
               {" · "}
               {result.revision.slice(0, 8)}
             </small>

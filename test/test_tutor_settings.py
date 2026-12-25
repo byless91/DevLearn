@@ -385,18 +385,17 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
                 return
             if self.path == "/v1/chat/completions" and auth == f"Bearer {expected_secret}":
                 requests.append(json.dumps(parsed, ensure_ascii=False))
-                is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
+                is_author = "提出学习目标、知识点关联与缺失概念建议" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
                 content = (
                     json.dumps(
                         {
                             "kind": "suggestion",
-                            "feedback": "桩模型审题建议：依据原文配对。",
-                            "quote": "请求 B 对应结果 B。",
-                            "exercise": {
-                                "prompt": "请求 B 对应哪一条结果？",
-                                "answer": "结果 B",
-                                "rationale": "原文直接写明请求 B 对应结果 B。",
-                            },
+                            "feedback": "桩模型章节建议：依据原文配对。",
+                            "objective": "配对请求 B 与结果 B",
+                            "knowledgeLinks": [
+                                {"nodeId": "tools", "reason": "原文描述请求与结果配对。", "quote": "请求 B 对应结果 B。"}
+                            ],
+                            "missingConcepts": [],
                         },
                         ensure_ascii=False,
                     )
@@ -603,26 +602,25 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
 
             sim_run = client.post(
                 f"/api/author/drafts/{draft_id}/tasks",
-                json={"kind": "draft", "mode": "simulated", "chapterId": ch["id"], "revision": 2},
+                json={"kind": "chapter_assist", "mode": "simulated", "chapterId": ch["id"], "revision": 2},
             )
             assert sim_run.status_code == 200
             sim_state, _ = outcome(client, sim_run.json()["runId"])
             sim_detail = client.get(f"/api/author/drafts/{draft_id}/tasks/{sim_state['runId']}").json()
             assert sim_detail["status"] == "completed"
-            assert sim_detail["result"]["kind"] == "insufficient"
-            assert sim_detail["result"]["exercise"] is None
-            assert sim_detail["result"]["quote"] is None
+            assert sim_detail["chapterAssistResult"]["kind"] == "insufficient"
+            assert sim_detail["chapterAssistResult"]["knowledgeLinks"] == []
 
             real_author = client.post(
                 f"/api/author/drafts/{draft_id}/tasks",
-                json={"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2},
+                json={"kind": "chapter_assist", "mode": "real", "chapterId": ch["id"], "revision": 2},
             )
             assert real_author.status_code == 200
             real_state, _ = outcome(client, real_author.json()["runId"])
             real_detail = client.get(f"/api/author/drafts/{draft_id}/tasks/{real_state['runId']}").json()
             assert real_detail["status"] == "completed", real_detail
-            assert real_detail["result"]["kind"] == "suggestion"
-            assert real_detail["result"]["exercise"]["answer"] == "结果 B"
+            assert real_detail["chapterAssistResult"]["kind"] == "suggestion"
+            assert real_detail["chapterAssistResult"]["objective"] == "配对请求 B 与结果 B"
             assert real_detail["execution"]["provider"] == "custom"
             assert real_detail["execution"]["model"] == "stub-alpha"
 
@@ -637,7 +635,7 @@ def test_connection_probe_and_real_worker_end_to_end_via_local_stub(tmp_path, mo
             assert not client.post(TEST_ENDPOINT, json={}).json()["ok"]
             for url, body in [
                 ("/api/runs", {"key": str(uuid.uuid4()), "mode": "real", "question": "换地址"}),
-                (f"/api/author/drafts/{draft_id}/tasks", {"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2}),
+                (f"/api/author/drafts/{draft_id}/tasks", {"kind": "chapter_assist", "mode": "real", "chapterId": ch["id"], "revision": 2}),
             ]:
                 run = client.post(url, json=body).json()
                 assert outcome(client, run["runId"])[0]["status"] == "failed"
@@ -764,18 +762,21 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
                 if m.get("role") in ("system", "developer")
             )
             captured_systems.append(sys_msgs)
-            is_author = "评审以下章节数据" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
+            is_author = "提出学习目标、知识点关联与缺失概念建议" in json.dumps(parsed.get("messages", []), ensure_ascii=False)
             content = (
                 json.dumps(
                     {
                         "kind": "suggestion",
-                        "feedback": "桩模型审题建议。",
-                        "quote": "每轮循环都要把工具结果回填给模型。",
-                        "exercise": {
-                            "prompt": "为什么要把工具结果回填给模型？",
-                            "answer": "模型才能看到工具输出并继续决策。",
-                            "rationale": "原文直接写明每轮循环都要回填工具结果。",
-                        },
+                        "feedback": "桩模型章节建议。",
+                        "objective": "说明每轮循环如何把工具结果回填给模型",
+                        "knowledgeLinks": [
+                            {
+                                "nodeId": "tools",
+                                "reason": "原文明确描述工具结果回填给模型。",
+                                "quote": "每轮循环都要把工具结果回填给模型。",
+                            }
+                        ],
+                        "missingConcepts": [],
                     },
                     ensure_ascii=False,
                 )
@@ -1046,7 +1047,7 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
             assert client.post(f"/api/author/drafts/{draft_id}", json={"revision": 1, "document": doc}).status_code == 200
             r_author = client.post(
                 f"/api/author/drafts/{draft_id}/tasks",
-                json={"kind": "draft", "mode": "real", "chapterId": ch["id"], "revision": 2},
+                json={"kind": "chapter_assist", "mode": "real", "chapterId": ch["id"], "revision": 2},
             )
             assert r_author.status_code == 200, r_author.text
             assert outcome(client, r_author.json()["runId"])[0]["status"] == "completed"

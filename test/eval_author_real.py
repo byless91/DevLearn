@@ -172,36 +172,8 @@ def main():
                 json={"revision": draft["revision"], "document": document},
             )
             assert saved.status_code == 200, saved.text
-            revision = saved.json()["revision"]
 
-            review_specs = [
-                ("case1_draft_full", "draft", "case-1", "suggestion", full_trace, INTENT),
-                ("case2_draft_missing_requests", "draft", "case-2", "insufficient", missing_requests_trace, INTENT),
-                ("case3_review_rote_question", "review", "case-3", "suggestion", full_trace, INTENT),
-                ("case4_review_good_question", "review", "case-4", "keep", full_trace, INTENT),
-            ]
-            for case_id, kind, chapter_id, expected, material, intent in review_specs:
-                if aborted_reason:
-                    cases_report.append({"id": case_id, "skipped": True, "reason": aborted_reason})
-                    continue
-                outcome = run_author_task(
-                    client,
-                    draft_id,
-                    {
-                        "kind": kind,
-                        "mode": "real",
-                        "chapterId": chapter_id,
-                        "revision": revision,
-                        "intent": intent,
-                    },
-                )
-                passed, note = evaluate_case(case_id, expected, outcome, material)
-                cases_report.append(
-                    {"id": case_id, "expected": expected, "passed": passed, "note": note, **outcome}
-                )
-                if outcome.get("reason") in STOP_REASONS:
-                    aborted_reason = outcome["reason"]
-
+            # P40: in-app multi-action exercise drafting/review removed; keep real free-chat check.
             turn1_text = None
             if aborted_reason:
                 cases_report.append({"id": "case5_chat_turn1", "skipped": True, "reason": aborted_reason})

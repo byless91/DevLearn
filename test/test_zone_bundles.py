@@ -187,12 +187,8 @@ def _publish_python_course(client: TestClient, zone_id: str, node_id: str, title
     doc["chapters"][0]["markdown"] = "请补全 `add(a, b)` 返回两数之和。"
     doc["chapters"][0]["knowledgeIds"] = [node_id]
     doc["chapters"][0]["exercise"] = {
-        "kind": "python_code",
-        "prompt": "实现 add(a, b)",
-        "starterCode": "def add(a, b):\n    raise NotImplementedError\n",
-        "testCode": "def test_add():\n    assert add(2, 3) == 5\n",
-        "answer": "def add(a, b):\n    return a + b\n",
-        "rationale": "直接返回 a + b。",
+        "prompt": "阅读下方代码，说明为何缺失 `return` 会返回 `None`：\n\n```python\ndef add(a, b):\n    a + b\n```",
+        "answer": "函数体未显式写 `return a + b`，Python 默认返回 `None`。",
     }
     saved = client.post(f"/api/author/drafts/{draft_id}", json={"revision": draft["revision"], "document": doc})
     assert saved.status_code == 200, saved.text
@@ -463,10 +459,10 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
         assert summary["zoneId"] == zone_id
         assert summary["nodeCount"] == 3
         assert summary["notedNodeCount"] == 1
-        assert summary["pythonExerciseCount"] == 1
+        assert "pythonExerciseCount" not in summary
         assert len(summary["courses"]) == 1
         assert summary["courses"][0]["id"] == course_id
-        assert summary["courses"][0]["hasPythonExercise"] is True
+        assert "hasPythonExercise" not in summary["courses"][0]
         assert secret_draft_marker not in json.dumps(summary, ensure_ascii=False)
 
         # Export full custom zone (includeNodeNotes=True, default all published courses).
@@ -697,7 +693,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert cp_data["conflict"] == "none"
         assert cp_data["nodeCount"] == 3
         assert cp_data["notedNodeCount"] == 1
-        assert cp_data["pythonExerciseCount"] == 1
+        assert "pythonExerciseCount" not in cp_data
         assert len(cp_data["courses"]) == 1
         assert cp_data["courses"][0]["id"] == course_id
 
@@ -750,7 +746,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         restored_course = client.get(f"/api/projects/{course_id}?workspace=practice-a").json()
         assert restored_course["builtIn"] is False
         assert restored_course["knowledgePack"] == zone_id
-        assert restored_course["lessons"][0]["exercise"]["kind"] == "python_code"
+        assert "def add(a, b):" in restored_course["lessons"][0]["exercise"]["prompt"]
 
         # 3. Cloning the imported zone MUST inherit micro-lesson markdown & resources!
         cloned_resp = client.post("/api/zones", json={"cloneFrom": zone_id})
@@ -836,7 +832,7 @@ def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
         assert rp["conflict"] == "none"
         assert rp["nodeCount"] == 3
         assert rp["notedNodeCount"] == 1
-        assert rp["pythonExerciseCount"] == 1
+        assert "pythonExerciseCount" not in rp
 
         root_inst = client.post(
             "/api/zones/bundles/confirm",
@@ -1356,7 +1352,7 @@ def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
 
     dp = _load_standalone_pack_module()
     source = tmp_path / "base-zone"
-    assert dp.main(["init", str(source), "--with-python"]) == 0
+    assert dp.main(["init", str(source)]) == 0
     built_zip = tmp_path / "base.zip"
     assert dp.main(["build", str(source), str(built_zip)]) == 0
     valid_zip_bytes = built_zip.read_bytes()
@@ -1409,9 +1405,8 @@ def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
         ("course_unknown_knowledge_id", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][0].__setitem__("knowledgeIds", ["nonexistent-node"]))),
         ("course_duplicate_lesson_id", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1].__setitem__("id", "read-request"))),
         ("course_empty_lesson_file", _mutate_json({**base_files, "courses/read-http-request/lessons/read-request.md": b"   \n\t "}, "bundle.json", lambda o: o["filesSha256"].__setitem__("courses/read-http-request/lessons/read-request.md", hashlib.sha256(b"   \n\t ").hexdigest()))),
-        ("exercise_short_answer_missing_answer", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1]["exercise"].__setitem__("answer", "   "))),
-        ("exercise_python_missing_test", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][2]["exercise"].__setitem__("testCode", "  "))),
-        ("exercise_extra_field", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][2]["exercise"].__setitem__("difficulty", "easy"))),
+        ("exercise_empty_prompt", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1]["exercise"].__setitem__("prompt", "   "))),
+        ("exercise_extra_field", _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1]["exercise"].__setitem__("difficulty", "easy"))),
     ]
 
     for label, mutated_files in invalid_cases:
@@ -1430,17 +1425,54 @@ def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
         assert backend_rejected is True, f"Backend unexpectedly accepted invalid case: {label}"
         assert dp_rejected is True, f"devlearn_pack.py missed invalid case accepted by backend parity check: {label}"
 
+    # Open-ended card (answer omitted) & v1.3.0 legacy bundle (hasPythonExercise + python_code + rationale + transferPrompt) pass BOTH validators!
+    open_card_files = _mutate_json(base_files, "courses/read-http-request/manifest.json", lambda o: o["lessons"][1]["exercise"].pop("answer", None))
+    open_zip = _build_zip_from_files(open_card_files)
+    open_path = tmp_path / "open-card.zip"
+    open_path.write_bytes(open_zip)
+    _validate_bundle_files(_extract_zip_bundle_files(open_zip))
+    _, _, _, open_issues = dp.load_and_validate_target(open_path)
+    assert open_issues.errors == []
 
-def test_p39_multi_error_collection_and_python_exercise_parity(tmp_path, capsys):
-    """P39-B/C: Verify validate --json collects multiple errors at once, and test-exercises matches backend semantics."""
-    import asyncio
+    legacy_v130_files = _mutate_json(
+        base_files,
+        "courses/read-http-request/manifest.json",
+        lambda o: o["lessons"][1].__setitem__(
+            "exercise",
+            {
+                "kind": "python_code",
+                "prompt": "实现 parse_line(line)",
+                "starterCode": "def parse_line(line):\n    raise NotImplementedError\n",
+                "testCode": "def test_ok():\n    assert parse_line('a') == 'a'\n",
+                "answer": "def parse_line(line):\n    return line.strip()\n",
+                "rationale": "先 strip 去首尾空白。",
+                "transferPrompt": "空字符串会怎样？",
+                "transferPoints": "返回空串。",
+            },
+        ),
+    )
+    legacy_v130_files = _mutate_json(
+        legacy_v130_files,
+        "bundle.json",
+        lambda o: o["courses"][0].__setitem__("hasPythonExercise", True),
+    )
+    legacy_zip = _build_zip_from_files(legacy_v130_files)
+    legacy_path = tmp_path / "legacy-v130.zip"
+    legacy_path.write_bytes(legacy_zip)
+    parsed_legacy_backend = _validate_bundle_files(_extract_zip_bundle_files(legacy_zip))
+    downgraded = parsed_legacy_backend.courses[0].manifest.lessons[1].exercise
+    assert downgraded is not None and "```python\ndef parse_line(line):" in downgraded.prompt
+    assert "先 strip 去首尾空白。" in downgraded.answer
+    _, _, _, legacy_dp_issues = dp.load_and_validate_target(legacy_path)
+    assert legacy_dp_issues.errors == []
+    assert any(w["code"] == "legacy_exercise_downgraded" for w in legacy_dp_issues.warnings)
 
-    from backend.app.exercise_checks import inspect_python as backend_inspect_python
-    from backend.app.exercise_runner import execute_custom_check
 
+def test_p39_multi_error_collection_and_legacy_build_normalization(tmp_path, capsys):
+    """P39/P40: Verify validate --json collects multiple errors at once and build normalizes legacy exercises."""
     dp = _load_standalone_pack_module()
     source = tmp_path / "multi-err"
-    assert dp.main(["init", str(source), "--with-python"]) == 0
+    assert dp.main(["init", str(source)]) == 0
     capsys.readouterr()
 
     # Inject 4 distinct errors simultaneously
@@ -1467,49 +1499,38 @@ def test_p39_multi_error_collection_and_python_exercise_parity(tmp_path, capsys)
     codes = {err["code"] for err in report["errors"]}
     assert {"extra_field", "invalid_edge_id", "unknown_knowledge_id", "path_not_whitelisted"}.issubset(codes)
 
-    # Verify AST inspection parity against backend exercise_checks.inspect_python
-    risky_code = "import os, subprocess, socket, ctypes\nopen('a.txt')\neval('1')\nsubprocess.run(['echo'])\nsocket.socket()\nctypes.CDLL('x')\n"
-    backend_ast = backend_inspect_python([("test", risky_code)])
-    dp_ast = dp.inspect_python_sources([("test", risky_code)])
-    assert backend_ast["findings"] == dp_ast["findings"]
-    assert backend_ast["syntaxErrors"] == dp_ast["syntaxErrors"]
-
-    # Verify default read-only test-exercises NEVER executes code even if code raises immediately
-    py_dir = tmp_path / "py-safe"
-    assert dp.main(["init", str(py_dir), "--with-python"]) == 0
+    # Verify build normalizes legacy python_code source into clean lightweight card ZIP without mutating source dir
+    legacy_dir = tmp_path / "legacy-src"
+    assert dp.main(["init", str(legacy_dir)]) == 0
     capsys.readouterr()
-    pm = py_dir / "courses/read-http-request/manifest.json"
-    pm_obj = json.loads(pm.read_text(encoding="utf-8"))
-    pm_obj["lessons"][2]["exercise"]["starterCode"] = "raise RuntimeError('must not execute without --run-code')\n"
-    pm.write_text(json.dumps(pm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
-    assert dp.main(["test-exercises", str(py_dir), "--json"]) == 0
-    ro_report = json.loads(capsys.readouterr().out)
-    assert ro_report["ok"] is True and ro_report["executed"] is False
-
-    # Verify starter-passes-all is caught under --run-code
-    pm_obj["lessons"][2]["exercise"]["starterCode"] = pm_obj["lessons"][2]["exercise"]["answer"]
-    pm.write_text(json.dumps(pm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
-    assert dp.main(["test-exercises", str(py_dir), "--run-code", "--json"]) == 1
-    bad_starter = json.loads(capsys.readouterr().out)
-    assert bad_starter["ok"] is False
-    assert any("starterCode" in msg for msg in bad_starter["exercises"][0]["errors"])
-
-    # Verify async test & parity with backend execute_custom_check
-    async_sol = "async def double(x):\n    return x * 2\n"
-    async_test = "async def test_double():\n    assert await double(21) == 42\n"
-    dp_async = dp.run_isolated_custom_python(async_sol, async_test)
-    backend_async = asyncio.run(execute_custom_check(async_sol.encode("utf-8"), async_test.encode("utf-8")))
-    assert dp_async["ok"] is True and dp_async["passed"] is True
-    assert backend_async.passed is True
-    assert [c["name"] for c in dp_async["cases"]] == [c.name for c in backend_async.cases]
-
-    # Verify import solution / pytest is flagged by static inspection
-    bad_imp = dp.inspect_python_sources([("testCode", "from solution import f\nimport pytest\n")])
-    assert {w["module"] for w in bad_imp["importWarnings"]} == {"solution", "pytest"}
+    lm = legacy_dir / "courses/read-http-request/manifest.json"
+    lm_obj = json.loads(lm.read_text(encoding="utf-8"))
+    lm_obj["lessons"][1]["exercise"] = {
+        "kind": "python_code",
+        "prompt": "实现 f(x)",
+        "starterCode": "def f(x):\n    raise NotImplementedError\n",
+        "testCode": "def test_f():\n    assert f(1) == 1\n",
+        "answer": "def f(x):\n    return x\n",
+        "rationale": "原样返回 x",
+    }
+    lm.write_text(json.dumps(lm_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_zip = tmp_path / "normalized.zip"
+    assert dp.main(["build", str(legacy_dir), str(out_zip), "--json"]) == 0
+    built_report = json.loads(capsys.readouterr().out)
+    assert built_report["ok"] is True
+    assert any(w["code"] == "legacy_exercise_downgraded" for w in built_report["warnings"])
+    out_files = _extract_raw_files(out_zip.read_bytes())
+    out_manifest = json.loads(out_files["courses/read-http-request/manifest.json"].decode("utf-8"))
+    out_ex = out_manifest["lessons"][1]["exercise"]
+    assert set(out_ex.keys()) == {"prompt", "answer"}
+    assert "```python\ndef f(x):" in out_ex["prompt"]
+    assert "原样返回 x" in out_ex["answer"]
+    out_bundle = json.loads(out_files["bundle.json"].decode("utf-8"))
+    assert "hasPythonExercise" not in out_bundle["courses"][0]
 
 
 def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, monkeypatch):
-    """P39-B/C: Copy ONLY skills/devlearn-creator to an isolated folder, run pure system Python CLI, and import/upgrade in DevLearn."""
+    """P39/P40: Copy ONLY skills/devlearn-creator to an isolated folder, run pure system Python CLI, and import/upgrade in DevLearn."""
     import shutil
     import subprocess
     import sys
@@ -1523,6 +1544,7 @@ def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, mo
     # Confirm skill is 100% self-contained (zero ../../docs links)
     skill_md = (isolated_skill / "SKILL.md").read_text(encoding="utf-8")
     assert "../../docs/" not in skill_md
+    assert "test-exercises" not in skill_md
     assert (isolated_skill / "references" / "schema-and-limits.md").is_file()
     assert (isolated_skill / "references" / "authoring-patterns.md").is_file()
     pack_py = isolated_skill / "scripts" / "devlearn_pack.py"
@@ -1550,13 +1572,10 @@ def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, mo
 
     zone_dir = work / "my-http-zone"
     v1_zip = work / "my-http-zone-v1.0.0.devlearn-zone.zip"
-    assert run_cli("init", str(zone_dir), "--with-python")["ok"] is True
+    assert run_cli("init", str(zone_dir))["ok"] is True
     val1 = run_cli("validate", str(zone_dir))
-    assert val1["ok"] is True and val1["summary"]["pythonExerciseCount"] == 1
-    assert run_cli("test-exercises", str(zone_dir))["ok"] is True
-    run_py = run_cli("test-exercises", str(zone_dir), "--run-code")
-    assert run_py["ok"] is True and run_py["exercises"][0]["starterRun"]["passed"] is False
-    assert run_py["exercises"][0]["referenceRun"]["passed"] is True
+    assert val1["ok"] is True and val1["summary"]["notedNodeCount"] == 1
+    assert "pythonExerciseCount" not in val1["summary"]
     built1 = run_cli("build", str(zone_dir), str(v1_zip))
     assert built1["ok"] is True and v1_zip.is_file()
 
@@ -1596,7 +1615,7 @@ def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, mo
     assert up_bad["removedNodes"] == ["request-headers"]
     assert up_bad["courseChanges"]["read-http-request"]["removedLessons"] == ["read-status"]
 
-    # Real import + Python exercise execution + upgrade in DevLearn backend
+    # Real import + lightweight card verification + upgrade in DevLearn backend
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "devlearn-learner"))
     with TestClient(app, base_url=BASE) as client:
         pair(client)
@@ -1607,46 +1626,20 @@ def test_p39_zero_repo_standalone_skill_and_devlearn_import_upgrade(tmp_path, mo
         )
         assert p1.status_code == 200, p1.text
         p1_data = p1.json()
-        assert p1_data["pythonExerciseCount"] == 1 and p1_data["notedNodeCount"] == 1
+        assert p1_data["notedNodeCount"] == 1
+        assert "pythonExerciseCount" not in p1_data
         c1 = client.post(
             "/api/zones/bundles/confirm",
             json={"token": p1_data["token"], "mode": "auto", "importMaterials": True},
         )
         assert c1.status_code == 200, c1.text
 
-        # Run imported Python exercise via real /api/exercises/run
+        # Verify imported lightweight Markdown exercise card
         course_view = client.get("/api/projects/read-http-request?workspace=practice-a").json()
-        py_lesson = course_view["lessons"][2]
-        assert py_lesson["id"] == "parse-request-line"
-        assert py_lesson["exercise"]["kind"] == "python_code"
-        assert "transferPrompt" in py_lesson["exercise"]
-
-        test_digest = hashlib.sha256(py_lesson["exercise"]["testCode"].encode("utf-8")).hexdigest()
-        run_starter = client.post(
-            "/api/exercises/run",
-            json={
-                "project": "read-http-request",
-                "step": "parse-request-line",
-                "code": py_lesson["exercise"]["starterCode"],
-                "packVersion": course_view["version"],
-                "trustedCustomTest": True,
-                "testDigest": test_digest,
-            },
-        )
-        assert run_starter.status_code == 200 and run_starter.json()["passed"] is False
-
-        run_ref = client.post(
-            "/api/exercises/run",
-            json={
-                "project": "read-http-request",
-                "step": "parse-request-line",
-                "code": py_lesson["exercise"]["answer"],
-                "packVersion": course_view["version"],
-                "trustedCustomTest": True,
-                "testDigest": test_digest,
-            },
-        )
-        assert run_ref.status_code == 200 and run_ref.json()["passed"] is True
+        status_lesson = course_view["lessons"][1]
+        assert status_lesson["id"] == "read-status"
+        assert set(status_lesson["exercise"].keys()) == {"prompt", "answer"}
+        assert "404" in status_lesson["exercise"]["prompt"]
 
         # Record progress & private note, then upgrade to v1.0.1
         assert client.post(

@@ -146,10 +146,6 @@ export function ZoneBundleExportDialog({ zoneId, courseId, onClose }: ZoneBundle
     }
   }
 
-  const selectedPythonCourses = summary
-    ? summary.courses.filter((item) => selectedCourseIds.includes(item.id) && item.hasPythonExercise).length
-    : 0;
-
   return (
       <dialog ref={dialogRef} className="app-dialog is-bundle-export" aria-label="导出专区包"
         onCancel={event => {
@@ -226,7 +222,6 @@ export function ZoneBundleExportDialog({ zoneId, courseId, onClose }: ZoneBundle
                             <strong>{item.title}</strong>
                             <small>
                               版本 {item.version} · {item.lessonCount} 章
-                              {item.hasPythonExercise ? " · 含 Python 代码题" : ""}
                             </small>
                           </span>
                         </label>
@@ -234,11 +229,6 @@ export function ZoneBundleExportDialog({ zoneId, courseId, onClose }: ZoneBundle
                     );
                   })}
                 </ul>
-              )}
-              {selectedPythonCourses > 0 && summary.pythonExerciseCount > 0 && (
-                <p className="bundle-export-python-note">
-                  所选课程含 Python 代码自测题（共 {summary.pythonExerciseCount} 道）；他人导入后须显式确认才会运行代码。
-                </p>
               )}
             </fieldset>
 

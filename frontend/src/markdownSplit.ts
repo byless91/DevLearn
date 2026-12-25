@@ -433,10 +433,6 @@ export function planPreambleModeSwitch(
   };
 }
 
-export function splitMarkdownToDraft(raw: string, preambleMode?: PreambleMode): SplitDraft {
-  return buildSplitDraft(parseMarkdownSource(raw), preambleMode);
-}
-
 export function mergeChapterWithPrevious(chapters: SplitChapter[], index: number): SplitChapter[] {
   if (index <= 0 || index >= chapters.length) return chapters;
   const previous = chapters[index - 1];

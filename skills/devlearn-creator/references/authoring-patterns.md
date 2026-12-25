@@ -1,6 +1,6 @@
 # DevLearn 可教性写作指南与最小模板
 
-通过 `devlearn_pack.py validate` 只能保证「能导入、能运行」。要让学习者在 DevLearn 里真正学得顺手，并让 AI 学习导师与知识点自检发挥最大价值，请遵循以下设计原则与模板。
+通过 `devlearn_pack.py validate` 只能保证「能导入」。要让学习者在 DevLearn 里真正学得顺手，并让 AI 学习导师与知识点自检发挥最大价值，请遵循以下设计原则与轻量题卡模板。
 
 ---
 
@@ -14,7 +14,7 @@
 | **默认首问 `manifest.question`** | 作为课程默认引导问题 | 写学习者最容易卡住的切入问句，而非空泛的「这章讲什么？」。 |
 | **学习资源 `resources`** | 显示在工作台「参考资源」，支持一键「读入」静态 HTTPS 文档或公开 GitHub 给导师分析 | 优先放官方规范、权威文档页或对应公开仓库，配简短 `note` 说明看点。 |
 | **知识点微课 `zone/nodes/<id>.md`** | 知识点页默认教材，也是「**让导师考考我**」单题隔离自检的唯一依据（隔离私人笔记与源码） | **必须 ≥ 20 字且包含可判断的机制依据**，否则自检模型会判为「教材依据不足」。推荐四段式：**一句话讲清 → 最小示例 → 常见误区 → 自查问题**。 |
-| **Python 题 `answer` 与 `transferPrompt`/`transferPoints`** | `answer` 在 Guided 模式下绝不泄题；全部通过后点击「换个情境试试」时，AI 导师直接按 `transferPrompt` 与 `transferPoints` 发起追问纠偏 | 一定填写 `answer`（用于双向校验，确保参考实现全过）；建议填写 `transferPrompt`（换一个边界条件/反例）与 `transferPoints`（列 2–3 条判断要点）。 |
+| **轻量 Markdown 题卡 `exercise`** | 仅含 `prompt`（必填 Markdown）与 `answer`（可选 Markdown）；学习者作答后可点击「请导师点评」获得静态纠偏（不要求配置测试脚本） | 用 Markdown 本身表达题型：代码块用于代码纠错/补全/读码预测，选项列表用于选择题，开放情境用于思考题；若填 `answer`，优先写清**核心结论 + 易漏边界**方便导师核对且不直接泄题。 |
 
 ---
 
@@ -28,12 +28,12 @@
   "bundleId": "http-basics",
   "zoneId": "http-basics",
   "title": "HTTP 协议基础",
-  "summary": "通过报文拆解与 Python 解析练习掌握请求行、首部与状态码。",
+  "summary": "通过报文拆解与代码走查题卡掌握请求行、首部与状态码。",
   "version": "1.0.0",
   "author": "Your Name",
   "license": "MIT",
   "homepage": "https://example.com/http-basics",
-  "tags": ["http", "python"]
+  "tags": ["http", "web"]
 }
 ```
 
@@ -43,7 +43,7 @@
 {
   "version": "1.0.0",
   "title": "HTTP 协议基础",
-  "summary": "通过报文拆解与 Python 解析练习掌握请求行、首部与状态码。",
+  "summary": "通过报文拆解与代码走查题卡掌握请求行、首部与状态码。",
   "sources": {
     "rfc9112": {
       "title": "RFC 9112: HTTP/1.1",
@@ -70,9 +70,9 @@
     },
     {
       "id": "http-lab",
-      "title": "报文解析实战",
+      "title": "报文拆解与排错实战",
       "type": "project",
-      "summary": "动手拆解请求行并实现 Python 解析函数的两章实战课。",
+      "summary": "通过两章真实报文与代码走查巩固请求行与状态码排查。",
       "evidence": ["rfc9112"],
       "projectId": "parse-http-lab"
     }
@@ -91,7 +91,7 @@
       "source": "http-lab",
       "target": "request-line",
       "kind": "teaches",
-      "reason": "课程第 1–2 章通过报文阅读与函数实现巩固请求行结构。",
+      "reason": "课程第 1–2 章通过报文阅读与代码纠错巩固请求行结构。",
       "evidence": ["rfc9112"]
     }
   ]
@@ -126,12 +126,12 @@ GET /guide?lang=zh HTTP/1.1
 - 请求行 `POST /items?draft=1 HTTP/1.1` 中，方法、路径与查询参数分别是什么？
 ```
 
-### 2.4 `courses/parse-http-lab/manifest.json`（含简答题 + Python 代码题 + 迁移支架）
+### 2.4 `courses/parse-http-lab/manifest.json`（含简答题 + 代码纠错题 + 无答案开放题卡）
 
 ```json
 {
   "id": "parse-http-lab",
-  "title": "动手解析 HTTP 请求",
+  "title": "拆解与排查 HTTP 请求",
   "version": "1.0.0",
   "source": "原创教学示例，协议事实参考 RFC 9112",
   "rights": "MIT",
@@ -148,28 +148,31 @@ GET /guide?lang=zh HTTP/1.1
       "knowledgeIds": ["request-line"],
       "feedback": "对照首行空格分隔的三项，并确认不要漏看问号后的查询参数。",
       "exercise": {
-        "kind": "short_answer",
         "prompt": "在 `GET /docs?v=2 HTTP/1.1` 中，路径和查询参数分别是什么？为什么仅靠这一行还不知道目标主机？",
-        "answer": "路径是 /docs，查询参数是 v=2；路径形式的请求目标不含域名，需要查看后续的 Host 请求首部。",
-        "rationale": "能准确拆出路径与查询参数，并指出 Host 首部的作用。"
+        "answer": "路径是 `/docs`，查询参数是 `v=2`；路径形式的请求目标不含域名，需要查看后续的 `Host` 请求首部。"
       }
     },
     {
-      "id": "parse-fn",
-      "title": "编写请求行解析函数",
-      "objective": "用纯 Python 标准库实现 parse_request_line，正确拆解合法行并拒绝残缺输入",
-      "document": "lessons/parse-fn.md",
+      "id": "review-parser",
+      "title": "走查请求行解析代码的边界缺陷",
+      "objective": "识别解析代码对多余空白与畸形协议版本的边界漏洞并给出修改思路",
+      "document": "lessons/review-parser.md",
       "knowledgeIds": ["request-line", "status-code"],
-      "feedback": "检查字段不足 3 段、首尾空白以及带查询参数时的拆分结果。",
+      "feedback": "检查空行、字段不足 3 段以及非 HTTP/ 前缀这三种畸形输入。",
       "exercise": {
-        "kind": "python_code",
-        "prompt": "实现 `parse_request_line(line: str) -> tuple[str, str, str]`：去除首尾空白后按空白拆分为 3 段 `(method, target, version)`；若段数不等于 3 或 version 不以 `HTTP/` 开头，抛出 `ValueError`。",
-        "starterCode": "def parse_request_line(line: str) -> tuple[str, str, str]:\n    raise NotImplementedError(\"请实现请求行解析\")\n",
-        "testCode": "def test_basic_get():\n    assert parse_request_line(\"GET /guide?lang=zh HTTP/1.1\") == (\"GET\", \"/guide?lang=zh\", \"HTTP/1.1\")\n\ndef test_strip_whitespace():\n    assert parse_request_line(\"  POST /items HTTP/1.1\\r\\n\") == (\"POST\", \"/items\", \"HTTP/1.1\")\n\ndef test_invalid_parts():\n    try:\n        parse_request_line(\"GET /only-two\")\n    except ValueError:\n        return\n    raise AssertionError(\"段数不足 3 段时应抛出 ValueError\")\n\ndef test_invalid_version():\n    try:\n        parse_request_line(\"GET /guide FTP/1.0\")\n    except ValueError:\n        return\n    raise AssertionError(\"协议版本不是 HTTP/ 开头时应抛出 ValueError\")\n",
-        "answer": "def parse_request_line(line: str) -> tuple[str, str, str]:\n    parts = line.strip().split()\n    if len(parts) != 3 or not parts[2].startswith(\"HTTP/\"):\n        raise ValueError(\"invalid request line\")\n    return parts[0], parts[1], parts[2]\n",
-        "rationale": "先 strip 再 split() 可处理多余换行，校验段数和协议前缀可挡住常见畸形请求行。",
-        "transferPrompt": "如果客户端发送的请求目标里误包含了未编码的空格（如 `GET /my file HTTP/1.1`），你刚写的解析函数会怎么处理？为什么 HTTP 规范要求空格必须百分号编码？",
-        "transferPoints": "1. split() 会拆出 4 段并触发 ValueError；2. HTTP/1.1 用空格作为请求行分隔符，未编码空格会破坏词法边界，必须编码为 %20。"
+        "prompt": "阅读下方解析代码，指出它在遇到 `\"GET /only-two\"` 或 `\"GET /guide FTP/1.0\"` 时会出现什么问题，并写出你的修复思路或关键代码片段：\n\n```python\ndef parse_request_line(line: str) -> tuple[str, str, str]:\n    method, target, version = line.split(\" \")\n    return method, target, version\n```",
+        "answer": "1. 缺少首尾去空白（`strip()`），`\\r\\n` 会混入 `version`；\n2. 字段不足或多余 3 段时直接解包报错但语义不明确，应先判断 `len(parts) != 3` 并显式抛出 `ValueError`；\n3. 未校验 `version.startswith(\"HTTP/\")`，会误放行 `FTP/1.0`。"
+      }
+    },
+    {
+      "id": "design-error-policy",
+      "title": "思考畸形请求的响应策略",
+      "objective": "结合业务场景权衡 400 与 404 的返回边界",
+      "document": "lessons/design-error-policy.md",
+      "knowledgeIds": ["status-code"],
+      "feedback": "区分语法不合法（400）与目标资源不存在（404）两类错误。",
+      "exercise": {
+        "prompt": "如果你的 API 网关收到一条请求路径合法但缺少 `Host` 首部的 HTTP/1.1 请求，你会返回 `400` 还是 `404`？请说明你的判断依据与在日志中准备记录哪些最小字段。"
       }
     }
   ]

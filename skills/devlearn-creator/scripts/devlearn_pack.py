@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
-"""Standalone, zero-dependency CLI to initialize, validate, test, compare, and build DevLearn zone bundles."""
+"""Standalone, zero-dependency CLI to initialize, validate, compare, and build DevLearn zone bundles."""
 from __future__ import annotations
 
 import argparse
-import ast
-from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
 import ntpath
 import os
-from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
+import zipfile
+import zlib
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 from unicodedata import category, normalize
 from urllib.parse import urlsplit
-import zipfile
-import zlib
 
 # --- Contract constants (must stay 100% in sync with backend/app/zone_bundles.py, course.py, knowledge.py) ---
 
@@ -31,8 +28,7 @@ MAX_ZIP_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_BUNDLE_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
 MAX_BUNDLE_FILE_BYTES = 65_536
 MAX_NODE_DOC_BYTES = 32_768
-EXERCISE_TIMEOUT_SECONDS = 5
-EXERCISE_OUTPUT_LIMIT = 4096
+EXERCISE_TEXT_LIMIT = 4000
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 SEMVER_RE = re.compile(r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
@@ -51,7 +47,6 @@ EDGE_KINDS = frozenset(
     {"contains", "requires", "uses", "implements", "extends", "alternative_to", "teaches", "related_to"}
 )
 RESOURCE_KINDS = frozenset({"github", "video", "doc"})
-EXERCISE_KINDS = frozenset({"short_answer", "python_code"})
 BUILTIN_ZONE_IDS = frozenset({"agent-development", "vibe-coding"})
 BUILTIN_COURSE_IDS = frozenset({"mini-agent", "vibe-coding-starter"})
 
@@ -73,7 +68,8 @@ BUNDLE_ALLOWED_KEYS = frozenset(
         "filesSha256",
     }
 )
-BUNDLE_COURSE_META_KEYS = frozenset({"id", "title", "version", "lessonCount", "hasPythonExercise"})
+BUNDLE_COURSE_META_KEYS = frozenset({"id", "title", "version", "lessonCount"})
+LEGACY_BUNDLE_COURSE_META_FIELDS = frozenset({"hasPythonExercise"})
 GRAPH_ALLOWED_KEYS = frozenset({"version", "title", "summary", "sources", "nodes", "edges"})
 SOURCE_ALLOWED_KEYS = frozenset({"title", "url", "version", "verifiedAt", "rights"})
 NODE_ALLOWED_KEYS = frozenset({"id", "title", "type", "summary", "evidence", "projectId"})
@@ -97,8 +93,9 @@ MANIFEST_ALLOWED_KEYS = frozenset(
 LESSON_ALLOWED_KEYS = frozenset(
     {"id", "title", "objective", "document", "knowledgeIds", "feedback", "checkId", "exercise", "resources"}
 )
-EXERCISE_ALLOWED_KEYS = frozenset(
-    {"kind", "prompt", "answer", "rationale", "starterCode", "testCode", "transferPrompt", "transferPoints"}
+EXERCISE_ALLOWED_KEYS = frozenset({"prompt", "answer"})
+LEGACY_EXERCISE_FIELDS = frozenset(
+    {"kind", "starterCode", "testCode", "rationale", "transferPrompt", "transferPoints"}
 )
 
 
@@ -233,8 +230,10 @@ def _check_extra_keys(
     allowed: frozenset[str],
     path: str,
     prefix: str = "",
-) -> None:
-    extra = sorted(set(obj.keys()) - allowed)
+    *,
+    legacy: frozenset[str] = frozenset(),
+) -> list[str]:
+    extra = sorted(set(obj.keys()) - allowed - legacy)
     for key in extra:
         field = f"{prefix}.{key}" if prefix else key
         issues.error(
@@ -244,6 +243,7 @@ def _check_extra_keys(
             f"包含未声明的额外字段：{key}",
             f"移除字段 {key}；该对象仅允许：{', '.join(sorted(allowed))}",
         )
+    return sorted(legacy & obj.keys())
 
 
 def _validate_resource_list(
@@ -632,7 +632,22 @@ def _validate_bundle_manifest(
                 if not isinstance(item, dict):
                     issues.error("invalid_type", path, prefix, "课程摘要必须是 JSON 对象", "")
                     continue
-                _check_extra_keys(issues, item, BUNDLE_COURSE_META_KEYS, path, prefix)
+                legacy_keys = _check_extra_keys(
+                    issues,
+                    item,
+                    BUNDLE_COURSE_META_KEYS,
+                    path,
+                    prefix,
+                    legacy=LEGACY_BUNDLE_COURSE_META_FIELDS,
+                )
+                if legacy_keys:
+                    issues.warn(
+                        "legacy_field_downgraded",
+                        path,
+                        f"{prefix}.{legacy_keys[0]}",
+                        "检测到历史字段 hasPythonExercise，已平滑忽略；重新构建将输出干净清单",
+                        "运行 devlearn_pack.py build 可输出不含旧字段的 bundle.json",
+                    )
                 cid = item.get("id")
                 if not isinstance(cid, str) or not SLUG_RE.fullmatch(cid):
                     issues.error("invalid_id", path, f"{prefix}.id", f"无效的课程 ID：{cid!r}", "")
@@ -645,8 +660,6 @@ def _validate_bundle_manifest(
                 lcnt = item.get("lessonCount")
                 if not _is_int_strict(lcnt) or not (1 <= lcnt <= 12):
                     issues.error("invalid_field", path, f"{prefix}.lessonCount", "lessonCount 须为 1–12 整数", "")
-                if not isinstance(item.get("hasPythonExercise"), bool):
-                    issues.error("invalid_type", path, f"{prefix}.hasPythonExercise", "hasPythonExercise 须为布尔值", "")
 
         raw_hashes = obj.get("filesSha256", {})
         if not isinstance(raw_hashes, dict):
@@ -681,6 +694,16 @@ def _validate_bundle_manifest(
                                 f"文件 {rel_path} 的 SHA-256 校验失败，内容可能已被篡改",
                                 "使用 devlearn_pack.py build 重新构建专区包",
                             )
+    elif isinstance(obj.get("courses"), list):
+        for idx, item in enumerate(obj["courses"]):
+            if isinstance(item, dict) and (LEGACY_BUNDLE_COURSE_META_FIELDS & item.keys()):
+                issues.warn(
+                    "legacy_field_downgraded",
+                    path,
+                    f"courses[{idx}].hasPythonExercise",
+                    "检测到历史字段 hasPythonExercise，已平滑忽略；重新构建将输出干净清单",
+                    "运行 devlearn_pack.py build 可输出不含旧字段的 bundle.json",
+                )
 
     return {
         "schemaVersion": BUNDLE_SCHEMA_VERSION,
@@ -748,8 +771,8 @@ def _validate_graph(
             sver = s_val.get("version", "自定义")
             if not isinstance(sver, str) or not (1 <= len(sver.strip()) <= 100):
                 issues.error("invalid_field", path, f"{prefix}.version", "来源版本须为 1–100 字符", "")
-            sdate = s_val.get("verifiedAt")
-            if sdate is not None:
+            if "verifiedAt" in s_val:
+                sdate = s_val["verifiedAt"]
                 if not isinstance(sdate, str):
                     issues.error("invalid_date", path, f"{prefix}.verifiedAt", "verifiedAt 须为 YYYY-MM-DD 日期字符串", "")
                 else:
@@ -930,81 +953,124 @@ def _validate_graph(
     return {"nodeIds": node_ids, "nodes": parsed_nodes, "edgeCount": len(raw_edges) if isinstance(raw_edges, list) else 0}
 
 
+def _append_fenced_python(prompt: str, starter_code: str, limit: int = EXERCISE_TEXT_LIMIT) -> str:
+    base = prompt.rstrip()
+    if len(base) > limit:
+        return prompt
+    code = starter_code.replace("\r\n", "\n").strip("\n")
+    prefix = f"{base}\n\n```python\n" if base else "```python\n"
+    suffix = "\n```"
+    combined = f"{prefix}{code}{suffix}"
+    if len(combined) <= limit:
+        return combined
+    trunc_suffix = "\n# ...\n```"
+    avail = limit - len(prefix) - len(trunc_suffix)
+    if avail > 0:
+        return f"{prefix}{code[:avail].rstrip()}{trunc_suffix}"
+    min_block = "\n\n```python\n# ...\n```" if base else "```python\n# ...\n```"
+    if len(base) + len(min_block) <= limit:
+        return f"{base}{min_block}"
+    keep_base = max(0, limit - len(min_block))
+    return f"{base[:keep_base].rstrip()}{min_block}"[:limit]
+
+
 def _validate_exercise(
     exercise: Any,
     path: str,
     prefix: str,
     issues: IssueCollector,
-) -> dict[str, Any] | None:
+) -> dict[str, str] | None:
     if exercise is None:
         return None
     if not isinstance(exercise, dict):
         issues.error("invalid_type", path, prefix, "exercise 必须是 JSON 对象或 null", "")
         return None
-    _check_extra_keys(issues, exercise, EXERCISE_ALLOWED_KEYS, path, prefix)
 
-    kind = exercise.get("kind", "short_answer")
-    if kind not in EXERCISE_KINDS:
-        issues.error(
-            "invalid_enum",
+    present_legacy = _check_extra_keys(
+        issues,
+        exercise,
+        EXERCISE_ALLOWED_KEYS,
+        path,
+        prefix,
+        legacy=LEGACY_EXERCISE_FIELDS,
+    )
+    cleaned: dict[str, Any] = {k: v for k, v in exercise.items() if k in EXERCISE_ALLOWED_KEYS}
+
+    if present_legacy:
+        issues.warn(
+            "legacy_exercise_downgraded",
             path,
-            f"{prefix}.kind",
-            f"无效的自测题类型：{kind!r}",
-            "仅允许 short_answer 或 python_code",
+            prefix,
+            f"检测到历史自测题字段（{', '.join(present_legacy)}），已平滑降级为轻量 Markdown 题卡",
+            "运行 devlearn_pack.py build 将输出干净的轻量题卡（仅含 prompt 与可选 answer）",
         )
-        kind = "short_answer"
+        for key in present_legacy:
+            val = exercise.get(key)
+            if isinstance(val, str) and "\0" in val:
+                issues.error("null_byte", path, f"{prefix}.{key}", "自测题内容不能包含空字符", "")
 
-    limits = {
-        "prompt": (1, 1200),
-        "answer": (0, 2000),
-        "rationale": (0, 2000),
-        "starterCode": (0, 16_000),
-        "testCode": (0, 16_000),
-        "transferPrompt": (0, 600),
-        "transferPoints": (0, 1200),
-    }
-    values: dict[str, str] = {}
-    for field_name, (min_len, max_len) in limits.items():
-        if field_name == "prompt" and field_name not in exercise:
-            issues.error("missing_field", path, f"{prefix}.prompt", "自测题缺少必填字段 prompt", "")
-            values[field_name] = ""
-            continue
-        raw = exercise.get(field_name, "")
-        if not isinstance(raw, str):
-            issues.error("invalid_type", path, f"{prefix}.{field_name}", f"{field_name} 必须是文本", "")
-            values[field_name] = ""
-            continue
-        if "\0" in raw:
-            issues.error("null_byte", path, f"{prefix}.{field_name}", "自测题内容不能包含空字符", "")
-        if len(raw) < min_len or len(raw) > max_len:
+        kind = exercise.get("kind")
+        starter_code = exercise.get("starterCode")
+        if kind == "python_code" and isinstance(starter_code, str) and starter_code.strip():
+            raw_prompt = cleaned.get("prompt", "")
+            if isinstance(raw_prompt, str):
+                cleaned["prompt"] = _append_fenced_python(raw_prompt, starter_code)
+
+        rationale = exercise.get("rationale")
+        if isinstance(rationale, str) and rationale.strip():
+            rat = rationale.replace("\r\n", "\n").strip()
+            raw_answer = cleaned.get("answer", "")
+            if isinstance(raw_answer, str):
+                ans = raw_answer.replace("\r\n", "\n").strip()
+                if len(ans) <= EXERCISE_TEXT_LIMIT:
+                    merged = f"{ans}\n\n**判断依据 / 解析**\n{rat}" if ans else rat
+                    if len(merged) > EXERCISE_TEXT_LIMIT:
+                        merged = merged[: EXERCISE_TEXT_LIMIT - 1].rstrip() + "…"
+                    cleaned["answer"] = merged
+
+    prompt_val = ""
+    if "prompt" not in cleaned:
+        issues.error("missing_field", path, f"{prefix}.prompt", "自测题缺少必填字段 prompt", "")
+    else:
+        raw_prompt = cleaned["prompt"]
+        if not isinstance(raw_prompt, str):
+            issues.error("invalid_type", path, f"{prefix}.prompt", "prompt 必须是文本", "")
+        else:
+            if "\0" in raw_prompt:
+                issues.error("null_byte", path, f"{prefix}.prompt", "自测题内容不能包含空字符", "")
+            if len(raw_prompt) < 1 or len(raw_prompt) > EXERCISE_TEXT_LIMIT:
+                issues.error(
+                    "invalid_length",
+                    path,
+                    f"{prefix}.prompt",
+                    f"prompt 长度须在 1–{EXERCISE_TEXT_LIMIT} 字符内（当前 {len(raw_prompt)}）",
+                    "",
+                )
+            prompt_val = raw_prompt.strip()
+            if len(raw_prompt) >= 1 and not prompt_val:
+                issues.error("empty_field", path, f"{prefix}.prompt", "请填写题干", "")
+
+    answer_val = ""
+    raw_answer = cleaned.get("answer", "")
+    if not isinstance(raw_answer, str):
+        issues.error("invalid_type", path, f"{prefix}.answer", "answer 必须是文本", "")
+    else:
+        if "\0" in raw_answer:
+            issues.error("null_byte", path, f"{prefix}.answer", "自测题内容不能包含空字符", "")
+        if len(raw_answer) > EXERCISE_TEXT_LIMIT:
             issues.error(
                 "invalid_length",
                 path,
-                f"{prefix}.{field_name}",
-                f"{field_name} 长度须在 {min_len}–{max_len} 字符内（当前 {len(raw)}）",
+                f"{prefix}.answer",
+                f"answer 长度不能超过 {EXERCISE_TEXT_LIMIT} 字符（当前 {len(raw_answer)}）",
                 "",
             )
-        values[field_name] = raw
+        answer_val = raw_answer.strip()
 
-    if not values["prompt"].strip():
-        issues.error("empty_field", path, f"{prefix}.prompt", "请填写题干", "")
-    if kind == "short_answer":
-        if not values["answer"].strip():
-            issues.error("empty_field", path, f"{prefix}.answer", "简答自测必须填写参考答案", "")
-    else:
-        if not values["starterCode"].strip():
-            issues.error("empty_field", path, f"{prefix}.starterCode", "Python 代码题必须填写初始代码 starterCode", "")
-        if not values["testCode"].strip():
-            issues.error("empty_field", path, f"{prefix}.testCode", "Python 代码题必须填写测试脚本 testCode", "")
-        if not values["answer"].strip():
-            issues.warn(
-                "missing_reference_answer",
-                path,
-                f"{prefix}.answer",
-                "Python 代码题未填写参考实现 answer，无法自动双向验证测试脚本是否可全通过",
-                "建议补充完整参考实现到 answer 字段（Guided 模式下不会泄露给学习者）",
-            )
-    return {"kind": kind, **values}
+    result: dict[str, str] = {"prompt": prompt_val}
+    if answer_val:
+        result["answer"] = answer_val
+    return result
 
 
 def _validate_bundle_data(
@@ -1103,7 +1169,7 @@ def _validate_bundle_data(
 
     course_metas: list[dict[str, Any]] = []
     courses_detail: dict[str, dict[str, Any]] = {}
-    total_python_exercises = 0
+    total_exercises = 0
     for course_id in sorted(course_groups):
         cfiles = course_groups[course_id]
         mpath = f"courses/{course_id}/manifest.json"
@@ -1187,7 +1253,7 @@ def _validate_bundle_data(
         lesson_ids: list[str] = []
         seen_step_ids: set[str] = set()
         seen_doc_lower: set[str] = set()
-        py_count = 0
+        exercise_count = 0
         lesson_entries: list[dict[str, Any]] = []
 
         if not isinstance(raw_lessons, list) or not (1 <= len(raw_lessons) <= 12):
@@ -1231,7 +1297,7 @@ def _validate_bundle_data(
                             mpath,
                             f"{lprefix}.checkId",
                             "外部专区包不能使用内置 checkId，构建和导入时将自动剥离为 null",
-                            "移除 checkId，改用 exercise.kind = 'python_code'",
+                            "移除 checkId，自测练习请改用 exercise 轻量 Markdown 题卡",
                         )
 
                 ldoc = lesson.get("document")
@@ -1270,8 +1336,8 @@ def _validate_bundle_data(
                     _validate_resource_list(issues, lesson["resources"], mpath, f"{lprefix}.resources")
 
                 parsed_ex = _validate_exercise(lesson.get("exercise"), mpath, f"{lprefix}.exercise", issues)
-                if parsed_ex is not None and parsed_ex["kind"] == "python_code":
-                    py_count += 1
+                if parsed_ex is not None:
+                    exercise_count += 1
                 lesson_entries.append(
                     {
                         "id": lid,
@@ -1300,13 +1366,12 @@ def _validate_bundle_data(
                 if rel in cfiles and not cfiles[rel].strip():
                     issues.error("empty_file", f"courses/{course_id}/{rel}", "", f"课程 {course_id} 章节文件 {rel} 为空", "")
 
-        total_python_exercises += py_count
+        total_exercises += exercise_count
         meta = {
             "id": course_id,
             "title": ctitle,
             "version": cver,
             "lessonCount": len(raw_lessons) if isinstance(raw_lessons, list) else 0,
-            "hasPythonExercise": py_count > 0,
         }
         course_metas.append(meta)
         courses_detail[course_id] = {
@@ -1333,7 +1398,7 @@ def _validate_bundle_data(
         "notedNodeIds": noted_node_ids,
         "courses": course_metas,
         "coursesDetail": courses_detail,
-        "pythonExerciseCount": total_python_exercises,
+        "exerciseCount": total_exercises,
         "decoded": decoded,
     }
 
@@ -1357,10 +1422,10 @@ def load_and_validate_target(target: Path) -> tuple[str, dict[str, bytes], dict[
 # --- Sample scaffolding (init) ---
 
 
-def _sample_bundle_files(*, with_python: bool) -> dict[str, bytes]:
+def _sample_bundle_files() -> dict[str, bytes]:
     zone = "http-workshop"
     title = "HTTP 请求入门"
-    summary = "用虚构报文辨认请求行、首部与状态码，并完成可运行解析练习。" if with_python else "用一组虚构报文辨认请求与响应"
+    summary = "用一组虚构报文辨认请求行、首部与状态码"
     version = "1.0.0"
     sources = {
         "request": {
@@ -1450,74 +1515,13 @@ def _sample_bundle_files(*, with_python: bool) -> dict[str, bytes]:
             "knowledgeIds": ["status-code"],
             "feedback": "先对照 Host 和请求目标，再考虑还缺哪些证据。",
             "exercise": {
-                "kind": "short_answer",
-                "prompt": "看到 404 后，你会先核对原请求的哪两项信息？为什么还不能判断具体原因？",
+                "prompt": "看到 `HTTP/1.1 404 Not Found` 后，你会先核对原请求的哪两项信息？为什么仅凭状态码还不能判断具体原因？",
                 "answer": "先核对 Host（learning.example）和请求目标（/guide?lang=zh），对照预期链接。404 只描述处理结果，缺少路由或日志等证据，无法确定具体原因。",
-                "rationale": "能准确指出 Host 与请求目标，并区分状态码结果与服务端根因。",
             },
         },
     ]
     files: dict[str, bytes] = {}
     prefix = "courses/read-http-request/"
-
-    if with_python:
-        lessons.append(
-            {
-                "id": "parse-request-line",
-                "title": "动手解析 HTTP 请求行",
-                "objective": "用纯 Python 标准库编写 parse_request_line，拆分方法、目标与版本并拒绝残缺行。",
-                "document": "lessons/parse-request-line.md",
-                "knowledgeIds": ["request-line"],
-                "feedback": "核对首尾空白、段数不为 3 以及非 HTTP/ 协议前缀三个边界条件。",
-                "exercise": {
-                    "kind": "python_code",
-                    "prompt": "实现 `parse_request_line(line: str) -> tuple[str, str, str]`：去除首尾空白后按空白拆分为 3 段 `(method, target, version)`；若段数不等于 3 或 version 不以 `HTTP/` 开头，抛出 `ValueError`。",
-                    "starterCode": (
-                        "def parse_request_line(line: str) -> tuple[str, str, str]:\n"
-                        '    raise NotImplementedError("TODO: 拆分方法、目标与 HTTP 版本")\n'
-                    ),
-                    "testCode": (
-                        "def test_parse_valid_get():\n"
-                        '    assert parse_request_line("GET /guide?lang=zh HTTP/1.1") == ("GET", "/guide?lang=zh", "HTTP/1.1")\n'
-                        "\n"
-                        "def test_parse_trims_crlf():\n"
-                        '    assert parse_request_line("  POST /items HTTP/1.1\\r\\n") == ("POST", "/items", "HTTP/1.1")\n'
-                        "\n"
-                        "def test_reject_short_line():\n"
-                        "    try:\n"
-                        '        parse_request_line("GET /guide")\n'
-                        "    except ValueError:\n"
-                        "        return\n"
-                        '    raise AssertionError("段数不足 3 段时应抛出 ValueError")\n'
-                        "\n"
-                        "def test_reject_non_http_version():\n"
-                        "    try:\n"
-                        '        parse_request_line("GET /guide FTP/1.0")\n'
-                        "    except ValueError:\n"
-                        "        return\n"
-                        '    raise AssertionError("非 HTTP/ 协议前缀时应抛出 ValueError")\n'
-                    ),
-                    "answer": (
-                        "def parse_request_line(line: str) -> tuple[str, str, str]:\n"
-                        "    parts = line.strip().split()\n"
-                        '    if len(parts) != 3 or not parts[2].startswith("HTTP/"):\n'
-                        '        raise ValueError("invalid request line")\n'
-                        "    return parts[0], parts[1], parts[2]\n"
-                    ),
-                    "rationale": "先 strip 去首尾换行再按空白拆分，同时检查段数与协议前缀可挡住常见残缺行。",
-                    "transferPrompt": "如果客户端发来的请求目标含未编码空格（如 `GET /my doc HTTP/1.1`），你的函数会返回什么结果？为什么 HTTP/1.1 要求空格必须转义？",
-                    "transferPoints": "1. split() 会得到 4 段并触发 ValueError；2. 请求行以空格作为字段分隔符，未编码空格会破坏结构解析，需编码为 %20。",
-                },
-            }
-        )
-        files[prefix + "lessons/parse-request-line.md"] = (
-            "## 把请求行拆成三元组\n\n"
-            "阅读报文时我们用眼睛区分方法、目标和版本；写协议工具时则需要把规则固化为函数。\n\n"
-            "请完成 `parse_request_line(line)`：\n"
-            "1. 去掉首尾空白与换行；\n"
-            "2. 按空白拆成恰好 3 段；\n"
-            "3. 确认第 3 段以 `HTTP/` 开头，否则抛出 `ValueError`。\n"
-        ).encode("utf-8")
 
     course = {
         "id": "read-http-request",
@@ -1535,9 +1539,6 @@ def _sample_bundle_files(*, with_python: bool) -> dict[str, bytes]:
 
     node_doc = (
         '<!-- devlearn-resources: [{"title": "RFC 9112 请求行规范", "url": "https://www.rfc-editor.org/rfc/rfc9112.html#section-3", "kind": "doc", "note": "对照方法、请求目标与协议版本定义"}] -->\n'
-        if with_python
-        else ""
-    ) + (
         "## 请求行的三个位置\n\n"
         "读 `GET /guide?lang=zh HTTP/1.1` 时，依次标记方法 `GET`、请求目标 `/guide?lang=zh`、协议版本 `HTTP/1.1`。"
         "目标里的 `?lang=zh` 是查询部分。目标使用路径形式时，再从下一行的 `Host` 找到主机。\n\n"
@@ -1590,240 +1591,6 @@ def _sample_bundle_files(*, with_python: bool) -> dict[str, bytes]:
     return files
 
 
-# --- Python exercise inspection & isolated dual-run (exact parity with backend/app/exercise_checks.py) ---
-
-
-def _call_name(node: ast.AST) -> str:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
-    return ".".join(reversed(parts))
-
-
-def _call_category(name: str) -> str | None:
-    if name in {"eval", "exec", "compile", "__import__", "importlib.import_module"}:
-        return "dynamic"
-    if name == "os.system" or name == "os.popen" or name.startswith(("os.exec", "os.spawn", "subprocess.")):
-        return "command"
-    if name.startswith(("socket.", "urllib.", "http.client.", "requests.", "httpx.")):
-        return "network"
-    if name.startswith("ctypes."):
-        return "native"
-    if name in {
-        "open",
-        "io.open",
-        "shutil.rmtree",
-        "shutil.copy",
-        "shutil.copy2",
-        "shutil.move",
-        "os.open",
-        "os.remove",
-        "os.unlink",
-        "os.rmdir",
-        "os.mkdir",
-        "os.makedirs",
-        "os.rename",
-        "os.replace",
-        "os.listdir",
-        "os.scandir",
-        "os.chmod",
-    } or name.rsplit(".", 1)[-1] in {"read_text", "read_bytes", "write_text", "write_bytes", "unlink"}:
-        return "file"
-    return None
-
-
-def inspect_python_sources(sources: list[tuple[str, str]]) -> dict[str, Any]:
-    findings: list[dict[str, Any]] = []
-    syntax_errors: list[dict[str, Any]] = []
-    import_warnings: list[dict[str, Any]] = []
-    omitted = 0
-    for source, code in sources:
-        try:
-            tree = ast.parse(code)
-        except SyntaxError as error:
-            syntax_errors.append({"source": source, "line": error.lineno or 1, "message": error.msg or "语法错误"})
-            continue
-        matches = {
-            (node.lineno, cat)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and (cat := _call_category(_call_name(node.func)))
-        }
-        for line, cat in sorted(matches):
-            if len(findings) < 12:
-                findings.append({"source": source, "category": cat, "line": line})
-            else:
-                omitted += 1
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    root_mod = alias.name.split(".")[0]
-                    if root_mod in {"solution", "pytest"}:
-                        import_warnings.append(
-                            {
-                                "source": source,
-                                "line": node.lineno,
-                                "module": root_mod,
-                                "message": (
-                                    "DevLearn 自动注入 solution.py 的顶层符号，测试脚本禁止 import solution"
-                                    if root_mod == "solution"
-                                    else "DevLearn 以 python -I -S -B 运行（无 pytest），请直接编写 def test_*() 与 assert"
-                                ),
-                            }
-                        )
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                root_mod = node.module.split(".")[0]
-                if root_mod in {"solution", "pytest"}:
-                    import_warnings.append(
-                        {
-                            "source": source,
-                            "line": node.lineno,
-                            "module": root_mod,
-                            "message": (
-                                "DevLearn 自动注入 solution.py 的顶层符号，测试脚本禁止 from solution import ..."
-                                if root_mod == "solution"
-                                else "DevLearn 以 python -I -S -B 运行（无 pytest），请直接编写 def test_*() 与 assert"
-                            ),
-                        }
-                    )
-    return {
-        "findings": findings,
-        "syntaxErrors": syntax_errors,
-        "importWarnings": import_warnings,
-        "omitted": omitted,
-    }
-
-
-_ISOLATED_RUNNER_SCRIPT = r"""
-import asyncio, json, os, sys, traceback, types
-from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
-
-def _clip(text, limit=100):
-    compact = " ".join(text.split())
-    return compact if len(compact) <= limit else compact[:limit - 1] + "…"
-
-def _last_lineno(error, filename):
-    lineno = None
-    for frame in traceback.extract_tb(error.__traceback__):
-        if frame.filename == filename:
-            lineno = frame.lineno
-    return lineno
-
-def _detail(error, stage):
-    if isinstance(error, SyntaxError):
-        src = "测试脚本" if (error.filename == "test_exercise.py" or stage == "test") else "代码"
-        return _clip(f"{src}语法错误（第 {error.lineno} 行）" if error.lineno else f"{src}语法错误")
-    if isinstance(error, NotImplementedError):
-        return "练习尚未实现"
-    if isinstance(error, AssertionError):
-        first_line = str(error).strip().splitlines()[0].strip() if str(error).strip() else ""
-        lineno = _last_lineno(error, "test_exercise.py")
-        if first_line and lineno:
-            return _clip(f"第 {lineno} 行断言未通过：{first_line}")
-        if first_line:
-            return _clip(f"断言未通过：{first_line}")
-        if lineno:
-            return _clip(f"断言未通过（测试脚本第 {lineno} 行）")
-        return "断言未通过"
-    err_name = type(error).__name__[:40]
-    sol_line = _last_lineno(error, "solution.py")
-    if sol_line:
-        return _clip(f"运行异常：{err_name}（第 {sol_line} 行）")
-    test_line = _last_lineno(error, "test_exercise.py")
-    if test_line:
-        return _clip(f"测试异常：{err_name}（测试脚本第 {test_line} 行）")
-    return _clip(f"运行异常：{err_name}")
-
-def evaluate_custom(solution_raw, test_raw):
-    solution_ns = {"__name__": "__exercise__"}
-    try:
-        exec(compile(solution_raw, "solution.py", "exec"), solution_ns)
-    except Exception as error:
-        return [{"name": "加载练习代码", "passed": False, "detail": _detail(error, "solution")}]
-    test_ns = {"__name__": "__exercise_test__"}
-    for key, value in solution_ns.items():
-        if not key.startswith("_"):
-            test_ns[key] = value
-    inherited = dict(test_ns)
-    try:
-        exec(compile(test_raw, "test_exercise.py", "exec"), test_ns)
-    except Exception as error:
-        return [{"name": "自编测试校验", "passed": False, "detail": _detail(error, "test")}]
-    test_funcs = [
-        (key, value)
-        for key, value in test_ns.items()
-        if key.startswith("test_")
-        and isinstance(value, types.FunctionType)
-        and (key not in inherited or value is not inherited[key])
-    ][:8]
-    if not test_funcs:
-        return [{"name": "自编测试校验", "passed": True, "detail": None}]
-    results = []
-    for key, callback in test_funcs:
-        try:
-            outcome = callback()
-            if asyncio.iscoroutine(outcome):
-                asyncio.run(outcome)
-            passed, detail = True, None
-        except Exception as error:
-            passed, detail = False, _detail(error, "test")
-        results.append({"name": key[:80], "passed": passed, "detail": detail})
-    return results
-
-sol_raw = Path(sys.argv[1]).read_bytes()
-test_raw = Path(sys.argv[2]).read_bytes()
-with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
-    res = evaluate_custom(sol_raw, test_raw)
-print(json.dumps(res, ensure_ascii=True), flush=True)
-"""
-
-
-def run_isolated_custom_python(solution_code: str, test_code: str) -> dict[str, Any]:
-    python_exe = getattr(sys, "_base_executable", None) or sys.executable
-    with TemporaryDirectory(prefix="devlearn-pack-check-") as tmpdir:
-        tmp = Path(tmpdir)
-        runner = tmp / "_runner.py"
-        sol_file = tmp / "solution.py"
-        test_file = tmp / "test_exercise.py"
-        runner.write_text(_ISOLATED_RUNNER_SCRIPT, encoding="utf-8")
-        sol_file.write_text(solution_code, encoding="utf-8")
-        test_file.write_text(test_code, encoding="utf-8")
-
-        env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR", "PATH"}}
-        env["TEMP"] = tmpdir
-        env["TMP"] = tmpdir
-        env["PYTHONUTF8"] = "1"
-        try:
-            proc = subprocess.run(
-                [python_exe, "-I", "-S", "-B", str(runner), str(sol_file), str(test_file)],
-                cwd=tmpdir,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                timeout=EXERCISE_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "check_timeout", "message": "测试超时（超过 5 秒）", "cases": []}
-        except OSError as exc:
-            return {"ok": False, "error": "check_unavailable", "message": f"无法启动 Python 子进程：{exc}", "cases": []}
-
-        if len(proc.stdout) > EXERCISE_OUTPUT_LIMIT:
-            return {"ok": False, "error": "check_output_limit", "message": "测试输出超过 4 KiB 上限", "cases": []}
-        if proc.returncode != 0:
-            return {"ok": False, "error": "check_process_failed", "message": "测试进程退出异常", "cases": []}
-        try:
-            cases = json.loads(proc.stdout.decode("utf-8"))
-            if not isinstance(cases, list) or not (1 <= len(cases) <= 8):
-                raise ValueError("unexpected case count")
-        except (UnicodeDecodeError, ValueError):
-            return {"ok": False, "error": "check_bad_result", "message": "测试结果无法解析", "cases": []}
-        return {"ok": True, "passed": all(bool(c.get("passed")) for c in cases), "cases": cases}
-
-
 # --- Build & Upgrade check ---
 
 
@@ -1846,10 +1613,22 @@ def build_bundle_bytes(root: Path) -> tuple[bytes, dict[str, Any], IssueCollecto
     for rel in sorted(list(out_files)):
         if rel.startswith("courses/") and rel.endswith("/manifest.json"):
             cobj = json.loads(parsed["decoded"][rel])
+            cid = cobj.get("id")
+            normalized_lessons = {
+                item["id"]: item
+                for item in parsed["coursesDetail"].get(cid, {}).get("lessons", [])
+            }
             cobj["knowledgeVersion"] = bundle_info["version"]
             for lesson in cobj.get("lessons", []):
-                if isinstance(lesson, dict) and "checkId" in lesson:
+                if isinstance(lesson, dict):
                     lesson.pop("checkId", None)
+                    lid = lesson.get("id")
+                    if lid in normalized_lessons and "exercise" in lesson:
+                        norm_ex = normalized_lessons[lid].get("exercise")
+                        if norm_ex is None:
+                            lesson.pop("exercise", None)
+                        else:
+                            lesson["exercise"] = norm_ex
             out_files[rel] = _json_bytes(cobj)
 
     exported_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -1977,8 +1756,8 @@ def compare_upgrade(old_target: Path, new_target: Path) -> dict[str, Any]:
     for cid in sorted(set(old_courses) & set(new_courses)):
         oc = old_courses[cid]
         nc = new_courses[cid]
-        old_lids = {l["id"]: l for l in oc["lessons"] if l["id"]}
-        new_lids = {l["id"]: l for l in nc["lessons"] if l["id"]}
+        old_lids = {lesson["id"]: lesson for lesson in oc["lessons"] if lesson["id"]}
+        new_lids = {lesson["id"]: lesson for lesson in nc["lessons"] if lesson["id"]}
         rem_l = sorted(set(old_lids) - set(new_lids))
         add_l = sorted(set(new_lids) - set(old_lids))
         kept_l = sorted(set(old_lids) & set(new_lids))
@@ -2041,7 +1820,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             raise ValueError("初始化要求新目录或空目录")
     else:
         target.mkdir()
-    files = _sample_bundle_files(with_python=bool(args.with_python))
+    files = _sample_bundle_files()
     for rel, raw in files.items():
         dest = target / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -2050,18 +1829,13 @@ def cmd_init(args: argparse.Namespace) -> int:
     payload = {
         "ok": True,
         "directory": str(target),
-        "withPython": bool(args.with_python),
         "fileCount": len(files),
         "files": sorted(files.keys()),
     }
     _emit(
         payload,
         as_json=args.json,
-        lines=[
-            f"已初始化 DevLearn 专区样例：{target}（共 {len(files)} 个文件"
-            + ("，含 Python 代码题与微课资源头" if args.with_python else "")
-            + "）。"
-        ],
+        lines=[f"已初始化 DevLearn 专区样例：{target}（共 {len(files)} 个文件，含轻量 Markdown 题卡与微课资源头）。"],
     )
     return 0
 
@@ -2081,7 +1855,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "edgeCount": parsed["graph"]["edgeCount"],
             "notedNodeCount": len(parsed["notedNodeIds"]),
             "courseCount": len(parsed["courses"]),
-            "pythonExerciseCount": parsed["pythonExerciseCount"],
         },
         "errors": issues.errors,
         "warnings": issues.warnings,
@@ -2090,8 +1863,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if ok:
         lines.append(
             f"校验通过（{mode}）：专区 {parsed['bundle']['zoneId']} v{parsed['bundle']['version']}，"
-            f"{len(parsed['graph']['nodeIds'])} 个节点、{len(parsed['courses'])} 门课程、"
-            f"{parsed['pythonExerciseCount']} 道 Python 题。"
+            f"{len(parsed['graph']['nodeIds'])} 个节点、{len(parsed['courses'])} 门课程。"
         )
     else:
         lines.append(f"校验失败，共发现 {len(issues.errors)} 处错误：")
@@ -2104,99 +1876,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
         lines.append(f"  [WARN:{warn['code']}] {loc} -> {warn['message']}")
     _emit(payload, as_json=args.json, lines=lines)
     return 0 if ok else 1
-
-
-def cmd_test_exercises(args: argparse.Namespace) -> int:
-    mode, _, parsed, issues = load_and_validate_target(args.target)
-    if issues.errors:
-        payload = {"ok": False, "mode": mode, "validationErrors": issues.errors, "exercises": []}
-        _emit(payload, as_json=args.json, lines=[f"源包存在 {len(issues.errors)} 处结构错误，请先运行 validate 修复。"])
-        return 1
-
-    exercises_report: list[dict[str, Any]] = []
-    all_ok = True
-    for cid, cdetail in sorted(parsed["coursesDetail"].items()):
-        for lesson in cdetail["lessons"]:
-            ex = lesson.get("exercise")
-            if not ex or ex.get("kind") != "python_code":
-                continue
-            sources: list[tuple[str, str]] = [
-                ("starterCode", ex["starterCode"]),
-                ("testCode", ex["testCode"]),
-            ]
-            if ex["answer"].strip():
-                sources.append(("answer", ex["answer"]))
-            inspection = inspect_python_sources(sources)
-            item_ok = len(inspection["syntaxErrors"]) == 0 and len(inspection["importWarnings"]) == 0
-            item_errors: list[str] = []
-            item_warnings: list[str] = []
-            if inspection["syntaxErrors"]:
-                item_errors.append("存在 Python 语法错误")
-            if inspection["importWarnings"]:
-                item_errors.append("存在与 DevLearn 执行契约冲突的导入语句（solution/pytest）")
-            if inspection["findings"]:
-                item_warnings.append(f"AST 预检命中 {len(inspection['findings'])} 处敏感调用（运行时会触发安全提示）")
-
-            starter_run = None
-            reference_run = None
-            if args.run_code:
-                starter_run = run_isolated_custom_python(ex["starterCode"], ex["testCode"])
-                if not starter_run.get("ok"):
-                    item_ok = False
-                    item_errors.append(f"初始代码运行异常：{starter_run.get('message')}")
-                elif starter_run.get("passed"):
-                    item_ok = False
-                    item_errors.append("初始代码 starterCode 竟然全部通过测试，未能区分待实现能力")
-
-                if ex["answer"].strip():
-                    reference_run = run_isolated_custom_python(ex["answer"], ex["testCode"])
-                    if not reference_run.get("ok"):
-                        item_ok = False
-                        item_errors.append(f"参考实现运行异常：{reference_run.get('message')}")
-                    elif not reference_run.get("passed"):
-                        failed = [c["name"] for c in reference_run.get("cases", []) if not c.get("passed")]
-                        item_ok = False
-                        item_errors.append(f"参考实现未全部通过测试（失败用例：{', '.join(failed)}）")
-                else:
-                    item_warnings.append("未填写参考实现 answer，已跳过参考实现通过性校验")
-
-            if not item_ok:
-                all_ok = False
-            exercises_report.append(
-                {
-                    "courseId": cid,
-                    "lessonId": lesson["id"],
-                    "ok": item_ok,
-                    "inspection": inspection,
-                    "executed": bool(args.run_code),
-                    "starterRun": starter_run,
-                    "referenceRun": reference_run,
-                    "errors": item_errors,
-                    "warnings": item_warnings,
-                }
-            )
-
-    payload = {
-        "ok": all_ok,
-        "target": str(args.target),
-        "executed": bool(args.run_code),
-        "exerciseCount": len(exercises_report),
-        "exercises": exercises_report,
-    }
-    lines = [
-        f"Python 代码题检查{'通过' if all_ok else '失败'}（共 {len(exercises_report)} 题，"
-        + ("已执行隔离双向试跑" if args.run_code else "仅只读静态 AST 检查；传入 --run-code 可在授权后执行双向试跑")
-        + "）。"
-    ]
-    for rep in exercises_report:
-        status = "PASS" if rep["ok"] else "FAIL"
-        lines.append(f"  [{status}] {rep['courseId']}/{rep['lessonId']}")
-        for err in rep["errors"]:
-            lines.append(f"    - ERROR: {err}")
-        for warn in rep["warnings"]:
-            lines.append(f"    - WARN: {warn}")
-    _emit(payload, as_json=args.json, lines=lines)
-    return 0 if all_ok else 1
 
 
 def cmd_check_upgrade(args: argparse.Namespace) -> int:
@@ -2263,23 +1942,17 @@ def cmd_build(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="devlearn_pack.py",
-        description="零依赖离线初始化、校验、题测、升级检查与构建 DevLearn 专区包（纯 Python 标准库）",
+        description="零依赖离线初始化、校验、升级检查与构建 DevLearn 专区包（纯 Python 标准库）",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="在空目录初始化标准 DevLearn 专区包骨架")
     p_init.add_argument("source", type=Path, help="目标源目录（须为新目录或空目录）")
-    p_init.add_argument("--with-python", action="store_true", help="额外包含标准 Python 代码题、迁移支架与微课资源头")
     p_init.add_argument("--json", action="store_true", help="输出机器可读 JSON")
 
     p_val = sub.add_parser("validate", help="一次性全量校验源目录或 .zip 专区包")
     p_val.add_argument("target", type=Path, help="源目录或 .zip 路径")
     p_val.add_argument("--json", action="store_true", help="输出机器可读 JSON")
-
-    p_test = sub.add_parser("test-exercises", help="检查 Python 代码题（默认仅只读 AST 预检）")
-    p_test.add_argument("target", type=Path, help="源目录或 .zip 路径")
-    p_test.add_argument("--run-code", action="store_true", help="经作者授权后，以 python -I -S -B 执行双向隔离试跑")
-    p_test.add_argument("--json", action="store_true", help="输出机器可读 JSON")
 
     p_up = sub.add_parser("check-upgrade", help="比对旧包与新包，识别 ID 变动、节点删除与进度迁移风险")
     p_up.add_argument("old", type=Path, help="旧版源目录或 .zip 路径")
@@ -2307,7 +1980,6 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "init": cmd_init,
         "validate": cmd_validate,
-        "test-exercises": cmd_test_exercises,
         "check-upgrade": cmd_check_upgrade,
         "build": cmd_build,
     }

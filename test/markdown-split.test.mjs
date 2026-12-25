@@ -10,11 +10,12 @@ import {
   parseMarkdownSource,
   planPreambleModeSwitch,
   removeChapterAt,
-  splitMarkdownToDraft,
   summarizeMarkdownExcerpt,
   utf8ByteLength,
   validateSplitDraft,
 } from "../frontend/src/markdownSplit.ts";
+
+const splitDraft = (raw) => buildSplitDraft(parseMarkdownSource(raw));
 
 const HTTP_SAMPLE_MARKDOWN = `# 如何读懂一次 HTTP 请求
 
@@ -90,7 +91,7 @@ test("handles CRLF, BOM, indented fences, longer fences, and inline backtick cod
     "第二章正文。",
   ].join("\r\n");
 
-  const draft = splitMarkdownToDraft(source);
+  const draft = splitDraft(source);
   assert.equal(draft.title, "CRLF 课程");
   assert.equal(draft.chapters.length, 2);
   assert.equal(draft.chapters[0].title, "第一章");
@@ -139,7 +140,7 @@ test("supports all three preamble modes without silently losing preamble text", 
 
 test("handles markdown without any H2 headings as a single editable chapter", () => {
   const plain = "这是一段没有二级标题的纯文本笔记。\n第二行内容。";
-  const plainDraft = splitMarkdownToDraft(plain);
+  const plainDraft = splitDraft(plain);
   assert.equal(plainDraft.title, "");
   assert.equal(plainDraft.hasPreamble, false);
   assert.equal(plainDraft.chapters.length, 1);
@@ -154,7 +155,7 @@ test("handles markdown without any H2 headings as a single editable chapter", ()
   assert.equal(validateSplitDraft(plainDraft).valid, true);
 
   const h1Only = "# 单章课程\n\n仅有正文没有二级标题。";
-  const h1Draft = splitMarkdownToDraft(h1Only);
+  const h1Draft = splitDraft(h1Only);
   assert.equal(h1Draft.title, "单章课程");
   assert.equal(h1Draft.chapters.length, 1);
   assert.equal(h1Draft.chapters[0].title, "单章课程");
@@ -164,7 +165,7 @@ test("handles markdown without any H2 headings as a single editable chapter", ()
 
 test("detects empty input, empty chapters, duplicate titles, >12 chapters, oversize fields, and fixes via merge/remove", () => {
   // Empty input
-  const emptyValidation = validateSplitDraft(splitMarkdownToDraft("   \n\n  "));
+  const emptyValidation = validateSplitDraft(splitDraft("   \n\n  "));
   assert.equal(emptyValidation.valid, false);
   assert.ok(emptyValidation.errors.some((e) => e.code === "empty_input"));
 
@@ -178,7 +179,7 @@ test("detects empty input, empty chapters, duplicate titles, >12 chapters, overs
     "## 重名章",
     "正".repeat(MAX_CHAPTER_CHARS + 10),
   ].join("\n\n");
-  const messyDraft = splitMarkdownToDraft(messy);
+  const messyDraft = splitDraft(messy);
   const messyCheck = validateSplitDraft(messyDraft);
   assert.equal(messyCheck.valid, false);
   assert.ok(messyCheck.errors.some((e) => e.code === "title_too_long"));
@@ -188,7 +189,7 @@ test("detects empty input, empty chapters, duplicate titles, >12 chapters, overs
 
   // 13 chapters blocked -> merge fixes down to 12 chapters
   const thirteen = Array.from({ length: MAX_CHAPTERS + 1 }, (_, i) => `## 第 ${i + 1} 章\n\n内容 ${i + 1}`).join("\n\n");
-  const overDraft = splitMarkdownToDraft(thirteen);
+  const overDraft = splitDraft(thirteen);
   assert.equal(overDraft.chapters.length, 13);
   assert.ok(validateSplitDraft(overDraft).errors.some((e) => e.code === "too_many_chapters"));
 

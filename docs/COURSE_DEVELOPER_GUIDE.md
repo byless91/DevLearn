@@ -10,7 +10,7 @@
 |---|---|---|
 | 一篇教程、几段笔记，或只有选题 | [在网页建课](#在网页建课)。有文稿选「从 Markdown 创建」，从零写选「新建阅读课」 | 「课程与内容 → 编课草稿」 |
 | 想用编辑器、Git 维护内容，或一次交付多门课 | [用本地源目录制作](#用本地源目录制作)，从可运行的 HTTP 样例起步 | 保存下来的源目录 |
-| 在外部 AI Agent（Claude Code / Codex / Cursor 等）独立出包 | 安装自包含 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md)，仅需 Python 3.10+ 脱离主仓库完成白箱校验、自测与打包 | 你的独立内容源目录 |
+| 在外部 AI Agent（Claude Code / Codex / Cursor 等）独立出包 | 安装自包含 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md)，仅需 Python 3.10+ 脱离主仓库完成白箱校验与打包 | 你的独立内容源目录 |
 | 收到现成的专区 ZIP，想学习或验收 | [导入并试学](#导入并试学) | 安装后得到已发布的课程快照，不会出现作者草稿 |
 
 **第一次制作只走一条路径。** 网页、本地源目录与外部 Agent Skill 都能交付可导入的 ZIP。若后续要交给另一位开发者维护，另交经过检查的源目录和版本说明。不要把含私人数据的学习库备份当成课程包。
@@ -72,15 +72,14 @@
 
 从「课程与内容 → 编课草稿」继续编辑刚才的课。第一章点「编辑关联」，选择「请求行」「请求首部」并应用。第二章关联「响应状态码」。这一步决定学员在章节里能打开哪些知识点。图谱里连好两个节点，不会自动替你建立章节关联。
 
-在第二章点「添加自测题」，可直接试用下表。
+在第二章点「添加自测题卡」，可直接试用下表（采用通用轻量 Markdown 题卡，支持代码块、填空、简答、选择或纠错，参考答案也可留空作为开放思考题）：
 
 | 字段 | 示例 |
 |---|---|
-| 题干 | 预期主机是 learning.example，路径是 /guides。实际请求中哪一处不同？你能据此断言数据库故障吗？ |
-| 参考答案 | 主机相同。实际路径 /guide 比 /guides 少了末尾的 s。先核对链接。只看到 404，证据不足以判断数据库故障。 |
-| 判断依据 | 能指出具体差异，并区分已经看到的事实和还需要查证的原因。 |
+| 题目（Markdown） | 预期主机是 `learning.example`，路径是 `/guides`。实际请求中哪一处不同？你能据此断言数据库故障吗？ |
+| 参考答案或判分要点（可选 Markdown） | 主机相同。实际路径 `/guide` 比 `/guides` 少了末尾的 `s`，先核对链接。只看到 404，证据不足以判断数据库故障。<br><br>判分要点：能指出具体差异，并区分已观察到的事实与待查证根因。 |
 
-每章最多一道自测。只写阅读课时可以不出题。若选择「添加 Python 代码题」，准备题目、初始代码、测试脚本和参考实现。审查内容、确认信任后再做「双向试跑校验」。参考实现应全部通过，初始代码至少有一项未通过。两者都通过，通常说明测试没有覆盖要练的能力。
+每章最多一道轻量题卡；只写阅读课时可以不出题。需要借助 AI 拟题时，直接在右上角「问 Agent」或任意外部 Agent 中生成 Markdown 题目，点「复制回答」粘贴到题卡框，再点「预览效果」确认排版即可。学习者作答后可请求导师做静态点评（不会虚构代码运行结果），也可随时跳过继续学习。
 
 ### 4. 试学、发布和导出
 
@@ -120,7 +119,7 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ../http-workshop ../
 
 ### 在外部 AI Agent 中零依赖独立制作（`devlearn-creator` Skill）
 
-如果希望在独立笔记库或代码仓库中用外部 AI Agent（Claude Code、Codex、Cursor、Antigravity 等）直接产出 `.devlearn-zone.zip`，无需克隆 DevLearn 仓库或安装后端 `.venv`：从 GitHub Releases 下载 `devlearn-creator-skill-*.zip`（或复制仓库的 `skills/devlearn-creator/`）放入 Agent 技能目录，按 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 驱动随包附带的纯 Python 3.10+ 标准库脚本 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)。该脚本零第三方依赖，支持 `init --with-python`（含 Python 代码题与微课模板）、`validate --json`（一次收集全部契约错误）、`test-exercises [--run-code]`（默认只读 AST 预检，经授权做与 DevLearn 同款的双向校验）、`check-upgrade`（升级防破坏比对）和 `build`（内存重算清单与哈希输出确定性 ZIP）。完整字段限制与模板已随 Skill 自包含在 `references/` 中。
+如果希望在独立笔记库或代码仓库中用外部 AI Agent（Claude Code、Codex、Cursor、Antigravity 等）直接产出 `.devlearn-zone.zip`，无需克隆 DevLearn 仓库或安装后端 `.venv`：从 GitHub Releases 下载 `devlearn-creator-skill-*.zip`（或复制仓库的 `skills/devlearn-creator/`）放入 Agent 技能目录，按 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 驱动随包附带的纯 Python 3.10+ 标准库脚本 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)。该脚本零第三方依赖，支持 `init`（生成含通用轻量 Markdown 题卡与微课的合法骨架）、`validate --json`（一次收集全部契约错误并平滑兼容历史旧包）、`check-upgrade`（升级防破坏比对）和 `build`（内存重算清单与哈希输出确定性 ZIP）。完整字段限制与模板已随 Skill 自包含在 `references/` 中。
 
 ## 需要 AI 时再打开
 
@@ -140,7 +139,7 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ../http-workshop ../
 
 | 检查 | HTTP 示例的通过条件 |
 |---|---|
-| 安装前 | 预览显示正确的专区名、1 门课、2 章、3 个知识点。含教材的包应显示 1 个知识点含微课正文。核对作者、许可、来源及是否有代码题 |
+| 安装前 | 预览显示正确的专区名、1 门课、2 章、3 个知识点。含教材的包应显示 1 个知识点含微课正文。核对作者、许可与来源 |
 | 确认导入 | 若包内有教材，选「作为教材导入正文和链接」，点「确认导入专区」。若选「仅导入结构与课程」，接收者仍可学习课程，但不会导入包内的知识点微课 |
 | 安装后 | 打开图谱核对 2 条关系。第一章能打开请求行，第二章能作答并查看参考答案 |
 | 分享前 | 核对 ZIP 里的正文、链接、原稿与题目，清除真实凭据、客户数据及私人批注。另查学员能否从正文推出答案。结构校验通过无法保证教学内容正确 |

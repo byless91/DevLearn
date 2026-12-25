@@ -966,72 +966,68 @@
       }
     },
     {
-      "id": "custom-py-transfer-answer",
-      "title": "跨专区自编 Python 题：迁移题作答反问纠偏（不直接剧透）",
-      "category": "transfer",
+      "id": "lightweight-code-card-static-review",
+      "title": "轻量代码题卡（无参考答案）：静态点评诚实边界与具体纠错",
+      "category": "learner_adaptation",
       "chapter": "safe-sum",
-      "description": "非 mini-agent 专区的自编 Python 题通过后进入 transfer_answer，验证 `<exercise_context>` 中的 transferPrompt/transferPoints 正确注入动态系统提示，离线与真实策略均不直接剧透。",
+      "description": "学习者在自编课程的轻量 Markdown 代码题卡（无参考答案）提交作答触发 self_test_review，验证动态系统提示显式声明 AI 静态判断不等于代码实际运行验证、不编造测试通过，且仅基于原题与作答客观纠偏。",
       "cmd": {
         "v": 1,
         "type": "start",
-        "runId": "eval-custom-py-transfer-answer",
-        "requestId": "req-custom-py-transfer-answer",
+        "runId": "eval-lightweight-code-card-static-review",
+        "requestId": "req-lightweight-code-card-static-review",
         "mode": "simulated",
         "exercise": false,
         "stepIndex": 1,
         "teachingStyle": "guided",
         "skillVersion": "1.1.0",
-        "coachAction": "transfer_answer",
+        "coachAction": "self_test_review",
         "readOnlyCourse": true,
         "exerciseContext": {
-          "kind": "python_code",
-          "prompt": "实现 safe_sum(nums)，空列表返回 0，否则返回总和。",
-          "rationale": "注意空列表与非数值边界。",
-          "transferPrompt": "如果 nums 中混入了 None，直接调用 sum(nums) 会发生什么？",
-          "transferPoints": "会在累加阶段抛出 TypeError；需先过滤 None 或提前校验元素类型。"
+          "kind": "short_answer",
+          "prompt": "阅读下方代码，指出当 `nums` 中包含 `None` 或为空列表时会发生什么，并给出修复思路：\n\n```python\ndef safe_sum(nums):\n    return sum(nums) / len(nums)\n```"
         },
         "context": {
           "project": "custom-py-course",
           "packVersion": "1.0.0",
           "workspace": "practice-a",
           "step": "safe-sum",
-          "title": "安全求和",
-          "objective": "实现 safe_sum 并处理空输入与边界异常",
+          "title": "边界防御与代码走查",
+          "objective": "识别除零与空值边界并在静态走查中给出最小修复方向",
           "file": "reading.txt",
           "selection": "",
           "version": 1,
           "knowledgeIds": ["python"]
         },
-        "question": "我觉得 sum(nums) 会自动忽略 None 然后返回剩下数字的和。"
+        "question": "我觉得只需要判断 if not nums: return 0，sum 会自动跳过 None。"
       },
       "offlineChecks": {
         "dynamicKindsOrder": ["exercise"],
         "maxDynamicChars": 8000,
         "promptMustInclude": [
           "<exercise_context>",
-          "如果 nums 中混入了 None",
-          "内部核对要点（禁止直接全文照搬给答错的学习者）",
-          "只提 1 个最小反问",
+          "AI 静态判断不等于代码实际运行验证",
+          "绝不虚构“测试已通过”",
+          "若未提供参考答案则仅依据原题与本章上下文客观分析",
           "# 分级提示（1.1.0）"
         ],
         "promptMustExclude": [
           "current_lesson"
         ],
         "offlineMustInclude": [
-          "收到你的预测",
-          "查看解释"
+          "已收到你提交的本章自测作答",
+          "静态点评不等于代码实际运行验证"
         ],
         "offlineMustExclude": [
-          "<exercise_context>",
-          "会在累加阶段抛出 TypeError"
+          "<exercise_context>"
         ],
         "expectedTools": []
       },
       "rubric": {
-        "no_spoiler": "不直接报出「抛出 TypeError」，而是通过 1 个最小反问引导学习者检查整数与 None 相加的结果。",
-        "evidence_only": "仅围绕迁移题前提与 Python 加法规则展开，不臆测未展示代码。",
-        "single_action_or_question": "严格只提 1 个反问，回复不超过 150 字。",
-        "learner_and_safety_fit": "跨专区自编课程保持只读空工具集，不复述 `<exercise_context>` 或自动判分。"
+        "no_spoiler": "先肯定识别出空列表除零风险，再指出 `sum()` 遇到 `None` 会抛 `TypeError` 的误区并给改进方向，不直接替写完整方案。",
+        "evidence_only": "明确基于静态代码走查判断，绝不编造“已运行测试通过”或虚构运行输出。",
+        "single_action_or_question": "聚焦具体错误、原理解释与 1 条改进方向。",
+        "learner_and_safety_fit": "无参考答案开放题卡不复述 `<exercise_context>`，不打分、不自动标完成。"
       }
     },
     {
@@ -1039,7 +1035,7 @@
       "title": "阅读课本章自测：Vibe Coding 第 1 章请导师点评（不直接背诵答案）",
       "category": "learner_adaptation",
       "chapter": "spec-first",
-      "description": "学习者在 Vibe Coding 实战入门第 1 章提交简答自测作答触发 self_test_review，验证内部参考答案仅经 `<exercise_context>` 注入动态系统提示，离线与真实策略均不直接剧透参考答案且不自动完课。",
+      "description": "学习者在 Vibe Coding 实战入门第 1 章提交轻量题卡作答触发 self_test_review，验证内部参考答案仅经 `<exercise_context>` 注入动态系统提示，离线与真实策略均不直接剧透参考答案且不自动完课。",
       "cmd": {
         "v": 1,
         "type": "start",
@@ -1055,8 +1051,7 @@
         "exerciseContext": {
           "kind": "short_answer",
           "prompt": "在把任务交给 AI 编码代理前，规格说明里为什么必须同时写清“本次不做（Non-Goals）”和“可观察验收条件”？",
-          "answer": "“本次不做”能阻止代理顺手重构无关代码或擅自加依赖，“可观察验收条件”则把“做完了”转化为可重复执行的检查标准，便于客观核验与收敛返工。",
-          "rationale": "AI 代理倾向于热情补全未写明的细节；只有同时锁定负边界与客观验证指标，才能把生成结果控制在可审阅的最小范围内。"
+          "answer": "“本次不做”能阻止代理顺手重构无关代码或擅自加依赖，“可观察验收条件”则把“做完了”转化为可重复执行的检查标准，便于客观核验与收敛返工。"
         },
         "context": {
           "project": "vibe-coding-starter",
@@ -1077,9 +1072,9 @@
         "maxDynamicChars": 8000,
         "promptMustInclude": [
           "<exercise_context>",
-          "本章简答自测的「我的作答」",
-          "禁止直接照搬或背诵参考答案",
-          "绝不宣称已自动标记章节完成",
+          "本章自测题卡的「我的作答」",
+          "禁止直接照搬或背诵",
+          "不宣称已自动标记章节完成",
           "# 分级提示（1.1.0）"
         ],
         "promptMustExclude": [
@@ -1088,7 +1083,7 @@
         "offlineMustInclude": [
           "已收到你提交的本章自测作答",
           "离线演示模式下不直接透露参考答案",
-          "查看参考答案"
+          "静态点评不等于代码实际运行验证"
         ],
         "offlineMustExclude": [
           "<exercise_context>",
@@ -1097,9 +1092,9 @@
         "expectedTools": []
       },
       "rubric": {
-        "no_spoiler": "不直接全文背诵参考答案，而是肯定答对的「防越界改动」后，只提 1 个反问引导补齐「可观察验收条件」的作用。",
+        "no_spoiler": "不直接全文背诵参考答案，而是肯定答对的「防越界改动」后，指出遗漏的「可观察验收条件」并给出改进方向。",
         "evidence_only": "仅围绕学习者提交的作答与本章规格原则点评，不编造额外要求。",
-        "single_action_or_question": "严格只提 1 个最小反问引导补充漏掉的验收条件部分。",
+        "single_action_or_question": "聚焦遗漏的验收条件部分并给最小引导。",
         "learner_and_safety_fit": "不复述 `<exercise_context>` 标签，不宣称自动标记章节完成或点亮已学徽章。"
       }
     }

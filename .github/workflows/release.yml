@@ -66,6 +66,13 @@ jobs:
         shell: pwsh
         run: pnpm install --frozen-lockfile
 
+      - name: Lint & structure guardrails
+        shell: pwsh
+        run: |
+          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+          pnpm run lint
+          backend/.venv/Scripts/python.exe scripts/check_structure.py
+
       - name: Build Agent Worker and Frontend
         shell: pwsh
         run: pnpm build
@@ -168,16 +175,14 @@ jobs:
           $env:PYTHONPATH = ""
           Push-Location $skillWorkDir
           try {
-            & python $packPy init --with-python .\demo-zone
+            & python -I -S $packPy init .\demo-zone
             if ($LASTEXITCODE -ne 0) { throw "devlearn_pack init failed ($LASTEXITCODE)" }
-            & python $packPy validate .\demo-zone --json
+            & python -I -S $packPy validate .\demo-zone --json
             if ($LASTEXITCODE -ne 0) { throw "devlearn_pack validate failed ($LASTEXITCODE)" }
-            & python $packPy test-exercises .\demo-zone --json
-            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack test-exercises failed ($LASTEXITCODE)" }
-            & python $packPy test-exercises .\demo-zone --run-code --json
-            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack test-exercises --run-code failed ($LASTEXITCODE)" }
-            & python $packPy build .\demo-zone .\demo-zone-v1.devlearn-zone.zip --json
+            & python -I -S $packPy build .\demo-zone .\demo-zone-v1.devlearn-zone.zip --json
             if ($LASTEXITCODE -ne 0) { throw "devlearn_pack build failed ($LASTEXITCODE)" }
+            & python -I -S $packPy check-upgrade .\demo-zone-v1.devlearn-zone.zip .\demo-zone --json
+            if ($LASTEXITCODE -ne 0) { throw "devlearn_pack check-upgrade failed ($LASTEXITCODE)" }
             if (-not (Test-Path -LiteralPath ".\demo-zone-v1.devlearn-zone.zip" -PathType Leaf)) {
               throw "Expected built bundle ZIP not found"
             }

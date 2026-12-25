@@ -8,15 +8,15 @@
   },
   "trackedHotspots": {
     "agent/src/session.ts": {
-      "maxLines": 1856,
-      "maxFunctionLines": 129
+      "maxLines": 1243,
+      "maxFunctionLines": 95
     },
     "backend/app/author.py": {
-      "maxLines": 1072,
-      "maxFunctionLines": 140
+      "maxLines": 828,
+      "maxFunctionLines": 124
     },
     "backend/app/knowledge_notes.py": {
-      "maxLines": 736,
+      "maxLines": 709,
       "maxFunctionLines": 91
     },
     "backend/app/project_sources.py": {
@@ -24,8 +24,8 @@
       "maxFunctionLines": 70
     },
     "backend/app/runs.py": {
-      "maxLines": 1966,
-      "maxFunctionLines": 573
+      "maxLines": 1272,
+      "maxFunctionLines": 106
     },
     "backend/app/storage.py": {
       "maxLines": 604,
@@ -36,17 +36,17 @@
       "maxFunctionLines": 67
     },
     "backend/app/zone_bundles.py": {
-      "maxLines": 1643,
+      "maxLines": 1629,
       "maxFunctionLines": 240
     },
     "backend/app/zones.py": {
-      "maxLines": 1127,
-      "maxFunctionLines": 169
+      "maxLines": 1100,
+      "maxFunctionLines": 150
     },
     "frontend/src/Author.tsx": {
-      "maxLines": 1946,
-      "maxFunctionLines": 1686,
-      "maxUseState": 43,
+      "maxLines": 1104,
+      "maxFunctionLines": 1072,
+      "maxUseState": 37,
       "maxUseEffect": 9
     },
     "frontend/src/ChapterAiAssist.tsx": {
@@ -74,9 +74,9 @@
       "maxUseEffect": 3
     },
     "frontend/src/LessonPane.tsx": {
-      "maxLines": 1448,
-      "maxFunctionLines": 1173,
-      "maxUseState": 9,
+      "maxLines": 1246,
+      "maxFunctionLines": 972,
+      "maxUseState": 8,
       "maxUseEffect": 5
     },
     "frontend/src/LocalContent.tsx": {
@@ -128,25 +128,25 @@
       "maxUseEffect": 8
     },
     "frontend/src/Workspace.tsx": {
-      "maxLines": 2839,
-      "maxFunctionLines": 2686,
+      "maxLines": 2827,
+      "maxFunctionLines": 2674,
       "maxUseState": 79,
       "maxUseEffect": 28
     },
     "frontend/src/ZoneBundleExportDialog.tsx": {
-      "maxLines": 356,
-      "maxFunctionLines": 341,
+      "maxLines": 346,
+      "maxFunctionLines": 331,
       "maxUseState": 13,
       "maxUseEffect": 2
     },
     "frontend/src/ZoneBundleImportPanel.tsx": {
-      "maxLines": 491,
-      "maxFunctionLines": 473,
+      "maxLines": 484,
+      "maxFunctionLines": 466,
       "maxUseState": 11,
       "maxUseEffect": 5
     },
     "frontend/src/markdownSplit.ts": {
-      "maxLines": 668,
+      "maxLines": 664,
       "maxFunctionLines": 190
     }
   }
