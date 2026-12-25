@@ -1,0 +1,177 @@
+# P40 工程护栏、编题体系彻底减负与引擎基础解耦
+
+**已批准实施** · 2026-12-25 · 起始提交 `029f6a8` · 前置阶段 [P39 已签核](P39_TASKS.md) · 兼容基线为已发布的 `v1.3.0` 与当前源码版。
+
+> 本阶段是 DevLearn 终期攻坚路线（**P40 护栏与大瘦身 → P41 个人知识库 Wiki/卡片/图谱/RAG → P42 鲁棒性/Eval 门禁/本地 Trace/只读 MCP → P43 收尾与 v2.0.0**）的首步。核心目标：**先立止胀护栏，再彻底砍掉自编课重型编题与试跑链路（统一为通用轻量 Markdown 题卡并平滑兼容旧包），顺势完成 Agent/后端引擎基础解耦与历史残留清理**，在进入 P41 个人知识库闭环前让代码库显著净瘦身并把结构基线锁定在新低点。
+
+---
+
+## 1. 背景、用户拍板边界与本阶段目标
+
+经全仓源码核查（`029f6a8`），当前项目进入终期攻坚前存在三处结构性痛点：
+
+1. **大文件与质量缺少制度护栏**：`Workspace.tsx`（2839 行）、`Tutor.tsx`（2044 行）、`Author.tsx`（1946 行）、`runs.py`（1946 行）、`session.ts`（1853 行）持续增长；仓库尚未配置 `ruff`、`eslint` 与结构阈值门禁。
+2. **自编课编题与试跑链路过重、创作者与学习者双侧摩擦高**：现有自编/导入课围绕 `python_code` 铺设了 8 字段题目契约、Monaco 嵌套编辑、AST 预检弹窗（`/api/exercises/inspect`）、双跑校验与 HMAC 凭据（`/test-python`）、4 动作应用内 AI 编题审题（`/prepare-review`、`/adopt`）及迁移题支线，横跨前后端、Worker 与外部 Skill；在 AI 时代不仅创作/学习门槛高，也是全仓最沉重的维护包袱。
+3. **引擎底层存在同构重复与大函数耦合**：`agent/src/session.ts` 中三套 `create*Session` 与三套 `run*Prompt` 高度同构且硬编码了 `mini-agent` 5 步辅导数据；`backend/app/runs.py` 将单任务槽调度与只读上下文组装揉在一起（`Manager.start()` 573 行），不利于后续 P41 干净接入个人知识库 RAG 与 P42 挂载重试/费用/本地 Trace。
+
+**已获用户拍板的边界前提（2026-12-25）**：
+- **内置 `mini-agent` 实战代码课程保留不动**：保留其页面 Monaco 编辑器、内置 5 步检查器（`exercise_runner.py` / `exercise_checks.py`）、Windows Job Object 沙箱、已冻结的进阶 NTFS 目录绑定（[D-03](DECISIONS.md)）及内置逐级引导与迁移题；**仅对所有自编课、导入课、外部 Skill 创课全面切换为通用轻量 Markdown 题卡**。
+- **历史旧包平滑只读降级兼容**：已发布/已安装/已导入的旧草稿与 `v1.3.0` `.devlearn-zone.zip` 中含 `kind: "python_code"`、`starterCode`、`testCode`、`rationale`、`transferPrompt`、`transferPoints`、`hasPythonExercise` 时必须零报错读取，在学习页自动合并渲染为通用轻量题卡（题面 + 初始代码展示块 + 文本框作答 + 导师点评），不再保留自编 `python_code` 测试运行与 AST 预检链路。
+- **零新增 SQLite 表、零新增运行时依赖**：本阶段不修改 SQLite `user_version`（保持 `v14`），仅引入开发期 lint 工具并做显式成本说明。
+
+---
+
+## 2. 实施范围（P40 A–D）
+
+### A · 工程止胀护栏与离线 CI 门禁
+
+1. **后端 `ruff`（仅 `dev` 组）**：
+   - 在 [backend/pyproject.toml](../backend/pyproject.toml) 的 `[dependency-groups].dev` 新增 `ruff` 并同步锁定 `backend/uv.lock`。
+   - 配置 `[tool.ruff]`：`target-version = "py313"`，`[tool.ruff.lint]` 启用 `select = ["E", "F", "I"]`、`ignore = ["E501"]`（放行中文教学提示与报错文案，避免无意义折行噪声）。
+   - 修复全仓存量 1 处未使用导入（`backend/app/knowledge.py:L3`）与 12 个文件 import 排序；**暂不启用 `ruff format`**，保持 diff 干净聚焦。
+2. **前端与 Worker `eslint`（仅 `devDependencies`）**：
+   - 在根 [package.json](../package.json) 新增开发依赖 `eslint`、`@eslint/js`、`typescript-eslint`、`globals` 并更新 `pnpm-lock.yaml`，新增 `"lint"` 脚本覆盖 `frontend` 与 `agent`。
+   - 新增 `frontend/eslint.config.mjs` 与 `agent/eslint.config.mjs`（排除 `dist/` 与自动生成的 `frontend/src/schema.d.ts`），启用 `js.configs.recommended` + `tseslint.configs.recommended`，并将 `@typescript-eslint/no-explicit-any`、`@typescript-eslint/ban-ts-comment`、`@typescript-eslint/no-unused-vars` 设为 `error`。
+   - 顺手消除全仓仅有的 3 处显式 `any`（`frontend/src/api.ts`）与 1 处 `no-control-regex`（`agent/src/session.ts` 改字符码判断）。
+3. **结构阈值 Ratchet 门禁（纯 Python 标准库）**：
+   - 新增 `scripts/check_structure.py`（纯标准库，Windows/POSIX 通用）与 `tooling/structure_baseline.json`（只降不升）：
+     - 监控 12 个热点文件（`Workspace.tsx`、`Tutor.tsx`、`TutorThread.tsx`、`Author.tsx`、`LessonPane.tsx`、`Graph.tsx`、`session.ts`、`runs.py`、`author.py`、`zone_bundles.py`、`project_sources.py`、`zones.py`）的总行数、最长函数/组件行数，以及前端大组件 `useState` / `useEffect` 数量；
+     - 对所有**新增** `.py` / `.ts` / `.tsx` 源文件应用硬上限（总行数 ≤ 600、单个 `.py` 函数 ≤ 150 行、单个 `.ts`/`.tsx` 函数 ≤ 200 行、单组件 `useState` ≤ 25 / `useEffect` ≤ 12）；
+     - 支持显式行内豁免注释 `# structure-ok: <原因>` / `// structure-ok: <原因>`。
+   - 先按当前基线跑通，**在 P40-B/C 瘦身完成后将 `tooling/structure_baseline.json` 下调锁定到瘦身后的新实测值**。
+4. **CI / Release 门禁接入**：
+   - 在 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 与 [.github/workflows/release.yml](../.github/workflows/release.yml) 接入纯离线检查：`ruff check backend scripts test`、`pnpm run lint`、`backend/.venv/Scripts/python.exe scripts/check_structure.py`。
+
+---
+
+### B · 编题体系彻底减负（全链路瘦身 + 旧包平滑降级 + Skill 同步）
+
+> **UI/样式前置护栏**：实施前端改动前须先通读当前环境安装的 `frontend-design` 技能 `SKILL.md`（路径 `~/.gemini/config/skills/frontend-design/SKILL.md`），严守 [D-06](DECISIONS.md) 暖纸白体系，完成后做桌面 1280/1440 px、125% 缩放与键盘焦点截图复核。
+
+1. **统一轻量题卡模型与向后兼容读取**（[course.py](../backend/app/course.py)、[author.py](../backend/app/author.py)、[zone_bundles.py](../backend/app/zone_bundles.py)）：
+   - `SelfTest` 与 `DraftQuestion` 统一收敛为轻量 Markdown 题卡：
+     - `prompt`：必填 Markdown（上限放宽至 **4000 字符**，支持代码块、代码填空、简答、选择、纠错）；
+     - `answer`：**可选 Markdown**（默认 `""`，上限 **4000 字符**，允许开放思考题留空；发布校验不再强制要求填写参考答案）。
+   - **安全且平滑的旧数据兼容**：保持 `ConfigDict(extra="forbid")` 防拼写脏字段，仅在 `model_validator(mode="before")` 中对**明确历史字段白名单** `{"kind", "starterCode", "testCode", "rationale", "transferPrompt", "transferPoints"}` 执行无损平滑降级：
+     - 旧 `kind == "python_code"` 且带非空 `starterCode` 时，自动将初始代码以 ```` ```python ... ``` ```` 代码块附入 `prompt`（避免老课程丢失题干代码，超限时安全截断并提示）；
+     - 旧非空 `rationale` 自动合并入 `answer`（保留原有判断依据与解析）；
+     - 优雅丢弃 `kind`、`testCode`、`transferPrompt`、`transferPoints`，序列输出永远为极简 `{prompt, answer?}`（`answer` 为空时省略）；同步将内置 [vibe-coding-starter/manifest.json](../content/project-packs/vibe-coding-starter/manifest.json) 更新为干净轻量题卡格式。
+   - `zone_bundles.py` 的 `BundleCourseMeta` 在 `before` 校验中白名单宽容吸收旧 v1.3.0 ZIP 中的 `hasPythonExercise` 字段，导入预览与导出摘要移除 `pythonExerciseCount` / `hasPythonExercise` 风险提示逻辑。
+2. **后端彻底删除重型编题与自编运行链路**：
+   - [author.py](../backend/app/author.py)：删除 `POST /{draft_id}/prepare-review`、`POST /{draft_id}/adopt`、`POST /{draft_id}/test-python` 3 条路由及全部关联模型/函数（`AuthorReview`、`ReviewInput`、`ReviewResult`、`Adoption`、`TrialCode`、`DraftPython*`、`trial_confirmation`、`inspect_draft_python`、`review_input`、`checked_review` 等）；`AuthorTask` 收窄为 `AuthorChat | AuthorChapterAssist`；**完整保留**草稿 CRUD、发布/原地再发布、Markdown 拆章建稿、`AuthorChat`、`AuthorChapterAssist` 及跨模块共享的 `DraftDocument` / `extract_json_object`。
+   - [main.py](../backend/app/main.py)：删除整条 `POST /api/exercises/inspect` 路由与 `LessonPythonInspection`；`POST /api/exercises/run` 删除自编 `python_code` 分支及 `trustedCustomTest` / `testDigest` 字段，仅保留内置 `mini-agent` 检查分支。
+   - [exercise_runner.py](../backend/app/exercise_runner.py)、[exercise_checks.py](../backend/app/exercise_checks.py)、[contracts.py](../backend/app/contracts.py)：删除 `execute_custom_check`、`inspect_sources`、`inspection_failure_http`、`evaluate_custom`、`inspect_python`、`custom-python`、`PythonSource/Location/Finding/Inspection` 等仅服务自编题的代码，保留内置 `mini-agent` 5 步检查与 Windows Job Object 沙箱。
+   - [runs.py](../backend/app/runs.py)、[agent/src/index.ts](../agent/src/index.ts)、[agent/src/session.ts](../agent/src/session.ts)：
+     - 删除 `has_custom_python`、自编 `python_code` 的 `exercise_context` / `customPy` / `customPythonLevelClues` / `transferPrompt` / `transferPoints` 链路、`AuthorReviewPrompt`、`simulateReview`、`authorReviewPolicy*`；保留内置 `mini-agent` 的 `page_passes` / `transfer_issued` 与 7 个辅导动作，保留 `AuthorChat` / `AuthorChapterAssist` / `AuthorGraphExtract` / `AuthorNodeMaterial`。
+     - 升级 `self_test_review` 为**通用轻量题卡静态点评**：适用所有含题卡章节（包括无 `answer` 的开放题），导师仅基于原题、参考答案/要点（如有）和学习者作答，聚焦具体错误、原理解释与改进方向；**新增显式诚实边界**：AI 静态判断不等于代码实际运行验证，严禁编造“测试已通过”或“运行输出为 X”，依据不足时明确说明，且不自动打分或强改章节完成态。
+3. **前端创作者侧与学习者侧全面减负**：
+   - **创作者侧**（[Author.tsx](../frontend/src/Author.tsx)、[AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)）：
+     - 彻底移除题型切换、`python_code` 代码/测试表单、双向试跑、AST 预检弹窗、`transferPrompt/Points` 折叠区及 `.author-review` 4 动作 AI 编题/审题面板；
+     - 自测编辑区收敛为极简 3 步：**题目（Markdown）**、**参考答案或判分要点（可选 Markdown）**、**即时预览**（使用全站安全 Markdown 渲染）；
+     - 保留并轻度优化编课侧「问 Agent」自由问答（`AuthorChatPanel`）：带当前章节上下文，支持将助手回复一键复制到剪贴板，方便创作者自由粘贴进题卡框；完整保留 `ChapterAiAssist`、`MarkdownImportDialog` 及 `AuthorAssistant.tsx` 被 3 个保留 AI 模块复用的全部共享导出（仅删 `ReviewRequest` / `ReviewInput`）。
+   - **学习者侧**（[LessonReading.tsx](../frontend/src/LessonReading.tsx)、[LessonPane.tsx](../frontend/src/LessonPane.tsx)、[ExercisePanel.tsx](../frontend/src/ExercisePanel.tsx)、[Workspace.tsx](../frontend/src/Workspace.tsx)）：
+     - 移除自编 `python_code` 嵌入 Monaco、`renderCustomPythonExercise`、`PythonTrustPanel` / `usePythonInspection`、`trustedTests`，并将 `hasPagePractice` 收敛为仅限 `Boolean(course?.builtIn)`；
+     - 升级 `SelfTest` 为**通用轻量题卡**：题面与可选参考答案统一用共享 [markdown.tsx](../frontend/src/markdown.tsx) 渲染；为题卡内的 Markdown 代码块设计清晰的浅灰工程卡片背景与轻边框（契合 D-06 暖纸白，不嵌入 Monaco）；答案框支持常规文本输入并附轻量「等宽 / 代码输入」切换（启用 `JetBrains Mono` 与 Tab 缩进）；操作收敛为「请导师点评」、「查看参考答案（仅在填写了参考答案时显示，默认折叠）」与无阻拦跳过继续学习（为 P41 误区一键存记忆卡片预留清晰结构位）；
+     - 清理 [ZoneBundleExportDialog.tsx](../frontend/src/ZoneBundleExportDialog.tsx)、[ZoneBundleImportPanel.tsx](../frontend/src/ZoneBundleImportPanel.tsx)、[author.css](../frontend/src/author.css)、[style.css](../frontend/src/style.css) 中的旧自编 Python 题文案与失效样式。
+4. **同步精简外部创课 Skill 与指南文档**：
+   - 更新 [skills/devlearn-creator/SKILL.md](../skills/devlearn-creator/SKILL.md)、[references/schema-and-limits.md](../skills/devlearn-creator/references/schema-and-limits.md)、[references/authoring-patterns.md](../skills/devlearn-creator/references/authoring-patterns.md) 与 [scripts/devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)：
+     - 全面切换至轻量 Markdown 题卡规范（`prompt` 必填 ≤ 4000、`answer` 可选 ≤ 4000）；
+     - 移除 `init --with-python`、`test-exercises` 子命令及独立 AST/隔离运行代码；
+     - `validate` / `build` / `check-upgrade` 对历史含 `python_code` / `rationale` / `hasPythonExercise` 的旧包保持平滑兼容读取并给出温和 `warning`（新 `build` 输出干净轻量题卡）；
+     - 同步更新 [.github/workflows/release.yml](../.github/workflows/release.yml) 中 Skill 冒烟步骤（改为 `init → validate → build`）。
+   - 同步更新 [docs/COURSE_DEVELOPER_GUIDE.md](COURSE_DEVELOPER_GUIDE.md)、[docs/CONTENT_AUTHORING.md](CONTENT_AUTHORING.md)（严格保留 `scripts/zone_pack.py` 依赖的全部 6 个 `<!-- sample:... -->` 样章块）与 [docs/DECISIONS.md](DECISIONS.md)（更新 D-07 与 D-11 边界记录）。
+
+---
+
+### C · 引擎基础解耦与代码清理
+
+1. **`agent/src/session-runtime.ts`（新增）+ `content/project-packs/mini-agent/coaching.json`（新增）**：
+   - 从 [agent/src/session.ts](../agent/src/session.ts) 抽出公共运行时与观察器：
+     - `sessionRuntime()` / `withManagedSession()`：收拢 `createTeachingSession`、`createAuthorSession`、`createSelfCheckSession` 重复的 `DefaultResourceLoader` / `SettingsManager` / `createAgentSession` / `dispose` 生命周期样板；
+     - `observeRun()`：统一事件订阅、文本流增量、错误分类（401/429/网络）、usage 去重统计、`agent_settled` 与 `abort` 监听，将三套同构 `run*Prompt` 净减约 120–130 行；
+     - 一并迁入 Provider Runtime 与 SSRF 传输护栏（`plainKey`、`resolveProviderAddresses`、`providerTransport`、`createProviderRuntime`、`learningSession`），并在 `session.ts` 中对原有 29 个公开符号保持 `export { ... } from "./session-runtime.js"` re-export，保证所有测试与调用方零断裂。
+   - 将 `session.ts` L310–425 硬编码的 `mini-agent` 5 步辅导线索、分支提示与迁移题迁出至纯数据文件 `content/project-packs/mini-agent/coaching.json`，通过同步懒加载缓存读取（保持 `coaching()` / `simulateCourseGuidance()` 同步签名及便携包打包零改动兼容）。
+2. **`backend/app/context.py`（新增）与 `Manager.start()` 瘦身**：
+   - 将 [backend/app/runs.py](../backend/app/runs.py) 中纯只读的上下文预算、裁剪算法（`_apply_dynamic_context_budget` 等）、引用解析（`_resolve_references`）、学习者状态汇总（`_build_learner_context`）、自检上下文解析（`_resolve_self_check_context`）以及图谱/节点/章节/练习上下文组装迁出至 `backend/app/context.py`（不触及任何写操作或任务状态机，为 P41 个人知识库 RAG 提供干净接入位）。
+   - 将 `Manager.start()`（原 573 行）按「请求校验 / 幂等检查 / 上下文组装 / 落库派发」拆短，使 `runs.py` 降至 ~1250 行以内、`Manager.start()` 降至 ≤ 200 行。
+3. **后端 JSON 任务公共解析与小残留清理**：
+   - 收拢 `author.py`（`checked_chapter_assist`）、`zones.py`（`checked_graph_extract`）、`knowledge_notes.py`（`checked_node_material`）三处共享的 JSON 提取与响应基础校验，保持原有报错文案与响应契约不变。
+   - 收拢 [frontend/src/api.ts](../frontend/src/api.ts) 中 `api` / `apiBlob` / `apiUploadBinary` 三处重复超时控制器、错误处理与 `403 authorizationRejected` 派发逻辑，顺手清零全仓 3 处 `any`。
+   - 为 [backend/app/main.py](../backend/app/main.py) L86 唯一静默 `except Exception: pass` 补充最小异常日志或显式说明注释。
+   - 清理仓库残留目录 `design-preview/` 与 `docs/p8-visual/`（已在旧历史文档中做只追加/纯文本路径去断链处理，绝不篡改原签核结论），移除无生产调用的 `splitMarkdownToDraft` 包装并同步更新 [test/markdown-split.test.mjs](../test/markdown-split.test.mjs)。
+
+---
+
+### D · 契约刷新、全量测试同步与基线锁定
+
+- 重新生成 `frontend/openapi.json` 与 `frontend/src/schema.d.ts`（0 漂移）。
+- 全面同步并补齐 **正常 / 拒绝 / 失败 / 恢复 / 旧包平滑降级** 测试：
+  - Python `pytest`：清理已删路由与自编 `python_code` 测试；新增**旧 `python_code` 草稿与 v1.3.0 旧 ZIP 平滑降级读取测试**、**无参考答案开放题卡发布/学习/点评测试**、**新 `devlearn_pack.py` 与后端契约 Parity 测试**；将 `test_exercise_runner.py:L282` 改为调用内置 `execute_check`。
+  - Node 单元测试（`session.test.mjs`、`author-session.test.mjs`、`markdown-split.test.mjs` 等）：覆盖轻量题卡静态点评诚实边界、`observeRun()` 与外置 `coaching.json` 逐字等价验证。
+  - 离线教学评测（`test/eval/run_eval.mjs` + `cases.json` + `eval.test.mjs`）：移除废弃的 `custom-py-transfer-answer`，新增**轻量代码题卡静态点评诚实边界**用例（验证静态点评不编造实跑结果、开放题无参考答案客观指出问题）。
+  - Playwright Edge 浏览器回归（严格串行）：更新 `test/author_browser.mjs` 移除已删编题 UI 步骤，新增**轻量 Markdown 题卡（含代码块专属背景 + 等宽输入 + 导师点评 + 折叠参考答案 + 旧 `python_code` 降级展示 + 125% 缩放与键盘焦点）**端到端回归与截图核对。
+- 将 `tooling/structure_baseline.json` 下调锁定到 P40-B/C 瘦身后的最新实测值，并验证故意越限可被 `scripts/check_structure.py` 阻断；同步更新 [docs/ARCHITECTURE.md](ARCHITECTURE.md)、[docs/DECISIONS.md](DECISIONS.md)、[README.md](../README.md)。
+
+---
+
+## 3. 涉及文件与克制取舍（D-08）
+
+### 3.1 新增开发依赖（需用户审批确认，零运行时依赖增加）
+
+| 依赖 | 安装位置 | 成本与必要性 |
+|---|---|---|
+| `ruff` | `backend/pyproject.toml` `[dependency-groups].dev` + `backend/uv.lock` | 纯开发期静态检查工具，不进入便携包与运行环境；阻断后端未用导入、语法陷阱与导入无序。 |
+| `eslint`、`@eslint/js`、`typescript-eslint`、`globals` | 根 `package.json` `devDependencies` + `pnpm-lock.yaml` | 纯开发期静态检查工具，不进入 `frontend/dist` 或 `agent/dist`；阻断显式 `any`、`@ts-ignore` 与未使用符号回归。 |
+
+### 3.2 计划新增文件（仅 6 个，均具独立职责且带来显著净减）
+
+| 新增文件 | 为何不能直接复用现有结构 |
+|---|---|
+| `scripts/check_structure.py` | 纯 Python 标准库结构阈值检查脚本，与现有 `export_api.py` / `zone_pack.py` 职责正交，供本地与 CI 独立执行。 |
+| `tooling/structure_baseline.json` | 热点文件行数/复杂度 ratchet 数据基线，独立于代码便于只降不升追踪。 |
+| `frontend/eslint.config.mjs`、`agent/eslint.config.mjs` | ESLint 9 flat config 标准入口，前端（浏览器 globals + 排除 `schema.d.ts`）与 Worker（Node globals）运行环境不同，分别极简声明（各 ~20 行）。 |
+| `agent/src/session-runtime.ts` | 承接三套 `create*Session` / `run*Prompt` 公共生命周期与观察器及 Provider Runtime 传输护栏，直接消除 ~200 行同构重复，并使 `session.ts` 净瘦身约 450–550 行，且为 P42 重试/费用/Trace 提供单一挂载点。 |
+| `content/project-packs/mini-agent/coaching.json` | 将原硬编码在 Worker 源码中的 `mini-agent` 5 步辅导线索与迁移题外置为课程数据资产，实现引擎与内容解耦。 |
+| `backend/app/context.py` | 将 `runs.py` 中 ~700 行纯只读上下文组装/裁剪/解析逻辑与任务状态机/SSE 调度彻底分离，使 `Manager.start()` 降至 ≤ 200 行，并为 P41 个人知识库 RAG 提供清晰接入边界。 |
+
+**明确不做**：
+- 不触碰内置 `mini-agent` 实战代码练习、Monaco 编辑器、`exercise_runner.py` Windows Job Object 沙箱与冻结的进阶 NTFS 目录绑定；
+- 不新增 SQLite 表（`memory_cards` 与 FTS5 留到 P41 统一规划）；
+- 不做 P41 个人知识库 / Wiki / RAG 或 P42 重试 / 费用 / Trace / MCP；
+- 不强行把 `zones.py` / `packs.py` / `zone_bundles.py` 的 SQL 机械塞回 `storage.py`（避免制造新的巨无霸文件）；
+- 不对 `Workspace.tsx` / `Tutor.tsx` 做与本阶段无关的大拆分（留待 P41/P43 结合实际改动按职责拆轻）；
+- 不启用 `ruff format` 或 `prettier` 制造大面积格式化噪声 diff；
+- 不改写历史已签核文档的结论，不触发外网真实模型调用或发版。
+
+---
+
+## 4. 风险与应对
+
+| 风险 | 应对措施 |
+|---|---|
+| 删除旧编题字段导致老用户 SQLite `course_drafts` / `installed_packs` 或已发行 `v1.3.0` ZIP 读取报 `ValidationError` | 在 `DraftQuestion`、`SelfTest`、`BundleCourseMeta` 的 `before` 校验中对已知历史字段白名单做无损降级吸收（旧 `python_code` `starterCode` 自动拼入 `prompt` 代码块、旧 `rationale` 自动合入 `answer`），并编写专项回归测试覆盖旧草稿、旧已安装快照与真实 `v1.3.0` 格式 ZIP。 |
+| 误删被 `ChapterAiAssist` / `GraphAiAssist` / `NodeMaterialAiAssist` 复用的 `AuthorAssistant.tsx` 共享导出 | 严格保留 `AuthorAssistant.tsx` 文件及全部 9 处共享导出，仅清理废弃的 `ReviewRequest` / `ReviewInput` 类型与文案。 |
+| `session.ts` 抽离破坏 `test/session.test.mjs` / `test/eval/run_eval.mjs` 的 29 个具名导入 | 在 `agent/src/session.ts` 中对迁出符号保持显式 re-export，并通过完整 Node 单测与离线评测核验逐字等价。 |
+| `devlearn_pack.py` 精简后与后端 `zone_bundles.py` 规则漂移 | 在 `test/test_zone_bundles.py` 保留并更新双向 Contract Parity Tests，覆含新轻量题卡与旧包降级样本。 |
+| 删除 `design-preview/` 与 `docs/p8-visual/` 产生文档死链 | 清理前全仓扫描引用（已定位仅 `docs/P8_TASKS.md` 与 `docs/P23_TASKS.md`），仅把失效相对文件链接改为纯文本归档说明，保留原签核正文，并运行全仓 Markdown 断链扫描确认 `BROKEN=0`。 |
+
+---
+
+## 5. 独立验收条件
+
+| 编号 | 可观察验收标准 |
+|---|---|
+| A1 | `ruff check backend scripts test`、`pnpm run lint`、`backend/.venv/Scripts/python.exe scripts/check_structure.py` 本地与 CI 配置均通过；人为向热点文件或新文件注入越限行数 / `any` / 未用导入时，对应检查明确报错阻断，还原后恢复通过。 |
+| B1 | 后端 `POST /api/exercises/inspect` 及 `author` 下的 `/prepare-review`、`/adopt`、`/test-python` 路由已移除；`OpenAPI` 与 `schema.d.ts` 同步且 0 漂移；内置 `mini-agent` 页面检查、本机目录绑定测试与迁移题全链路零回归。 |
+| B2 | 自编课草稿支持仅填 Markdown 题干（可含代码块）且**参考答案留空**正常保存、预览、发布与原地更新；学习页以共享安全 Markdown 渲染题卡（含代码块专属背景与等宽输入切换）、支持导师静态点评（含代码题诚实边界：不编造实跑结果）与无阻拦跳过；`AuthorChat` 自由问答、`ChapterAiAssist`、`GraphAiAssist`、`NodeMaterialAiAssist`、`MarkdownImportDialog` 全部正常。 |
+| B3 | 构造含旧 `kind: "python_code"`、`starterCode`、`testCode`、`rationale`、`transferPrompt`、`hasPythonExercise` 的历史草稿、已安装课程快照与 `v1.3.0` 风格 `.devlearn-zone.zip`，导入与打开学习页均零报错，且自动降级为含初始代码块的轻量题卡并可正常请求导师点评。 |
+| B4 | 将更新后的 `skills/devlearn-creator/` 复制到仓库外临时目录，仅用纯系统 Python（`python -I -S`、清空 `PYTHONPATH`）跑通 `init → validate --json → check-upgrade --json → build`，产出 ZIP 可真实导入 DevLearn 且契约与后端 100% 一致。 |
+| C1 | `agent/src/session.ts` 较基线净减 ≥ 400 行且原 29 个公开导出零断裂、`coaching.json` 外置后与旧行为逐字一致；`backend/app/runs.py` 降至 ≤ 1300 行且 `Manager.start()` ≤ 200 行；`frontend/src/Author.tsx` 显著瘦身；`frontend/src/api.ts` 超时/错误统一且全仓显式 `any` 为 0；`tooling/structure_baseline.json` 已下调锁定至最新实测值。 |
+| D1 | 全部离线验证通过：`pnpm.cmd build`、OpenAPI 契约检查、全套 `node --test`、离线教学评测（含新增轻量题卡静态点评诚实边界用例）、全量离线 `pytest`（跳过 `test/test_launcher.py`）、严格串行的 Playwright Edge 回归与 1280/1440 px + 125% 缩放截图复核、全仓 Markdown 0 断链、暂存隐私扫描 0 命中。 |
+
+---
+
+## 6. 推进记录
+
+- **2026-12-25** · 完成全仓编题链路、引擎结构、热点指标与存量 lint 调研，形成 P40 方案书（状态：**`方案待批准`**），同步登记至 [AGENTS.md](../AGENTS.md) 与 [阶段档案总索引](PHASE_INDEX.md)，同时将终期攻坚路线与 P41–P43 初步说明写入 [ROADMAP_P40_P43.md](ROADMAP_P40_P43.md)。
+- **2026-12-25** · 用户明确批准 P40 方案（含开发期 `ruff` / `eslint` 依赖与 6 个独立职责新增文件），状态更新为 **`已批准实施`**，按 P40-A → P40-B/C → P40-D 依次推进实施并由主会话独立复验。
