@@ -1,11 +1,11 @@
 """Windows test harness for the real foreground launcher and console Ctrl+C."""
 import ctypes
-from ctypes import wintypes
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from ctypes import wintypes
+from pathlib import Path
 
 
 def launch(profile, output=subprocess.PIPE):

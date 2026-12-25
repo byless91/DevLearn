@@ -1,17 +1,16 @@
-import asyncio
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
-import time
 import uuid
+from pathlib import Path
 
 import pytest
-from backend.app.main import app
+from test_runs import client, outcome, start  # noqa: F401
+
 from backend.app.course import Course
-from backend.app.runs import Start, Run
-from test_runs import client, start, outcome
+from backend.app.main import app
+from backend.app.runs import Run, Start
 
 
 def test_api_is_closed(client):

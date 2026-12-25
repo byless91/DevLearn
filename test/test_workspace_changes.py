@@ -6,12 +6,12 @@ import uuid
 from dataclasses import replace
 
 from fastapi.testclient import TestClient
-
-from backend.app.main import app
-from backend.app.workspaces import Workspaces
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import confirm, pair, preview
+
+from backend.app.main import app
+from backend.app.workspaces import Workspaces
 
 
 def initialize(client, root):

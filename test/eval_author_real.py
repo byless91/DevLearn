@@ -7,8 +7,8 @@ Run manually only after explicit user authorization:
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,11 +16,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "test"))
 
 from fastapi.testclient import TestClient
+from test_security import BASE
+from test_workspaces import pair
 
 from backend.app.main import app
 from backend.app.tutor_settings import MODELS
-from test_security import BASE
-from test_workspaces import pair
 
 TRACE_PATH = ROOT / "content" / "project-packs" / "agent-trace" / "starter" / "trace.txt"
 OBJECTIVE = "根据调用 ID 将工具请求与返回结果正确配对"

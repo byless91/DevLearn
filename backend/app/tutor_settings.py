@@ -6,14 +6,15 @@ import hashlib
 import ipaddress
 import json
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
 import time
+from pathlib import Path
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as UrlRequest, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from urllib.request import Request as UrlRequest
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -672,7 +673,6 @@ async def convert_legacy(body: LegacyChoice, request: Request):
 async def test_connection(body: TutorConnectionTestRequest, request: Request):
     manager = request.app.state.manager
     saved = preferences(manager.history.db)
-    data_dir = _data_dir_for(manager)
 
     provider = body.provider or saved.provider
     if body.baseUrl is not None:

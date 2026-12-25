@@ -14,17 +14,21 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .bridge import Worker
-from .storage import COMPACTION_LOG_REASONS, History
 from .contracts import DiskContext, NodeRef, State, wire
 from .course import BUILTIN_GRAPH, ContentId, Course, StepId, Workspace, suggested_edit
-from .knowledge import BUILTIN_GRAPHS, RELATION_LABELS, RelationRef, graph_for, relation_for
+from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
+from .knowledge import (
+    BUILTIN_GRAPHS,
+    RELATION_LABELS,
+    RelationRef,
+    graph_for,
+    relation_for,
+)
 from .knowledge_notes import (
     is_self_check_material_sufficient,
     resolve_node_study,
     saved_node_material,
 )
-from .workspaces import DEMO_IDS, FileVersion, Workspaces, encode_edit, file_errors, read_checked, same_version
-from .exercise_runner import CheckFailure, ExerciseChecks, execute_check
 from .packs import Packs
 from .project_sources import (
     build_project_context,
@@ -32,7 +36,23 @@ from .project_sources import (
     is_skipped_project_path,
     load_project_digest,
 )
-from .tutor_settings import SKILL, provider_identity_key, resolve_credential, preferences, provider_config_for
+from .storage import COMPACTION_LOG_REASONS, History
+from .tutor_settings import (
+    SKILL,
+    preferences,
+    provider_config_for,
+    provider_identity_key,
+    resolve_credential,
+)
+from .workspaces import (
+    DEMO_IDS,
+    FileVersion,
+    Workspaces,
+    encode_edit,
+    file_errors,
+    read_checked,
+    same_version,
+)
 
 router = APIRouter(prefix="/api/runs")
 TERMINAL = {"completed", "failed", "cancelled"}

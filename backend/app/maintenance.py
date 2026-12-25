@@ -1,9 +1,9 @@
 """Offline maintenance commands. No server, Worker, or course code is started."""
 import argparse
-from contextlib import closing
 import os
-from pathlib import Path
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .storage import CURRENT_DB_VERSION

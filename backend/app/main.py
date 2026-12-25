@@ -1,9 +1,4 @@
 import asyncio
-from collections.abc import Callable
-from contextlib import asynccontextmanager
-from datetime import datetime
-from io import TextIOWrapper
-from pathlib import Path
 import hashlib
 import os
 import shutil
@@ -13,9 +8,14 @@ import sys
 import tempfile
 import threading
 import time
+import webbrowser
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from io import TextIOWrapper
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
-import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
@@ -23,7 +23,32 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import maintenance
-from .security import Pairing, guard
+from .author import DraftPythonInspection, inspect_draft_python
+from .author import router as author_router
+from .contracts import CheckContext, CheckResult, HistoryView, PythonInspection, State
+from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
+from .exercise_runner import (
+    CheckFailure,
+    check_failure_http,
+    execute_custom_check,
+    execute_page_check,
+    inspect_sources,
+    inspection_failure_http,
+)
+from .folder_picker import FolderPicker
+from .knowledge import (
+    GraphView,
+    TagChange,
+    TagGroup,
+    change_tag,
+    graph_for,
+    knowledge_pack_for,
+    tags_for,
+)
+from .knowledge_notes import resolve_node_study
+from .knowledge_notes import router as knowledge_notes_router
+from .packs import router as pack_router
+from .project_sources import router as project_source_router
 from .runs import (
     Manager,
     canonical_course_scope,
@@ -31,23 +56,12 @@ from .runs import (
     canonical_node_scope,
     router,
 )
-from .course import BUILTIN_GRAPH, ContentId, CourseView, StepId, Workspace
-from .knowledge import GraphView, TagChange, TagGroup, change_tag, graph_for, knowledge_pack_for, tags_for
-from .workspaces import router as workspace_router
-from .workspaces import FileVersion, file_errors
-from .folder_picker import FolderPicker
-from .contracts import CheckContext, CheckResult, HistoryView, PythonInspection, State
-from .exercise_runner import (
-    CheckFailure, check_failure_http, execute_custom_check, execute_page_check,
-    inspect_sources, inspection_failure_http,
-)
-from .packs import router as pack_router
+from .security import Pairing, guard
 from .tutor_settings import router as settings_router
-from .author import DraftPythonInspection, inspect_draft_python, router as author_router
-from .zones import router as zone_router
+from .workspaces import FileVersion, file_errors
+from .workspaces import router as workspace_router
 from .zone_bundles import router as zone_bundle_router
-from .project_sources import router as project_source_router
-from .knowledge_notes import resolve_node_study, router as knowledge_notes_router
+from .zones import router as zone_router
 
 
 def configure_redirected_stdio() -> None:

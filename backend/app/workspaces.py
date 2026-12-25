@@ -1,20 +1,20 @@
 """Bindings to the one file declared by the bundled Windows exercise."""
-from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
 import codecs
 import ctypes
-from ctypes import wintypes
 import hashlib
 import ntpath
 import os
-from pathlib import Path
 import re
 import sqlite3
 import stat
-from tempfile import NamedTemporaryFile
 import time
-from typing import Annotated, Literal
 import uuid
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes
+from dataclasses import dataclass, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field

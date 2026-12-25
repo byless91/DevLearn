@@ -1,20 +1,19 @@
-import os
-from pathlib import Path
-from queue import Queue
-import sqlite3
 import json
+import os
+import sqlite3
 import subprocess
 import sys
-from threading import Thread
 import time
 import uuid
+from queue import Queue
+from threading import Thread
 
 import httpx
 import pytest
-
-from backend import serve
 from launcher_console import ctrl_c, launch
 from test_exercise_runner import assert_stopped
+
+from backend import serve
 
 
 def test_normal_entrypoint_and_second_launch(tmp_path):

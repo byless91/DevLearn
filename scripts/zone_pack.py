@@ -1,15 +1,15 @@
 """Author a DevLearn zone ZIP without starting the application."""
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
 import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))

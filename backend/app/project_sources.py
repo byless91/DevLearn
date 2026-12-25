@@ -1,23 +1,30 @@
 """Read-only project and reference document ingestion (GitHub HTTPS, local NTFS directory, static HTTPS doc) with bounded selection."""
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from http.client import HTTPConnection, HTTPSConnection
-from html.parser import HTMLParser
 import ipaddress
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
+import secrets
 import socket
 import sqlite3
 import stat
-import secrets
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from http.client import HTTPConnection, HTTPSConnection
+from pathlib import Path, PurePosixPath
 from threading import Event
 from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request as UrlRequest, build_opener
+from urllib.request import (
+    HTTPHandler,
+    HTTPRedirectHandler,
+    HTTPSHandler,
+    ProxyHandler,
+    build_opener,
+)
+from urllib.request import Request as UrlRequest
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field

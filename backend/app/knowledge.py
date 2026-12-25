@@ -1,7 +1,6 @@
 """Read knowledge graphs and manage local personal tags."""
-from datetime import date
-from pathlib import Path
 import sqlite3
+from datetime import date
 from typing import Annotated, Literal
 from unicodedata import category, normalize
 from urllib.parse import urlsplit

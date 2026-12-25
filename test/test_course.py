@@ -9,13 +9,13 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from test_runs import client, outcome, start  # noqa: F401
+from test_security import BASE
 
-from backend.app.course import Course, EXERCISE_EDITS, PACK_DIR
+from backend.app.course import EXERCISE_EDITS, PACK_DIR, Course
 from backend.app.exercise_checks import evaluate as evaluate_exercise
 from backend.app.main import app
 from backend.app.runs import Start
-from test_runs import client, outcome, start
-from test_security import BASE
 
 
 def test_manifest_and_reference_traces(tmp_path):

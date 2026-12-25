@@ -268,7 +268,7 @@ export function simulateGraphGuidance(
   const part1 = focus
     ? `当前聚焦「${graphContext.packTitle}」中的知识点 **${focus.title}**：${focus.summary}\n\n`
     : `当前处于「${graphContext.packTitle}」知识图谱${graphContext.packSummary ? `（${graphContext.packSummary}）` : ""}。\n\n`;
-  let part2 = "";
+  let part2: string;
   if (focus && graphContext.neighbors.length > 0) {
     const rels = graphContext.neighbors
       .slice(0, 4)
@@ -1135,7 +1135,10 @@ function plainKey(value: unknown): string | undefined {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 512) return undefined;
   if (trimmed.startsWith("!") || trimmed.startsWith("$")) return undefined;
-  if (/[\s\x00-\x1f]/.test(trimmed)) return undefined;
+  if (/\s/.test(trimmed)) return undefined;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed.charCodeAt(i) <= 0x1f) return undefined;
+  }
   return trimmed;
 }
 

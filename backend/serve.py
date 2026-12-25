@@ -1,12 +1,12 @@
 """Windows single-process entry point. Reserve the port before touching persistent state."""
 
-from collections.abc import Mapping, Sequence
-from io import TextIOWrapper
 import os
-from pathlib import Path
-from shutil import which
 import socket
 import sys
+from collections.abc import Mapping, Sequence
+from io import TextIOWrapper
+from pathlib import Path
+from shutil import which
 
 import uvicorn
 

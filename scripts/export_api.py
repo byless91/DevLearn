@@ -1,13 +1,14 @@
 """Write the offline OpenAPI schema; run from the repository root."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
-from backend.app.main import app
 from backend.app.contracts import wire
+from backend.app.main import app
+
 
 def _normalize_nullable_defaults(obj):
     if isinstance(obj, dict):

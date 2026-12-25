@@ -1,6 +1,8 @@
 let csrf = typeof sessionStorage !== "undefined" ? (sessionStorage.getItem("devlearn.csrf") ?? "") : "";
 export const authorizationRejected = "devlearn:authorization-rejected";
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_BLOB_TIMEOUT_MS = 35_000;
+const FALLBACK_BUNDLE_FILENAME = "zone-bundle.devlearn-zone.zip";
 
 export interface ApiOptions {
   timeoutMs?: number;
@@ -28,15 +30,38 @@ export function errorMessage(cause: unknown, fallback = "操作失败，请稍�
   return fallback;
 }
 
-export async function api(
-  path: string,
-  data?: unknown,
-  method: "POST" | "PUT" | "DELETE" = "POST",
-  options?: ApiOptions,
-) {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object";
+}
+
+function parseJsonBody(rawText: string, status: number) {
+  try {
+    return rawText ? JSON.parse(rawText) : {};
+  } catch {
+    throw new ApiError(`本地服务返回了异常响应（HTTP ${status}），请稍后重试。`, status);
+  }
+}
+
+function throwApiFailure(path: string, status: number, result: unknown): never {
+  const message =
+    isRecord(result) && typeof result.detail === "string"
+      ? result.detail
+      : "请求参数无效";
+  if (status === 403 && message === "本机授权无效" && path !== "/health" && path !== "/pair") {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(authorizationRejected));
+    }
+  }
+  throw new ApiError(message, status);
+}
+
+async function withTimeout<T>(
+  timeoutMs: number,
+  externalSignal: AbortSignal | undefined,
+  task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
-  const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
   let timedOut = false;
   const timer = timeoutMs > 0
     ? setTimeout(() => {
@@ -44,22 +69,10 @@ export async function api(
         controller.abort();
       }, timeoutMs)
     : undefined;
-  let response: Response;
-  let rawText: string;
   try {
-    response = await fetch(
-      "/api" + path,
-      data === undefined
-        ? { signal }
-        : {
-            method,
-            headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-            body: JSON.stringify(data),
-            signal,
-          },
-    );
-    rawText = await response.text();
+    return await task(signal);
   } catch (cause) {
+    if (cause instanceof ApiError) throw cause;
     if (timedOut || (cause instanceof Error && cause.name === "AbortError")) {
       throw new ApiError("请求超时，请检查本地服务是否正常响应后重试。", 408);
     }
@@ -67,25 +80,37 @@ export async function api(
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-  let result: any;
-  try {
-    result = rawText ? JSON.parse(rawText) : {};
-  } catch {
-    throw new ApiError(`本地服务返回了异常响应（HTTP ${response.status}），请稍后重试。`, response.status);
-  }
+}
+
+export async function api(
+  path: string,
+  data?: unknown,
+  method: "POST" | "PUT" | "DELETE" = "POST",
+  options?: ApiOptions,
+) {
+  const { response, rawText } = await withTimeout(
+    options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    options?.signal,
+    async (signal) => {
+      const response = await fetch(
+        "/api" + path,
+        data === undefined
+          ? { signal }
+          : {
+              method,
+              headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+              body: JSON.stringify(data),
+              signal,
+            },
+      );
+      return { response, rawText: await response.text() };
+    },
+  );
+  const result = parseJsonBody(rawText, response.status);
   if (!response.ok) {
-    const message =
-      result && typeof result === "object" && typeof result.detail === "string"
-        ? result.detail
-        : "请求参数无效";
-    if (response.status === 403 && message === "本机授权无效" && path !== "/health" && path !== "/pair") {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(authorizationRejected));
-      }
-    }
-    throw new ApiError(message, response.status);
+    throwApiFailure(path, response.status, result);
   }
-  if (path === "/health" && result && typeof result === "object" && typeof result.csrf === "string") {
+  if (path === "/health" && isRecord(result) && typeof result.csrf === "string") {
     csrf = result.csrf;
     if (typeof sessionStorage !== "undefined") {
       sessionStorage.setItem("devlearn.csrf", csrf);
@@ -93,15 +118,13 @@ export async function api(
   }
   return result;
 }
+
 export async function pair(code: string) {
   csrf = (await api("/pair", { code })).csrf;
   if (typeof sessionStorage !== "undefined") {
     sessionStorage.setItem("devlearn.csrf", csrf);
   }
 }
-
-const DEFAULT_BLOB_TIMEOUT_MS = 35_000;
-const FALLBACK_BUNDLE_FILENAME = "zone-bundle.devlearn-zone.zip";
 
 function parseDownloadFilename(header: string | null): string {
   if (!header) return FALLBACK_BUNDLE_FILENAME;
@@ -116,62 +139,26 @@ export async function apiBlob(
   data?: unknown,
   options?: ApiOptions,
 ): Promise<{ blob: Blob; filename: string }> {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_BLOB_TIMEOUT_MS;
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs)
-    : undefined;
-  let response: Response;
-  try {
-    const headers: Record<string, string> = { "X-CSRF-Token": csrf };
-    const init: RequestInit = {
-      method: "POST",
-      headers,
-      signal: controller.signal,
-    };
-    if (data !== undefined) {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(data);
-    }
-    response = await fetch("/api" + path, init);
-    if (!response.ok) {
-      const rawText = await response.text();
-      let result: any;
-      try {
-        result = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        throw new ApiError(
-          `本地服务返回了异常响应（HTTP ${response.status}），请稍后重试。`,
-          response.status,
-        );
+  return withTimeout(
+    options?.timeoutMs ?? DEFAULT_BLOB_TIMEOUT_MS,
+    options?.signal,
+    async (signal) => {
+      const headers: Record<string, string> = { "X-CSRF-Token": csrf };
+      const init: RequestInit = { method: "POST", headers, signal };
+      if (data !== undefined) {
+        headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(data);
       }
-      const message =
-        result && typeof result === "object" && typeof result.detail === "string"
-          ? result.detail
-          : "请求参数无效";
-      if (response.status === 403 && message === "本机授权无效" && path !== "/health" && path !== "/pair") {
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new Event(authorizationRejected));
-        }
+      const response = await fetch("/api" + path, init);
+      if (!response.ok) {
+        const result = parseJsonBody(await response.text(), response.status);
+        throwApiFailure(path, response.status, result);
       }
-      throw new ApiError(message, response.status);
-    }
-    const blob = await response.blob();
-    const filename = parseDownloadFilename(response.headers.get("Content-Disposition"));
-    return { blob, filename };
-  } catch (cause) {
-    if (cause instanceof ApiError) throw cause;
-    if (timedOut || (cause instanceof Error && cause.name === "AbortError")) {
-      throw new ApiError("请求超时，请检查本地服务是否正常响应后重试。", 408);
-    }
-    throw new ApiError("无法连接本地服务，请确认服务仍在运行后重试。", 0);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+      const blob = await response.blob();
+      const filename = parseDownloadFilename(response.headers.get("Content-Disposition"));
+      return { blob, filename };
+    },
+  );
 }
 
 export async function apiUploadBinary(
@@ -179,53 +166,25 @@ export async function apiUploadBinary(
   body: Blob | ArrayBuffer,
   options?: ApiOptions & { contentType?: string },
 ) {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_BLOB_TIMEOUT_MS;
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs)
-    : undefined;
-  let response: Response;
-  let rawText: string;
-  try {
-    response = await fetch("/api" + path, {
-      method: "POST",
-      headers: {
-        "Content-Type": options?.contentType ?? "application/zip",
-        "X-CSRF-Token": csrf,
-      },
-      body,
-      signal: controller.signal,
-    });
-    rawText = await response.text();
-  } catch (cause) {
-    if (timedOut || (cause instanceof Error && cause.name === "AbortError")) {
-      throw new ApiError("请求超时，请检查本地服务是否正常响应后重试。", 408);
-    }
-    throw new ApiError("无法连接本地服务，请确认服务仍在运行后重试。", 0);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-  let result: any;
-  try {
-    result = rawText ? JSON.parse(rawText) : {};
-  } catch {
-    throw new ApiError(`本地服务返回了异常响应（HTTP ${response.status}），请稍后重试。`, response.status);
-  }
+  const { response, rawText } = await withTimeout(
+    options?.timeoutMs ?? DEFAULT_BLOB_TIMEOUT_MS,
+    options?.signal,
+    async (signal) => {
+      const response = await fetch("/api" + path, {
+        method: "POST",
+        headers: {
+          "Content-Type": options?.contentType ?? "application/zip",
+          "X-CSRF-Token": csrf,
+        },
+        body,
+        signal,
+      });
+      return { response, rawText: await response.text() };
+    },
+  );
+  const result = parseJsonBody(rawText, response.status);
   if (!response.ok) {
-    const message =
-      result && typeof result === "object" && typeof result.detail === "string"
-        ? result.detail
-        : "请求参数无效";
-    if (response.status === 403 && message === "本机授权无效" && path !== "/health" && path !== "/pair") {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(authorizationRejected));
-      }
-    }
-    throw new ApiError(message, response.status);
+    throwApiFailure(path, response.status, result);
   }
   return result;
 }

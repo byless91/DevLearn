@@ -1,15 +1,14 @@
 """Open the system folder dialog without granting a workspace binding."""
 
 import asyncio
-from base64 import b64encode
 import os
-from pathlib import Path
 import subprocess
+from base64 import b64encode
+from pathlib import Path
 
 from fastapi import HTTPException
 
 from .exercise_runner import Job
-
 
 SCRIPT = """
 $ErrorActionPreference = 'Stop'

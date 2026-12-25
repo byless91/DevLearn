@@ -1,10 +1,10 @@
 """Knowledge-node study pages: default docs, local personal overrides, and node-scoped project digests."""
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
 import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -14,14 +14,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .author import extract_json_object
 from .contracts import State
 from .course import ContentId, CourseResource, StepId
-from .knowledge import EdgeKind, LessonLink, NodeId, NodeType, RELATION_LABELS, graph_for, knowledge_pack_for
+from .knowledge import (
+    RELATION_LABELS,
+    EdgeKind,
+    LessonLink,
+    NodeId,
+    NodeType,
+    graph_for,
+    knowledge_pack_for,
+)
 from .project_sources import (
+    ApplyRead,
+    ClearDigest,
+    DigestPreview,
     ProjectDigestRemoved,
     ProjectDigestSync,
     ProjectDigestView,
+    ReadKey,
+    apply_read,
+    cancel,
+    clear_digest,
     load_project_digest,
-    ApplyRead, ClearDigest, DigestPreview, ReadKey,
-    apply_read, cancel, clear_digest, preview,
+    preview,
 )
 
 router = APIRouter(prefix="/api/knowledge/nodes")

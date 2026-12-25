@@ -4,9 +4,14 @@
   "packageManager": "pnpm@10.32.1",
   "scripts": {
     "build": "pnpm --filter devlearn-agent build && pnpm --filter devlearn-web build",
-    "dev": "pnpm --filter devlearn-web dev"
+    "dev": "pnpm --filter devlearn-web dev",
+    "lint": "pnpm --filter devlearn-agent lint && pnpm --filter devlearn-web lint"
   },
   "devDependencies": {
-    "playwright-core": "^1.65.1"
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "playwright-core": "^1.65.1",
+    "typescript-eslint": "^8.77.0"
   }
 }

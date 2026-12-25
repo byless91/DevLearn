@@ -1,8 +1,10 @@
 import os
 import time
 import uuid
+
 import pytest
-from test_runs import client, start, outcome
+from test_runs import client, outcome, start  # noqa: F401
+
 from backend.app.main import app
 
 

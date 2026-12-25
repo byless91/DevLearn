@@ -1,7 +1,9 @@
 import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
 from fastapi.testclient import TestClient
+
 from backend.app.main import app
 from backend.app.security import Pairing
 

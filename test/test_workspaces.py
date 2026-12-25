@@ -5,9 +5,9 @@ import subprocess
 import uuid
 
 from fastapi.testclient import TestClient
+from test_security import BASE
 
 from backend.app.main import app
-from test_security import BASE
 
 
 def pair(client):

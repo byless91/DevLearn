@@ -1,18 +1,22 @@
 import json
 import sqlite3
 import uuid
+
 import pytest
 from fastapi.testclient import TestClient
-from backend.app.main import app
-from test_runs import client, outcome, start
+from test_runs import client, outcome, start  # noqa: F401
 from test_security import BASE
+
+from backend.app.main import app
 
 
 @pytest.mark.parametrize("version", [13, 14])
 def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
     from io import BytesIO
     from zipfile import ZipFile
+
     from test_workspaces import pair
+
     from backend.app.maintenance import snapshot
     from backend.app.storage import History
 
@@ -58,6 +62,7 @@ def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
 def test_maintenance_redirected_output_is_utf8(tmp_path, monkeypatch):
     import subprocess
     import sys
+
     from backend.app.storage import History
 
     profile = tmp_path / "临时库"
@@ -127,8 +132,10 @@ def test_app_lifespan_redirected_output_is_utf8(tmp_path):
 def test_personal_backup_restore(tmp_path, monkeypatch):
     import subprocess
     import sys
+
+    from test_workspaces import confirm, pair, preview
+
     from backend.app import maintenance
-    from test_workspaces import pair, preview, confirm
 
     profile, target, backup = tmp_path / "临时库", tmp_path / "恢复 副本", tmp_path / "可信备份.db"
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
@@ -390,6 +397,7 @@ def test_storage_refuses_start(client):
 def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_path, monkeypatch):
     import os
     import time
+
     from backend.app.storage import pi_session_dir_name
 
     profile = tmp_path / "profile"
@@ -694,11 +702,13 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
 
 
 def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monkeypatch):
+    import tempfile
     from contextlib import closing
     from pathlib import Path
-    import tempfile
-    from backend.app import maintenance
+
     from test_workspaces import pair
+
+    from backend.app import maintenance
 
     profile = tmp_path / "profile"
     stage_root = tmp_path / "stage-root"
@@ -771,7 +781,9 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
         # the slot occupied until the copy is finished and its staging can be removed.
         import asyncio
         import threading
+
         from fastapi import Request
+
         from backend.app.main import export_personal_backup
 
         entered, resume = threading.Event(), threading.Event()
@@ -822,6 +834,7 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
 
 def test_portable_find_node_and_preflight(tmp_path, monkeypatch):
     import shutil
+
     from backend import serve
     from backend.app.bridge import find_node
 

@@ -10,8 +10,8 @@ import uvicorn
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.app.main import app
 from backend.app import security
+from backend.app.main import app
 
 
 async def serve():

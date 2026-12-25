@@ -1,0 +1,153 @@
+{
+  "newFileLimits": {
+    "maxLines": 600,
+    "maxPyFunctionLines": 150,
+    "maxTsFunctionLines": 200,
+    "maxUseState": 25,
+    "maxUseEffect": 12
+  },
+  "trackedHotspots": {
+    "agent/src/session.ts": {
+      "maxLines": 1856,
+      "maxFunctionLines": 129
+    },
+    "backend/app/author.py": {
+      "maxLines": 1072,
+      "maxFunctionLines": 140
+    },
+    "backend/app/knowledge_notes.py": {
+      "maxLines": 736,
+      "maxFunctionLines": 91
+    },
+    "backend/app/project_sources.py": {
+      "maxLines": 1200,
+      "maxFunctionLines": 70
+    },
+    "backend/app/runs.py": {
+      "maxLines": 1966,
+      "maxFunctionLines": 573
+    },
+    "backend/app/storage.py": {
+      "maxLines": 604,
+      "maxFunctionLines": 97
+    },
+    "backend/app/tutor_settings.py": {
+      "maxLines": 711,
+      "maxFunctionLines": 67
+    },
+    "backend/app/zone_bundles.py": {
+      "maxLines": 1643,
+      "maxFunctionLines": 240
+    },
+    "backend/app/zones.py": {
+      "maxLines": 1127,
+      "maxFunctionLines": 169
+    },
+    "frontend/src/Author.tsx": {
+      "maxLines": 1946,
+      "maxFunctionLines": 1686,
+      "maxUseState": 43,
+      "maxUseEffect": 9
+    },
+    "frontend/src/ChapterAiAssist.tsx": {
+      "maxLines": 533,
+      "maxFunctionLines": 484,
+      "maxUseState": 8,
+      "maxUseEffect": 4
+    },
+    "frontend/src/Graph.tsx": {
+      "maxLines": 1451,
+      "maxFunctionLines": 1096,
+      "maxUseState": 25,
+      "maxUseEffect": 14
+    },
+    "frontend/src/GraphAiAssist.tsx": {
+      "maxLines": 1127,
+      "maxFunctionLines": 994,
+      "maxUseState": 20,
+      "maxUseEffect": 5
+    },
+    "frontend/src/GraphEditor.tsx": {
+      "maxLines": 696,
+      "maxFunctionLines": 637,
+      "maxUseState": 24,
+      "maxUseEffect": 3
+    },
+    "frontend/src/LessonPane.tsx": {
+      "maxLines": 1448,
+      "maxFunctionLines": 1173,
+      "maxUseState": 9,
+      "maxUseEffect": 5
+    },
+    "frontend/src/LocalContent.tsx": {
+      "maxLines": 916,
+      "maxFunctionLines": 896,
+      "maxUseState": 26,
+      "maxUseEffect": 4
+    },
+    "frontend/src/MarkdownImportDialog.tsx": {
+      "maxLines": 635,
+      "maxFunctionLines": 596,
+      "maxUseState": 10,
+      "maxUseEffect": 2
+    },
+    "frontend/src/NodeMaterialAiAssist.tsx": {
+      "maxLines": 578,
+      "maxFunctionLines": 525,
+      "maxUseState": 13,
+      "maxUseEffect": 4
+    },
+    "frontend/src/NodeStudy.tsx": {
+      "maxLines": 796,
+      "maxFunctionLines": 645,
+      "maxUseState": 15,
+      "maxUseEffect": 6
+    },
+    "frontend/src/ResourceLinks.tsx": {
+      "maxLines": 853,
+      "maxFunctionLines": 616,
+      "maxUseState": 21,
+      "maxUseEffect": 5
+    },
+    "frontend/src/Tutor.tsx": {
+      "maxLines": 2044,
+      "maxFunctionLines": 1877,
+      "maxUseState": 28,
+      "maxUseEffect": 11
+    },
+    "frontend/src/TutorSettingsDialog.tsx": {
+      "maxLines": 533,
+      "maxFunctionLines": 471,
+      "maxUseState": 13,
+      "maxUseEffect": 2
+    },
+    "frontend/src/TutorThread.tsx": {
+      "maxLines": 1290,
+      "maxFunctionLines": 619,
+      "maxUseState": 12,
+      "maxUseEffect": 8
+    },
+    "frontend/src/Workspace.tsx": {
+      "maxLines": 2839,
+      "maxFunctionLines": 2686,
+      "maxUseState": 79,
+      "maxUseEffect": 28
+    },
+    "frontend/src/ZoneBundleExportDialog.tsx": {
+      "maxLines": 356,
+      "maxFunctionLines": 341,
+      "maxUseState": 13,
+      "maxUseEffect": 2
+    },
+    "frontend/src/ZoneBundleImportPanel.tsx": {
+      "maxLines": 491,
+      "maxFunctionLines": 473,
+      "maxUseState": 11,
+      "maxUseEffect": 5
+    },
+    "frontend/src/markdownSplit.ts": {
+      "maxLines": 668,
+      "maxFunctionLines": 190
+    }
+  }
+}

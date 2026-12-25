@@ -1,4 +1,3 @@
-from dataclasses import replace
 import hashlib
 import io
 import json
@@ -7,19 +6,24 @@ import sqlite3
 import time
 import uuid
 import zipfile
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
+from test_runs import outcome
+from test_security import BASE
+from test_workspaces import pair
 
 from backend.app import project_sources
 from backend.app.course import Manifest
 from backend.app.knowledge import CustomZoneDocument
 from backend.app.knowledge_notes import RESOURCES_COMMENT_RE
 from backend.app.main import app
-from backend.app.zone_bundles import MAX_ZIP_UPLOAD_BYTES, ZoneBundleManifest, _preview_cache
+from backend.app.zone_bundles import (
+    MAX_ZIP_UPLOAD_BYTES,
+    ZoneBundleManifest,
+    _preview_cache,
+)
 from scripts import zone_pack
-from test_runs import outcome
-from test_security import BASE
-from test_workspaces import pair
 
 
 def _verify_zip_integrity(raw_zip: bytes) -> tuple[ZoneBundleManifest, zipfile.ZipFile]:
@@ -1344,7 +1348,11 @@ def _load_standalone_pack_module():
 def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
     """P39-C: Verify standalone devlearn_pack.py matches backend _validate_bundle_files 100% on valid & invalid cases."""
     from fastapi import HTTPException
-    from backend.app.zone_bundles import _extract_zip_bundle_files, _validate_bundle_files
+
+    from backend.app.zone_bundles import (
+        _extract_zip_bundle_files,
+        _validate_bundle_files,
+    )
 
     dp = _load_standalone_pack_module()
     source = tmp_path / "base-zone"
@@ -1426,6 +1434,7 @@ def test_p39_devlearn_pack_contract_parity_with_backend(tmp_path):
 def test_p39_multi_error_collection_and_python_exercise_parity(tmp_path, capsys):
     """P39-B/C: Verify validate --json collects multiple errors at once, and test-exercises matches backend semantics."""
     import asyncio
+
     from backend.app.exercise_checks import inspect_python as backend_inspect_python
     from backend.app.exercise_runner import execute_custom_check
 

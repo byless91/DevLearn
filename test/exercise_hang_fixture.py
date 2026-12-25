@@ -1,10 +1,9 @@
 """Trusted test fixture used only to exercise Windows process-tree cleanup."""
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
-
+from pathlib import Path
 
 if sys.stdin.buffer.read(1) != b"1":
     raise SystemExit(3)

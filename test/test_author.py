@@ -2,12 +2,11 @@ import json
 import sqlite3
 
 from fastapi.testclient import TestClient
-
-from backend.app.main import app
+from test_runs import outcome, start
 from test_security import BASE
 from test_workspaces import pair
-from test_runs import outcome, start
 
+from backend.app.main import app
 
 DRAFTS = "/api/author/drafts"
 
@@ -216,8 +215,9 @@ def test_author_task_worker_scope_busy_cancel_and_validated_adoption(tmp_path, m
 
 
 def test_author_real_channel_validation_fence_policy_and_redacted_log(tmp_path, monkeypatch):
-    from backend.app.author import ReviewInput, checked_review
     import pytest
+
+    from backend.app.author import ReviewInput, checked_review
 
     material = '05  +134ms  tool.request    call_id=c-18  tool=count_chars  text="Pi SDK"'
     draft_data = ReviewInput(
@@ -687,6 +687,7 @@ def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_
 
     # 9. checked_review tolerates prose-wrapped ```json``` fences & CRLF quote normalization while still rejecting fabricated quotes.
     import pytest
+
     from backend.app.author import ReviewInput, checked_review
 
     crlf_material = "第一行说明\r\n第二行关键约束"
@@ -720,8 +721,9 @@ def test_p27b_python_ai_review_add_tests_fix_code_tests_only_adopt_and_transfer_
 
 
 def test_python_inspection_is_read_only_and_binds_unsaved_trial(tmp_path, monkeypatch):
-    from backend.app import author
     from unittest.mock import patch
+
+    from backend.app import author
     from backend.app.exercise_runner import CheckFailure
 
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
@@ -897,6 +899,7 @@ def test_author_draft_create_with_initial_chapters_and_rejections(tmp_path, monk
 
 def test_p37_c_checked_chapter_assist_validation_and_filtering():
     import pytest
+
     from backend.app import author
 
     q1 = "先圈出第一行开头的 GET，再核对请求目标 /guide?lang=zh。"
@@ -966,9 +969,9 @@ def test_p37_c_checked_chapter_assist_validation_and_filtering():
 
 
 def test_p37_c_chapter_assist_api_offline_stub_and_revision_guard(tmp_path, monkeypatch):
-    from http.server import BaseHTTPRequestHandler, HTTPServer
     import threading
     import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
 

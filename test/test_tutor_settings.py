@@ -5,12 +5,12 @@ import threading
 import uuid
 
 from fastapi.testclient import TestClient
-
-from backend.app.main import app
-from backend.app.tutor_settings import CREDENTIALS_FILENAME, DOCODE_ENDPOINT, docode_key
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
+
+from backend.app.main import app
+from backend.app.tutor_settings import CREDENTIALS_FILENAME, DOCODE_ENDPOINT, docode_key
 
 CONFIG = "/api/settings/tutor"
 TEST_ENDPOINT = "/api/settings/tutor/test"

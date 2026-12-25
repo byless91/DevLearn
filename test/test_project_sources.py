@@ -7,12 +7,12 @@ from urllib.error import HTTPError, URLError
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-
-from backend.app import project_sources
-from backend.app.main import app
 from test_runs import outcome, use_digest
 from test_security import BASE
 from test_workspaces import pair
+
+from backend.app import project_sources
+from backend.app.main import app
 
 
 def test_db_v8_to_v9_migration_and_github_parser(tmp_path, monkeypatch):

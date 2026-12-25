@@ -2,11 +2,11 @@ import sqlite3
 import uuid
 
 from fastapi.testclient import TestClient
-
-from backend.app.main import app
 from test_runs import outcome
 from test_security import BASE
 from test_workspaces import pair
+
+from backend.app.main import app
 
 
 def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatch):
@@ -620,7 +620,9 @@ def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_pa
 
 def test_p37_b_checked_graph_extract_validation_and_filtering():
     import json
+
     import pytest
+
     from backend.app.zones import GraphExtractInput, checked_graph_extract
 
     q_status = "状态码 404 表示未找到资源。"
@@ -1064,9 +1066,10 @@ def test_p37_b_zone_ai_extract_security_offline_and_local_stub(tmp_path, monkeyp
 
 
 def test_p37_rev_assemble_waterfill_per_chapter_selection_and_overlimit(tmp_path, monkeypatch):
-    from http.server import BaseHTTPRequestHandler, HTTPServer
     import json
     import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
     from backend.app.zones import _assemble_extract_material
 
     # 1. Direct water-filling test: 5000 / 4800 / 4700 chars under 6000 budget must NEVER drop any source to 0.

@@ -12,9 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 
 from .contracts import CheckResult, State
 from .course import BUILTIN_GRAPH, ContentId, CourseResource, Manifest, SelfTest, StepId
-from .exercise_runner import CheckFailure, check_failure_http, execute_custom_check, inspect_sources
+from .exercise_runner import (
+    CheckFailure,
+    check_failure_http,
+    execute_custom_check,
+    inspect_sources,
+)
 from .knowledge import knowledge_pack_for
-from .packs import Candidate, MAX_FILE, MAX_TOTAL, PackInfo
+from .packs import MAX_FILE, MAX_TOTAL, Candidate, PackInfo
 
 router = APIRouter(prefix="/api/author/drafts")
 

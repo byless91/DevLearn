@@ -1,14 +1,14 @@
 """Versioned bundled checks. This process waits for its parent to grant execution."""
 import ast
 import asyncio
-from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
 import traceback
 import types
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 
 def exercises(code, check_id):

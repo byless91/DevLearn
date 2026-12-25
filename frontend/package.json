@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "5.3.0",

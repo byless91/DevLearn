@@ -1,12 +1,12 @@
-from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import shutil
 import sqlite3
-from typing import Literal
-import logging
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from .course import BUILTIN_PROJECT, Manifest, course_scope
 from .workspaces import DEMO_IDS

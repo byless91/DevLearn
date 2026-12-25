@@ -1,21 +1,21 @@
 """Portable DevLearn zone bundle (v1) summary, privacy-scrubbed ZIP export, and dual-channel import."""
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import hashlib
 import io
 import json
 import ntpath
-from pathlib import Path
 import re
 import sqlite3
 import time
-from typing import Literal
-from unicodedata import category, normalize
-from urllib.parse import quote
 import uuid
 import zipfile
 import zlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+from unicodedata import category, normalize
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -39,7 +39,12 @@ from .knowledge import (
     load_builtin_knowledge,
     resolve_knowledge_pack,
 )
-from .knowledge_notes import RESOURCES_COMMENT_RE, SLUG_RE, load_default_node_doc, note_revision
+from .knowledge_notes import (
+    RESOURCES_COMMENT_RE,
+    SLUG_RE,
+    load_default_node_doc,
+    note_revision,
+)
 from .packs import MAX_PACKS, PackInfo, resource_name
 from .zones import MAX_CUSTOM_ZONES, SLUG_PART_RE, _allocate_zone_id, _existing_ids
 

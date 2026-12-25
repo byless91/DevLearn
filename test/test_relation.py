@@ -3,9 +3,10 @@ import json
 import subprocess
 import uuid
 
+from test_runs import client, outcome, start  # noqa: F401
+
 from backend.app.main import app
 from backend.app.runs import Start
-from test_runs import client, outcome, start
 
 
 def ref(edge="mini.teaches.tools", version="1.0.0"):

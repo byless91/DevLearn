@@ -1,24 +1,24 @@
 import asyncio
 import ctypes
-from ctypes import wintypes
 import hashlib
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+from ctypes import wintypes
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-
-from backend.app import exercise_runner
-from backend.app.course import EXERCISE_EDITS
-from backend.app.main import app
 from test_runs import outcome
 from test_security import BASE
 from test_workspace_changes import commit, initialize, run, save
 from test_workspaces import confirm, pair, preview
+
+from backend.app import exercise_runner
+from backend.app.course import EXERCISE_EDITS
+from backend.app.main import app
 
 
 def propose(client, endpoint, step, revision, **kwargs):

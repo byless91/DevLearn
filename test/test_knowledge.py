@@ -8,14 +8,14 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from test_packs import FIXTURES, confirm, preview
+from test_runs import client, outcome, start  # noqa: F401
+from test_security import BASE
+from test_workspaces import pair
 
 from backend.app import knowledge
 from backend.app.course import Course
 from backend.app.main import app
-from test_packs import FIXTURES, confirm, preview
-from test_runs import client, outcome, start
-from test_security import BASE
-from test_workspaces import pair
 
 
 def test_course_evidence_across_workspaces_and_restart(tmp_path, monkeypatch):

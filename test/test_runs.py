@@ -4,8 +4,9 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from backend.app.main import app
 from test_security import BASE
+
+from backend.app.main import app
 
 
 def use_digest(client, path, json):
@@ -37,7 +38,7 @@ def outcome(c, rid):
     stream = c.get(route + "/events")
     assert stream.status_code == 200
     events = [
-        json.loads(l[6:]) for l in stream.text.splitlines() if l.startswith("data: ")
+        json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")
     ]
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
     assert sum(e["type"] in {"completed", "cancelled", "failed"} for e in events) == 1
@@ -462,6 +463,7 @@ def test_coach_only_tunes_page_teaching(client):
 
 def test_p24a_learner_context_assembly_validation_and_legacy_tool_compat(client, tmp_path, monkeypatch):
     import sqlite3
+
     from backend.app.contracts import wire
 
     manager = app.state.manager
@@ -833,6 +835,7 @@ def test_p24b_transfer_answer_validation_and_offline_followup(client):
 def test_p24_fix_cleanup_skill_version_dirs_and_compaction_reason_log(tmp_path):
     import os
     import time
+
     from backend.app.course import Course
     from backend.app.runs import Run, Start
     from backend.app.storage import History, pi_session_dir_name

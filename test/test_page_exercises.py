@@ -3,12 +3,12 @@ import hashlib
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from test_security import BASE
+from test_workspaces import pair
 
 from backend.app import exercise_runner
 from backend.app.course import EXERCISE_EDITS, PACK_DIR
 from backend.app.main import app
-from test_security import BASE
-from test_workspaces import pair
 
 DRAFTS = "/api/author/drafts"
 
@@ -349,6 +349,7 @@ def test_short_answer_backward_compatibility(tmp_path, monkeypatch):
 def test_check_case_expected_actual_truncation_and_openapi_contract():
     import json
     from pathlib import Path
+
     from backend.app import exercise_checks
 
     # Long ASCII and CJK return values stay bounded <= 200 chars, single-line, and within OUTPUT_LIMIT.
@@ -384,6 +385,7 @@ def test_check_case_expected_actual_truncation_and_openapi_contract():
 def test_p27c_custom_python_page_pass_unlocks_coaching_and_transfer_without_leaking_answer(tmp_path, monkeypatch):
     import json
     import uuid
+
     from test_runs import outcome
 
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))

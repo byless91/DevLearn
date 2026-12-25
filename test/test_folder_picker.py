@@ -1,13 +1,13 @@
 import asyncio
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-import pytest
-
-from backend.app.folder_picker import FolderPicker, UNAVAILABLE
-from backend.app.main import app
 from test_security import BASE
 from test_workspaces import pair
+
+from backend.app.folder_picker import UNAVAILABLE, FolderPicker
+from backend.app.main import app
 
 
 def test_picker_returns_validated_path_without_binding(tmp_path, monkeypatch):

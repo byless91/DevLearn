@@ -3,12 +3,12 @@ import sqlite3
 import uuid
 
 from fastapi.testclient import TestClient
-
-from backend.app import knowledge_notes, project_sources
-from backend.app.main import app
 from test_runs import outcome, use_digest
 from test_security import BASE
 from test_workspaces import pair
+
+from backend.app import knowledge_notes, project_sources
+from backend.app.main import app
 
 
 def test_db_v9_to_v10_migration_and_default_doc_loader(tmp_path, monkeypatch):
@@ -702,9 +702,9 @@ def test_p37_c_checked_node_material_validation():
 
 
 def test_p37_c_node_material_ai_draft_privacy_whitelist_and_stub(tmp_path, monkeypatch):
-    from http.server import BaseHTTPRequestHandler, HTTPServer
     import threading
     import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
 
@@ -928,9 +928,9 @@ def test_p37_c_node_material_ai_draft_privacy_whitelist_and_stub(tmp_path, monke
 
 
 def test_p37_rev_node_material_zero_notes_sql_linkage_version_and_overlimit(tmp_path, monkeypatch):
-    from http.server import BaseHTTPRequestHandler, HTTPServer
     import threading
     import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
 
     profile = tmp_path / "profile"
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
