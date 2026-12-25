@@ -96,6 +96,7 @@
 | P38 创作者引导与创作流程优化 | 用户已签核 | [P38 交付、复验与签核记录](docs/P38_TASKS.md) |
 | P39 自包含外部 Agent 创课 Skill、零依赖白箱打包闭环与 v1.3.0 发布准备 | 用户已签核 | [P39 签核与 v1.3.0 发布记录](docs/P39_TASKS.md) |
 | P40 工程护栏、编题体系彻底减负与引擎基础解耦 | 用户已签核 | [P40 验收与签核记录](docs/P40_TASKS.md) |
-| P41 个人知识库闭环（记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡） | 已复验待用户签核 | [P41 交付与独立复验报告](docs/P41_TASKS.md) |
+| P41 个人知识库闭环（记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡） | 用户已签核 | [P41 验收与签核记录](docs/P41_TASKS.md) |
+| P42 Agent 鲁棒性、量化 Eval 门禁、本地可观测与只读 MCP | 调研中 | [P42 初步路线说明](docs/ROADMAP_P40_P43.md) |
 
-**当前活跃阶段：P41（`已复验待用户签核`）**，最新正式发行版本为 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（含 Windows 绿色便携包与可独立分发的 `devlearn-creator` Skill；保留历史 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)）。终期攻坚路线与 P41–P43 初步说明见 [ROADMAP_P40_P43.md](docs/ROADMAP_P40_P43.md) 与 [阶段索引](docs/PHASE_INDEX.md)。
+**当前活跃阶段：P42（`调研中`）**，最新正式发行版本为 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（含 Windows 绿色便携包与可独立分发的 `devlearn-creator` Skill；保留历史 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)）。终期攻坚路线与 P41–P43 初步说明见 [ROADMAP_P40_P43.md](docs/ROADMAP_P40_P43.md) 与 [阶段索引](docs/PHASE_INDEX.md)。
