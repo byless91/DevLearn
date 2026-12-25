@@ -23,6 +23,7 @@ from .knowledge import (
     graph_for,
     knowledge_pack_for,
 )
+from .memory import sync_node_doc_fts
 from .project_sources import (
     ApplyRead,
     ClearDigest,
@@ -441,6 +442,7 @@ def write_note(manager, pack_id: str, node_id: str, body: NodeStudyUpdate | Node
                 if body.target != "material":
                     raise HTTPException(422, "恢复默认仅适用于教材。")
                 db.execute("DELETE FROM knowledge_materials WHERE pack_id=? AND node_id=?", (pack_id, node_id))
+                sync_node_doc_fts(db, "material", pack_id, node_id, current.title, "")
                 return resolve_node_study(manager, pack_id, node_id)[0]
             updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
             encoded_resources = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
@@ -448,12 +450,12 @@ def write_note(manager, pack_id: str, node_id: str, body: NodeStudyUpdate | Node
                 if not markdown and not resources:
                     db.execute("DELETE FROM knowledge_notes WHERE pack_id=? AND node_id=?", (pack_id, node_id))
                 else:
-                    db.execute("INSERT OR REPLACE INTO knowledge_notes VALUES(?,?,?,?,?,?)",
-                               (pack_id, node_id, markdown, encoded_resources, updated_at,
-                                int(current.personal.legacy and isinstance(body, NodeStudyAppend))))
+                    legacy_flag = int(current.personal.legacy and isinstance(body, NodeStudyAppend))
+                    db.execute("INSERT OR REPLACE INTO knowledge_notes VALUES(?,?,?,?,?,?)", (pack_id, node_id, markdown, encoded_resources, updated_at, legacy_flag))
+                sync_node_doc_fts(db, "note", pack_id, node_id, current.title, markdown)
             else:
-                db.execute("INSERT OR REPLACE INTO knowledge_materials VALUES(?,?,?,?,?)",
-                           (pack_id, node_id, markdown, encoded_resources, updated_at))
+                db.execute("INSERT OR REPLACE INTO knowledge_materials VALUES(?,?,?,?,?)", (pack_id, node_id, markdown, encoded_resources, updated_at))
+                sync_node_doc_fts(db, "material", pack_id, node_id, current.title, markdown)
             return resolve_node_study(manager, pack_id, node_id)[0]
     except sqlite3.Error as exc:
         raise HTTPException(503, "更新知识点内容失败，请重试") from exc
@@ -470,20 +472,14 @@ async def append_node_study(pack_id: ContentId, node_id: NodeId, body: NodeStudy
 
 
 @router.post("/{pack_id}/{node_id}/mastery", response_model=NodeStudyView)
-async def set_node_mastery(
-    pack_id: ContentId,
-    node_id: NodeId,
-    body: NodeMasteryUpdate,
-    request: Request,
-):
+async def set_node_mastery(pack_id: ContentId, node_id: NodeId, body: NodeMasteryUpdate, request: Request):
     manager = request.app.state.manager
     _require_node(manager, pack_id, node_id)
     try:
         manager.history.set_node_mastery(pack_id, node_id, mastered=body.mastered)
     except sqlite3.Error as exc:
         raise HTTPException(503, "更新知识点已学状态失败，请重试") from exc
-    view, _ = resolve_node_study(manager, pack_id, node_id)
-    return view
+    return resolve_node_study(manager, pack_id, node_id)[0]
 
 
 @router.delete("/{pack_id}/{node_id}", response_model=NodeStudyView)

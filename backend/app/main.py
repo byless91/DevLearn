@@ -44,6 +44,7 @@ from .knowledge import (
 )
 from .knowledge_notes import resolve_node_study
 from .knowledge_notes import router as knowledge_notes_router
+from .memory import router as memory_router
 from .packs import router as pack_router
 from .project_sources import router as project_source_router
 from .runs import (
@@ -156,6 +157,7 @@ app.include_router(zone_router)
 app.include_router(zone_bundle_router)
 app.include_router(project_source_router)
 app.include_router(knowledge_notes_router)
+app.include_router(memory_router)
 
 
 class PairCode(BaseModel):

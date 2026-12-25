@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from .course import BUILTIN_PROJECT, Manifest, course_scope
+from .memory import ensure_fts_ready, migrate_v14_to_v15
 from .workspaces import DEMO_IDS
 
 LOG_REASONS = {
@@ -65,7 +66,7 @@ def _dir_latest_mtime(path: Path) -> float:
     return latest
 
 
-CURRENT_DB_VERSION = 14
+CURRENT_DB_VERSION = 15
 
 
 class History:
@@ -123,47 +124,35 @@ class History:
                 self.db.execute("PRAGMA user_version = 11")
                 version = 11
             if version < 12:
-                self.db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_runs_scope_epoch "
-                    "ON runs(json_extract(view, '$.scope'), COALESCE(json_extract(view, '$.sessionEpoch'), 0))"
-                )
-                self.db.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_runs_workspace_step "
-                    "ON runs(workspace, step)"
-                )
+                self.db.execute("CREATE INDEX IF NOT EXISTS idx_runs_scope_epoch ON runs(json_extract(view, '$.scope'), COALESCE(json_extract(view, '$.sessionEpoch'), 0))")
+                self.db.execute("CREATE INDEX IF NOT EXISTS idx_runs_workspace_step ON runs(workspace, step)")
                 self.db.execute("PRAGMA user_version = 12")
                 version = 12
             if version < 13:
                 self.db.execute(
-                    """CREATE TABLE IF NOT EXISTS node_mastery (
-                        pack_id TEXT NOT NULL,
-                        node_id TEXT NOT NULL,
-                        mastered_at TEXT NOT NULL,
-                        PRIMARY KEY (pack_id, node_id)
-                    )"""
+                    "CREATE TABLE IF NOT EXISTS node_mastery ("
+                    "pack_id TEXT NOT NULL, node_id TEXT NOT NULL, mastered_at TEXT NOT NULL, PRIMARY KEY (pack_id, node_id))"
                 )
             if version < 14:
-                # Existing rows mix notes and imported text. Never infer consent from their content.
-                self.db.execute("BEGIN IMMEDIATE")
-                self.db.execute("ALTER TABLE knowledge_notes ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1")
-                self.db.execute("""CREATE TABLE knowledge_materials (
-                    pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL,
-                    resources TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    PRIMARY KEY(pack_id, node_id))""")
-                self.db.execute(f"PRAGMA user_version = {CURRENT_DB_VERSION}")
+                note_cols = {r[1] for r in self.db.execute("PRAGMA table_info(knowledge_notes)")}
+                if "legacy" not in note_cols:
+                    self.db.execute("ALTER TABLE knowledge_notes ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1")
+                self.db.execute(
+                    "CREATE TABLE IF NOT EXISTS knowledge_materials ("
+                    "pack_id TEXT NOT NULL, node_id TEXT NOT NULL, markdown TEXT NOT NULL, "
+                    "resources TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(pack_id, node_id))"
+                )
+                self.db.execute("PRAGMA user_version = 14")
+                version = 14
+            if version < 15:
+                migrate_v14_to_v15(self.db)
+            ensure_fts_ready(self.db)
             for rid, raw in self.db.execute(
                 "SELECT id,view FROM runs WHERE json_extract(view,'$.status') IN ('starting','running','cancelling')"
             ).fetchall():
                 view = json.loads(raw)
-                view.update(
-                    status="failed",
-                    reason="service_interrupted",
-                    pending=None,
-                    seq=view["seq"] + 1,
-                )
-                self.db.execute(
-                    "UPDATE runs SET view=? WHERE id=?", (json.dumps(view), rid)
-                )
+                view.update(status="failed", reason="service_interrupted", pending=None, seq=view["seq"] + 1)
+                self.db.execute("UPDATE runs SET view=? WHERE id=?", (json.dumps(view), rid))
                 interrupted.append(view)
         for view in interrupted:
             self.log_terminal(view)

@@ -31,6 +31,7 @@ from .knowledge import (
     graph_for,
     knowledge_pack_for,
 )
+from .memory import unbind_courses_memory, unbind_zone_memory
 from .workspaces import file_errors, identity, local_directory, metadata, pinned_root
 
 router = APIRouter(prefix="/api/packs")
@@ -444,6 +445,9 @@ class Packs:
                         "DELETE FROM project_digests WHERE scope=?",
                         (pack_id,),
                     )
+                    unbind_courses_memory(self.db, (pack_id,))
+                else:
+                    unbind_zone_memory(self.db, pack_id)
         except sqlite3.Error as exc:
             raise HTTPException(503, "内容包移除失败，请重试") from exc
         self.confirmed = {

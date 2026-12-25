@@ -37,6 +37,11 @@ def validate(db):
     if version >= 14:
         required["knowledge_materials"] = required["knowledge_notes"]
         required["knowledge_notes"] += " legacy"
+    if version >= 15:
+        required["memory_cards"] = (
+            "id pack_id node_id course_id step_id kind title content status source created_at updated_at"
+        )
+        required["knowledge_fts"] = "doc_key kind pack_id node_id title_tokens body_tokens"
     for table, names in required.items():
         columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
         if columns != names.split():

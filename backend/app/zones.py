@@ -31,6 +31,7 @@ from .knowledge import (
     resolve_knowledge_pack,
 )
 from .knowledge_notes import load_default_node_doc
+from .memory import sync_pack_docs_fts, unbind_nodes_memory, unbind_zone_memory
 
 router = APIRouter(prefix="/api/zones")
 MAX_CUSTOM_ZONES = 24
@@ -403,6 +404,8 @@ def create_zone(manager, body: ZoneCreate) -> GraphView:
                     "INSERT INTO knowledge_materials VALUES(?,?,?,?,?)",
                     (zone_id, node_id, raw_md, raw_res, cloned_at),
                 )
+            if body.cloneFrom:
+                sync_pack_docs_fts(db, zone_id, document.nodes, ((nid, md) for nid, md, _ in cloned_materials), include_notes=True)
     except HTTPException:
         raise
     except sqlite3.Error as exc:
@@ -579,6 +582,7 @@ def update_zone(manager, zone_id: ContentId, body: ZoneUpdate) -> GraphView:
                     f"DELETE FROM project_digests WHERE scope IN ({placeholders})",
                     tuple(digest_scopes),
                 )
+                unbind_nodes_memory(db, zone_id, sorted_removed)
 
             if is_builtin and entry is None:
                 try:
@@ -656,11 +660,10 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
             for did in removed_draft_ids:
                 db.execute("DELETE FROM course_drafts WHERE id=?", (did,))
 
-            db.execute("DELETE FROM knowledge_tags WHERE pack_id=?", (zone_id,))
-            db.execute("DELETE FROM knowledge_notes WHERE pack_id=?", (zone_id,))
-            db.execute("DELETE FROM knowledge_materials WHERE pack_id=?", (zone_id,))
-            db.execute("DELETE FROM node_mastery WHERE pack_id=?", (zone_id,))
+            for table in ("knowledge_tags", "knowledge_notes", "knowledge_materials", "node_mastery"):
+                db.execute(f"DELETE FROM {table} WHERE pack_id=?", (zone_id,))
             db.execute("DELETE FROM project_digests WHERE scope LIKE ?", (f"node:{zone_id}:%",))
+            unbind_zone_memory(db, zone_id, removed_course_ids)
     except HTTPException:
         raise
     except sqlite3.Error as exc:
@@ -672,11 +675,7 @@ def remove_zone(manager, zone_id: ContentId, body: ZoneRemove) -> ZoneRemoved:
             if not (entry[0].kind == "project" and entry[0].id in removed_set)
         }
     manager.cleanup_sessions()
-    return ZoneRemoved(
-        id=zone_id,
-        removedCourseIds=removed_course_ids,
-        removedDraftIds=removed_draft_ids,
-    )
+    return ZoneRemoved(id=zone_id, removedCourseIds=removed_course_ids, removedDraftIds=removed_draft_ids)
 
 
 def _norm_graph_title(value: str) -> str:

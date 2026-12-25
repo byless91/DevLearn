@@ -55,7 +55,7 @@ def test_db_v9_to_v10_migration_and_default_doc_loader(tmp_path, monkeypatch):
         assert any(item["project"] == "mini-agent" for item in data["lessons"])
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_notes'"
         ).fetchone() == ("knowledge_notes",)
@@ -399,7 +399,7 @@ def test_graph_view_includes_noted_node_ids_without_migration(tmp_path, monkeypa
         assert after_reset.json()["notedNodeIds"] == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_path, monkeypatch):
@@ -496,7 +496,7 @@ def test_p14b_append_node_study_csrf_validation_overflow_and_persistence(tmp_pat
         assert "### 实战避坑" in reloaded["personal"]["markdown"]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkeypatch):
@@ -592,7 +592,7 @@ def test_p18_node_mastery_migration_toggle_security_and_restart(tmp_path, monkey
         assert client.get("/api/knowledge/graph?pack=agent-development").json()["masteredNodeIds"] == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
         ).fetchone() == ("node_mastery",)

@@ -10,7 +10,7 @@ from test_security import BASE
 from backend.app.main import app
 
 
-@pytest.mark.parametrize("version", [13, 14])
+@pytest.mark.parametrize("version", [13, 14, 15])
 def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
     from io import BytesIO
     from zipfile import ZipFile
@@ -26,9 +26,12 @@ def test_restore_rejects_live_wal(tmp_path, monkeypatch, version):
     backup, restored = tmp_path / "snapshot.db", target / "learning.db"
     db = History(tmp_path).db
     try:
+        if version <= 14:
+            db.executescript("DROP TABLE memory_cards; DROP TABLE knowledge_fts;")
         if version == 13:
-            db.executescript("DROP TABLE knowledge_materials; ALTER TABLE knowledge_notes DROP COLUMN legacy; "
-                             "PRAGMA user_version=13;")
+            db.executescript("DROP TABLE knowledge_materials; ALTER TABLE knowledge_notes DROP COLUMN legacy;")
+        if version < 15:
+            db.execute(f"PRAGMA user_version={version}")
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         with db:
             db.execute("INSERT INTO knowledge_notes(pack_id,node_id,markdown,resources,updated_at) "
@@ -361,7 +364,7 @@ def test_p13a_v10_to_v11_migration_shared_course_turns_and_reset_isolation(tmp_p
         assert [t["runId"] for t in reloaded["turns"]] == [r3["runId"]]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
         assert db.execute("SELECT epoch FROM tutor_sessions WHERE scope=?", ("course:mini-agent:1.0.0:practice-a",)).fetchone() == (1,)
         assert db.execute("SELECT markdown FROM knowledge_notes WHERE pack_id='agent-development' AND node_id='tools'").fetchone() == ("## 已有笔记",)
 
@@ -543,9 +546,9 @@ def test_p13b_silent_session_cleanup_and_clear_all_preserves_learning_data(tmp_p
 def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
     from backend.app.storage import CURRENT_DB_VERSION, History
 
-    assert CURRENT_DB_VERSION == 14
+    assert CURRENT_DB_VERSION == 15
 
-    # 1. Legacy v0, v10, v11, v12 databases migrate cleanly to v14 with WAL mode, indexes & node_mastery.
+    # 1. Legacy v0, v10, v11, v12 databases migrate cleanly to v15 with WAL mode, indexes & node_mastery.
     for seed_version in (0, 10, 11, 12):
         subdir = tmp_path / f"v{seed_version}"
         subdir.mkdir()
@@ -568,7 +571,7 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         try:
             assert store.db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
             assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
-            assert store.db.execute("PRAGMA user_version").fetchone() == (14,)
+            assert store.db.execute("PRAGMA user_version").fetchone() == (15,)
             assert store.db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='node_mastery'"
             ).fetchone() == ("node_mastery",)
@@ -596,11 +599,11 @@ def test_p15b_sqlite_wal_sequential_migration_indexes_and_prune(tmp_path):
         finally:
             store.db.close()
 
-    # 2. Future version v15 and negative version are rejected cleanly.
-    future_dir = tmp_path / "v15"
+    # 2. Future version v16 and negative version are rejected cleanly.
+    future_dir = tmp_path / "v16"
     future_dir.mkdir()
     with sqlite3.connect(future_dir / "learning.db") as db:
-        db.execute("PRAGMA user_version = 15")
+        db.execute("PRAGMA user_version = 16")
     with pytest.raises(RuntimeError, match="不支持的数据库版本"):
         History(future_dir)
 
@@ -819,10 +822,10 @@ def test_web_maintenance_backup_auth_snapshot_restore_and_cleanup(tmp_path, monk
     downloaded = tmp_path / "downloaded-backup.db"
     downloaded.write_bytes(payload)
     with closing(sqlite3.connect(downloaded)) as db:
-        assert maintenance.validate(db) == 14
+        assert maintenance.validate(db) == 15
     restored_dir = tmp_path / "restored-empty"
     restored_dir.mkdir()
-    assert maintenance.snapshot(downloaded, restored_dir / "learning.db", restore=True) == 14
+    assert maintenance.snapshot(downloaded, restored_dir / "learning.db", restore=True) == 15
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(restored_dir))
     with TestClient(app, base_url=BASE) as restored_client:
         pair(restored_client)

@@ -546,7 +546,7 @@ def test_zone_bundle_summary_export_filtering_and_privacy_scrubbing(tmp_path, mo
 
     # SQLite schema version stays 13.
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (14,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def _build_zip_from_files(files: dict[str, bytes], *, prefix: str = "") -> bytes:
@@ -765,7 +765,7 @@ def test_zone_bundle_zip_roundtrip_prefixed_zip_cancel_and_clone_inherits_notes(
         assert "一句话说人话" in cloned_tools_note["markdown"]
 
     with sqlite3.connect(dest_profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (14,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def test_zone_bundle_github_preview_and_import_offline(tmp_path, monkeypatch):
@@ -1326,7 +1326,7 @@ def test_zone_bundle_conflict_upgrade_copy_and_builtin_protection(tmp_path, monk
         assert copied_mini["knowledgePack"] == bi_data["zoneId"]
 
     with sqlite3.connect(profile / "learning.db") as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (14,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def _load_standalone_pack_module():

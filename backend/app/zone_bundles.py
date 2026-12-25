@@ -52,6 +52,7 @@ from .knowledge_notes import (
     load_default_node_doc,
     note_revision,
 )
+from .memory import sync_pack_docs_fts
 from .packs import MAX_PACKS, PackInfo, resource_name
 from .zones import MAX_CUSTOM_ZONES, SLUG_PART_RE, _allocate_zone_id, _existing_ids
 
@@ -76,7 +77,7 @@ ALLOWED_ZIP_CONTENT_TYPES = {
 
 PRIVACY_NOTICE = (
     "导出包仅包含专区图谱、所选微课与已发布课程，"
-    "不包含我的笔记、导师摘记、学习进度、个人标签与对话记录。分享前请检查教材和课程中的敏感信息。"
+    "不包含我的笔记、个人记忆卡片、导师摘记、学习进度、个人标签与对话记录。分享前请检查教材和课程中的敏感信息。"
 )
 
 
@@ -1449,18 +1450,18 @@ def confirm_zone_bundle(
                     (target_zone_id, final_zone_doc.model_dump_json()),
                 )
 
+            written_materials: list[tuple[str, str]] = []
             for node_id, (markdown, resources) in materials.items():
                 if upgraded and node_id in pending.note_revisions and not body.replaceMaterials:
                     continue
                 encoded_res = json.dumps([item.model_dump() for item in resources], ensure_ascii=False)
                 db.execute(
-                    """INSERT INTO knowledge_materials VALUES(?,?,?,?,?)
-                    ON CONFLICT(pack_id, node_id) DO UPDATE SET
-                        markdown=excluded.markdown,
-                        resources=excluded.resources,
-                        updated_at=excluded.updated_at""",
+                    "INSERT INTO knowledge_materials VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(pack_id, node_id) DO UPDATE SET markdown=excluded.markdown, resources=excluded.resources, updated_at=excluded.updated_at",
                     (target_zone_id, node_id, markdown, encoded_res, installed_at),
                 )
+                written_materials.append((node_id, markdown))
+            sync_pack_docs_fts(db, target_zone_id, final_zone_doc.nodes, written_materials)
 
             installed_course_ids: list[str] = []
             for final_cid, final_manifest, snapshot_files in prepared_courses:
@@ -1500,13 +1501,9 @@ def confirm_zone_bundle(
 
     cache.pop(body.token, None)
     return ZoneBundleInstalled(
-        zoneId=target_zone_id,
-        title=final_zone_doc.title,
-        version=final_zone_doc.version,
-        nodeCount=len(final_zone_doc.nodes),
-        notedNodeCount=len(materials),
-        courseIds=installed_course_ids,
-        upgraded=upgraded,
+        zoneId=target_zone_id, title=final_zone_doc.title, version=final_zone_doc.version,
+        nodeCount=len(final_zone_doc.nodes), notedNodeCount=len(materials),
+        courseIds=installed_course_ids, upgraded=upgraded,
     )
 
 

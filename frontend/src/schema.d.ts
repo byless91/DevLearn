@@ -964,6 +964,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Memory Cards */
+        get: operations["get_memory_cards_api_memory_cards_get"];
+        put?: never;
+        /** Create Memory Card */
+        post: operations["create_memory_card_api_memory_cards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/cards/{card_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Memory Card */
+        put: operations["update_memory_card_api_memory_cards__card_id__put"];
+        post?: never;
+        /** Delete Memory Card */
+        delete: operations["delete_memory_card_api_memory_cards__card_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Memory Overview */
+        get: operations["get_memory_overview_api_memory_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair": {
         parameters: {
             query?: never;
@@ -2117,6 +2170,163 @@ export interface components {
              * @default false
              */
             completed: boolean;
+        };
+        /** MemoryCardCreate */
+        MemoryCardCreate: {
+            /** Packid */
+            packId?: string | null;
+            /** Nodeid */
+            nodeId?: string | null;
+            /** Courseid */
+            courseId?: string | null;
+            /** Stepid */
+            stepId?: string | null;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /**
+             * Kind
+             * @default insight
+             * @enum {string}
+             */
+            kind: "misconception" | "insight" | "qa" | "preference";
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "resolved" | "archived";
+            /**
+             * Source
+             * @default manual
+             * @enum {string}
+             */
+            source: "manual" | "self_test_review" | "tutor_selection" | "tutor_reply" | "compaction";
+        };
+        /** MemoryCardDeleted */
+        MemoryCardDeleted: {
+            /**
+             * Deleted
+             * @default true
+             * @constant
+             */
+            deleted: true;
+            /** Id */
+            id: string;
+        };
+        /** MemoryCardUpdate */
+        MemoryCardUpdate: {
+            /** Packid */
+            packId?: string | null;
+            /** Nodeid */
+            nodeId?: string | null;
+            /** Courseid */
+            courseId?: string | null;
+            /** Stepid */
+            stepId?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Content */
+            content?: string | null;
+            /** Kind */
+            kind?: ("misconception" | "insight" | "qa" | "preference") | null;
+            /** Status */
+            status?: ("active" | "resolved" | "archived") | null;
+        };
+        /** MemoryCardView */
+        MemoryCardView: {
+            /** Id */
+            id: string;
+            /** Packid */
+            packId?: string | null;
+            /** Nodeid */
+            nodeId?: string | null;
+            /** Courseid */
+            courseId?: string | null;
+            /** Stepid */
+            stepId?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "misconception" | "insight" | "qa" | "preference";
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "resolved" | "archived";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "self_test_review" | "tutor_selection" | "tutor_reply" | "compaction";
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Packtitle */
+            packTitle?: string | null;
+            /** Nodetitle */
+            nodeTitle?: string | null;
+            /** Coursetitle */
+            courseTitle?: string | null;
+            /** Snippet */
+            snippet?: string | null;
+        };
+        /** MemoryCounts */
+        MemoryCounts: {
+            /** Total */
+            total: number;
+            /** Active */
+            active: number;
+            /** Resolved */
+            resolved: number;
+            /** Archived */
+            archived: number;
+            /** Misconception */
+            misconception: number;
+            /** Insight */
+            insight: number;
+            /** Qa */
+            qa: number;
+            /** Preference */
+            preference: number;
+            /** Wikicount */
+            wikiCount: number;
+        };
+        /** MemoryOverviewView */
+        MemoryOverviewView: {
+            /** Cards */
+            cards: components["schemas"]["MemoryCardView"][];
+            /** Wikis */
+            wikis: components["schemas"]["MemoryWikiSummary"][];
+            counts: components["schemas"]["MemoryCounts"];
+        };
+        /** MemoryWikiSummary */
+        MemoryWikiSummary: {
+            /** Packid */
+            packId: string;
+            /** Packtitle */
+            packTitle: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Nodetitle */
+            nodeTitle: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Excerpt */
+            excerpt: string;
+            /** Cardcount */
+            cardCount: number;
+            /** Activemisconceptioncount */
+            activeMisconceptionCount: number;
+            /** Legacy */
+            legacy: boolean;
         };
         /** Metrics */
         Metrics: {
@@ -5735,6 +5945,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeMaterialDraftRunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_cards_api_memory_cards_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                kind?: ("misconception" | "insight" | "qa" | "preference") | null;
+                status?: ("active" | "resolved" | "archived") | null;
+                packId?: string | null;
+                nodeId?: string | null;
+                courseId?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCardView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_memory_card_api_memory_cards_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCardCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCardView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_memory_card_api_memory_cards__card_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCardUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCardView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_card_api_memory_cards__card_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCardDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_overview_api_memory_overview_get: {
+        parameters: {
+            query?: {
+                packId?: string | null;
+                q?: string;
+                kind?: ("misconception" | "insight" | "qa" | "preference") | null;
+                status?: ("active" | "resolved" | "archived") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOverviewView"];
                 };
             };
             /** @description Validation Error */

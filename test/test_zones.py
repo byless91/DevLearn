@@ -87,7 +87,7 @@ def test_db_v7_to_v8_migration_and_builtin_vibe_coding_zone(tmp_path, monkeypatc
         assert "spec.md" in state["text"]
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='custom_zones'"
         ).fetchone() == ("custom_zones",)
@@ -513,7 +513,7 @@ def test_builtin_zone_incremental_edit_lock_and_persistence(tmp_path, monkeypatc
         assert client.get("/api/knowledge/tags").json() == []
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
 
 
 def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_path, monkeypatch):
@@ -612,7 +612,7 @@ def test_custom_zone_cascade_remove_courses_drafts_notes_tags_and_digests(tmp_pa
         assert client.get("/api/projects/mini-agent?workspace=practice-a").status_code == 200
 
     with sqlite3.connect(profile / "learning.db") as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (14,)
+        assert db.execute("PRAGMA user_version").fetchone() == (15,)
         assert db.execute("SELECT COUNT(*) FROM knowledge_notes WHERE pack_id=?", (zone_id,)).fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM node_mastery WHERE pack_id=?", (zone_id,)).fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM project_digests").fetchone()[0] == 0
