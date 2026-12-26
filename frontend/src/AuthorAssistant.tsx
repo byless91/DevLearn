@@ -177,6 +177,7 @@ export function useAuthorTask(draftId: string) {
 export const AUTHOR_ERROR_LABELS: Record<string, string> = {
   missing_credential: "服务端尚未配置当前服务商的 API Key，请点击「配置模型」核对或切回离线演示。",
   provider_auth: "模型服务商认证失败，请在「导师设置」核对 API Key。",
+  provider_model: "所选模型不存在或暂不可用，请在「导师设置」切换模型。",
   provider_error: "模型服务商本次返回异常或响应中断，请稍后重试，或在「导师设置」测试连接。",
   model_unavailable: "当前所选模型不可用，请在「导师设置」核对模型名称。",
   worker_exited: "本地编课进程意外退出，请重试。",

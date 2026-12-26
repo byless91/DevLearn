@@ -1,11 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import type {
-  ModelRuntime,
-  ToolDefinition,
-  AgentSession,
-} from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime, ToolDefinition, AgentSession } from "@earendil-works/pi-coding-agent";
 import type {
   AuthorChapterAssistPrompt,
   AuthorGraphExtractPrompt,
@@ -22,6 +18,7 @@ import type {
 } from "./index.js";
 import {
   DEFAULT_MODEL,
+  DEFAULT_RETRY_SETTINGS,
   compactionSettingsForWindow,
   createProviderRuntime,
   learningSession,
@@ -799,6 +796,7 @@ export async function createTeachingSession(
   );
   const settingsManager = SettingsManager.inMemory({
     compaction: compactionSettingsForRun(cmd, model.contextWindow ?? 32768, sessionManager, estimateTokens),
+    retry: DEFAULT_RETRY_SETTINGS,
   });
   const created = await sessionRuntime({
     root,

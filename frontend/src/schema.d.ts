@@ -3981,6 +3981,39 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** RetryFrame */
+        RetryFrame: {
+            /** Runid */
+            runId: string;
+            /** Sessionid */
+            sessionId: string;
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "retry";
+            payload: components["schemas"]["RetryPayload"];
+        };
+        /** RetryPayload */
+        RetryPayload: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "start" | "end";
+            /** Attempt */
+            attempt: number;
+            /** Maxattempts */
+            maxAttempts?: number | null;
+            /** Delayms */
+            delayMs?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Success */
+            success?: boolean | null;
+        };
         /** Session */
         Session: {
             /** Pisession */
@@ -4090,7 +4123,7 @@ export interface components {
             type: "usage";
             payload: components["schemas"]["Usage"];
         };
-        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["CheckFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["CompactionFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
+        RunEvent: components["schemas"]["TextFrame"] | components["schemas"]["ToolFrame"] | components["schemas"]["DecisionFrame"] | components["schemas"]["ProposalFrame"] | components["schemas"]["CheckFrame"] | components["schemas"]["UsageFrame"] | components["schemas"]["CompactionFrame"] | components["schemas"]["RetryFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["StatusFrame"];
     };
     responses: never;
     parameters: never;

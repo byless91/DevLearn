@@ -195,7 +195,7 @@ class Run:
             self.scope = self.storage_scope = f"node/{node_brief['packId']}/{node_brief['nodeId']}"
             self.canonical_scope = canonical_scope or canonical_node_scope(node_brief["packId"], node_brief["nodeId"])
             self.step_title = node_brief["title"]
-        self.seq = self.event_bytes = self.text_bytes = 0
+        self.seq = self.event_bytes = self.text_bytes = self.retry_count = 0
         self.events, self.sizes = deque(), deque()
         self.changed = asyncio.Event()
         self.status, self.text = "starting", ""
@@ -237,6 +237,9 @@ class Run:
                 raw_summary = data.get("summary")
                 if isinstance(raw_summary, str) and raw_summary.strip():
                     self.compaction_summary = raw_summary.strip()[:MAX_COMPACTION_SUMMARY_CHARS]
+        elif kind == "retry":
+            if data.get("stage") == "start":
+                self.retry_count += 1
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
@@ -257,13 +260,7 @@ class Run:
             self.status = "running"
         self.seq += 1
         event = wire.validate_python(
-            dict(
-                runId=self.id,
-                sessionId=self.scope,
-                seq=self.seq,
-                type=kind,
-                payload=data,
-            )
+            {"runId": self.id, "sessionId": self.scope, "seq": self.seq, "type": kind, "payload": data}
         )
         size = len(event.model_dump_json().encode())
         self.events.append(event)
@@ -408,7 +405,7 @@ class Manager:
         run = self.runs.get(event.get("runId"))
         if run and run.id == self.active and event["type"] in EVENTS:
             if run.author_kind:
-                if event["type"] not in {"started", "delta", "session", "usage", *TERMINAL}:
+                if event["type"] not in {"started", "delta", "session", "usage", "retry", *TERMINAL}:
                     event = {"type": "failed", "payload": {"reason": "tool_policy"}}
                 if event["type"] in TERMINAL and run.status == "cancelling":
                     event = {"type": "cancelled", "payload": {"reason": "cancelled"}}

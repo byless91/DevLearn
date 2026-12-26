@@ -11887,6 +11887,106 @@
         "title": "Result",
         "type": "object"
       },
+      "RetryFrame": {
+        "properties": {
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "retry",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/RetryPayload"
+          }
+        },
+        "required": [
+          "runId",
+          "sessionId",
+          "seq",
+          "type",
+          "payload"
+        ],
+        "title": "RetryFrame",
+        "type": "object"
+      },
+      "RetryPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "enum": [
+              "start",
+              "end"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "maxAttempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxattempts"
+          },
+          "delayMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delayms"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "success": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success"
+          }
+        },
+        "required": [
+          "stage",
+          "attempt"
+        ],
+        "title": "RetryPayload",
+        "type": "object"
+      },
       "Session": {
         "additionalProperties": false,
         "properties": {
@@ -12179,6 +12279,7 @@
             "failed": "#/components/schemas/StatusFrame",
             "proposal": "#/components/schemas/ProposalFrame",
             "rejected": "#/components/schemas/DecisionFrame",
+            "retry": "#/components/schemas/RetryFrame",
             "session": "#/components/schemas/SessionFrame",
             "started": "#/components/schemas/StatusFrame",
             "tool": "#/components/schemas/ToolFrame",
@@ -12207,6 +12308,9 @@
           },
           {
             "$ref": "#/components/schemas/CompactionFrame"
+          },
+          {
+            "$ref": "#/components/schemas/RetryFrame"
           },
           {
             "$ref": "#/components/schemas/SessionFrame"

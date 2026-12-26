@@ -8209,3 +8209,217 @@ button.node-ai-toggle-btn:focus-visible {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+/* P42-B: Tutor retry banner, error recovery card, queue & interrupt controls */
+.tutor-retry-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: #fffbeb;
+  border: 1px solid #f3d9a4;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.tutor-retry-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+  animation: tutor-retry-pulse 1.2s ease-in-out infinite;
+}
+@keyframes tutor-retry-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutor-retry-dot { animation: none; opacity: 1; }
+}
+.tutor-recovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  background: #fef6f5;
+  border: 1px solid #f1cfc9;
+  border-inline-start: 3px solid var(--danger);
+  min-width: 0;
+}
+.tutor-recovery-partial {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: #fffbeb;
+  border: 1px solid #f3d9a4;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.tutor-recovery-message {
+  margin: 0;
+  color: #881337;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tutor-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tutor .tutor-recovery-btn {
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.tutor .tutor-recovery-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  background: var(--selection);
+}
+.tutor .tutor-recovery-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.tutor .tutor-recovery-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #ffffff;
+}
+.tutor-queue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  min-width: 0;
+}
+.tutor-queue-bar.is-paused {
+  background: #fffbeb;
+  border-color: #f3d9a4;
+  border-inline-start-color: #b45309;
+}
+.tutor-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.tutor-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--selection);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+.tutor-queue-bar.is-paused .tutor-queue-badge {
+  background: #fef3c7;
+  color: #92400e;
+}
+.tutor-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.tutor .tutor-queue-action {
+  padding: 2px 7px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.tutor .tutor-queue-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+.tutor .tutor-queue-action.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.tutor .tutor-queue-action.is-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #ffffff;
+}
+.tutor-queue-hint {
+  margin: 0;
+  color: #92400e;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.tutor-queue-preview {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tutor-busy-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tutor .tutor-queue-btn,
+.tutor .tutor-interrupt-btn {
+  padding: 5px 9px;
+  border-radius: var(--radius-control);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tutor .tutor-queue-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+.tutor .tutor-queue-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  background: var(--selection);
+}
+.tutor .tutor-interrupt-btn {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+.tutor .tutor-interrupt-btn:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.tutor .tutor-queue-btn:disabled,
+.tutor .tutor-interrupt-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

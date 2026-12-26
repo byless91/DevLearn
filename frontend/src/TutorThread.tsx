@@ -7,6 +7,7 @@ import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import { TutorKnowledgeHitsBar, TutorWorkingMemoryCard } from "./TutorMemoryStrip";
+import { TutorErrorRecoveryCard, TutorRetryBanner, type TutorRetryState } from "./TutorResilience";
 
 export type TutorReply = components["schemas"]["State"];
 export type TutorTurn = {
@@ -401,6 +402,10 @@ export interface TutorThreadProps {
   saveNoteTargets?: SaveNoteTarget[];
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
   onOpenNoteTarget?: (target: SaveNoteTarget) => void;
+  retryState?: TutorRetryState | null;
+  onRetryTurn?: (turn: TutorTurn) => void;
+  onOpenSettings?: () => void;
+  onSwitchOffline?: () => void;
 }
 
 function buildQuickPrompts(
@@ -464,31 +469,11 @@ const isTerminal = (status: TutorReply["status"]) =>
   status === "completed" || status === "failed" || status === "cancelled";
 
 export function TutorThread({
-  threadKey,
-  turns,
-  cancellingRunId, compactionState, compactionSummary, captureToast, onCaptureMemory, showingGraph,
-  graphContext,
-  nodeContext,
-  offlineOnly,
-  projectDigest,
-  courseQuestion,
-  title,
-  currentStep,
-  lessons,
-  busy,
-  canSend,
-  selfCheckActive,
-  teachingStyle,
-  labels,
-  failures,
-  coaching,
-  onQuickAsk,
-  onExplainRelation,
-  onApprove,
-  onProposal,
-  saveNoteTargets,
-  onSaveToNote,
-  onOpenNoteTarget,
+  threadKey, turns, cancellingRunId, compactionState, compactionSummary, captureToast, onCaptureMemory,
+  showingGraph, graphContext, nodeContext, offlineOnly, projectDigest, courseQuestion, title, currentStep,
+  lessons, busy, canSend, selfCheckActive, teachingStyle, labels, failures, coaching,
+  onQuickAsk, onExplainRelation, onApprove, onProposal, saveNoteTargets, onSaveToNote, onOpenNoteTarget,
+  retryState, onRetryTurn, onOpenSettings, onSwitchOffline,
 }: TutorThreadProps) {
   const [showEarlier, setShowEarlier] = useState(false);
   const [selectionPopover, setSelectionPopover] = useState<ReplySelectionPopoverState | null>(null);
@@ -759,7 +744,9 @@ export function TutorThread({
               </Markdown>
             </div>
           )}
-          {streaming && (
+          {streaming && (retryState?.runId === turn.runId ? (
+            <TutorRetryBanner retry={retryState} />
+          ) : (
             <div className="tutor-streaming-indicator" role="status" aria-label="导师正在生成回复">
               <span className="tutor-streaming-dots" aria-hidden="true">
                 <i className="tutor-streaming-dot" />
@@ -770,7 +757,7 @@ export function TutorThread({
                 ? <span>正在思考与组织回复（已等待 <span className="tutor-wait-seconds" aria-hidden="true">{wait.seconds}s</span>），可随时取消…</span>
                 : <span>正在生成…</span>}
             </div>
-          )}
+          ))}
           {visible.execution?.model && <small className="tutor-meta-line">本次模型 {visible.execution.model}</small>}
           {visible.mode === "real" && (
             <small className="tutor-meta-line">
@@ -791,7 +778,20 @@ export function TutorThread({
               ))}
             </ul>
           )}
-          {visible.reason && <p className="tutor-reason">{failures[visible.reason] ?? visible.reason}</p>}
+          {visible.status === "failed" ? (
+            <TutorErrorRecoveryCard
+              reason={visible.reason}
+              hasPartialText={Boolean(visible.text.trim())}
+              canRetry={!busy && canSend && Boolean(onRetryTurn && (questionText || relation || !selfCheckAction))}
+              canOpenSettings={Boolean(onOpenSettings)}
+              canSwitchOffline={Boolean(onSwitchOffline && visible.mode === "real")}
+              onRetry={() => onRetryTurn?.(turn)}
+              onOpenSettings={onOpenSettings}
+              onSwitchOffline={onSwitchOffline}
+            />
+          ) : (
+            visible.reason && <p className="tutor-reason">{failures[visible.reason] ?? visible.reason}</p>
+          )}
           {visible.tool && (
             <small className="tutor-meta-line">
               工具 · {String(visible.tool.name)} ·{" "}

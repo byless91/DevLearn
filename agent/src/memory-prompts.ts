@@ -1,6 +1,6 @@
 import type { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Publish, Start } from "./index.js";
-import { DEFAULT_MODEL, compactionSettingsForWindow } from "./session-runtime.js";
+import { DEFAULT_MODEL, classifyProviderError, compactionSettingsForWindow } from "./session-runtime.js";
 
 export const MAX_COMPACTION_SUMMARY_CHARS = 4000;
 
@@ -113,13 +113,6 @@ export function compactionSettingsForRun(
     };
   }
   return { ...base, keepRecentTokens: 1 };
-}
-
-function classifyCompactionError(message: string): string {
-  if (/401|403|unauthoriz|api.key/i.test(message)) return "provider_auth";
-  if (/429|rate limit/i.test(message)) return "rate_limit";
-  if (/fetch|network|connection|timeout/i.test(message)) return "provider_network";
-  return "provider_error";
 }
 
 function buildCompactionUsagePayload(
@@ -235,7 +228,7 @@ export async function runManualCompaction(
       return;
     }
     await emit("compaction", { stage: "end", compacted: false, reason: "manual" });
-    throw new Error(classifyCompactionError(msg), { cause: error });
+    throw new Error(classifyProviderError(msg) ?? "provider_error", { cause: error });
   } finally {
     signal.removeEventListener("abort", onAbort);
   }

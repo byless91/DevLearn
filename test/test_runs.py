@@ -1070,3 +1070,207 @@ def test_p42_r3_self_test_review_allows_3000_chars_without_truncation(tmp_path, 
         ).status_code == 422
 
 
+def _write_openai_sse(handler, text: str):
+    chunk1 = json.dumps({
+        "id": "cmpl-p42b",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "stub-p42b",
+        "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": None}],
+    }, ensure_ascii=False)
+    chunk2 = json.dumps({
+        "id": "cmpl-p42b",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "stub-p42b",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 15, "total_tokens": 45},
+    }, ensure_ascii=False)
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.send_header("Cache-Control", "no-cache")
+    handler.end_headers()
+    handler.wfile.write(f"data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n".encode("utf-8"))
+    handler.wfile.flush()
+
+
+def test_p42_b_sse_forwards_retry_and_provider_model_reason(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from test_workspaces import pair
+
+    seen_requests = []
+    mode_box = {"kind": "429_then_200"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length) if length else b"{}"
+            seen_requests.append(json.loads(body.decode("utf-8")))
+            idx = len(seen_requests)
+            if mode_box["kind"] == "429_then_200":
+                if idx == 1:
+                    payload = json.dumps({"error": {"message": "429 rate limit raw-secret-429"}}).encode("utf-8")
+                    self.send_response(429)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                _write_openai_sse(self, "服务端透传重试恢复成功。")
+                return
+            payload = json.dumps({"error": {"message": "404 model_not_found: ghost-model does not exist"}}).encode("utf-8")
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    monkeypatch.setenv("PI_OFFLINE", "1")
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p42b",
+                    "apiKey": "p42b-local-stub-key",
+                },
+            ).status_code == 200
+
+            rid = start(client, mode="real", question="测试 429 重试透传")
+            state, events = outcome(client, rid)
+            assert state["status"] == "completed"
+            assert "服务端透传重试恢复成功。" in state["text"]
+            assert len(seen_requests) == 2
+            retries = [e["payload"] for e in events if e["type"] == "retry"]
+            assert len(retries) == 2
+            assert retries[0]["stage"] == "start"
+            assert retries[0]["attempt"] == 1
+            assert retries[0]["maxAttempts"] == 2
+            assert retries[0]["reason"] == "rate_limit"
+            assert retries[1]["stage"] == "end"
+            assert retries[1]["attempt"] == 1
+            assert retries[1]["success"] is True
+            assert "raw-secret-429" not in json.dumps(events, ensure_ascii=False)
+            assert app.state.manager.runs[rid].retry_count == 1
+
+            # 404 provider_model fails fast with 1 HTTP request and allowlisted log reason.
+            mode_box["kind"] = "404"
+            rid_404 = start(client, mode="real", question="测试 404 模型不存在")
+            state_404, events_404 = outcome(client, rid_404)
+            assert state_404["status"] == "failed"
+            assert state_404["reason"] == "provider_model"
+            assert len(seen_requests) == 3
+            assert [e for e in events_404 if e["type"] == "retry"] == []
+            log_text = (tmp_path / "profile" / "runs.jsonl").read_text(encoding="utf-8")
+            assert '"reason": "provider_model"' in log_text
+            assert "raw-secret-429" not in log_text
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_p42_b_cancel_wait_terminal_then_restart_zero_409(tmp_path, monkeypatch):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from test_workspaces import pair
+
+    seen_requests = []
+    first_chunk_sent = threading.Event()
+    release_slow = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length) if length else b"{}"
+            seen_requests.append(json.loads(body.decode("utf-8")))
+            idx = len(seen_requests)
+            if idx == 1:
+                chunk1 = json.dumps({
+                    "id": "cmpl-slow",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "stub-p42b",
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": "慢流第一段"}, "finish_reason": None}],
+                }, ensure_ascii=False)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                try:
+                    self.wfile.write(f"data: {chunk1}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                    first_chunk_sent.set()
+                    release_slow.wait(timeout=10.0)
+                except OSError:
+                    pass
+                return
+            _write_openai_sse(self, "打断后的新回复。")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    monkeypatch.setenv("PI_OFFLINE", "1")
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p42b",
+                    "apiKey": "p42b-local-stub-key",
+                },
+            ).status_code == 200
+
+            rid1 = start(client, mode="real", question="缓慢生成的问题")
+            assert first_chunk_sent.wait(timeout=8.0)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                st = client.get("/api/runs/" + rid1).json()
+                if "慢流第一段" in st["text"]:
+                    break
+                time.sleep(0.05)
+
+            cancel_res = client.post(f"/api/runs/{rid1}/cancel")
+            assert cancel_res.status_code == 200
+            state1, _ = outcome(client, rid1)
+            assert state1["status"] == "cancelled"
+
+            # Immediately start next run after terminal state -> must be 200 (zero 409).
+            res2 = client.post(
+                "/api/runs",
+                json={"key": str(uuid.uuid4()), "mode": "real", "question": "打断后的新问题"},
+            )
+            assert res2.status_code == 200, res2.text
+            state2, _ = outcome(client, res2.json()["runId"])
+            assert state2["status"] == "completed"
+            assert "打断后的新回复。" in state2["text"]
+            assert len(seen_requests) == 2
+    finally:
+        release_slow.set()
+        server.shutdown()
+        server.server_close()
+
+
+

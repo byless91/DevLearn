@@ -8,6 +8,7 @@ import type { NodeMentorContext } from "./NodeStudy";
 import { formatDisplaySourceRef, type ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import { buildMemoryCaptureDraft, TutorMemoryContextToggle, useTutorMemory } from "./TutorMemoryStrip";
+import { TUTOR_FAILURE_MESSAGES, TutorQueueBar, useTutorResilience } from "./TutorResilience";
 import {
   clearAllExitedSelfCheck,
   clearExitedSelfCheckForScope,
@@ -126,13 +127,6 @@ const labels: Record<TutorReply["status"], string> = {
   failed: "失败",
   cancelled: "已取消",
 };
-const failures: Record<string, string> = {
-  missing_credential: "服务端尚未配置模型凭据。",
-  model_unavailable: "所选模型无法使用，请检查本地设置。",
-  provider_auth: "模型供应商拒绝了凭据。",
-  model_timeout: "模型响应超时，可稍后重试。",
-  skill_unavailable: "教学 Skill 无法加载，请检查安装内容。",
-};
 
 const TUTOR_MODE_STORAGE_KEY = "devlearn.tutorMode";
 
@@ -250,6 +244,19 @@ export function Tutor(props: TutorProps) {
       : (configuredProviderIdentity || null);
   const currentProviderKeyRef = useRef(currentProviderKey);
   currentProviderKeyRef.current = currentProviderKey;
+  const resilienceContextKey = props.showingGraph
+    ? `${canonicalScope}:${props.graphContext?.nodeId ?? ""}`
+    : isNode ? canonicalScope : `${canonicalScope}:${props.step}`;
+  const resilience = useTutorResilience({
+    busy,
+    context: {
+      contextKey: resilienceContextKey,
+      scope: canonicalScope,
+      mode: actualMode,
+      providerKey: currentProviderKey ?? (actualMode === "simulated" ? "simulated" : configuredProviderIdentity),
+    },
+    onDispatch: (text) => { void send(undefined, text); },
+  });
   const prompt = drafts[canonicalScope] ?? "";
   const error = failure?.scope === canonicalScope ? failure.message : "";
   const activeSelfCheckNotice = selfCheckNotice?.scope === canonicalScope ? selfCheckNotice.message : "";
@@ -458,6 +465,7 @@ export function Tutor(props: TutorProps) {
     setSelectedRefsByScope({});
     setRefPicker(null);
     setCompactionByScope({});
+    resilience.resetAll();
     setFailure(undefined);
     show(undefined);
     sessionStorage.removeItem("devlearn.last");
@@ -581,8 +589,11 @@ export function Tutor(props: TutorProps) {
     const notifyArrival = (finalRun: TutorReply) => {
       if (!live || !terminal(finalRun.status) || notifiedRuns.current.has(finalRun.runId)) return;
       notifiedRuns.current.add(finalRun.runId);
+      const { suppressDraftRestore } = resilience.onRunSettled(
+        finalRun.status as "completed" | "failed" | "cancelled",
+      );
       if (finalRun.status === "completed" && (finalRun.text.trim() || finalRun.selfCheck?.status === "insufficient")) completed?.(finalRun);
-      else onIncomplete?.();
+      else if (!suppressDraftRestore) onIncomplete?.();
       props.onReplyArrived?.(finalRun.runId);
     };
     remember(run, question);
@@ -608,8 +619,9 @@ export function Tutor(props: TutorProps) {
       } catch (e) {
         if (live && current.status !== "completed" && !notifiedRuns.current.has(run.runId)) {
           notifiedRuns.current.add(run.runId);
-          onIncomplete?.();
-        }
+          const { suppressDraftRestore } = resilience.onRunSettled("failed");
+          if (!suppressDraftRestore) onIncomplete?.();
+        } else resilience.clearRetry(run.runId);
         fail(errorMessage(e));
       }
       setBusy(false);
@@ -633,8 +645,9 @@ export function Tutor(props: TutorProps) {
         void api(base).then((r) => attach(r, live, question, completed, onIncomplete)).catch((err) => {
           if (live && current.status !== "completed" && !notifiedRuns.current.has(run.runId)) {
             notifiedRuns.current.add(run.runId);
-            onIncomplete?.();
-          }
+            const { suppressDraftRestore } = resilience.onRunSettled("failed");
+            if (!suppressDraftRestore) onIncomplete?.();
+          } else resilience.clearRetry(run.runId);
           fail(errorMessage(err));
           setBusy(false);
         });
@@ -643,7 +656,11 @@ export function Tutor(props: TutorProps) {
       if (event.runId !== run.runId || !Number.isInteger(event.seq) || event.seq <= seq) return;
       seq = event.seq;
       current = { ...current, seq, status: "running" };
-      if (event.type === "delta") current.text += event.payload.text;
+      if (event.type === "delta") {
+        current.text += event.payload.text;
+        if (event.payload.text) resilience.clearRetry(run.runId);
+      }
+      if (event.type === "retry") resilience.onRetryEvent(run.runId, event.payload);
       if (event.type === "tool") current.tool = event.payload;
       if (event.type === "approval") current.pending = event.payload.callId;
       if (event.type === "proposal") current.proposal = event.payload.id;
@@ -679,6 +696,7 @@ export function Tutor(props: TutorProps) {
       }
       if (["approved", "rejected"].includes(event.type)) current.pending = null;
       if (event.type === "completed" || event.type === "failed" || event.type === "cancelled") {
+        resilience.clearRetry(run.runId);
         current.status = event.type;
         current.reason = event.payload.reason ?? null;
         current.pending = null;
@@ -788,6 +806,7 @@ export function Tutor(props: TutorProps) {
         delete next[result.scope];
         return next;
       });
+      resilience.resetAll();
       if (reply && scopeForRun(reply) === result.scope) {
         show(undefined);
         sessionStorage.removeItem("devlearn.last");
@@ -1370,6 +1389,33 @@ export function Tutor(props: TutorProps) {
       ? `未配置 ${configuredProviderLabel} 密钥 · 点击打开导师设置`
       : "离线演示使用本地模板 · 点击打开导师设置";
 
+  function cancelRun(runId: string) {
+    setCancellingRunId(runId);
+    void api("/runs/" + runId + "/cancel", {}).catch((error) => {
+      setCancellingRunId(undefined);
+      fail(errorMessage(error));
+    });
+  }
+  function retryFailedTurn(turn: TutorTurn) {
+    if (busy || !canSend) return;
+    const rel = turn.reply.context.relation;
+    if (rel) { void send({ id: rel.id, graphVersion: rel.graphVersion, ...(rel.graphId ? { graphId: rel.graphId } : {}) }); return; }
+    const q = (turn.question || turn.reply.question || "").trim();
+    if (q) { if (turn.isSelfTestReview) void send(undefined, undefined, undefined, undefined, q); else void send(undefined, q); }
+    else if (turn.reply.compacted === false) void compactCurrentSession();
+  }
+  function switchOfflineMode() { setMode("simulated"); writeStoredTutorMode("simulated"); }
+  const activeCancelRunId = reply && !terminal(reply.status) ? reply.runId : undefined;
+  const canFollowup = Boolean(busy && !selfCheckActive && !tutorMemory.compacting && !diskAssist && canSend && !selectionTooLong && prompt.trim());
+  function submitFollowup(modeKind: "queue" | "interrupt") {
+    const text = prompt.trim();
+    if (!text || selectionTooLong) return;
+    if (text.length > MAX_QUESTION_CHARS) { fail("提问内容不能超过 1,500 字，请精简后再发送。"); return; }
+    const ok = modeKind === "interrupt"
+      ? Boolean(activeCancelRunId) && resilience.interruptAndAsk(text, () => cancelRun(activeCancelRunId!))
+      : resilience.queueNext(text);
+    if (ok) { setDrafts((previous) => ({ ...previous, [canonicalScope]: "" })); setRefPicker(null); }
+  }
   return (
     <aside className="tutor">
       <header className="tutor-header">
@@ -1459,7 +1505,11 @@ export function Tutor(props: TutorProps) {
         selfCheckActive={selfCheckActive}
         teachingStyle={teachingStyle}
         labels={labels}
-        failures={failures}
+        failures={TUTOR_FAILURE_MESSAGES}
+        retryState={resilience.retryState}
+        onRetryTurn={retryFailedTurn}
+        onOpenSettings={props.onOpenSettings}
+        onSwitchOffline={!diskAssist ? switchOfflineMode : undefined}
         coaching={awaitingTransferAnswer
           ? <button type="button" className="tutor-followup-chip"
               onClick={() => void send(undefined, undefined, undefined, "explain")}>查看解释</button>
@@ -1481,10 +1531,8 @@ export function Tutor(props: TutorProps) {
         className="tutor-composer"
         onSubmit={(e) => {
           e.preventDefault();
-          if (selfCheckActive) {
-            if (selfCheckAnswerPhase) void sendSelfCheck("node_check_answer");
-            return;
-          }
+          if (selfCheckActive) { if (selfCheckAnswerPhase) void sendSelfCheck("node_check_answer"); return; }
+          if (busy) { if (!tutorMemory.compacting && !diskAssist) submitFollowup("queue"); return; }
           void send();
         }}
       >
@@ -1579,27 +1627,16 @@ export function Tutor(props: TutorProps) {
                       type="button"
                       className="primary"
                       disabled={busy}
-                      onClick={props.onEditNodeMaterial}
-                    >
-                      补充教材
-                    </button>
+                      onClick={props.onEditNodeMaterial}>补充教材</button>
                   )}
-                  <button
-                    ref={!props.onEditNodeMaterial ? selfCheckActionBtnRef : undefined}
-                    type="button"
-                    disabled={busy}
-                    onClick={exitNodeSelfCheck}
-                  >
-                    返回提问
-                  </button>
+                  <button ref={!props.onEditNodeMaterial ? selfCheckActionBtnRef : undefined}
+                    type="button" disabled={busy} onClick={exitNodeSelfCheck}>返回提问</button>
                 </div>
               </section>
             )}
             {selfCheckState.phase === "expired" && (
-              <section
-                className="tutor-selfcheck-card is-expired"
-                aria-label={selfCheckState.reason === "mode" ? "调用模式已变更" : "自检题已过期"}
-              >
+              <section className="tutor-selfcheck-card is-expired"
+                aria-label={selfCheckState.reason === "mode" ? "调用模式已变更" : "自检题已过期"}>
                 <div className="tutor-selfcheck-card-head">
                   <span className="tutor-selfcheck-badge is-warn">
                     {selfCheckState.reason === "mode" ? "调用模式已变更" : "自检题已过期"}
@@ -1618,31 +1655,13 @@ export function Tutor(props: TutorProps) {
                 )}
                 <div className="tutor-selfcheck-actions">
                   {!nodeSelfCheckReady && props.onEditNodeMaterial ? (
-                    <button
-                      ref={selfCheckActionBtnRef}
-                      type="button"
-                      className="primary"
-                      disabled={busy}
-                      onClick={props.onEditNodeMaterial}
-                    >
-                      补充教材
-                    </button>
+                    <button ref={selfCheckActionBtnRef} type="button" className="primary" disabled={busy}
+                      onClick={props.onEditNodeMaterial}>补充教材</button>
                   ) : (
-                    <button
-                      ref={selfCheckActionBtnRef}
-                      type="button"
-                      className="primary"
-                      disabled={busy || !nodeSelfCheckReady}
-                      onClick={requestNewSelfCheckQuestion}
-                    >
-                      重新出题
-                    </button>
+                    <button ref={selfCheckActionBtnRef} type="button" className="primary"
+                      disabled={busy || !nodeSelfCheckReady} onClick={requestNewSelfCheckQuestion}>重新出题</button>
                   )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={exitNodeSelfCheck}
-                  >
+                  <button type="button" disabled={busy} onClick={exitNodeSelfCheck}>
                     {selfCheckState.reason === "mode" ? "退出自检" : "返回提问"}
                   </button>
                 </div>
@@ -1654,25 +1673,11 @@ export function Tutor(props: TutorProps) {
                   <span className="tutor-selfcheck-badge">自检已讲解</span>
                   <strong className="tutor-selfcheck-title">{props.nodeContext.title}</strong>
                 </div>
-                <p className="tutor-selfcheck-scope">
-                  查看讲解不会自动标记「已学」，需要时可在页面顶部手动标记。
-                </p>
+                <p className="tutor-selfcheck-scope">查看讲解不会自动标记「已学」，需要时可在页面顶部手动标记。</p>
                 <div className="tutor-selfcheck-actions">
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy || !nodeSelfCheckReady}
-                    onClick={() => void sendSelfCheck("node_check_ask")}
-                  >
-                    再出一道
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={exitNodeSelfCheck}
-                  >
-                    退出自检
-                  </button>
+                  <button type="button" className="primary" disabled={busy || !nodeSelfCheckReady}
+                    onClick={() => void sendSelfCheck("node_check_ask")}>再出一道</button>
+                  <button type="button" disabled={busy} onClick={exitNodeSelfCheck}>退出自检</button>
                 </div>
               </section>
             )}
@@ -1680,27 +1685,15 @@ export function Tutor(props: TutorProps) {
               <div className="tutor-selfcheck-confirm" role="alertdialog" aria-label="确认换题">
                 <span>当前作答尚未提交，确定换题吗？</span>
                 <div className="tutor-selfcheck-confirm-actions">
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirmingNewQuestion(false);
-                      void sendSelfCheck("node_check_ask");
-                    }}
-                  >
+                  <button type="button" className="primary" disabled={busy}
+                    onClick={() => { setConfirmingNewQuestion(false); void sendSelfCheck("node_check_ask"); }}>
                     确认换题
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
+                  <button type="button" disabled={busy}
                     onClick={() => {
                       setConfirmingNewQuestion(false);
-                      if (selfCheckAnswerPhase) {
-                        requestAnimationFrame(() => textareaRef.current?.focus());
-                      }
-                    }}
-                  >
+                      if (selfCheckAnswerPhase) requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}>
                     {selfCheckAnswerPhase ? "继续编辑" : "暂不换题"}
                   </button>
                 </div>
@@ -1714,34 +1707,18 @@ export function Tutor(props: TutorProps) {
                     <small>仅基于已保存教材</small>
                   </span>
                   <div className="tutor-selfcheck-strip-actions">
-                    <button
-                      type="button"
-                      className="tutor-selfcheck-chip"
-                      disabled={busy}
-                      onClick={() => void sendSelfCheck("node_check_explain")}
-                    >
-                      看讲解
-                    </button>
+                    <button type="button" className="tutor-selfcheck-chip" disabled={busy}
+                      onClick={() => void sendSelfCheck("node_check_explain")}>看讲解</button>
                     {selfCheckState.phase === "feedback" && (
-                      <button
-                        type="button"
-                        className="tutor-selfcheck-chip"
-                        disabled={busy || !nodeSelfCheckReady}
-                        onClick={requestNewSelfCheckQuestion}
-                      >
-                        再出一道
-                      </button>
+                      <button type="button" className="tutor-selfcheck-chip" disabled={busy || !nodeSelfCheckReady}
+                        onClick={requestNewSelfCheckQuestion}>再出一道</button>
                     )}
                   </div>
                 </div>
                 <div className="tutor-input-surface">
                   <div className="tutor-composer-box">
-                    <textarea
-                      ref={textareaRef}
-                      aria-label="自检作答"
-                      disabled={busy}
-                      maxLength={MAX_QUESTION_CHARS}
-                      value={selfCheckDraft}
+                    <textarea ref={textareaRef} aria-label="自检作答" disabled={busy}
+                      maxLength={MAX_QUESTION_CHARS} value={selfCheckDraft}
                       placeholder={
                         selfCheckState.phase === "feedback"
                           ? "修正或补充思路再答一次（Ctrl+Enter 提交作答）"
@@ -1857,18 +1834,10 @@ export function Tutor(props: TutorProps) {
                         const flatIdx = flatFilteredRefs.indexOf(item);
                         const isActive = flatIdx === safeRefActiveIndex;
                         return (
-                          <button
-                            key={referenceOptionKey(item)}
-                            type="button"
-                            role="option"
-                            aria-selected={isActive}
+                          <button key={referenceOptionKey(item)} type="button" role="option" aria-selected={isActive}
                             className={"tutor-ref-option" + (isActive ? " is-active" : "")}
                             onMouseEnter={() => setRefActiveIndex(flatIdx)}
-                            onMouseDown={(event) => {
-                              event.preventDefault();
-                              pickReference(item);
-                            }}
-                          >
+                            onMouseDown={(event) => { event.preventDefault(); pickReference(item); }}>
                             <span className="tutor-ref-option-label">{item.label}</span>
                             {item.sublabel && <small className="tutor-ref-option-sub">{item.sublabel}</small>}
                           </button>
@@ -1880,31 +1849,30 @@ export function Tutor(props: TutorProps) {
               )}
             </div>
           )}
+        {resilience.pending && (
+          <TutorQueueBar
+            pending={resilience.pending} busy={busy}
+            onEdit={() => resilience.restoreToInput((text) => {
+              setDrafts((previous) => ({ ...previous, [canonicalScope]: text }));
+              requestAnimationFrame(() => textareaRef.current?.focus());
+            })}
+            onClear={resilience.clearPending}
+            onSendNow={resilience.sendPausedNow}
+          />
+        )}
         <div className="tutor-composer-box">
           {trimmedSelection && (
-            <div
-              key={`${selectionIsReading ? "reading" : "editor"}:${selectionChars}:${trimmedSelection.slice(0, 48)}`}
+            <div key={`${selectionIsReading ? "reading" : "editor"}:${selectionChars}:${trimmedSelection.slice(0, 48)}`}
               className={"tutor-selection-quote" + (selectionTooLong ? " is-over-limit" : "")}
-              role="region"
-              aria-label={selectionIsReading ? "已引用的正文片段" : "已选中的代码片段"}
-            >
+              role="region" aria-label={selectionIsReading ? "已引用的正文片段" : "已选中的代码片段"}>
               <div className="tutor-selection-quote-head">
                 <span className="tutor-selection-quote-label">{selectionLabel}</span>
                 {handleClearSelection && (
-                  <button
-                    type="button"
-                    className="tutor-selection-quote-clear"
-                    aria-label={clearSelectionLabel}
-                    title={clearSelectionLabel}
-                    onClick={handleClearSelection}
-                  >
-                    ×
-                  </button>
+                  <button type="button" className="tutor-selection-quote-clear"
+                    aria-label={clearSelectionLabel} title={clearSelectionLabel} onClick={handleClearSelection}>×</button>
                 )}
               </div>
-              <p className="tutor-selection-quote-excerpt" title={selectionTitle}>
-                {selectionPreview}
-              </p>
+              <p className="tutor-selection-quote-excerpt" title={selectionTitle}>{selectionPreview}</p>
               {selectionTooLong && (
                 <p className="tutor-selection-quote-alert" role="alert">
                   选区超过 {MAX_SELECTION_CHARS} 字，请缩小选区或点击右上角 × 清除后再发送。
@@ -1913,35 +1881,27 @@ export function Tutor(props: TutorProps) {
             </div>
           )}
           <textarea
-            ref={textareaRef}
-            aria-label="导师问题"
-            maxLength={MAX_QUESTION_CHARS}
-            value={prompt}
+            ref={textareaRef} aria-label="导师问题" maxLength={MAX_QUESTION_CHARS} value={prompt}
             placeholder={
               props.showingGraph
                 ? (props.graphContext
                   ? `围绕「${props.graphContext.nodeTitle}」或当前图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）`
                   : "针对当前知识图谱自由提问（输入 @ 引用，Ctrl+Enter 发送）")
-                : awaitingTransferAnswer
-                  ? "直接输入你的预测和理由，回车发送；或点上方「查看解释」"
-                  : trimmedSelection
-                    ? (selectionIsReading
-                      ? "针对这段引用提问，例如「为什么这里要这样做？」"
-                      : "针对这段选中代码提问，或让导师帮你排查逻辑")
-                    : props.nodeContext
-                      ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
-                      : "问问本章内容，或用 @ 引用资料"
+                : awaitingTransferAnswer ? "直接输入你的预测和理由，回车发送；或点上方「查看解释」"
+                : trimmedSelection
+                  ? (selectionIsReading ? "针对这段引用提问，例如「为什么这里要这样做？」" : "针对这段选中代码提问，或让导师帮你排查逻辑")
+                  : props.nodeContext ? `向导师提问关于「${props.nodeContext.title}」的任何问题（输入 @ 引用，Ctrl+Enter 发送）`
+                  : "问问本章内容，或用 @ 引用资料"
             }
             onKeyDown={(e) => {
-              if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) {
-                return;
-              }
+              if (refPicker?.mode === "mention" && handleReferenceKeyNavigation(e)) return;
               if (
                 ((e.ctrlKey || e.metaKey) && e.key === "Enter")
-                || (awaitingTransferAnswer && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229)
+                || (!busy && awaitingTransferAnswer && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229)
               ) {
                 e.preventDefault();
-                void send();
+                if (busy) { if (!tutorMemory.compacting && !diskAssist) submitFollowup("queue"); }
+                else void send();
               }
             }}
             onChange={(e) => {
@@ -1953,83 +1913,65 @@ export function Tutor(props: TutorProps) {
                 const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
                 if (match) {
                   const query = match[1];
-                  const start = caret - query.length - 1;
-                  setRefPicker({ mode: "mention", start, end: caret, query });
+                  setRefPicker({ mode: "mention", start: caret - query.length - 1, end: caret, query });
                   setRefActiveIndex(0);
                   return;
                 }
               }
-              if (refPicker?.mode === "mention") {
-                setRefPicker(null);
-              }
+              if (refPicker?.mode === "mention") setRefPicker(null);
             }}
           />
           <div className="tutor-composer-foot">
             <div className="tutor-composer-controls">
               {!diskAssist && referenceOptions.length > 0 && (
-                <button
-                  type="button"
-                  className="tutor-ref-trigger"
+                <button type="button" className="tutor-ref-trigger"
                   aria-label={"+ 引用" + (activeRefs.length ? " (" + activeRefs.length + "/3)" : "")}
-                  aria-haspopup="listbox"
-                  aria-expanded={Boolean(refPicker)}
+                  aria-haspopup="listbox" aria-expanded={Boolean(refPicker)}
                   disabled={busy || activeRefs.length >= MAX_REFERENCES}
                   title={activeRefs.length >= MAX_REFERENCES ? "单轮最多挂载 3 项引用" : "按 @ 或点击挂载章节、知识点或项目文件"}
                   onClick={() => {
-                    if (refPicker) {
-                      setRefPicker(null);
-                    } else {
-                      setRefPicker({ mode: "button", query: "" });
-                      setRefActiveIndex(0);
-                      requestAnimationFrame(() => refSearchInputRef.current?.focus());
-                    }
-                  }}
-                >
+                    if (refPicker) setRefPicker(null);
+                    else { setRefPicker({ mode: "button", query: "" }); setRefActiveIndex(0); requestAnimationFrame(() => refSearchInputRef.current?.focus()); }
+                  }}>
                   <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M9 12l6-6a2 2 0 0 1 3 3l-8 8a5 5 0 0 1-7-7l9-9M8 5l-3 3"/></svg>
                   <span className="ref-plus">+ </span>引用{activeRefs.length > 0 ? ` (${activeRefs.length}/3)` : ""}
                 </button>
               )}
               {boundLocal && (
-                <select
-                  className="tutor-mode-select"
-                  aria-label="教学模式"
-                  value={tutorMode}
-                  onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}
-                >
+                <select className="tutor-mode-select" aria-label="教学模式" value={tutorMode}
+                  onChange={(event) => setTeaching(event.target.value === "assist" ? "assist" : "guided")}>
                   <option value="guided">Guided · 分级提示</option>
                   <option value="assist" disabled={!props.disk?.writable}>Assist · 修改提案</option>
                 </select>
               )}
             </div>
-            <button className="tutor-send" disabled={busy || !canSend || selectionTooLong || !prompt.trim()}>
-              发送提问
-            </button>
+            {busy && !tutorMemory.compacting && !diskAssist ? (
+              <div className="tutor-busy-actions">
+                <button type="button" className="tutor-queue-btn"
+                  disabled={!canFollowup || resilience.hasActiveQueue}
+                  title={resilience.hasActiveQueue ? "已有 1 条排队提问，可点击上方修改或取消" : "当前回答完成后自动发送下一问"}
+                  onClick={() => submitFollowup("queue")}>排队下一问</button>
+                <button type="button" className="tutor-interrupt-btn"
+                  disabled={!canFollowup || !activeCancelRunId}
+                  title="停止当前回答并在结束后立即发送新问题"
+                  onClick={() => submitFollowup("interrupt")}>打断改问</button>
+              </div>
+            ) : (
+              <button className="tutor-send" disabled={busy || !canSend || selectionTooLong || !prompt.trim()}>
+                发送提问
+              </button>
+            )}
           </div>
         </div>
         </div>
         </div>
         </>
         )}
-        {diskAssist && (
-          <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>
-        )}
+        {diskAssist && <small className="tutor-tool-note">Assist 修改提案仅走本机离线 Diff 预览与显式确认。</small>}
         {boundLocal && props.disk?.dirty && tutorMode === "assist" && (
           <small className="tutor-tool-note">保存或处理草稿后可请求修改提案。</small>
         )}
-        {busy && reply && (
-          <button
-            type="button"
-            onClick={() => {
-              setCancellingRunId(reply.runId);
-              void api("/runs/" + reply.runId + "/cancel", {}).catch((error) => {
-                setCancellingRunId(undefined);
-                fail(errorMessage(error));
-              });
-            }}
-          >
-            取消执行
-          </button>
-        )}
+        {busy && reply && <button type="button" onClick={() => cancelRun(reply.runId)}>取消执行</button>}
         {error && <p role="alert">{error}</p>}
       </form>
       <MemoryCardPopover

@@ -231,6 +231,15 @@ class Compaction(Payload):
     tokensBefore: int | None = None
 
 
+class RetryPayload(Payload):
+    stage: Literal["start", "end"]
+    attempt: int
+    maxAttempts: int | None = None
+    delayMs: int | None = None
+    reason: str | None = None
+    success: bool | None = None
+
+
 class Session(Payload):
     piSession: str
     model: str
@@ -281,6 +290,11 @@ class CompactionFrame(Frame):
     payload: Compaction
 
 
+class RetryFrame(Frame):
+    type: Literal["retry"]
+    payload: RetryPayload
+
+
 class SessionFrame(Frame):
     type: Literal["session"]
     payload: Session
@@ -299,6 +313,7 @@ WireEvent = Annotated[
     | CheckFrame
     | UsageFrame
     | CompactionFrame
+    | RetryFrame
     | SessionFrame
     | StatusFrame,
     Field(discriminator="type"),
@@ -312,6 +327,7 @@ EVENTS = {
     "session",
     "usage",
     "compaction",
+    "retry",
     "tool",
     "approval",
     "approved",

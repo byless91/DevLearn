@@ -301,7 +301,11 @@ function send(record: Record<string, unknown>) {
 }
 
 let active:
-  { id: string; controller: AbortController; done: Promise<void> } | undefined;
+  { id: string; controller: AbortController; done: Promise<void>; settling?: boolean } | undefined;
+function emitTerminal(runId: string, type: "completed" | "failed" | "cancelled", payload: Record<string, unknown> = {}) {
+  if (active?.id === runId) active.settling = true;
+  return send({ runId, type, payload });
+}
 async function execute(cmd: Start, signal: AbortSignal) {
   const emit: Publish = (type, payload = {}) =>
     send({ runId: cmd.runId, type, payload });
@@ -316,14 +320,14 @@ async function execute(cmd: Start, signal: AbortSignal) {
       } else {
         await simulateAuthor(cmd.author, signal, emit);
       }
-      await emit("completed");
+      await emitTerminal(cmd.runId, "completed");
       return;
     }
     if (cmd.compactOnly) {
       if (cmd.mode !== "real") throw new Error("tool_policy");
       const { compactTeachingSession } = await import("./session.js");
       await compactTeachingSession(cmd, signal, emit);
-      await emit("completed");
+      await emitTerminal(cmd.runId, "completed");
       return;
     }
     if (cmd.selfCheckContext) {
@@ -468,11 +472,12 @@ async function execute(cmd: Start, signal: AbortSignal) {
         await emit("delta", { text });
       }
     }
-    await emit("completed");
+    await emitTerminal(cmd.runId, "completed");
   } catch (error) {
     const known = [
       "provider_error",
       "provider_auth",
+      "provider_model",
       "rate_limit",
       "provider_network",
       "tool_policy",
@@ -486,7 +491,7 @@ async function execute(cmd: Start, signal: AbortSignal) {
     const cancelled =
       signal.aborted ||
       (error instanceof Error && error.message === "cancelled");
-    await emit(cancelled ? "cancelled" : "failed", {
+    await emitTerminal(cmd.runId, cancelled ? "cancelled" : "failed", {
       reason: cancelled ? "cancelled" : reason,
     });
   }
@@ -511,6 +516,7 @@ async function dispatch(line: string) {
     const { decide } = await import("./tools.js");
     decide(cmd.runId, cmd.callId, cmd.allow);
   } else if (cmd.type === "start") {
+    if (active?.settling) await active.done;
     if (active) {
       await send({
         type: "rejected",

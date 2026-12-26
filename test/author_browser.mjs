@@ -9308,10 +9308,321 @@ async function verifyP41(service) {
   console.log("P41 personal knowledge vault, card capture, FTS5 search, personal wiki diff, hybrid RAG citations, manual compaction working memory & 125% zoom passed");
 }
 
+async function verifyP42B(service) {
+  const shots = resolve("test-results", "p42-visual");
+  await mkdir(shots, { recursive: true });
+  const stubKey = "p42b-e2e-local-stub-key";
+  let stubRequests = 0;
+  let scenario = "429_then_200";
+  let scenarioAttempt = 0;
+  let releaseGated = null;
+  const seenPrompts = [];
+
+  const sendSseChunk = (res, content, finishReason = null, usage = null) => {
+    const chunk = {
+      id: "cmpl-p42b",
+      object: "chat.completion.chunk",
+      created: 1700000000,
+      model: "stub-p42b",
+      choices: [{ index: 0, delta: finishReason ? {} : { role: "assistant", content }, finish_reason: finishReason }],
+      ...(usage ? { usage } : {}),
+    };
+    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+  };
+
+  const stubServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.headers.authorization !== `Bearer ${stubKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "401 Unauthorized" } }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "stub-p42b" }] }));
+        return;
+      }
+      if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      stubRequests += 1;
+      scenarioAttempt += 1;
+      const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const userMsgs = (parsed.messages ?? []).filter((m) => m.role === "user");
+      const lastUser = userMsgs.length ? String(userMsgs[userMsgs.length - 1].content ?? "") : "";
+      seenPrompts.push(lastUser);
+
+      if (scenario === "429_then_200") {
+        if (scenarioAttempt === 1) {
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "429 rate limit exceeded" } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+        sendSseChunk(res, "429 重试后恢复完整回答。");
+        sendSseChunk(res, "", "stop", { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 });
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      if (scenario === "401") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "401 Unauthorized: invalid api key" } }));
+        return;
+      }
+      if (scenario === "drop_then_ok") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+        if (scenarioAttempt === 1) {
+          sendSseChunk(res, "这是断流前已经输出的前半段内容。");
+          setTimeout(() => res.destroy(new Error("simulated drop")), 80);
+          return;
+        }
+        sendSseChunk(res, "点击重试后完整生成的新回复。");
+        sendSseChunk(res, "", "stop", { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 });
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      if (scenario === "slow_then_interrupt") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+        if (scenarioAttempt === 1) {
+          sendSseChunk(res, "慢速流式前半句…");
+          const timer = setTimeout(() => {
+            if (!res.destroyed) {
+              sendSseChunk(res, "不应该自然结束");
+              sendSseChunk(res, "", "stop");
+              res.end("data: [DONE]\n\n");
+            }
+          }, 15_000);
+          res.on("close", () => clearTimeout(timer));
+          return;
+        }
+        sendSseChunk(res, "打断改问成功收到的回复。");
+        sendSseChunk(res, "", "stop", { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 });
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      if (scenario === "gated_slow") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+        if (scenarioAttempt === 1) {
+          sendSseChunk(res, "第一问进行中…");
+          const finishSlow = () => {
+            if (res.destroyed || res.writableEnded) return;
+            sendSseChunk(res, "第一问已完成。");
+            sendSseChunk(res, "", "stop", { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 });
+            res.end("data: [DONE]\n\n");
+          };
+          releaseGated = finishSlow;
+          res.on("close", () => { if (releaseGated === finishSlow) releaseGated = null; });
+          return;
+        }
+        sendSseChunk(res, "排队后的第二问已自动发送并完成。");
+        sendSseChunk(res, "", "stop", { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 });
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+      sendSseChunk(res, "默认回复。");
+      sendSseChunk(res, "", "stop");
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolveListen) => stubServer.listen(0, "127.0.0.1", resolveListen));
+  const stubPort = stubServer.address().port;
+  const page = await pair(service, false);
+  page.setDefaultTimeout(15000);
+  const runConflicts = [];
+  page.on("response", (resp) => {
+    if (resp.url().includes("/api/runs") && resp.status() === 409) {
+      runConflicts.push(resp.url());
+    }
+  });
+
+  const checkNoOverflow = async (label) => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow, false, `${label}: horizontal overflow detected`);
+  };
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const cfgStatus = await page.evaluate(async ({ port, key }) => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const r = await fetch("/api/settings/tutor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          provider: "custom",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          modelId: "stub-p42b",
+          apiKey: key,
+        }),
+      });
+      return r.status;
+    }, { port: stubPort, key: stubKey });
+    assert.equal(cfgStatus, 200);
+
+    await page.goto(service.base + "/#/zone/agent-development/course/mini-agent/messages");
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
+    const tutor = page.locator(".tutor");
+    await tutor.getByLabel("调用方式").selectOption("real");
+    const textarea = tutor.getByLabel("导师问题");
+    const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+
+    // 1. 429 -> 200 shows retry banner and recovers in exactly 2 HTTP requests.
+    scenario = "429_then_200";
+    scenarioAttempt = 0;
+    const reqBefore429 = stubRequests;
+    await textarea.fill("请解释消息列表为什么需要保留历史？");
+    await button(tutor, "发送提问").click();
+    await tutor.locator(".tutor-retry-banner").filter({ hasText: /正在自动重试（1\/2）/ }).waitFor();
+    await latestTurn.getByText(/429 重试后恢复完整回答/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+    assert.equal(await tutor.locator(".tutor-retry-banner").count(), 0);
+    assert.equal(stubRequests - reqBefore429, 2);
+
+    // 2. 401 shows prioritized recovery card with 0 retries (1 HTTP request).
+    scenario = "401";
+    scenarioAttempt = 0;
+    const reqBefore401 = stubRequests;
+    await textarea.fill("验证 401 凭据错误恢复卡片");
+    await button(tutor, "发送提问").click();
+    const authCard = latestTurn.locator('.tutor-recovery-card[data-reason="provider_auth"]');
+    await authCard.waitFor();
+    await button(authCard, "打开导师设置").waitFor();
+    await button(authCard, "切回离线演示").waitFor();
+    await button(authCard, "重试").waitFor();
+    assert.equal(stubRequests - reqBefore401, 1);
+    await checkNoOverflow("p42b-recovery-401");
+    await page.screenshot({ path: join(shots, "p42b-recovery-401-1440.png") });
+
+    // 3. Mid-stream drop preserves partial text + 0 auto-retries; clicking 重试 recovers cleanly.
+    scenario = "drop_then_ok";
+    scenarioAttempt = 0;
+    const reqBeforeDrop = stubRequests;
+    await textarea.fill("验证流式半途断流保护");
+    await button(tutor, "发送提问").click();
+    const dropCard = latestTurn.locator(".tutor-recovery-card");
+    await dropCard.waitFor();
+    await latestTurn.getByText(/这是断流前已经输出的前半段内容/).waitFor();
+    await dropCard.locator(".tutor-recovery-partial").getByText(/回答生成中途断开，以上为已接收部分内容/).waitFor();
+    assert.equal(stubRequests - reqBeforeDrop, 1);
+    await checkNoOverflow("p42b-partial-drop");
+    await page.screenshot({ path: join(shots, "p42b-partial-drop-1440.png") });
+    await button(dropCard, "重试").click();
+    await latestTurn.getByText(/点击重试后完整生成的新回复/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+    assert.equal(stubRequests - reqBeforeDrop, 2);
+
+    // 4. Slow-stream 打断改问: textarea stays editable, zero 409, auto-sends after cancel settles.
+    scenario = "slow_then_interrupt";
+    scenarioAttempt = 0;
+    await textarea.fill("一个很慢的问题");
+    await button(tutor, "发送提问").click();
+    await latestTurn.getByText(/慢速流式前半句/).waitFor();
+    assert.equal(await textarea.isDisabled(), false);
+    await textarea.fill("改成直接问退出条件");
+    await button(tutor, "排队下一问").waitFor();
+    await button(tutor, "打断改问").click();
+    await latestTurn.getByText(/打断改问成功收到的回复/).waitFor();
+    await latestTurn.getByText(/改成直接问退出条件/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+
+    // 5. Slow-stream 排队下一问: edit, cancel, then re-queue & auto-send on complete.
+    scenario = "gated_slow";
+    scenarioAttempt = 0;
+    releaseGated = null;
+    await textarea.fill("先问第一题");
+    await button(tutor, "发送提问").click();
+    await latestTurn.getByText(/第一问进行中/).waitFor();
+
+    await textarea.fill("临时排队草稿");
+    await button(tutor, "排队下一问").click();
+    const queueBar = tutor.locator(".tutor-queue-bar");
+    await queueBar.filter({ hasText: /已排队下一问/ }).waitFor();
+    await queueBar.getByText("临时排队草稿").waitFor();
+    assert.equal(await textarea.inputValue(), "");
+    await checkNoOverflow("p42b-queue-bar");
+    await page.screenshot({ path: join(shots, "p42b-queue-bar-1440.png") });
+
+    // Edit restores to textarea; cancel clears.
+    await button(queueBar, "修改").click();
+    assert.equal(await textarea.inputValue(), "临时排队草稿");
+    assert.equal(await queueBar.count(), 0);
+    await textarea.fill("会被取消的排队");
+    await button(tutor, "排队下一问").click();
+    await button(queueBar, "取消排队").click();
+    assert.equal(await queueBar.count(), 0);
+
+    // Re-queue and release slow run -> auto-sends 2nd question cleanly.
+    await textarea.fill("真正要自动发送的第二问");
+    await button(tutor, "排队下一问").click();
+    await queueBar.getByText("真正要自动发送的第二问").waitFor();
+    assert.ok(releaseGated, "expected slow run gate");
+    releaseGated();
+    await latestTurn.getByText(/排队后的第二问已自动发送并完成/).waitFor();
+    await latestTurn.getByText(/真正要自动发送的第二问/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+
+    // 6. Chapter switch while queued pauses auto-send and never mis-sends to next chapter.
+    scenario = "gated_slow";
+    scenarioAttempt = 0;
+    releaseGated = null;
+    await textarea.fill("切换章节前的慢问题");
+    await button(tutor, "发送提问").click();
+    await latestTurn.getByText(/第一问进行中/).waitFor();
+    await textarea.fill("绝不能误发到下一章的问题");
+    await button(tutor, "排队下一问").click();
+    await queueBar.getByText("绝不能误发到下一章的问题").waitFor();
+
+    const promptsBeforeSwitch = seenPrompts.length;
+    await button(page, "02　Agent Loop").click();
+    await page.getByRole("heading", { name: "Agent Loop", exact: true, level: 1 }).waitFor();
+    await tutor.locator('.tutor-queue-bar[data-status="paused_context"]').getByText(/课程或模型已切换，已暂停自动发送/).waitFor();
+    assert.ok(releaseGated, "expected slow run gate before chapter switch");
+    releaseGated();
+    await page.waitForTimeout(600);
+    assert.equal(
+      seenPrompts.slice(promptsBeforeSwitch).some((text) => text.includes("绝不能误发到下一章的问题")),
+      false,
+      "queued question must never auto-send after chapter switch",
+    );
+    await checkNoOverflow("p42b-queue-paused");
+    await page.screenshot({ path: join(shots, "p42b-queue-paused-1440.png") });
+    await button(queueBar, "恢复到输入框").click();
+    assert.equal(await textarea.inputValue(), "绝不能误发到下一章的问题");
+
+    assert.deepEqual(runConflicts, [], `unexpected 409 conflicts: ${JSON.stringify(runConflicts)}`);
+
+    // 7. 125% zoom layout check on tutor resilience composer.
+    const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
+    try {
+      await zoomCtx.addCookies(await page.context().cookies());
+      const zPage = await zoomCtx.newPage();
+      await zPage.goto(service.base + "/#/zone/agent-development/course/mini-agent/messages");
+      await zPage.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
+      const overflow125 = await zPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      assert.equal(overflow125, false, "125% zoom overflowed");
+      await zPage.screenshot({ path: join(shots, "p42b-zoom-125pct.png") });
+    } finally {
+      await zoomCtx.close();
+    }
+  } finally {
+    releaseGated?.();
+    await page.context().close();
+    stubServer.closeAllConnections?.();
+    await new Promise((resolveClose) => stubServer.close(resolveClose));
+  }
+  console.log("P42-B retry banner, 401 recovery card, mid-stream drop recovery, interrupt-and-ask, queue-next & chapter-switch guard passed");
+}
+
 let service;
 try {
   service = await launch();
-  if (process.argv.includes("--p41")) await verifyP41(service);
+  if (process.argv.includes("--p42-b")) await verifyP42B(service);
+  else if (process.argv.includes("--p41")) await verifyP41(service);
   else if (process.argv.includes("--p40")) await verifyP40(service);
   else if (process.argv.includes("--p38")) await verifyP38(service);
   else if (process.argv.includes("--p37-c")) await verifyP37_C(service);

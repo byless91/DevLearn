@@ -19,6 +19,17 @@ import type { ProviderConfig, Publish, Start } from "./index.js";
 export const DEFAULT_MODEL = "deepseek-v4.1-flash";
 export const ENDPOINT = "https://docode.cc/v1";
 
+export const DEFAULT_RETRY_SETTINGS = {
+  enabled: true,
+  maxRetries: 2,
+  baseDelayMs: 800,
+  maxAgentDelayMs: 4000,
+  provider: {
+    maxRetries: 0,
+    maxRetryDelayMs: 4000,
+  },
+};
+
 export type ProviderModel = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
 
 export interface UsageCounters {
@@ -281,7 +292,8 @@ export async function createManagedResourceLoader(options: ManagedResourceLoader
 export async function sessionRuntime(options: SessionRuntimeOptions) {
   const { createAgentSession, SessionManager, SettingsManager } =
     await import("@earendil-works/pi-coding-agent");
-  const settingsManager = options.settingsManager ?? SettingsManager.inMemory();
+  const settingsManager =
+    options.settingsManager ?? SettingsManager.inMemory({ retry: DEFAULT_RETRY_SETTINGS });
   const effectivePrompt = options.effectiveSystemPrompt ?? options.systemPrompt;
   const extensionFactories: ExtensionFactory[] = [
     (pi) => {
@@ -333,10 +345,23 @@ export async function withManagedSession(
   }
 }
 
-function classifyProviderError(errorMessage: string): string | undefined {
-  if (/401|403|unauthoriz|api.key/i.test(errorMessage)) return "provider_auth";
-  if (/429|rate limit/i.test(errorMessage)) return "rate_limit";
-  if (/fetch|network|connection|timeout/i.test(errorMessage)) return "provider_network";
+export function classifyProviderError(errorMessage: string): string | undefined {
+  if (/\b(?:401|403)\b|unauthoriz|invalid[\s_-]?api[\s_-]?key|api.key/i.test(errorMessage)) {
+    return "provider_auth";
+  }
+  if (/\b404\b|model[_\s-]?not[_\s-]?found|does not exist|unknown model/i.test(errorMessage)) {
+    return "provider_model";
+  }
+  if (/\b429\b|rate.?limit|too many requests/i.test(errorMessage)) {
+    return "rate_limit";
+  }
+  if (
+    /fetch|network|connection|timeout|timed?\s*out|econnreset|socket|terminated|stream|premature close|other side closed/i.test(
+      errorMessage,
+    )
+  ) {
+    return "provider_network";
+  }
   return undefined;
 }
 
@@ -353,24 +378,55 @@ export async function observeRun(options: ObserveRunOptions) {
   let settled = false;
   let sdkAborted = false;
   let toolViolation = false;
+  let textDeltaSeen = false;
+  let autoRetryDisabled = false;
   const usage: UsageCounters = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let usageSeen = false;
   const counted = new WeakSet<object>();
   const abort = () => {
+    session.abortRetry?.();
     void session.abort();
+    queueMicrotask(() => {
+      if (signal.aborted) session.abortRetry?.();
+    });
   };
   const unsubscribe = session.subscribe(async (event) => {
     if (
       event.type === "message_update" &&
       event.assistantMessageEvent.type === "text_delta"
     ) {
-      await emit("delta", { text: event.assistantMessageEvent.delta });
+      const deltaText = event.assistantMessageEvent.delta;
+      if (!textDeltaSeen && deltaText.length > 0) {
+        textDeltaSeen = true;
+        if (session.autoRetryEnabled !== false && typeof session.setAutoRetryEnabled === "function") {
+          session.setAutoRetryEnabled(false);
+          autoRetryDisabled = true;
+        }
+      }
+      await emit("delta", { text: deltaText });
+    }
+    if (event.type === "auto_retry_start") {
+      const reason = classifyProviderError(event.errorMessage ?? "") ?? "provider_error";
+      await emit("retry", {
+        stage: "start",
+        attempt: event.attempt,
+        maxAttempts: event.maxAttempts,
+        delayMs: event.delayMs,
+        reason,
+      });
+    }
+    if (event.type === "auto_retry_end") {
+      await emit("retry", {
+        stage: "end",
+        attempt: event.attempt,
+        success: event.success,
+      });
     }
     if (event.type === "message_end" && event.message.role === "assistant") {
       const message = event.message;
       lastStop = message.stopReason;
       if (message.errorMessage) {
-        errorCode = classifyProviderError(message.errorMessage) ?? errorCode;
+        errorCode = classifyProviderError(message.errorMessage) ?? "provider_error";
       }
       if (message.usage && message.usage.totalTokens > 0 && !counted.has(message)) {
         counted.add(message);
@@ -418,6 +474,9 @@ export async function observeRun(options: ObserveRunOptions) {
   } finally {
     signal.removeEventListener("abort", abort);
     unsubscribe();
+    if (autoRetryDisabled) {
+      session.setAutoRetryEnabled?.(true);
+    }
     const payload = options.buildUsagePayload
       ? options.buildUsagePayload(usage, usageSeen)
       : (usageSeen ? { usage, cost: null, usageSource: "pi" } : undefined);

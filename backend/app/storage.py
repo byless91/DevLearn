@@ -14,10 +14,10 @@ from .workspaces import DEMO_IDS
 
 LOG_REASONS = {
     "cancelled", "worker_exited", "model_timeout", "provider_error", "provider_auth",
-    "rate_limit", "provider_network", "missing_credential", "model_unavailable",
-    "tool_policy", "service_interrupted", "check_timeout", "check_process_failed",
-    "check_bad_result", "check_output_limit", "check_unavailable",
-    "skill_unavailable", "invalid_author_result",
+    "provider_model", "rate_limit", "provider_network", "missing_credential",
+    "model_unavailable", "tool_policy", "service_interrupted", "check_timeout",
+    "check_process_failed", "check_bad_result", "check_output_limit",
+    "check_unavailable", "skill_unavailable", "invalid_author_result",
 }
 
 COMPACTION_LOG_REASONS = {
