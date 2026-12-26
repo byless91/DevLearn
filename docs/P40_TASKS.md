@@ -255,7 +255,7 @@ A1、B1–B4、C1、D1 全部可观察验收条件均已独立验证通过，未
 
 ## 9. P40-R2 独立只读复查与定点修补（2026-12-25）
 
-- **背景与分工**：应用户要求，由独立只读复核子代理对 `8d40979` 全量 15 个文件逐行审计，识别出 3 项中级缺陷（选区状态同步/等长换选/试学幽灵选区、试学往返重置 opt-out 开关、仅填参考答案时未披露题卡）及 3 项轻量细节与测试盲区。经用户批准后，全部编码与自测严格派发给长期专属执行子代理（`devlearn-longterm-executor`）实施，主会话负责方案裁决与独立复验。
+- **背景与分工**：应用户要求，由独立只读复核子代理对 `8d40979` 全量 15 个文件逐行审计，识别出 3 项中级缺陷（选区状态同步/等长换选/试学幽灵选区、试学往返重置 opt-out 开关、仅填参考答案时未披露题卡）及 3 项轻量细节与测试盲区。经用户批准后，本轮由执行子代理 `devlearn-longterm-executor` 完成了全部编码与自测，主会话负责方案裁决与独立复验。
 - **改动摘要**（10 个代码/测试/基线文件，零新表、零新路由、零新文件）：
   - **正文选区与隐私开关修复**（[frontend/src/Author.tsx](../frontend/src/Author.tsx)）：将 `selectionLen` 替换为 `selectionRange: [number, number] | null`（`useState` 仍严格保持 37），`trackSelection` 与正文 `onChange` 同步维护 `carets` 与选区范围，切章/删章/插片段/进试学统一清理旧选区；保留 `{!trial && <AuthorChatPanel ... />}` 以守住「试学模式不挂载私有编课 DOM」既有隐私不变量（兼容 `--visual` 断言），并通过 `chatIncludeContext` ref 跨试学往返保留用户 opt-out 开关。
   - **题卡透明披露、码点截断与 125% 缩放保护**（[frontend/src/AuthorAssistant.tsx](../frontend/src/AuthorAssistant.tsx)、[agent/src/index.ts](../agent/src/index.ts)、[frontend/src/author.css](../frontend/src/author.css)）：`hasEx` 与离线回显均改为检查 `exercisePrompt || exerciseAnswer`；选区改为按 Unicode 码点安全切片防 emoji 劈裂 500，并在摘要提示选区/题卡超限裁剪；离线回显前缀末尾改为 `\n\n` 独立成段；`.author-chat-composer textarea` 增加 `max-height: 180px` 防 125% 缩放遮挡发送按钮。
