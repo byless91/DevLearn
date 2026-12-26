@@ -499,6 +499,7 @@ async def compact_session(manager, body, owner: str) -> dict:
         run.execution = {
             "provider": selected.provider, "requestedModel": model_id, "model": None, "skillVersion": skill_version,
         }
+        run.pricing = (selected.inputPricePer1M, selected.outputPricePer1M, selected.priceCurrency)
         try:
             manager.history.create(run, signature)
         except sqlite3.Error as exc:

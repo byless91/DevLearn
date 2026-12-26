@@ -90,6 +90,9 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
             "contextWindow": 32768,
             "skillEnabled": True,
             "expressionStyle": "plain",
+            "inputPricePer1M": None,
+            "outputPricePer1M": None,
+            "priceCurrency": "CNY",
         }
         assert [item["id"] for item in loaded["models"]] == [FLASH, GLM]
         assert {item["gateway"] for item in loaded["models"]} == {"untested"}
@@ -108,6 +111,9 @@ def test_model_and_skill_preferences_stay_local(tmp_path, monkeypatch):
             "contextWindow": 32768,
             "skillEnabled": True,
             "expressionStyle": "plain",
+            "inputPricePer1M": None,
+            "outputPricePer1M": None,
+            "priceCurrency": "CNY",
         }
         report = client.post("/api/runs", json={"key": str(uuid.uuid4()), "selection": "P4_PRIVATE_MARKER"})
         state, events = outcome(client, report.json()["runId"])
@@ -175,6 +181,9 @@ def test_legacy_preferences_row_isolated_credentials_and_ssrf_validation(tmp_pat
             "contextWindow": 32768,
             "skillEnabled": False,
             "expressionStyle": "plain",
+            "inputPricePer1M": None,
+            "outputPricePer1M": None,
+            "priceCurrency": "CNY",
         }
 
         # SSRF & scheme rejections -> 422
@@ -1059,6 +1068,108 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
         with TestClient(app, base_url=BASE) as client2:
             pair(client2)
             assert client2.get(CONFIG).json()["preferences"]["expressionStyle"] == "deep"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_p42_c_pricing_preferences_and_ollama_probe(tmp_path, monkeypatch):
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    data_dir = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data_dir))
+    probe_state = {"models": [{"name": "qwen2.5:7b"}, {"name": "qwen2.5:7b"}, {"name": "llama3.1:8b"}, {"name": "bad\x00m"}]}
+
+    class OllamaHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if self.path != "/api/tags":
+                self.send_response(404)
+                self.end_headers()
+                return
+            payload = json.dumps({"models": probe_state["models"]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    # Reserve and immediately close a local port to verify fast offline refusal.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            # Unpaired probe must fail closed with 403.
+            assert client.post(CONFIG + "/ollama-probe", headers={"Origin": BASE}).status_code == 403
+            pair(client)
+
+            # Invalid pricing rejected with 422.
+            for bad in (
+                {"inputPricePer1M": -0.5},
+                {"outputPricePer1M": 10001},
+                {"priceCurrency": "EUR"},
+            ):
+                assert client.post(CONFIG, json=bad).status_code == 422
+
+            # Save pricing & verify persistence across restart.
+            saved = client.post(
+                CONFIG,
+                json={"inputPricePer1M": 2.5, "outputPricePer1M": 8.0, "priceCurrency": "USD"},
+            )
+            assert saved.status_code == 200, saved.text
+            prefs = saved.json()["preferences"]
+            assert prefs["inputPricePer1M"] == 2.5
+            assert prefs["outputPricePer1M"] == 8.0
+            assert prefs["priceCurrency"] == "USD"
+
+            # SSRF guard rejects non-loopback env override.
+            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", "https://example.com/api/tags")
+            assert client.post(CONFIG + "/ollama-probe").status_code == 422
+            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", "http://10.0.0.1:11434/api/tags")
+            assert client.post(CONFIG + "/ollama-probe").status_code == 422
+
+            # Loopback stub discovers deduplicated sanitized models.
+            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", f"http://127.0.0.1:{port}/api/tags")
+            ok_res = client.post(CONFIG + "/ollama-probe")
+            assert ok_res.status_code == 200, ok_res.text
+            body = ok_res.json()
+            assert body["ok"] is True
+            assert body["models"] == ["qwen2.5:7b", "llama3.1:8b"]
+            assert body["baseUrl"] == "http://127.0.0.1:11434/v1"
+
+            # Reachable service with 0 pulled models returns helpful pull hint.
+            probe_state["models"] = []
+            empty_res = client.post(CONFIG + "/ollama-probe")
+            assert empty_res.status_code == 200
+            assert empty_res.json()["ok"] is True
+            assert empty_res.json()["models"] == []
+            assert "ollama pull" in empty_res.json()["message"]
+
+            # Unreachable local port fails cleanly without hanging.
+            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", f"http://127.0.0.1:{closed_port}/api/tags")
+            down_res = client.post(CONFIG + "/ollama-probe")
+            assert down_res.status_code == 200
+            assert down_res.json()["ok"] is False
+            assert down_res.json()["models"] == []
+            assert "未检测到本机 Ollama" in down_res.json()["message"]
+
+        with TestClient(app, base_url=BASE) as client2:
+            pair(client2)
+            p2 = client2.get(CONFIG).json()["preferences"]
+            assert p2["inputPricePer1M"] == 2.5
+            assert p2["outputPricePer1M"] == 8.0
+            assert p2["priceCurrency"] == "USD"
     finally:
         server.shutdown()
         server.server_close()

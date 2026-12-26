@@ -8423,3 +8423,151 @@ button.node-ai-toggle-btn:focus-visible {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* P42-C: Collapsible run details grid, offline welcome guide, Ollama probe & pricing */
+.run-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+  list-style-position: outside;
+}
+.run-details[open] summary {
+  color: var(--detail);
+  margin-bottom: 6px;
+}
+.run-details-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.run-details-grid dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.run-details-grid dd {
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  overflow-wrap: anywhere;
+}
+.run-details-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-control);
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: var(--fw-medium);
+}
+.tutor-offline-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.tutor-offline-guide-copy {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--detail);
+  line-height: 1.55;
+}
+.tutor-offline-guide-copy strong {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.tutor .tutor-offline-guide-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.tutor .tutor-offline-guide-link:hover {
+  color: var(--accent);
+  background: transparent;
+}
+.settings-ollama-probe {
+  display: grid;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-top: 6px;
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+.settings-ollama-probe-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-ollama-probe-copy {
+  font-size: var(--fs-xs);
+  color: var(--detail);
+}
+.settings-ollama-probe-btn {
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.settings-pricing-details {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.settings-pricing-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--detail);
+  user-select: none;
+}
+.settings-pricing-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--selection);
+  color: var(--accent-strong);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+.settings-pricing-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.settings-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 680px) {
+  .settings-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+}

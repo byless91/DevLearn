@@ -413,6 +413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/tutor/ollama-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ollama Probe */
+        post: operations["ollama_probe_api_settings_tutor_ollama_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/author/drafts": {
         parameters: {
             query?: never;
@@ -2421,6 +2438,20 @@ export interface components {
             cost: number | null;
             /** Usagesource */
             usageSource?: "pi" | null;
+            /** Contextms */
+            contextMs?: number | null;
+            /** Retrievalms */
+            retrievalMs?: number | null;
+            /** Retrycount */
+            retryCount?: number | null;
+            /** Ragretrievedcount */
+            ragRetrievedCount?: number | null;
+            /** Raginjectedcount */
+            ragInjectedCount?: number | null;
+            /** Contexttrimmed */
+            contextTrimmed?: boolean | null;
+            /** Pricecurrency */
+            priceCurrency?: ("CNY" | "USD") | null;
         };
         /** ModelStatus */
         ModelStatus: {
@@ -2659,6 +2690,22 @@ export interface components {
             revision?: string | null;
             /** Target */
             target?: ("material" | "personal") | null;
+        };
+        /** OllamaProbeResult */
+        OllamaProbeResult: {
+            /** Ok */
+            ok: boolean;
+            /** Latencyms */
+            latencyMs: number;
+            /** Message */
+            message: string;
+            /** Models */
+            models?: string[];
+            /**
+             * Baseurl
+             * @default http://127.0.0.1:11434/v1
+             */
+            baseUrl: string;
         };
         /** PackConfirmation */
         PackConfirmation: {
@@ -2907,6 +2954,16 @@ export interface components {
              * @enum {string}
              */
             expressionStyle: "plain" | "concise" | "deep";
+            /** Inputpriceper1M */
+            inputPricePer1M?: number | null;
+            /** Outputpriceper1M */
+            outputPricePer1M?: number | null;
+            /**
+             * Pricecurrency
+             * @default CNY
+             * @enum {string}
+             */
+            priceCurrency: "CNY" | "USD";
         };
         /** PreferencesUpdate */
         PreferencesUpdate: {
@@ -2942,6 +2999,16 @@ export interface components {
              * @enum {string}
              */
             expressionStyle: "plain" | "concise" | "deep";
+            /** Inputpriceper1M */
+            inputPricePer1M?: number | null;
+            /** Outputpriceper1M */
+            outputPricePer1M?: number | null;
+            /**
+             * Pricecurrency
+             * @default CNY
+             * @enum {string}
+             */
+            priceCurrency: "CNY" | "USD";
             /** Apikey */
             apiKey?: string | null;
             /**
@@ -4103,10 +4170,12 @@ export interface components {
                 [key: string]: number;
             } | null;
             /** Cost */
-            cost: null;
+            cost?: number | null;
             /** Usagesource */
             usageSource: "pi" | null;
             contextUsage?: components["schemas"]["ContextUsage"] | null;
+            /** Pricecurrency */
+            priceCurrency?: ("CNY" | "USD") | null;
         };
         /** UsageFrame */
         UsageFrame: {
@@ -4901,6 +4970,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ollama_probe_api_settings_tutor_ollama_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OllamaProbeResult"];
                 };
             };
         };

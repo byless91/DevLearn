@@ -99,6 +99,12 @@ def test_metrics_log_omits_source_and_credentials(client, tmp_path):
         "contextBytes",
         "toolResult",
         "usageSource",
+        "contextMs",
+        "retrievalMs",
+        "retryCount",
+        "ragRetrievedCount",
+        "ragInjectedCount",
+        "contextTrimmed",
     }
 
 

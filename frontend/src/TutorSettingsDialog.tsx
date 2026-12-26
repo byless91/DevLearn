@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 import type { components } from "./schema";
+import { OllamaProbeSection, PricingSettingsSection } from "./TutorSettingsExtras";
 
 type TutorSettings = components["schemas"]["TutorSettings"];
 type Preferences = components["schemas"]["Preferences"];
@@ -329,19 +330,22 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
               {activePreset && activePreset.suggestedModels.length > 0 && (
                 <div className="settings-model-chips" role="group" aria-label="推荐模型快捷选择">
                   {activePreset.suggestedModels.map((modelName) => (
-                    <button
-                      key={modelName}
-                      type="button"
-                      className="settings-model-chip"
-                      aria-pressed={draft.modelId === modelName}
-                      disabled={locked}
-                      onClick={() => setDraft({ ...draft, modelId: modelName })}
-                    >
-                      {modelName}
-                    </button>
+                    <button key={modelName} type="button" className="settings-model-chip"
+                      aria-pressed={draft.modelId === modelName} disabled={locked}
+                      onClick={() => setDraft({ ...draft, modelId: modelName })}>{modelName}</button>
                   ))}
                 </div>
               )}
+              <OllamaProbeSection
+                disabled={locked}
+                activeProvider={draft.provider}
+                activeModelId={draft.modelId}
+                onPickModel={(modelName, baseUrl) => {
+                  setDraft({ ...draft, provider: "ollama", baseUrl, modelId: modelName, contextWindow: 32768 });
+                  resetKey();
+                  setNotice(`已填入本机 Ollama 模型「${modelName}」，点击「保存导师设置」生效。`);
+                }}
+              />
             </div>
 
             <div className="settings-two-col">
@@ -412,17 +416,10 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
             <div className="settings-expression-section">
               <label>
                 表达偏好
-                <select
-                  value={draft.expressionStyle ?? "plain"}
-                  disabled={locked}
-                  onChange={(event) =>
-                    setDraft({ ...draft, expressionStyle: event.target.value as ExpressionStyle })
-                  }
-                >
+                <select value={draft.expressionStyle ?? "plain"} disabled={locked}
+                  onChange={(event) => setDraft({ ...draft, expressionStyle: event.target.value as ExpressionStyle })}>
                   {EXPRESSION_STYLE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
+                    <option key={option.value} value={option.value}>{option.label}</option>
                   ))}
                 </select>
               </label>
@@ -433,23 +430,21 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
 
             <div className="settings-skill-section">
               <label className="skill-toggle">
-                <input
-                  type="checkbox"
-                  checked={draft.skillEnabled}
-                  disabled={locked}
-                  onChange={(event) => setDraft({ ...draft, skillEnabled: event.target.checked })}
-                />
+                <input type="checkbox" checked={draft.skillEnabled} disabled={locked}
+                  onChange={(event) => setDraft({ ...draft, skillEnabled: event.target.checked })} />
                 启用{settings.skill.name} Skill
               </label>
-              <small className="settings-skill-meta">
-                版本 {settings.skill.version} · {settings.skill.purpose}
-              </small>
+              <small className="settings-skill-meta">版本 {settings.skill.version} · {settings.skill.purpose}</small>
             </div>
 
+            <PricingSettingsSection
+              draft={draft}
+              disabled={locked}
+              onChange={(patch) => setDraft({ ...draft, ...patch })}
+            />
+
             <div className="actions settings-primary-actions">
-              <button type="submit" className="primary" disabled={locked}>
-                {busy ? "正在保存…" : "保存导师设置"}
-              </button>
+              <button type="submit" className="primary" disabled={locked}>{busy ? "正在保存…" : "保存导师设置"}</button>
               <button type="button" disabled={locked} onClick={() => void runConnectionTest()}>
                 {testing ? "测试连接中…" : "测试连接"}
               </button>
@@ -459,24 +454,15 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
             </div>
 
             {testResult && (
-              <div
-                className={`settings-test-result ${testResult.ok ? "is-ok" : "is-fail"}`}
-                role={testResult.ok ? "status" : "alert"}
-              >
+              <div className={`settings-test-result ${testResult.ok ? "is-ok" : "is-fail"}`}
+                role={testResult.ok ? "status" : "alert"}>
                 <p>{testResult.message}</p>
                 {(testResult.sampleModels ?? []).length > 0 && (
                   <div className="settings-model-chips" role="group" aria-label="接口返回的可用模型">
                     {(testResult.sampleModels ?? []).map((modelName) => (
-                      <button
-                        key={modelName}
-                        type="button"
-                        className="settings-model-chip"
-                        aria-pressed={draft.modelId === modelName}
-                        disabled={locked}
-                        onClick={() => setDraft({ ...draft, modelId: modelName })}
-                      >
-                        {modelName}
-                      </button>
+                      <button key={modelName} type="button" className="settings-model-chip"
+                        aria-pressed={draft.modelId === modelName} disabled={locked}
+                        onClick={() => setDraft({ ...draft, modelId: modelName })}>{modelName}</button>
                     ))}
                   </div>
                 )}
@@ -490,36 +476,17 @@ export function TutorSettingsDialog({ open, onClose, onSaved, onSessionsCleared 
         )}
         <div className="settings-cache-section">
           {!confirmingClear ? (
-            <button
-              type="button"
-              className="danger-ghost settings-cache-btn"
-              disabled={locked}
-              onClick={() => {
-                setError("");
-                setNotice("");
-                setConfirmingClear(true);
-              }}
-            >
+            <button type="button" className="danger-ghost settings-cache-btn" disabled={locked}
+              onClick={() => { setError(""); setNotice(""); setConfirmingClear(true); }}>
               清空全部导师对话缓存
             </button>
           ) : (
             <div className="inline-confirm settings-cache-confirm" role="group" aria-label="确认清空导师对话缓存">
               <div className="actions">
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={clearing}
-                  onClick={() => void clearAllSessions()}
-                >
+                <button type="button" className="danger" disabled={clearing} onClick={() => void clearAllSessions()}>
                   {clearing ? "正在清空…" : "确认清空（不影响进度、代码与笔记）"}
                 </button>
-                <button
-                  type="button"
-                  disabled={clearing}
-                  onClick={() => setConfirmingClear(false)}
-                >
-                  取消
-                </button>
+                <button type="button" disabled={clearing} onClick={() => setConfirmingClear(false)}>取消</button>
               </div>
             </div>
           )}

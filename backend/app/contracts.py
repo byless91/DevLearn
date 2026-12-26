@@ -123,6 +123,25 @@ class Metrics(BaseModel):
     usage: dict[str, int] | None
     cost: float | None
     usageSource: Literal["pi"] | None = None
+    contextMs: int | None = None
+    retrievalMs: int | None = None
+    retryCount: int | None = None
+    ragRetrievedCount: int | None = None
+    ragInjectedCount: int | None = None
+    contextTrimmed: bool | None = None
+    priceCurrency: Literal["CNY", "USD"] | None = None
+
+
+def estimate_run_cost(
+    usage: dict[str, int] | None,
+    input_price: float | None,
+    output_price: float | None,
+) -> float | None:
+    if not usage or (input_price is None and output_price is None):
+        return None
+    in_tok = max(0, int(usage.get("input") or 0))
+    out_tok = max(0, int(usage.get("output") or 0))
+    return round((in_tok * (input_price or 0.0) + out_tok * (output_price or 0.0)) / 1_000_000, 6)
 
 
 class Execution(BaseModel):
@@ -218,9 +237,10 @@ class Proposal(Payload):
 
 class Usage(Payload):
     usage: dict[str, int] | None
-    cost: None
+    cost: float | None = None
     usageSource: Literal["pi"] | None
     contextUsage: ContextUsage | None = None
+    priceCurrency: Literal["CNY", "USD"] | None = None
 
 
 class Compaction(Payload):

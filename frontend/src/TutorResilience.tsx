@@ -401,3 +401,123 @@ export function TutorQueueBar({
     </div>
   );
 }
+
+export function formatDurationMs(ms: number): string {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} 秒（${ms} ms）`;
+  return `${ms} ms`;
+}
+
+export function formatRunCost(
+  cost: number | null | undefined,
+  currency?: "CNY" | "USD" | null,
+): string {
+  if (typeof cost !== "number" || !Number.isFinite(cost)) return "—";
+  const sym = currency === "USD" ? "$" : "¥";
+  if (cost > 0 && cost < 0.0001) return `<${sym}0.0001`;
+  return `${sym}${cost.toFixed(4)}`;
+}
+
+export function TutorRunDetails({ reply }: { reply: components["schemas"]["State"] }) {
+  const m = reply.metrics;
+  const hasAny =
+    m.totalMs !== null
+    || m.contextMs != null
+    || m.retrievalMs != null
+    || Boolean(m.usage)
+    || Boolean(reply.execution?.skillVersion)
+    || reply.mode === "real";
+  if (!hasAny) return null;
+
+  const genMs =
+    m.totalMs !== null && m.firstTokenMs !== null
+      ? Math.max(0, m.totalMs - m.firstTokenMs)
+      : null;
+
+  return (
+    <details className="run-details">
+      <summary>调用详情</summary>
+      <dl className="run-details-grid">
+        {m.totalMs !== null && (
+          <>
+            <dt>本次总耗时</dt>
+            <dd>{formatDurationMs(m.totalMs)}</dd>
+          </>
+        )}
+        {m.contextMs != null && (
+          <>
+            <dt>上下文准备</dt>
+            <dd>
+              <span>{m.contextMs} ms</span>
+              {m.contextTrimmed && <span className="run-details-tag">已按预算裁剪</span>}
+            </dd>
+          </>
+        )}
+        {m.retrievalMs != null && (
+          <>
+            <dt>知识库检索</dt>
+            <dd>{m.retrievalMs} ms</dd>
+          </>
+        )}
+        {m.firstTokenMs !== null && (
+          <>
+            <dt>等待首字</dt>
+            <dd>{formatDurationMs(m.firstTokenMs)}</dd>
+          </>
+        )}
+        {genMs !== null && (
+          <>
+            <dt>回答生成</dt>
+            <dd>{formatDurationMs(genMs)}</dd>
+          </>
+        )}
+        {m.ragRetrievedCount != null && (
+          <>
+            <dt>知识库附带</dt>
+            <dd>{m.ragRetrievedCount} 条 → {m.ragInjectedCount ?? 0} 条</dd>
+          </>
+        )}
+        {(m.retryCount != null || reply.mode === "real") && (
+          <>
+            <dt>自动重试</dt>
+            <dd>{m.retryCount ?? 0} 次</dd>
+          </>
+        )}
+        {m.usage && (
+          <>
+            <dt>Token 用量</dt>
+            <dd>
+              输入 {(m.usage.input ?? 0).toLocaleString()} · 输出 {(m.usage.output ?? 0).toLocaleString()}
+            </dd>
+          </>
+        )}
+        {reply.mode === "real" && (
+          <>
+            <dt>预计费用</dt>
+            <dd data-testid="run-details-cost">{formatRunCost(m.cost, m.priceCurrency)}</dd>
+          </>
+        )}
+        {reply.execution?.skillVersion && (
+          <>
+            <dt>分级提示 Skill</dt>
+            <dd>{reply.execution.skillVersion}</dd>
+          </>
+        )}
+      </dl>
+    </details>
+  );
+}
+
+export function TutorOfflineGuide({ onOpenSettings }: { onOpenSettings?: () => void }) {
+  return (
+    <div className="tutor-offline-guide" role="note" aria-label="离线演示说明">
+      <p className="tutor-offline-guide-copy">
+        当前为<strong>离线演示模式</strong>（固定教学示例，不消耗费用），点下方示例即可体验。
+      </p>
+      {onOpenSettings && (
+        <button type="button" className="tutor-offline-guide-link" onClick={onOpenSettings}>
+          配置本机 Ollama 或 API Key
+        </button>
+      )}
+    </div>
+  );
+}

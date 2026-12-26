@@ -986,6 +986,24 @@
         }
       }
     },
+    "/api/settings/tutor/ollama-probe": {
+      "post": {
+        "summary": "Ollama Probe",
+        "operationId": "ollama_probe_api_settings_tutor_ollama_probe_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OllamaProbeResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/author/drafts": {
       "get": {
         "summary": "List Drafts",
@@ -7292,6 +7310,87 @@
               }
             ],
             "title": "Usagesource"
+          },
+          "contextMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextms"
+          },
+          "retrievalMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrievalms"
+          },
+          "retryCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrycount"
+          },
+          "ragRetrievedCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ragretrievedcount"
+          },
+          "ragInjectedCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raginjectedcount"
+          },
+          "contextTrimmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contexttrimmed"
+          },
+          "priceCurrency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CNY",
+                  "USD"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricecurrency"
           }
         },
         "type": "object",
@@ -8063,6 +8162,41 @@
         "type": "object",
         "title": "NoteRevision"
       },
+      "OllamaProbeResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "title": "Latencyms"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl",
+            "default": "http://127.0.0.1:11434/v1"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "latencyMs",
+          "message"
+        ],
+        "title": "OllamaProbeResult"
+      },
       "PackConfirmation": {
         "properties": {
           "token": {
@@ -8726,6 +8860,41 @@
             ],
             "title": "Expressionstyle",
             "default": "plain"
+          },
+          "inputPricePer1M": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpriceper1M"
+          },
+          "outputPricePer1M": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpriceper1M"
+          },
+          "priceCurrency": {
+            "type": "string",
+            "enum": [
+              "CNY",
+              "USD"
+            ],
+            "title": "Pricecurrency",
+            "default": "CNY"
           }
         },
         "additionalProperties": false,
@@ -8779,6 +8948,41 @@
             ],
             "title": "Expressionstyle",
             "default": "plain"
+          },
+          "inputPricePer1M": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpriceper1M"
+          },
+          "outputPricePer1M": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpriceper1M"
+          },
+          "priceCurrency": {
+            "type": "string",
+            "enum": [
+              "CNY",
+              "USD"
+            ],
+            "title": "Pricecurrency",
+            "default": "CNY"
           },
           "apiKey": {
             "anyOf": [
@@ -12199,8 +12403,15 @@
             "title": "Usage"
           },
           "cost": {
-            "title": "Cost",
-            "type": "null"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
           },
           "usageSource": {
             "anyOf": [
@@ -12223,11 +12434,25 @@
                 "type": "null"
               }
             ]
+          },
+          "priceCurrency": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CNY",
+                  "USD"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricecurrency"
           }
         },
         "required": [
           "usage",
-          "cost",
           "usageSource"
         ],
         "title": "Usage",

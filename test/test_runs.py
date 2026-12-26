@@ -1273,4 +1273,136 @@ def test_p42_b_cancel_wait_terminal_then_restart_zero_409(tmp_path, monkeypatch)
         server.server_close()
 
 
+def test_p42_c_observability_metrics_cost_and_redacted_jsonl(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from test_workspaces import pair
+
+    seen_requests = []
+    fail_once = {"remaining": 1}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length) if length else b"{}"
+            seen_requests.append(json.loads(body.decode("utf-8")))
+            if fail_once["remaining"] > 0:
+                fail_once["remaining"] -= 1
+                payload = json.dumps({"error": {"message": "429 rate limit"}}).encode("utf-8")
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            c1 = json.dumps({
+                "id": "cmpl-p42c", "object": "chat.completion.chunk", "created": 1, "model": "stub-p42c",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "PRIVATE_REPLY_MARKER_P42C 消息列表要保留角色顺序。"}, "finish_reason": None}],
+            }, ensure_ascii=False)
+            c2 = json.dumps({
+                "id": "cmpl-p42c", "object": "chat.completion.chunk", "created": 1, "model": "stub-p42c",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500},
+            }, ensure_ascii=False)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(f"data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n".encode("utf-8"))
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    monkeypatch.setenv("PI_OFFLINE", "1")
+    secret_key = "local-p42c-secret-9999"
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            assert client.post("/api/memory/cards", json={
+                "kind": "misconception", "packId": "agent-development", "nodeId": "messages",
+                "title": "消息顺序误区", "content": "PRIVATE_CARD_SECRET_P42C 曾把 assistant 放在 user 之前。",
+            }).status_code == 200
+            study = client.get("/api/knowledge/nodes/agent-development/messages").json()
+            assert client.put(
+                "/api/knowledge/nodes/agent-development/messages",
+                json={
+                    "target": "personal",
+                    "revision": study["personal"]["revision"],
+                    "markdown": "PRIVATE_NOTE_SECRET_P42C 个人笔记：消息列表按轮次追加。",
+                    "resources": [],
+                },
+            ).status_code == 200
+
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p42c",
+                    "apiKey": secret_key,
+                    "inputPricePer1M": 2.0,
+                    "outputPricePer1M": 6.0,
+                    "priceCurrency": "CNY",
+                },
+            ).status_code == 200
+
+            rid1 = start(client, mode="real", step="messages", question="PRIVATE_QUESTION_P42C 为什么消息顺序不能乱？")
+            state1, events1 = outcome(client, rid1)
+            assert state1["status"] == "completed"
+            m1 = state1["metrics"]
+            assert isinstance(m1["contextMs"], int) and m1["contextMs"] >= 0
+            assert isinstance(m1["retrievalMs"], int) and m1["retrievalMs"] >= 0
+            assert m1["retryCount"] == 1
+            assert m1["ragRetrievedCount"] >= 2
+            assert m1["ragInjectedCount"] == len(state1["knowledgeHits"])
+            assert isinstance(m1["contextTrimmed"], bool)
+            assert m1["priceCurrency"] == "CNY"
+            assert m1["cost"] == 0.005
+            usage_events = [e["payload"] for e in events1 if e["type"] == "usage"]
+            assert usage_events and usage_events[-1]["cost"] == 0.005
+            assert usage_events[-1]["priceCurrency"] == "CNY"
+
+            # Clear pricing -> cost must stay None (never fake 0).
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p42c",
+                    "inputPricePer1M": None,
+                    "outputPricePer1M": None,
+                    "priceCurrency": "CNY",
+                },
+            ).status_code == 200
+            rid2 = start(client, mode="real", question="未配置单价时不估算费用")
+            state2, _ = outcome(client, rid2)
+            assert state2["status"] == "completed"
+            assert state2["metrics"]["cost"] is None
+            assert state2["metrics"]["retryCount"] == 0
+
+            log_text = (tmp_path / "profile" / "runs.jsonl").read_text(encoding="utf-8")
+            for forbidden in (
+                "PRIVATE_CARD_SECRET_P42C", "PRIVATE_NOTE_SECRET_P42C",
+                "PRIVATE_QUESTION_P42C", "PRIVATE_REPLY_MARKER_P42C", secret_key,
+            ):
+                assert forbidden not in log_text
+            rows = [json.loads(line) for line in log_text.splitlines()]
+            r1_row, r2_row = rows[-2], rows[-1]
+            assert r1_row["cost"] == 0.005 and r1_row["priceCurrency"] == "CNY"
+            assert r1_row["retryCount"] == 1 and r1_row["ragInjectedCount"] == len(state1["knowledgeHits"])
+            assert isinstance(r1_row["contextMs"], int) and isinstance(r1_row["retrievalMs"], int)
+            assert isinstance(r1_row["contextTrimmed"], bool)
+            assert r2_row["cost"] is None and r2_row["retryCount"] == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 

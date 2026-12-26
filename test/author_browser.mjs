@@ -147,11 +147,11 @@ const screenshots = resolve(
 await mkdir(screenshots, { recursive: true });
 const browser = await chromium.launch({ channel: "msedge", headless: true, args: ["--disable-background-networking"] });
 
-async function launch() {
+async function launch(extraEnv = {}) {
   if (formal) return launchFormal();
   const child = spawn(resolve("backend/.venv/Scripts/python.exe"), ["test/browser_server.py"], {
     env: { ...process.env, DEVLEARN_DATA_DIR: data, DEVLEARN_BROWSER_STATIC_DIR: resolve(process.argv[2]),
-      DEVLEARN_DEV_PROXY: "0", DOCODE_API_KEY: "P8_OFFLINE_FIXTURE", PYTHONUTF8: "1" },
+      DEVLEARN_DEV_PROXY: "0", DOCODE_API_KEY: "P8_OFFLINE_FIXTURE", PYTHONUTF8: "1", ...extraEnv },
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"],
   });
   let log = "";
@@ -9618,8 +9618,214 @@ async function verifyP42B(service) {
   console.log("P42-B retry banner, 401 recovery card, mid-stream drop recovery, interrupt-and-ask, queue-next & chapter-switch guard passed");
 }
 
+async function verifyP42C() {
+  const shots = resolve("test-results", "p42-visual");
+  await mkdir(shots, { recursive: true });
+  const stubKey = "p42c-e2e-local-stub-key";
+  let ollamaProbeHits = 0;
+  let chatCalls = 0;
+
+  const stubServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.method === "GET" && req.url === "/api/tags") {
+        ollamaProbeHits += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ models: [{ name: "qwen2.5:7b" }, { name: "llama3.1:8b" }] }));
+        return;
+      }
+      if (req.headers.authorization !== `Bearer ${stubKey}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "401 Unauthorized" } }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "stub-p42c" }] }));
+        return;
+      }
+      if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      chatCalls += 1;
+      if (chatCalls === 1) {
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "429 rate limit exceeded" } }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+      res.write(`data: ${JSON.stringify({
+        id: "cmpl-p42c", object: "chat.completion.chunk", created: 1700000000, model: "stub-p42c",
+        choices: [{ index: 0, delta: { role: "assistant", content: "消息列表按 user 与 assistant 交替记录上下文。" }, finish_reason: null }],
+      })}\n\n`);
+      res.write(`data: ${JSON.stringify({
+        id: "cmpl-p42c", object: "chat.completion.chunk", created: 1700000000, model: "stub-p42c",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 },
+      })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+
+  await new Promise((resolveListen) => stubServer.listen(0, "127.0.0.1", resolveListen));
+  const stubPort = stubServer.address().port;
+  const svc = await launch({ DEVLEARN_OLLAMA_PROBE_URL: `http://127.0.0.1:${stubPort}/api/tags` });
+  const page = await pair(svc, false);
+  page.setDefaultTimeout(15000);
+  const probeUrls = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/ollama-probe")) probeUrls.push(req.url());
+  });
+  const checkNoOverflow = async (label) => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow, false, `${label}: horizontal overflow detected`);
+  };
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(svc.base + "/#/zone/agent-development/course/mini-agent/messages");
+    await page.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
+
+    // 1. Offline welcome guide visible, zero auto-probe on page load or opening settings.
+    const tutor = page.locator(".tutor");
+    const offlineGuide = tutor.locator(".tutor-offline-guide");
+    await offlineGuide.waitFor();
+    await offlineGuide.getByText(/当前为离线演示模式/).waitFor();
+    assert.equal(probeUrls.length, 0);
+    assert.equal(ollamaProbeHits, 0);
+    await checkNoOverflow("p42c-offline-welcome");
+    await page.screenshot({ path: join(shots, "p42c-offline-welcome-1440.png") });
+
+    await button(offlineGuide, "配置本机 Ollama 或 API Key").click();
+    const dialog = page.getByRole("dialog", { name: "导师设置" });
+    await dialog.waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(probeUrls.length, 0, "opening settings dialog must NEVER auto-probe Ollama");
+    assert.equal(ollamaProbeHits, 0);
+
+    // 2. Explicit click on 探测本机 Ollama discovers chips, 1-click fills Ollama, configure pricing.
+    await button(dialog, "探测本机 Ollama").click();
+    await dialog.locator(".settings-ollama-probe .settings-test-result.is-ok").getByText(/发现 2 个模型/).waitFor();
+    assert.equal(ollamaProbeHits, 1);
+    const ollamaChips = dialog.getByRole("group", { name: "已发现的本机 Ollama 模型" });
+    await button(ollamaChips, "qwen2.5:7b").click();
+    await dialog.getByText(/已填入本机 Ollama 模型「qwen2\.5:7b」/).waitFor();
+    assert.equal(await dialog.getByLabel("Base URL").inputValue(), "http://127.0.0.1:11434/v1");
+    assert.equal(await dialog.getByLabel("模型名称").inputValue(), "qwen2.5:7b");
+
+    const pricingDetails = dialog.locator(".settings-pricing-details");
+    await pricingDetails.locator("summary").click();
+    await dialog.getByLabel("费用币种").selectOption("CNY");
+    await dialog.getByLabel("输入单价（每百万 Token）").fill("2");
+    await dialog.getByLabel("输出单价（每百万 Token）").fill("6");
+    await checkNoOverflow("p42c-settings-ollama-pricing");
+    await page.screenshot({ path: join(shots, "p42c-settings-ollama-pricing-1440.png") });
+
+    // Switch to local OpenAI stub endpoint with pricing saved so we can run a real turn offline.
+    await dialog.getByLabel("模型服务商").selectOption("custom");
+    await dialog.getByLabel("Base URL").fill(`http://127.0.0.1:${stubPort}/v1`);
+    await dialog.getByLabel("模型名称").fill("stub-p42c");
+    await dialog.getByLabel("API Key").fill(stubKey);
+    await button(dialog, "保存导师设置").click();
+    await dialog.getByText("导师设置已保存。", { exact: true }).waitFor();
+    await button(dialog, "关闭设置").click();
+    await dialog.waitFor({ state: "detached" });
+
+    // Seed 1 active memory card on messages so RAG retrieves 1 -> 1.
+    const cardStatus = await page.evaluate(async () => {
+      const csrf = sessionStorage.getItem("devlearn.csrf") || "";
+      const r = await fetch("/api/memory/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          kind: "misconception",
+          packId: "agent-development",
+          nodeId: "messages",
+          title: "消息角色顺序",
+          content: "历史消息中 user 与 assistant 顺序不能颠倒。",
+        }),
+      });
+      return r.status;
+    });
+    assert.equal(cardStatus, 200);
+
+    // 3. Switch to real mode -> offline guide disappears; send question (429 -> 200) -> expand 调用详情.
+    await tutor.getByLabel("调用方式").selectOption("real");
+    assert.equal(await tutor.locator(".tutor-offline-guide").count(), 0);
+    await tutor.getByLabel("导师问题").fill("请结合消息列表解释角色顺序");
+    await button(tutor, "发送提问").click();
+    const latestTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await latestTurn.getByText(/消息列表按 user 与 assistant 交替记录/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+
+    const details = latestTurn.locator("details.run-details");
+    await details.waitFor();
+    assert.equal(await details.evaluate((el) => el.open), false, "调用详情 must be collapsed by default");
+    await details.locator("summary").click();
+    await details.getByText("本次总耗时").waitFor();
+    await details.getByText("上下文准备").waitFor();
+    await details.getByText("知识库检索").waitFor();
+    await details.getByText("等待首字").waitFor();
+    await details.getByText("回答生成").waitFor();
+    await details.getByText("1 条 → 1 条").waitFor();
+    await details.getByText("1 次").waitFor();
+    await details.getByText(/输入 1,000 · 输出 500/).waitFor();
+    assert.equal((await details.getByTestId("run-details-cost").textContent())?.trim(), "¥0.0050");
+    await checkNoOverflow("p42c-call-details");
+    await page.screenshot({ path: join(shots, "p42c-call-details-1440.png") });
+
+    // 4. Clear pricing -> next turn shows "—" (never 0 or 未知).
+    await tutor.locator(".tutor-status-pill").click();
+    await dialog.waitFor();
+    await dialog.locator(".settings-pricing-details summary").click();
+    await dialog.getByLabel("输入单价（每百万 Token）").fill("");
+    await dialog.getByLabel("输出单价（每百万 Token）").fill("");
+    await button(dialog, "保存导师设置").click();
+    await dialog.getByText("导师设置已保存。", { exact: true }).waitFor();
+    await button(dialog, "关闭设置").click();
+    await dialog.waitFor({ state: "detached" });
+
+    await tutor.getByLabel("导师问题").fill("清空单价后再问一次");
+    await button(tutor, "发送提问").click();
+    await latestTurn.getByText(/清空单价后再问一次/).waitFor();
+    await latestTurn.getByText(/已完成/).waitFor();
+    const details2 = latestTurn.locator("details.run-details");
+    await details2.locator("summary").click();
+    assert.equal((await details2.getByTestId("run-details-cost").textContent())?.trim(), "—");
+
+    // 5. 125% zoom layout check on expanded 调用详情.
+    const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
+    try {
+      await zoomCtx.addCookies(await page.context().cookies());
+      const zPage = await zoomCtx.newPage();
+      await zPage.goto(svc.base + "/#/zone/agent-development/course/mini-agent/messages");
+      await zPage.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
+      const zDetails = zPage.locator('.tutor-turn[data-latest="true"] details.run-details');
+      await zDetails.waitFor();
+      await zDetails.locator("summary").click();
+      await zDetails.getByText("本次总耗时").waitFor();
+      const overflow125 = await zPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      assert.equal(overflow125, false, "P42-C 125% zoom overflowed");
+    } finally {
+      await zoomCtx.close();
+    }
+  } finally {
+    await page.context().close();
+    await svc.stop();
+    stubServer.closeAllConnections?.();
+    await new Promise((resolveClose) => stubServer.close(resolveClose));
+  }
+  console.log("P42-C offline welcome guide, on-demand Ollama probe, optional pricing & collapsible call details passed");
+}
+
 let service;
 try {
+  if (process.argv.includes("--p42-c")) {
+    await verifyP42C();
+  } else {
   service = await launch();
   if (process.argv.includes("--p42-b")) await verifyP42B(service);
   else if (process.argv.includes("--p41")) await verifyP41(service);
@@ -9980,6 +10186,7 @@ try {
     await verifyAssistant(afterRemove, service);
   }
   if (formal) await verifyNativeZoom(afterRemove, service);
+  }
   }
 } finally {
   await browser.close();

@@ -236,20 +236,22 @@ def apply_dynamic_context_budget(
     personal_knowledge_candidates: list[tuple] | None = None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
+    stats: dict | None = None,
 ) -> tuple[
     list[dict] | None, str | None, str | None, str | None, dict | None,
     dict | None, dict | None, dict | None, str | None, list, dict | None,
 ]:
-    remaining, has_block = max(0, max_chars), False
+    remaining, has_block, trimmed = max(0, max_chars), False, False
 
     if referenced_context:
         ref_ov = _ref_xml_overhead(referenced_context)
         avail = remaining - ref_ov
         if avail < 64:
-            referenced_context = None
+            referenced_context, trimmed = None, True
         else:
             ref_total = sum(js_len(i["content"]) for i in referenced_context)
             if ref_total > avail:
+                trimmed = True
                 cap_budget = avail
                 referenced_context = cap_referenced_items(referenced_context, cap_budget)
                 while referenced_context and sum(js_len(i["content"]) for i in referenced_context) > avail and cap_budget > 64:
@@ -260,31 +262,32 @@ def apply_dynamic_context_budget(
                 has_block = True
 
     if learner_context:
-        ov = (2 if has_block else 0) + 32
-        avail = remaining - ov
+        ov, raw = (2 if has_block else 0) + 32, learner_context
         learner_context = _trim_to_js_budget(
-            truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS), avail, truncate_learner_context
-        ) if avail >= 32 else None
+            truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS), remaining - ov, truncate_learner_context
+        ) if remaining - ov >= 32 else None
+        trimmed = trimmed or learner_context != raw
         if learner_context:
             remaining, has_block = max(0, remaining - ov - js_len(learner_context)), True
 
     if code_context:
-        ov = (2 if has_block else 0) + 55 + (js_len(code_context_path) if code_context_path is not None else 120)
-        avail = remaining - ov
-        code_context = _trim_to_js_budget(code_context, avail) if avail >= 32 else None
+        ov, raw = (2 if has_block else 0) + 55 + (js_len(code_context_path) if code_context_path is not None else 120), code_context
+        code_context = _trim_to_js_budget(code_context, remaining - ov) if remaining - ov >= 32 else None
+        trimmed = trimmed or code_context != raw
         if code_context:
             remaining, has_block = max(0, remaining - ov - js_len(code_context)), True
 
     if test_summary:
-        ov = (2 if has_block else 0) + 45
-        avail = remaining - ov
-        test_summary = _trim_to_js_budget(test_summary, avail) if avail >= 32 else None
+        ov, raw = (2 if has_block else 0) + 45, test_summary
+        test_summary = _trim_to_js_budget(test_summary, remaining - ov) if remaining - ov >= 32 else None
+        trimmed = trimmed or test_summary != raw
         if test_summary:
             remaining, has_block = max(0, remaining - ov - js_len(test_summary)), True
 
     if exercise_context:
-        ov = (2 if has_block else 0) + 39
+        ov, raw = (2 if has_block else 0) + 39, exercise_context
         exercise_context = _trim_exercise_context(exercise_context, max(0, remaining - ov))
+        trimmed = trimmed or exercise_context != raw
         if exercise_context:
             remaining, has_block = max(0, remaining - ov - js_len(json.dumps(exercise_context, ensure_ascii=False))), True
 
@@ -294,6 +297,7 @@ def apply_dynamic_context_budget(
         avail = remaining - ov
         md = lesson_context["markdown"]
         if js_len(md) > avail:
+            trimmed = True
             if avail >= 64:
                 cropped = _trim_to_js_budget(md, avail, lambda s, n: crop_markdown(s, n)[0])
                 lesson_context = {**lesson_context, "markdown": cropped, "truncated": True}
@@ -307,6 +311,7 @@ def apply_dynamic_context_budget(
         avail = max(0, remaining - ov)
         serialized = json.dumps(node_context, ensure_ascii=False)
         if js_len(serialized) > avail:
+            trimmed = True
             base_len = js_len(json.dumps({**node_context, "markdown": ""}, ensure_ascii=False))
             node_context = {**node_context, "markdown": _trim_to_js_budget(node_context["markdown"], max(0, avail - base_len))}
             serialized = json.dumps(node_context, ensure_ascii=False)
@@ -317,6 +322,7 @@ def apply_dynamic_context_budget(
         avail = max(0, remaining - ov)
         serialized = json.dumps(graph_context, ensure_ascii=False)
         if js_len(serialized) > avail and graph_context.get("neighbors"):
+            trimmed = True
             trimmed_neighbors = list(graph_context["neighbors"])
             while trimmed_neighbors and js_len(json.dumps({**graph_context, "neighbors": trimmed_neighbors}, ensure_ascii=False)) > avail:
                 trimmed_neighbors.pop()
@@ -332,17 +338,26 @@ def apply_dynamic_context_budget(
         personal_knowledge_context, pk_hits = fit_personal_knowledge(
             personal_knowledge_candidates, max_chars=min(MAX_PERSONAL_KNOWLEDGE_CHARS, max(0, pk_avail))
         )
+        if len(pk_hits) < len(personal_knowledge_candidates):
+            trimmed = True
         if personal_knowledge_context:
             remaining, has_block = max(0, remaining - pk_ov - js_len(personal_knowledge_context)), True
     elif personal_knowledge_context:
         cleaned_pk = personal_knowledge_context.strip()
         personal_knowledge_context = _trim_to_js_budget(cleaned_pk, pk_avail) if (cleaned_pk and pk_avail >= 48) else None
+        if personal_knowledge_context != cleaned_pk:
+            trimmed = True
         if personal_knowledge_context:
             remaining, has_block = max(0, remaining - pk_ov - js_len(personal_knowledge_context)), True
 
     if project_context:
+        raw_proj = project_context
         project_context = _trim_project_context(project_context, max(0, remaining - (2 if has_block else 0) - 68))
+        if project_context != raw_proj:
+            trimmed = True
 
+    if stats is not None:
+        stats["trimmed"] = trimmed
     return (
         referenced_context, learner_context, code_context, test_summary, exercise_context,
         lesson_context, node_context, graph_context, personal_knowledge_context, pk_hits, project_context,

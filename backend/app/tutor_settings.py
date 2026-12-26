@@ -34,66 +34,27 @@ CREDENTIALS_FILENAME = "provider-credentials.json"
 MAX_CREDENTIALS_BYTES = 65_536
 TEST_TIMEOUT_SECONDS = 8
 TEST_MAX_RESPONSE_BYTES = 65_536
+OLLAMA_PROBE_URL = "http://127.0.0.1:11434/api/tags"
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+OLLAMA_PROBE_TIMEOUT_SECONDS = 0.8
 
 SKILL = {
-    "id": "guided-hints",
-    "name": "分级提示",
-    "version": "1.1.0",
+    "id": "guided-hints", "name": "分级提示", "version": "1.1.0",
     "purpose": "按排错、读代码、概念关系与迁移题追问分场景给出可验证的最小线索。",
 }
-
-PROVIDER_ENV_VARS = {
-    "openai": "OPENAI_API_KEY",
-    "deepseek": "DEEPSEEK_API_KEY",
-    "do-code": "DOCODE_API_KEY",
-}
+PROVIDER_ENV_VARS = {"openai": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY", "do-code": "DOCODE_API_KEY"}
 
 PRESETS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "openai",
-        "label": "OpenAI",
-        "baseUrl": "https://api.openai.com/v1",
-        "defaultModel": "gpt-4.1-mini",
-        "suggestedModels": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1"],
-        "requiresApiKey": True,
-        "defaultContextWindow": 128000,
-    },
-    {
-        "id": "deepseek",
-        "label": "DeepSeek",
-        "baseUrl": "https://api.deepseek.com/v1",
-        "defaultModel": "deepseek-chat",
-        "suggestedModels": ["deepseek-chat", "deepseek-reasoner"],
-        "requiresApiKey": True,
-        "defaultContextWindow": 65536,
-    },
-    {
-        "id": "ollama",
-        "label": "Ollama（本机）",
-        "baseUrl": "http://127.0.0.1:11434/v1",
-        "defaultModel": "qwen2.5:7b",
-        "suggestedModels": ["qwen2.5:7b", "qwen2.5-coder:7b", "llama3.1:8b"],
-        "requiresApiKey": False,
-        "defaultContextWindow": 32768,
-    },
-    {
-        "id": "do-code",
-        "label": "DoCode",
-        "baseUrl": DOCODE_ENDPOINT,
-        "defaultModel": DEFAULT_MODEL,
-        "suggestedModels": ["deepseek-v4.1-flash", "glm-5.3-flashx"],
-        "requiresApiKey": True,
-        "defaultContextWindow": 32768,
-    },
-    {
-        "id": "custom",
-        "label": "自定义 OpenAI 兼容端点",
-        "baseUrl": "",
-        "defaultModel": "",
-        "suggestedModels": [],
-        "requiresApiKey": False,
-        "defaultContextWindow": 32768,
-    },
+    {"id": "openai", "label": "OpenAI", "baseUrl": "https://api.openai.com/v1", "defaultModel": "gpt-4.1-mini",
+     "suggestedModels": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1"], "requiresApiKey": True, "defaultContextWindow": 128000},
+    {"id": "deepseek", "label": "DeepSeek", "baseUrl": "https://api.deepseek.com/v1", "defaultModel": "deepseek-chat",
+     "suggestedModels": ["deepseek-chat", "deepseek-reasoner"], "requiresApiKey": True, "defaultContextWindow": 65536},
+    {"id": "ollama", "label": "Ollama（本机）", "baseUrl": OLLAMA_BASE_URL, "defaultModel": "qwen2.5:7b",
+     "suggestedModels": ["qwen2.5:7b", "qwen2.5-coder:7b", "llama3.1:8b"], "requiresApiKey": False, "defaultContextWindow": 32768},
+    {"id": "do-code", "label": "DoCode", "baseUrl": DOCODE_ENDPOINT, "defaultModel": DEFAULT_MODEL,
+     "suggestedModels": ["deepseek-v4.1-flash", "glm-5.3-flashx"], "requiresApiKey": True, "defaultContextWindow": 32768},
+    {"id": "custom", "label": "自定义 OpenAI 兼容端点", "baseUrl": "", "defaultModel": "",
+     "suggestedModels": [], "requiresApiKey": False, "defaultContextWindow": 32768},
 )
 PRESET_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in PRESETS}
 
@@ -352,6 +313,9 @@ class Preferences(BaseModel):
     contextWindow: int = Field(default=32768, ge=4096, le=2_000_000)
     skillEnabled: bool = True
     expressionStyle: ExpressionStyle = "plain"
+    inputPricePer1M: float | None = Field(default=None, ge=0, le=10000)
+    outputPricePer1M: float | None = Field(default=None, ge=0, le=10000)
+    priceCurrency: Literal["CNY", "USD"] = "CNY"
 
     @model_validator(mode="before")
     @classmethod
@@ -448,6 +412,14 @@ class TutorConnectionTestResult(BaseModel):
     sampleModels: list[str] = Field(default_factory=list)
 
 
+class OllamaProbeResult(BaseModel):
+    ok: bool
+    latencyMs: int
+    message: str
+    models: list[str] = Field(default_factory=list)
+    baseUrl: str = OLLAMA_BASE_URL
+
+
 def preferences(db) -> Preferences:
     row = db.execute("SELECT value FROM tutor_preferences WHERE id=1").fetchone()
     if not row:
@@ -461,44 +433,32 @@ def preferences(db) -> Preferences:
 def provider_config_for(prefs: Preferences) -> dict[str, Any]:
     normalized_url, is_local_loopback = validate_provider_base_url(prefs.baseUrl)
     return {
-        "provider": prefs.provider,
-        "baseUrl": normalized_url,
-        "modelId": prefs.modelId,
-        "contextWindow": prefs.contextWindow,
-        "requiresApiKey": not is_local_loopback,
+        "provider": prefs.provider, "baseUrl": normalized_url, "modelId": prefs.modelId,
+        "contextWindow": prefs.contextWindow, "requiresApiKey": not is_local_loopback,
     }
 
 
 def _data_dir_for(manager) -> Path:
     directory = getattr(manager, "directory", None)
-    if directory is not None:
-        return Path(directory)
-    return Path(manager.worker.directory).parent
+    return Path(directory) if directory is not None else Path(manager.worker.directory).parent
 
 
 def view(manager) -> TutorSettings:
     prefs = preferences(manager.history.db)
-    data_dir = _data_dir_for(manager)
-    saved, legacy, warning = read_credentials(data_dir)
+    saved, legacy, warning = read_credentials(_data_dir_for(manager))
     key, source = resolve_credential(manager, prefs.provider, prefs.baseUrl, saved=saved)
-    configured = bool(key) or source == "optional_local"
     preset = PRESET_BY_ID[prefs.provider]
     suggested = list(preset["suggestedModels"])
     if prefs.modelId and prefs.modelId not in suggested:
         suggested.insert(0, prefs.modelId)
     return TutorSettings(
-        preferences=prefs,
-        legacyProviders=list(legacy),
-        credentialWarning=warning,
-        credentialConfigured=configured,
-        credentialMask=mask_key(key) if key else None,
-        credentialSource=source,
-        provider=prefs.provider,
-        providerLabel=preset["label"],
+        preferences=prefs, legacyProviders=list(legacy), credentialWarning=warning,
+        credentialConfigured=bool(key) or source == "optional_local",
+        credentialMask=mask_key(key) if key else None, credentialSource=source,
+        provider=prefs.provider, providerLabel=preset["label"],
         providerIdentity=provider_identity_key("real", prefs.provider, prefs.baseUrl),
         presets=[ProviderPreset(**item) for item in PRESETS],
-        models=[ModelStatus(id=model) for model in suggested],
-        skill=SkillInfo(**SKILL),
+        models=[ModelStatus(id=model) for model in suggested], skill=SkillInfo(**SKILL),
     )
 
 
@@ -522,14 +482,10 @@ def _provider_addresses(url: str) -> list[str]:
 
 
 def _probe_models_sync(base_url: str, api_key: str | None) -> TutorConnectionTestResult:
-    probe_url = f"{base_url}/models"
-    headers = {
-        "Accept": "application/json",
-        "User-Agent": "DevLearn/1.0",
-    }
+    headers = {"Accept": "application/json", "User-Agent": "DevLearn/1.0"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    req = UrlRequest(probe_url, headers=headers, method="GET")
+    req = UrlRequest(f"{base_url}/models", headers=headers, method="GET")
     opener = build_opener(ProxyHandler({}), PinnedHTTPHandler(_provider_addresses), _SafeProviderRedirectHandler())
     started = time.monotonic()
     try:
@@ -553,11 +509,8 @@ def _probe_models_sync(base_url: str, api_key: str | None) -> TutorConnectionTes
     except (URLError, TimeoutError, OSError):
         latency_ms = max(1, round((time.monotonic() - started) * 1000))
         return TutorConnectionTestResult(
-            ok=False,
-            status=None,
-            latencyMs=latency_ms,
+            ok=False, status=None, latencyMs=latency_ms, sampleModels=[],
             message="无法连接到模型端点（超时或网络不可达），请检查服务是否启动及 Base URL 是否正确。",
-            sampleModels=[],
         )
 
     latency_ms = max(1, round((time.monotonic() - started) * 1000))
@@ -576,18 +529,46 @@ def _probe_models_sync(base_url: str, api_key: str | None) -> TutorConnectionTes
                                 break
         except ValueError:
             pass
+    msg = f"连接成功（{latency_ms} ms），已发现 {len(sample_models)} 个模型。" if sample_models else f"连接成功（{latency_ms} ms）。"
+    return TutorConnectionTestResult(ok=True, status=int(status), latencyMs=latency_ms, message=msg, sampleModels=sample_models)
+
+
+def _probe_ollama_sync(probe_url: str) -> OllamaProbeResult:
+    req = UrlRequest(probe_url, headers={"Accept": "application/json", "User-Agent": "DevLearn/1.0"}, method="GET")
+    opener = build_opener(ProxyHandler({}), PinnedHTTPHandler(_provider_addresses), _SafeProviderRedirectHandler())
+    started = time.monotonic()
+    try:
+        with opener.open(req, timeout=OLLAMA_PROBE_TIMEOUT_SECONDS) as response:
+            raw = response.read(TEST_MAX_RESPONSE_BYTES + 1)
+    except ProviderSSRFError:
+        raise
+    except (HTTPError, URLError, TimeoutError, OSError):
+        latency_ms = max(1, round((time.monotonic() - started) * 1000))
+        return OllamaProbeResult(
+            ok=False, latencyMs=latency_ms, models=[],
+            message="未检测到本机 Ollama 服务（127.0.0.1:11434），请先启动 Ollama 后重试。",
+        )
+    latency_ms = max(1, round((time.monotonic() - started) * 1000))
+    models: list[str] = []
+    if len(raw) <= TEST_MAX_RESPONSE_BYTES:
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace"))
+            items = payload.get("models") if isinstance(payload, dict) else None
+            if isinstance(items, list):
+                for entry in items:
+                    name = entry.get("name").strip() if isinstance(entry, dict) and isinstance(entry.get("name"), str) else ""
+                    if name and not any(ord(ch) < 32 for ch in name) and name not in models:
+                        models.append(name)
+                        if len(models) >= 12:
+                            break
+        except ValueError:
+            pass
     msg = (
-        f"连接成功（{latency_ms} ms），已发现 {len(sample_models)} 个模型。"
-        if sample_models
-        else f"连接成功（{latency_ms} ms）。"
+        f"已检测到本机 Ollama（{latency_ms} ms），发现 {len(models)} 个模型。"
+        if models
+        else f"已检测到本机 Ollama（{latency_ms} ms），但尚未拉取模型，可先运行 ollama pull <模型名>。"
     )
-    return TutorConnectionTestResult(
-        ok=True,
-        status=int(status),
-        latencyMs=latency_ms,
-        message=msg,
-        sampleModels=sample_models,
-    )
+    return OllamaProbeResult(ok=True, latencyMs=latency_ms, message=msg, models=models)
 
 
 @router.get("", response_model=TutorSettings)
@@ -619,12 +600,10 @@ async def save_settings(body: PreferencesUpdate, request: Request):
             manager.temporary_keys[identity] = body.apiKey
 
     persisted = Preferences(
-        provider=body.provider,
-        baseUrl=body.baseUrl,
-        modelId=body.modelId,
-        contextWindow=body.contextWindow,
-        skillEnabled=body.skillEnabled,
-        expressionStyle=body.expressionStyle,
+        provider=body.provider, baseUrl=body.baseUrl, modelId=body.modelId,
+        contextWindow=body.contextWindow, skillEnabled=body.skillEnabled,
+        expressionStyle=body.expressionStyle, inputPricePer1M=body.inputPricePer1M,
+        outputPricePer1M=body.outputPricePer1M, priceCurrency=body.priceCurrency,
     )
     try:
         with db:
@@ -697,15 +676,26 @@ async def test_connection(body: TutorConnectionTestRequest, request: Request):
     key, _ = resolve_credential(manager, provider, normalized_url, override_key)
     if not key and not is_local_loopback:
         return TutorConnectionTestResult(
-            ok=False,
-            status=None,
-            latencyMs=0,
+            ok=False, status=None, latencyMs=0, sampleModels=[],
             message="请先输入或保存 API Key，再测试远端服务连接。",
-            sampleModels=[],
         )
-
     try:
         return await asyncio.to_thread(_probe_models_sync, normalized_url, key)
+    except ProviderSSRFError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/ollama-probe", response_model=OllamaProbeResult)
+async def ollama_probe():
+    raw_url = os.environ.get("DEVLEARN_OLLAMA_PROBE_URL", "").strip() or OLLAMA_PROBE_URL
+    try:
+        normalized_url, is_local_loopback = validate_provider_base_url(raw_url)
+    except ProviderSSRFError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not is_local_loopback:
+        raise HTTPException(422, "仅允许探测本机回环地址的 Ollama 服务")
+    try:
+        return await asyncio.to_thread(_probe_ollama_sync, normalized_url)
     except ProviderSSRFError as exc:
         raise HTTPException(422, str(exc)) from exc
 

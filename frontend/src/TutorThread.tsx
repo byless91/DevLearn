@@ -7,7 +7,13 @@ import type { NodeMentorContext } from "./NodeStudy";
 import type { ProjectDigest } from "./ResourceLinks";
 import type { components } from "./schema";
 import { TutorKnowledgeHitsBar, TutorWorkingMemoryCard } from "./TutorMemoryStrip";
-import { TutorErrorRecoveryCard, TutorRetryBanner, type TutorRetryState } from "./TutorResilience";
+import {
+  TutorErrorRecoveryCard,
+  TutorOfflineGuide,
+  TutorRetryBanner,
+  TutorRunDetails,
+  type TutorRetryState,
+} from "./TutorResilience";
 
 export type TutorReply = components["schemas"]["State"];
 export type TutorTurn = {
@@ -403,6 +409,7 @@ export interface TutorThreadProps {
   onSaveToNote?: (target: SaveNoteTarget, markdown: string) => Promise<void>;
   onOpenNoteTarget?: (target: SaveNoteTarget) => void;
   retryState?: TutorRetryState | null;
+  liveModelActive?: boolean;
   onRetryTurn?: (turn: TutorTurn) => void;
   onOpenSettings?: () => void;
   onSwitchOffline?: () => void;
@@ -473,7 +480,7 @@ export function TutorThread({
   showingGraph, graphContext, nodeContext, offlineOnly, projectDigest, courseQuestion, title, currentStep,
   lessons, busy, canSend, selfCheckActive, teachingStyle, labels, failures, coaching,
   onQuickAsk, onExplainRelation, onApprove, onProposal, saveNoteTargets, onSaveToNote, onOpenNoteTarget,
-  retryState, onRetryTurn, onOpenSettings, onSwitchOffline,
+  retryState, liveModelActive, onRetryTurn, onOpenSettings, onSwitchOffline,
 }: TutorThreadProps) {
   const [showEarlier, setShowEarlier] = useState(false);
   const [selectionPopover, setSelectionPopover] = useState<ReplySelectionPopoverState | null>(null);
@@ -759,12 +766,6 @@ export function TutorThread({
             </div>
           ))}
           {visible.execution?.model && <small className="tutor-meta-line">本次模型 {visible.execution.model}</small>}
-          {visible.mode === "real" && (
-            <small className="tutor-meta-line">
-              成本 {visible.metrics.cost ?? "未知"}
-              {!visible.metrics.usage && " · 用量未知"}
-            </small>
-          )}
           {visible.proposal && visible.status === "completed" && (
             <button type="button" onClick={() => onProposal(visible.proposal!)}>查看修改提案</button>
           )}
@@ -802,24 +803,7 @@ export function TutorThread({
                   : "执行中"}
             </small>
           )}
-          {(visible.metrics.totalMs !== null || visible.metrics.usage || visible.execution?.skillVersion) && (
-            <details className="run-details">
-              <summary>调用详情</summary>
-              {visible.execution?.skillVersion && (
-                <small>分级提示 Skill {visible.execution.skillVersion}</small>
-              )}
-              {visible.metrics.totalMs !== null && (
-                <small>
-                  总耗时 {visible.metrics.totalMs} ms · 首段 {visible.metrics.firstTokenMs ?? "—"} ms
-                </small>
-              )}
-              {visible.metrics.usage && (
-                <small>
-                  输入 {visible.metrics.usage.input} · 输出 {visible.metrics.usage.output} tokens
-                </small>
-              )}
-            </details>
-          )}
+          <TutorRunDetails reply={visible} />
           {visible.status === "completed" && visible.knowledgeHits && visible.knowledgeHits.length > 0 && (
             <TutorKnowledgeHitsBar hits={visible.knowledgeHits} onOpenNoteTarget={onOpenNoteTarget} />
           )}
@@ -1010,6 +994,7 @@ export function TutorThread({
         </p>
       ) : !showingGraph && quickPrompts.length > 0 ? (
         <section className="tutor-quick-prompts tutor-welcome-card" aria-label="快捷提问">
+          {!liveModelActive && <TutorOfflineGuide onOpenSettings={onOpenSettings} />}
           <div className="tutor-graph-actions">
             {quickPrompts.slice(0, 2).map((item) => (
               <button

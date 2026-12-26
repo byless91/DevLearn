@@ -669,8 +669,9 @@ export function Tutor(props: TutorProps) {
         current.metrics = {
           ...current.metrics,
           usage: event.payload.usage,
-          cost: event.payload.cost,
+          cost: event.payload.cost ?? null,
           usageSource: event.payload.usageSource,
+          ...(event.payload.priceCurrency ? { priceCurrency: event.payload.priceCurrency } : {}),
         };
       }
       if (event.type === "compaction") {
@@ -1507,6 +1508,7 @@ export function Tutor(props: TutorProps) {
         labels={labels}
         failures={TUTOR_FAILURE_MESSAGES}
         retryState={resilience.retryState}
+        liveModelActive={liveModelActive}
         onRetryTurn={retryFailedTurn}
         onOpenSettings={props.onOpenSettings}
         onSwitchOffline={!diskAssist ? switchOfflineMode : undefined}

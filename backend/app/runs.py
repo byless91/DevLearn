@@ -42,6 +42,7 @@ from .contracts import (
     canonical_course_scope,
     canonical_graph_scope,
     canonical_node_scope,
+    estimate_run_cost,
     is_insufficient_self_check_question,
     run_self_check_provider_key,
     wire,
@@ -167,6 +168,7 @@ class Run:
         self.context_usage = self.compacted = self.knowledge_hits = self.compaction_summary = None
         self.compaction_reason: str | None = None
         self.compact_only = False
+        self.pricing: tuple[float | None, float | None, str | None] = (None, None, None)
         if body.disk:
             self.context["disk"] = DiskContext.model_validate(body.disk.model_dump()).model_dump(exclude_none=True)
         self.scope = course.manifest.id + "/" + body.workspace
@@ -224,6 +226,10 @@ class Run:
         elif kind == "usage":
             if data.get("contextUsage") is not None:
                 self.context_usage = data["contextUsage"]
+            if data.get("cost") is None and (self.pricing[0] is not None or self.pricing[1] is not None):
+                est = estimate_run_cost(data.get("usage"), self.pricing[0], self.pricing[1])
+                if est is not None:
+                    data = {**data, "cost": est, "priceCurrency": self.pricing[2] or "CNY"}
             self.metrics.update({k: v for k, v in data.items() if k != "contextUsage"})
         elif kind == "compaction":
             if data.get("stage") == "end":
@@ -240,6 +246,7 @@ class Run:
         elif kind == "retry":
             if data.get("stage") == "start":
                 self.retry_count += 1
+                self.metrics["retryCount"] = self.retry_count
         elif kind == "approval":
             self.pending = data["callId"]
         elif kind in {"approved", "rejected"}:
@@ -252,10 +259,8 @@ class Run:
         elif kind == "checked":
             self.check_result = data
         if kind in TERMINAL:
-            self.status = kind
-            self.pending = None
-            self.metrics["totalMs"] = ms
-            self.reason = data.get("reason")
+            self.status, self.pending, self.reason = kind, None, data.get("reason")
+            self.metrics["totalMs"], self.metrics["retryCount"] = ms, self.retry_count
         elif self.status == "starting":
             self.status = "running"
         self.seq += 1
@@ -959,20 +964,12 @@ class Manager:
             raise HTTPException(409, "项目缓存已变更，请刷新后重新核对附带内容")
         referenced_context = None if is_node_check else resolve_references(self, body, course, loaded_digest)
         return {
-            "relation": relation,
-            "node_brief": node_brief,
-            "node_context": node_context,
-            "graph_brief": graph_brief,
-            "graph_context": graph_context,
-            "question": question,
-            "current": current,
-            "can_suggest": can_suggest,
-            "current_provider_key": current_provider_key,
-            "loaded_digest": loaded_digest,
-            "self_check_context": self_check_context,
+            "relation": relation, "node_brief": node_brief, "node_context": node_context,
+            "graph_brief": graph_brief, "graph_context": graph_context, "question": question,
+            "current": current, "can_suggest": can_suggest, "current_provider_key": current_provider_key,
+            "loaded_digest": loaded_digest, "self_check_context": self_check_context,
             "self_check_material_digest": self_check_material_digest,
-            "question_text_for_run": question_text_for_run,
-            "referenced_context": referenced_context,
+            "question_text_for_run": question_text_for_run, "referenced_context": referenced_context,
         }
 
     def _build_dispatch_payload(
@@ -981,6 +978,7 @@ class Manager:
         step_index: int | None, model_id: str | None, provider_config: dict | None,
         effective_style: str, skill_version: str | None,
     ) -> dict:
+        ctx_started = time.monotonic()
         relation, loaded_digest = ctx["relation"], ctx["loaded_digest"]
         project_context = (
             build_project_context(*loaded_digest, include_full=body.includeFullProjectDigest)
@@ -1009,17 +1007,20 @@ class Manager:
             else build_learner_context(self, body, course, is_course=is_course_run, pack_id=learner_pack_id)
         )
         pk_candidates: list[tuple] = []
+        retrieval_ms: int | None = None
         if body.usePersonalKnowledge and not checking and not is_node_check and relation is None:
+            r_started = time.monotonic()
             seed_nodes = (
                 [body.node.nodeId] if body.node is not None
                 else ([body.graph.nodeId] if (body.graph is not None and body.graph.nodeId) else [])
-                if body.graph is not None
-                else (list(step_spec.knowledgeIds) if step_spec else [])
+                if body.graph is not None else (list(step_spec.knowledgeIds) if step_spec else [])
             )
             pk_query = " ".join(p for p in (ctx["question"], run.step_title or "") if p)
             pk_candidates = collect_personal_knowledge_candidates(
                 self, pack_id=learner_pack_id, seed_node_ids=seed_nodes, query=pk_query,
             )
+            retrieval_ms = max(0, round((time.monotonic() - r_started) * 1000))
+        budget_stats = {"trimmed": False}
         (
             referenced_context, learner_context, auto_code, test_summary, exercise_context,
             lesson_context, node_context, graph_context, pk_context, pk_hits, project_context,
@@ -1028,9 +1029,15 @@ class Manager:
             code_context=auto_code, code_context_path=auto_code_path or run.context.get("file"),
             test_summary=test_summary, exercise_context=exercise_context, lesson_context=lesson_context,
             node_context=ctx["node_context"], graph_context=ctx["graph_context"],
-            personal_knowledge_candidates=pk_candidates, project_context=project_context,
+            personal_knowledge_candidates=pk_candidates, project_context=project_context, stats=budget_stats,
         )
         run.knowledge_hits = [h.model_dump() for h in pk_hits] if (pk_context and pk_hits) else None
+        run.metrics["contextMs"] = max(0, round((time.monotonic() - ctx_started) * 1000))
+        run.metrics["contextTrimmed"] = bool(budget_stats["trimmed"] or (lesson_context and lesson_context.get("truncated")))
+        if retrieval_ms is not None:
+            run.metrics["retrievalMs"] = retrieval_ms
+            run.metrics["ragRetrievedCount"] = len(pk_candidates)
+            run.metrics["ragInjectedCount"] = len(pk_hits) if pk_context else 0
         auto_code_path = auto_code_path if auto_code else None
         return dict(
             mode=body.mode,
@@ -1107,36 +1114,26 @@ class Manager:
             )
             if is_node_check and ctx["self_check_material_digest"] is not None:
                 run.self_check = {
-                    "action": SELF_CHECK_ACTION_MAP[body.coachAction],
+                    "action": SELF_CHECK_ACTION_MAP[body.coachAction], "status": "ready",
                     "questionRunId": run.id if body.coachAction == "node_check_ask" else body.selfCheckQuestionRunId,
-                    "materialDigest": ctx["self_check_material_digest"],
-                    "status": "ready",
-                    "providerKey": ctx["current_provider_key"],
+                    "materialDigest": ctx["self_check_material_digest"], "providerKey": ctx["current_provider_key"],
                 }
             if ctx["loaded_digest"] and not is_node_check:
-                digest_view = ctx["loaded_digest"][0]
-                run.context["projectDigest"] = {
-                    "sourceType": digest_view.sourceType, "sourceRef": digest_view.sourceRef,
-                    "fileCount": len(digest_view.files), "totalBytes": digest_view.totalBytes,
-                }
+                dv = ctx["loaded_digest"][0]
+                run.context["projectDigest"] = {"sourceType": dv.sourceType, "sourceRef": dv.sourceRef, "fileCount": len(dv.files), "totalBytes": dv.totalBytes}
             model_id = selected.modelId if body.mode == "real" else None
             provider_config = provider_config_for(selected) if body.mode == "real" else None
+            if body.mode == "real":
+                run.pricing = (selected.inputPricePer1M, selected.outputPricePer1M, selected.priceCurrency)
             guided = body.teachingStyle == "guided" if body.teachingStyle is not None else selected.skillEnabled
             effective_style = "guided" if guided else "direct"
-            skill_version = (
-                SKILL["version"] if selected.skillEnabled and guided and not relation and not checking and not is_node_check
-                else None
-            )
+            skill_version = SKILL["version"] if (selected.skillEnabled and guided and not relation and not checking and not is_node_check) else None
             if model_id or skill_version:
-                run.execution = {
-                    "provider": selected.provider if model_id else None,
-                    "requestedModel": model_id, "model": None, "skillVersion": skill_version,
-                }
+                run.execution = {"provider": selected.provider if model_id else None, "requestedModel": model_id, "model": None, "skillVersion": skill_version}
             if current:
                 run.file_identity = current.file_identity
             if check_ticket:
-                run.context["check"] = check_ticket.context.model_dump()
-                run.scope += "/checks"
+                run.context["check"], run.scope = check_ticket.context.model_dump(), run.scope + "/checks"
             if body.disk:
                 previous = self.history.latest_check(body.workspace, body.step)
                 result = previous.get("checkResult") if previous and previous["status"] == "completed" else None
@@ -1150,19 +1147,14 @@ class Manager:
                 provider_config=provider_config, effective_style=effective_style, skill_version=skill_version,
             )
             if not check_ticket:
-                frame_bytes = len(json.dumps(
-                    {"v": 1, "type": "start", "runId": run.id, "requestId": "0" * 32, **dispatch_fields},
-                    ensure_ascii=False,
-                ).encode("utf-8"))
+                frame_bytes = len(json.dumps({"v": 1, "type": "start", "runId": run.id, "requestId": "0" * 32, **dispatch_fields}, ensure_ascii=False).encode("utf-8"))
                 if frame_bytes >= 240 * 1024:
                     raise HTTPException(422, "项目上下文体积超出传输上限，请排除部分文件后重新读取")
             try:
                 self.history.create(run, signature)
             except sqlite3.Error:
                 raise HTTPException(503, "无法保存任务，请检查应用数据目录")
-            self.keys[(owner, body.key)] = run.id
-            self.runs[run.id] = run
-            self.active = run.id
+            self.keys[(owner, body.key)], self.runs[run.id], self.active = run.id, run, run.id
             if check_ticket:
                 self.check_task = asyncio.create_task(self.run_check(run, check_ticket.context, current.raw))
                 return run.view()
