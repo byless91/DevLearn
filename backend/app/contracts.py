@@ -137,11 +137,11 @@ def estimate_run_cost(
     input_price: float | None,
     output_price: float | None,
 ) -> float | None:
-    if not usage or (input_price is None and output_price is None):
+    if not usage or input_price is None or output_price is None:
         return None
     in_tok = max(0, int(usage.get("input") or 0))
     out_tok = max(0, int(usage.get("output") or 0))
-    return round((in_tok * (input_price or 0.0) + out_tok * (output_price or 0.0)) / 1_000_000, 6)
+    return round((in_tok * input_price + out_tok * output_price) / 1_000_000, 6)
 
 
 class Execution(BaseModel):

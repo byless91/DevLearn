@@ -106,7 +106,7 @@ export function PricingSettingsSection({
   onChange: (patch: Partial<Preferences>) => void;
 }) {
   const currency: PriceCurrency = draft.priceCurrency ?? "CNY";
-  const hasPrice = draft.inputPricePer1M != null || draft.outputPricePer1M != null;
+  const hasPrice = draft.inputPricePer1M != null && draft.outputPricePer1M != null;
   const unit = currency === "USD" ? "$ / 1M tokens" : "¥ / 1M tokens";
 
   return (
@@ -159,7 +159,7 @@ export function PricingSettingsSection({
           </label>
         </div>
         <small className="settings-skill-meta">
-          留空不估算费用，调用详情将显示 —。仅在本机按当轮 Token 用量换算，不联网查询账单。
+          填齐输入和输出单价后，才会按当轮 Token 用量在本机估算费用。任一项留空，调用详情显示 —。不会联网查询账单。
         </small>
       </div>
     </details>

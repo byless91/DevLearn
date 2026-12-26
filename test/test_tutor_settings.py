@@ -1073,10 +1073,25 @@ def test_p34b_expression_style_persistence_validation_and_worker_dispatch(tmp_pa
         server.server_close()
 
 
+def test_p42_c_cost_requires_both_prices_including_explicit_zero():
+    from backend.app.contracts import estimate_run_cost
+
+    usage = {"input": 1000, "output": 500}
+    for prices in ((None, None), (None, 6), (2, None), (0, None), (None, 0)):
+        assert estimate_run_cost(usage, *prices) is None
+    assert estimate_run_cost(None, 2, 6) is None
+    assert estimate_run_cost(usage, 0, 0) == 0
+    assert estimate_run_cost(usage, 2, 0) == 0.002
+    assert estimate_run_cost(usage, 0, 6) == 0.003
+
+
 def test_p42_c_pricing_preferences_and_ollama_probe(tmp_path, monkeypatch):
     import socket
     import threading
+    import time
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from backend.app import tutor_settings
 
     data_dir = tmp_path / "profile"
     monkeypatch.setenv("DEVLEARN_DATA_DIR", str(data_dir))
@@ -1096,6 +1111,15 @@ def test_p42_c_pricing_preferences_and_ollama_probe(tmp_path, monkeypatch):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
+            if probe_state.get("slow"):
+                # Each write is well inside a socket timeout. The overall deadline must still hold.
+                for byte in payload:
+                    try:
+                        self.wfile.write(bytes([byte]))
+                    except OSError:
+                        break
+                    time.sleep(0.15)
+                return
             self.wfile.write(payload)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaHandler)
@@ -1133,14 +1157,22 @@ def test_p42_c_pricing_preferences_and_ollama_probe(tmp_path, monkeypatch):
             assert prefs["outputPricePer1M"] == 8.0
             assert prefs["priceCurrency"] == "USD"
 
-            # SSRF guard rejects non-loopback env override.
-            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", "https://example.com/api/tags")
-            assert client.post(CONFIG + "/ollama-probe").status_code == 422
-            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", "http://10.0.0.1:11434/api/tags")
-            assert client.post(CONFIG + "/ollama-probe").status_code == 422
+            assert tutor_settings.OLLAMA_PROBE_URL == "http://127.0.0.1:11434/api/tags"
+            assert tutor_settings.OLLAMA_PROBE_TIMEOUT_SECONDS == 0.8
+            for bad_url in ("https://example.com/api/tags", "http://10.0.0.1:11434/api/tags",
+                            "http://127.0.0.1:11434/other"):
+                monkeypatch.setattr(tutor_settings, "OLLAMA_PROBE_URL", bad_url)
+                assert client.post(CONFIG + "/ollama-probe").status_code == 422
 
-            # Loopback stub discovers deduplicated sanitized models.
-            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", f"http://127.0.0.1:{port}/api/tags")
+            # Only test code may substitute a local stub. Production ignores the old environment knob.
+            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", f"http://127.0.0.1:{closed_port}/api/tags")
+            monkeypatch.setattr(tutor_settings, "OLLAMA_PROBE_URL", f"http://127.0.0.1:{port}/api/tags")
+            probe_state["slow"] = True
+            started = time.monotonic()
+            slow = client.post(CONFIG + "/ollama-probe")
+            assert time.monotonic() - started < 1.3  # include TestClient scheduling overhead
+            assert slow.status_code == 200 and not slow.json()["ok"]
+            probe_state["slow"] = False
             ok_res = client.post(CONFIG + "/ollama-probe")
             assert ok_res.status_code == 200, ok_res.text
             body = ok_res.json()
@@ -1157,7 +1189,7 @@ def test_p42_c_pricing_preferences_and_ollama_probe(tmp_path, monkeypatch):
             assert "ollama pull" in empty_res.json()["message"]
 
             # Unreachable local port fails cleanly without hanging.
-            monkeypatch.setenv("DEVLEARN_OLLAMA_PROBE_URL", f"http://127.0.0.1:{closed_port}/api/tags")
+            monkeypatch.setattr(tutor_settings, "OLLAMA_PROBE_URL", f"http://127.0.0.1:{closed_port}/api/tags")
             down_res = client.post(CONFIG + "/ollama-probe")
             assert down_res.status_code == 200
             assert down_res.json()["ok"] is False

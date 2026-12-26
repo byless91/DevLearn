@@ -537,17 +537,16 @@ def _probe_ollama_sync(probe_url: str) -> OllamaProbeResult:
     req = UrlRequest(probe_url, headers={"Accept": "application/json", "User-Agent": "DevLearn/1.0"}, method="GET")
     opener = build_opener(ProxyHandler({}), PinnedHTTPHandler(_provider_addresses), _SafeProviderRedirectHandler())
     started = time.monotonic()
-    try:
-        with opener.open(req, timeout=OLLAMA_PROBE_TIMEOUT_SECONDS) as response:
-            raw = response.read(TEST_MAX_RESPONSE_BYTES + 1)
-    except ProviderSSRFError:
-        raise
-    except (HTTPError, URLError, TimeoutError, OSError):
-        latency_ms = max(1, round((time.monotonic() - started) * 1000))
-        return OllamaProbeResult(
-            ok=False, latencyMs=latency_ms, models=[],
-            message="未检测到本机 Ollama 服务（127.0.0.1:11434），请先启动 Ollama 后重试。",
-        )
+    raw = bytearray()
+    with opener.open(req, timeout=OLLAMA_PROBE_TIMEOUT_SECONDS) as response:
+        # A socket timeout alone does not bound a stream of tiny, frequent writes.
+        while len(raw) <= TEST_MAX_RESPONSE_BYTES:
+            if time.monotonic() - started >= OLLAMA_PROBE_TIMEOUT_SECONDS:
+                raise TimeoutError
+            chunk = response.read1(TEST_MAX_RESPONSE_BYTES + 1 - len(raw))
+            if not chunk:
+                break
+            raw.extend(chunk)
     latency_ms = max(1, round((time.monotonic() - started) * 1000))
     models: list[str] = []
     if len(raw) <= TEST_MAX_RESPONSE_BYTES:
@@ -687,15 +686,19 @@ async def test_connection(body: TutorConnectionTestRequest, request: Request):
 
 @router.post("/ollama-probe", response_model=OllamaProbeResult)
 async def ollama_probe():
-    raw_url = os.environ.get("DEVLEARN_OLLAMA_PROBE_URL", "").strip() or OLLAMA_PROBE_URL
+    started = time.monotonic()
     try:
-        normalized_url, is_local_loopback = validate_provider_base_url(raw_url)
+        normalized_url, local = validate_provider_base_url(OLLAMA_PROBE_URL)
+        target = urlsplit(normalized_url)
+        if not local or target.hostname != "127.0.0.1" or target.path != "/api/tags":
+            raise HTTPException(422, "仅允许探测本机回环地址的 Ollama 服务")
+        async with asyncio.timeout(OLLAMA_PROBE_TIMEOUT_SECONDS):
+            return await asyncio.to_thread(_probe_ollama_sync, normalized_url)
     except ProviderSSRFError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not is_local_loopback:
-        raise HTTPException(422, "仅允许探测本机回环地址的 Ollama 服务")
-    try:
-        return await asyncio.to_thread(_probe_ollama_sync, normalized_url)
-    except ProviderSSRFError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except OSError:
+        return OllamaProbeResult(
+            ok=False, latencyMs=max(1, round((time.monotonic() - started) * 1000)),
+            message="未检测到本机 Ollama 服务（127.0.0.1:11434），请先启动 Ollama 后重试。",
+        )
 

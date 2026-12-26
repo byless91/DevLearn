@@ -10,11 +10,13 @@ import uvicorn
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.app import security
+from backend.app import security, tutor_settings
 from backend.app.main import app
 
 
 async def serve():
+    if stub_port := os.environ.get("DEVLEARN_BROWSER_OLLAMA_STUB_PORT"):
+        tutor_settings.OLLAMA_PROBE_URL = f"http://127.0.0.1:{int(stub_port)}/api/tags"
     server = uvicorn.Server(
         uvicorn.Config(
             app, host="127.0.0.1", port=8765, log_level="warning", timeout_graceful_shutdown=3,

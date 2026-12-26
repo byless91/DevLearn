@@ -500,6 +500,42 @@ async function verifyNativeZoom(page, service) {
   try {
     await context.addCookies(await page.context().cookies());
     const zoom = context.pages()[0];
+    if (process.argv.includes("--p42-c")) {
+      const shots = resolve("test-results", "p42-visual");
+      const capture = await context.newCDPSession(zoom);
+      const checkFocus = async (control, panel, name) => {
+        await control.and(zoom.locator(":focus")).waitFor();
+        await control.scrollIntoViewIfNeeded();
+        assert.deepEqual(await control.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return [devicePixelRatio, getComputedStyle(document.body).zoom, el.matches(":focus-visible"),
+            box.left >= 0 && box.right <= innerWidth + 1 && box.top >= 0 && box.bottom <= innerHeight + 1,
+            el.contains(center), document.documentElement.scrollWidth <= innerWidth + 1];
+        }), [1.25, "1", true, true, true, true], name);
+        assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), name);
+        const { data: png } = await capture.send("Page.captureScreenshot");
+        await writeFile(join(shots, `p42c-${name}-native-125.png`), Buffer.from(png, "base64"));
+      };
+      await zoom.goto(page.url());
+      const tutor = zoom.locator(".tutor");
+      const details = tutor.locator('.tutor-turn[data-latest="true"] details.run-details');
+      const summary = details.locator("summary");
+      await summary.press("Enter");
+      await details.getByText("本次总耗时").waitFor();
+      await checkFocus(summary, tutor, "tutor");
+      await tutor.locator("button.tutor-status-pill").press("Enter");
+      const dialog = zoom.getByRole("dialog", { name: "导师设置" });
+      await dialog.getByRole("heading", { name: "导师设置" }).and(zoom.locator(":focus")).waitFor();
+      await dialog.locator(".settings-pricing-details summary").press("Enter");
+      await zoom.keyboard.press("Tab");
+      await zoom.keyboard.press("Tab");
+      await checkFocus(dialog.getByLabel("输入单价（每百万 Token）"), dialog, "settings");
+      await zoom.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      console.log("P42-C Edge native 125% tutor details, settings keyboard focus and layout passed");
+      return;
+    }
     if (process.argv.includes("--p38")) {
       await zoom.goto(service.base + "/#/zone/agent-development/content");
       await creatorMenu(zoom).press("Enter");
@@ -9672,7 +9708,7 @@ async function verifyP42C() {
 
   await new Promise((resolveListen) => stubServer.listen(0, "127.0.0.1", resolveListen));
   const stubPort = stubServer.address().port;
-  const svc = await launch({ DEVLEARN_OLLAMA_PROBE_URL: `http://127.0.0.1:${stubPort}/api/tags` });
+  const svc = await launch({ DEVLEARN_BROWSER_OLLAMA_STUB_PORT: String(stubPort) });
   const page = await pair(svc, false);
   page.setDefaultTimeout(15000);
   const probeUrls = [];
@@ -9720,7 +9756,9 @@ async function verifyP42C() {
     await pricingDetails.locator("summary").click();
     await dialog.getByLabel("费用币种").selectOption("CNY");
     await dialog.getByLabel("输入单价（每百万 Token）").fill("2");
+    assert.equal(await pricingDetails.locator(".settings-pricing-tag").count(), 0);
     await dialog.getByLabel("输出单价（每百万 Token）").fill("6");
+    await pricingDetails.getByText("已配置", { exact: true }).waitFor();
     await checkNoOverflow("p42c-settings-ollama-pricing");
     await page.screenshot({ path: join(shots, "p42c-settings-ollama-pricing-1440.png") });
 
@@ -9777,41 +9815,28 @@ async function verifyP42C() {
     await checkNoOverflow("p42c-call-details");
     await page.screenshot({ path: join(shots, "p42c-call-details-1440.png") });
 
-    // 4. Clear pricing -> next turn shows "—" (never 0 or 未知).
+    // 4. A partial price is not a complete estimate.
     await tutor.locator(".tutor-status-pill").click();
     await dialog.waitFor();
     await dialog.locator(".settings-pricing-details summary").click();
     await dialog.getByLabel("输入单价（每百万 Token）").fill("");
-    await dialog.getByLabel("输出单价（每百万 Token）").fill("");
+    assert.equal(await dialog.getByLabel("输出单价（每百万 Token）").inputValue(), "6");
+    assert.equal(await pricingDetails.locator(".settings-pricing-tag").count(), 0);
     await button(dialog, "保存导师设置").click();
     await dialog.getByText("导师设置已保存。", { exact: true }).waitFor();
     await button(dialog, "关闭设置").click();
     await dialog.waitFor({ state: "detached" });
 
-    await tutor.getByLabel("导师问题").fill("清空单价后再问一次");
+    await tutor.getByLabel("导师问题").fill("只填输出单价后再问一次");
     await button(tutor, "发送提问").click();
-    await latestTurn.getByText(/清空单价后再问一次/).waitFor();
+    await latestTurn.getByText(/只填输出单价后再问一次/).waitFor();
     await latestTurn.getByText(/已完成/).waitFor();
     const details2 = latestTurn.locator("details.run-details");
     await details2.locator("summary").click();
     assert.equal((await details2.getByTestId("run-details-cost").textContent())?.trim(), "—");
 
-    // 5. 125% zoom layout check on expanded 调用详情.
-    const zoomCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
-    try {
-      await zoomCtx.addCookies(await page.context().cookies());
-      const zPage = await zoomCtx.newPage();
-      await zPage.goto(svc.base + "/#/zone/agent-development/course/mini-agent/messages");
-      await zPage.getByRole("heading", { name: "消息与单次调用", exact: true, level: 1 }).waitFor();
-      const zDetails = zPage.locator('.tutor-turn[data-latest="true"] details.run-details');
-      await zDetails.waitFor();
-      await zDetails.locator("summary").click();
-      await zDetails.getByText("本次总耗时").waitFor();
-      const overflow125 = await zPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-      assert.equal(overflow125, false, "P42-C 125% zoom overflowed");
-    } finally {
-      await zoomCtx.close();
-    }
+    await verifyNativeZoom(page, svc);
+    assert.equal(ollamaProbeHits, 1, "opening settings at 125% must not probe again");
   } finally {
     await page.context().close();
     await svc.stop();
