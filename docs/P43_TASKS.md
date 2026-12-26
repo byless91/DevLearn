@@ -1,9 +1,9 @@
 # P43 终期收尾与 v2.0.0 发布准备
 
-- **阶段状态**　`方案待批准`。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
+- **阶段状态**　A `已复验待用户签核`，B–C `方案待批准`。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
 - **起始提交**　`main` 的 `98e812d`。上次正式版为 [v1.3.0](P39_TASKS.md)（标签指向 `1213ed3`，SQLite v14），当前源码为 v15。
 - **目标**　让旧用户能带着进度和个人内容安全升级，遇到问题能退回旧版。让新用户只用下载的便携包和独立创课 Skill 就能完成一次创课、导入、学习和恢复。
-- **授权**　批准实施覆盖 A–C 的修订、隔离测试与候选构建。复核者给出建议后由用户签核。D 只有在用户明确批准正式发布后才可执行。真实模型调用始终另行授权。
+- **授权**　本次仅批准 A 的隔离升级、恢复与回退演练。B、C 须另获批准。复核者给出建议后由用户签核。D 只有在用户明确批准正式发布后才可执行。真实模型调用始终另行授权。
 
 ## 1. 现场核对与取舍
 
@@ -53,3 +53,23 @@
 
 - 2026-12-26　完成规划，等待用户批准 A–C。尚未实施、制作候选包或发布。
 - 2026-12-26　用户调整协作方式。Codex 优先由独立执行会话承接，其他环境按会话通信能力选择执行者。P40–P42 的分工说明已改为历史记录，原签核结论不变。本次仅调整分工说明，未批准实施。
+- 2026-12-26　用户限定本轮只完成 P43-A。实施起点 `860d436` 与 P42 验收版 `98e812d` 之间仅改动文档。A 用当前 v15 生产构建验证升级逻辑，正式候选 ZIP 的跨包验收留在 C，未授权 B–D。
+- 2026-12-26　因前序会话额度耗尽，由主会话接手完成 P43-A 独立演练与复验（基线提交 `860d436`，零生产源码改动），A1–A3 全部通过，状态转为 A `已复验待用户签核`、B–C `方案待批准`。
+
+## 5. P43-A 独立演练与验收记录（2026-12-26）
+
+- **验证基线与隔离环境**：仓库 `main` 提交 `860d436`（与 P42 终版 `98e812d` 仅差文档），使用已验证的 P42 生产前端（`test-results/verify42final/web/index.html`，SHA-256 `227d1cab...`）与 Worker 入口（`agent/dist/index.js`，SHA-256 `e149c048...`）；全程在 `test-results/p43a/run04` 独立目录与随机回环端口（非 `8765`）100% 离线运行，未触碰本机 `8765` 服务与日常用户数据目录，未修改任何生产源码。
+- **演练脚本说明**：接手排查并修正了隔离演练脚手架（`test-results/p43a/rehearse.py`，未入库）中两处测试脚本自身问题（`v1.3.0` FastAPI 路由表含无 `.name` 属性的 `_IncludedRouter`；先以 `?mode=ro` 打开 WAL 库后才断言 `-wal` 不存在导致的假阳），随后在全新目录 `run04` 一键跑通全程（耗时 `52.33s`，所有进程与 Worker 均干净退出并回收）。
+
+| 验收项 | 实际操作与核验要点 | 结果与证据位置 |
+|---|---|---|
+| **A1 真实旧版样本** | 核对 GitHub Release `v1.3.0` 两份正式资产大小与 SHA-256：`DevLearn-v1.3.0-win-x64.zip`（`88,972,648` 字节，`501f4915...5a7fc`）与 `devlearn-creator-skill-v1.3.0.zip`（`41,666` 字节，`15b0346a...42b08`），与 [P39 §8.1](P39_TASKS.md) 完全一致；用正式旧 Skill 在独立 Python 下 `init --with-python → validate → build` 生成 `skill-course.zip`（`6,103` 字节）；启动正式 `v1.3.0` 便携包写入章节完成、知识点掌握、私人笔记、个人标签、已安装旧 Python 题课程、可编辑 `python_code` 草稿、导出专区包（含 `python_code` 且不含私人笔记）与可写目录绑定（含 1 条 `file_changes` 撤销记录）；正常关闭后零 `-wal`/`-shm` 残留，确认 `user_version = 14`，用旧版 `--backup` 生成独立 `old-v14.db`。 | **通过**（`test-results/p43a/run04/evidence.jsonl`） |
+| **A2 升级与重启** | 分别对「正常关闭后的 v14 副本（`upgrade-direct`）」与「`--restore` 空目录恢复的 v14 备份（`upgrade-restored`）」用 v15 启动两次：首次自动迁至 `user_version = 15`，二次重启各表行数与摘要逐项一致无重复；旧题按 P40 降级为轻量 Markdown 题卡（`prompt`/`answer`），原测试代码不泄露，`/api/exercises/run` 对旧题返回拒绝；Edge 生产构建实测渲染旧题并展开参考答案，确认无运行测试按钮、无虚假通过提示、0 次 `/exercises/run` 请求；旧导出 ZIP 预览取消无写入、再导入副本一致；旧 `python_code` 草稿编辑并原地发布成功；内置 `Mini Agent` 页面检查初始失败、修正后 `2/2` 通过。 | **通过**（`test-results/p43a/run04/old-course-light-card.png` + `evidence.jsonl`） |
+| **A3 备份恢复与退回** | 在升级库新增 `resolved` 记忆卡片（关联旧课与旧章）及个人 Wiki；分别生成网页备份（`POST /api/maintenance/backup`）与 CLI 离线备份（`--backup`，两份字节哈希完全一致）；拒绝正在运行的活库 WAL 恢复（空目录零写入）；对两份 v15 快照执行 `--restore --into` 空目录恢复并重启，核对卡片正文/关联/状态、Wiki 正文与中文搜索均命中，原磁盘绑定降为只读（保存与撤销预览均拒）、`file_changes = 0`、磁盘文件哈希不变；在隔离副本 `DROP TABLE knowledge_fts` 后重启，验证 FTS5 索引自动重建且中文检索恢复；拒绝损坏快照与非空目标且不覆盖哨兵文件；用正式 `v1.3.0` 便携包将 `old-v14.db` 恢复到另一空目录并启动，逐项核对 A1 原数据无损、`user_version = 14`，且 v15 新增 `memory_cards` 表与个人 Wiki 均不存在。 | **通过**（`test-results/p43a/run04/evidence.jsonl`） |
+| **定向自动化回归** | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test/test_memory.py test/test_history.py test/test_author.py test/test_page_exercises.py test/test_zone_bundles.py -k "v14 or migrate or migration or legacy or backup or restore or downgrade or python_code" -v` | **12 passed, 0 failed**（`10.87s`） |
+
+- **非阻断观察项（记录供 B2 参考，不扩大 A 范围）**：
+  1. 旧 `python_code` 题降级时，[backend/app/course.py](../backend/app/course.py) 将 `starterCode` 自动包进 Python 围栏代码块（超长带 `# ...` 标记截断），但多行纯代码 `answer` 未自动加代码块围栏，在 Markdown 渲染中会折成连续行（文字内容完整、无数据丢失，已在 `old-course-light-card.png` 观察到）；如需改善旧 Python 题参考答案排版，可在 B2 评估极小修补，或维持现状在升级说明中提示保留备份。
+  2. `pytest` 仍带既有 `StarletteDeprecationWarning`（按 §1 约定不升级依赖消警）。
+- **未测范围与边界**：本轮仅执行已获批的 P43-A（未修改发布流程与打包脚本、未构建 v2.0.0 候选便携包与独立 Skill ZIP、未跑 B3 全量离线与桌面多场景回归、未跑 B4 独立 Windows 启动器实测、未跑 C 双包闭环、未触发任何真实模型调用或打标签）。
+- **验收建议**：P43-A（A1、A2、A3）全部验收条件已独立验证通过且无阻断项，**建议签核 P43-A**；签核后如确认同时启动 **P43-B 与 P43-C**（或先启动 P43-B），请明确批准范围即可推进实施。

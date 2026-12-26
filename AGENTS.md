@@ -107,6 +107,6 @@
 | P40 工程护栏、编题体系彻底减负与引擎基础解耦 | 用户已签核 | [P40 验收与签核记录](docs/P40_TASKS.md) |
 | P41 个人知识库闭环（记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡） | 用户已签核 | [P41 验收与签核记录](docs/P41_TASKS.md) |
 | P42 Agent 教学质量、运行可靠性与知识协作闭环 | 用户已签核 | [P42 验收与签核记录](docs/P42_TASKS.md) |
-| P43 终期收尾与 v2.0.0 发布准备 | 方案待批准 | [P43 任务书](docs/P43_TASKS.md) |
+| P43 终期收尾与 v2.0.0 发布准备 | A 已复验待用户签核，B–C 方案待批准 | [P43 任务书](docs/P43_TASKS.md) |
 
-**当前活跃阶段：P43（`方案待批准`）**，最新正式发行版本为 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（含 Windows 绿色便携包与可独立分发的 `devlearn-creator` Skill；保留历史 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)）。终期攻坚路线与 P41–P43 初步说明见 [ROADMAP_P40_P43.md](docs/ROADMAP_P40_P43.md) 与 [阶段索引](docs/PHASE_INDEX.md)。
+**当前活跃阶段：P43（A `已复验待用户签核`，B–C `方案待批准`）**，最新正式发行版本为 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（含 Windows 绿色便携包与可独立分发的 `devlearn-creator` Skill；保留历史 [v1.2.0](https://github.com/byless91/DevLearn/releases/tag/v1.2.0)）。终期攻坚路线与 P41–P43 初步说明见 [ROADMAP_P40_P43.md](docs/ROADMAP_P40_P43.md) 与 [阶段索引](docs/PHASE_INDEX.md)。
