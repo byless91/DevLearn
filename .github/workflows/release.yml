@@ -368,7 +368,7 @@ jobs:
               )
               assert st == 200, data
               prev1 = json.loads(data)
-              assert prev1["zoneId"] == "http-workshop"
+              assert prev1["manifest"]["zoneId"] == "http-workshop"
               assert prev1["conflict"] == "none"
               st, _, data = raw_req("POST", "/api/zones/bundles/cancel", {"token": prev1["token"]}, extra_headers=auth)
               assert st == 200 and json.loads(data)["cancelled"] is True
