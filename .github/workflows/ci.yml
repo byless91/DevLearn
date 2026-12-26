@@ -48,7 +48,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test mcp skills/devlearn-creator/scripts/devlearn_pack.py
           pnpm run lint
           $ratchetRef = if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:PR_BASE_SHA) { $env:PR_BASE_SHA } else { 'HEAD~1' }
           git cat-file -e "$($ratchetRef):tooling/structure_baseline.json" 2>$null

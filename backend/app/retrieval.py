@@ -22,7 +22,14 @@ from .contracts import (
 )
 from .knowledge import graph_for, knowledge_pack_for
 from .knowledge_notes import resolve_node_study
-from .memory import _load_catalog_titles, tokenize_for_fts
+from .knowledge_search import (
+    CARD_COLS,
+    build_rag_fts_query,
+    collect_fts_candidates,
+    graph_1hop,
+    informative_tokens,
+)
+from .memory import _load_catalog_titles
 from .tutor_settings import SKILL, preferences, provider_config_for
 
 MAX_PERSONAL_KNOWLEDGE_CHARS = 1800
@@ -31,31 +38,8 @@ MAX_WIKI_MARKDOWN_CHARS = 32_000
 MAX_WIKI_MARKDOWN_BYTES = 32_768
 MAX_WIKI_CARDS = 20
 MAX_WIKI_NOTE_INPUT_CHARS = 6_000
-PREREQ_EDGE_KINDS = frozenset({"requires", "uses", "implements", "extends"})
 _CARD_KIND_LABELS = {"misconception": "误区", "insight": "心得", "qa": "问答", "preference": "约束"}
 _WS_RE = re.compile(r"\s+")
-_CARD_COLS = "c.id, c.pack_id, c.node_id, c.kind, c.title, c.content, c.status"
-_ZH_PARTICLE_CHARS = frozenset("的了呢吧呀啊么啦哦嗯吗嘛哪啥咱")
-_EN_STOPWORDS = frozenset({
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "could", "do", "for", "from",
-    "has", "have", "he", "how", "i", "if", "in", "into", "is", "it", "its", "just", "me", "more",
-    "my", "no", "not", "of", "on", "or", "she", "should", "so", "some", "than", "that", "the",
-    "their", "then", "there", "they", "this", "to", "too", "up", "very", "was", "we", "were",
-    "what", "when", "where", "which", "why", "will", "with", "would", "you", "your",
-})
-_ZH_STOP_BIGRAMS = frozenset({
-    "什么", "怎么", "怎样", "为什", "有什", "可以", "一下", "一个", "这个", "那个", "这些", "那些",
-    "自己", "我们", "你们", "他们", "请问", "帮我", "帮忙", "麻烦", "你好", "您好", "谢谢", "感谢",
-    "今天", "昨天", "明天", "最近", "平时", "每天", "周末", "时候", "时间", "问题", "方法", "办法",
-    "建议", "推荐", "感觉", "觉得", "好像", "应该", "需要", "想要", "希望", "知道", "了解", "学习",
-    "入门", "简单", "容易", "比较", "合理", "安排", "节奏", "背景", "情况", "地方", "内容", "东西",
-    "事情", "随便", "不要", "不会", "没有", "不是", "还是", "或者", "如果", "因为", "所以", "但是",
-    "然后", "而且", "就是", "其实", "一般", "通常", "大概", "可能", "一定", "总是", "一直", "老是",
-    "已经", "正在", "继续", "开始", "结束", "一点", "一些", "很多", "特别", "非常", "有点", "如何",
-    "为何", "哪些", "哪里", "多少", "多久", "能否", "是否", "分别", "注意", "对应", "相关", "联系",
-    "关系", "区别", "不同", "之间", "通过", "使用", "进行", "处理", "实现", "解决", "排查", "看看",
-    "聊聊", "说说", "讲讲", "理一", "理理", "对比",
-})
 _CHANNEL_BASE = {
     "direct_misconception": 3.4,
     "prereq_misconception": 2.7,
@@ -68,32 +52,6 @@ _CHANNEL_BASE = {
     "fts_wiki": 0.15,
 }
 _CHANNEL_RANK = {name: idx for idx, name in enumerate(_CHANNEL_BASE)}
-
-
-def _is_informative_token(tok: str) -> bool:
-    if not tok:
-        return False
-    if tok[0].isascii():
-        return len(tok) >= 2 and tok not in _EN_STOPWORDS
-    if len(tok) < 2 or tok in _ZH_STOP_BIGRAMS:
-        return False
-    return not any(ch in _ZH_PARTICLE_CHARS for ch in tok)
-
-
-def _extract_informative_tokens(text: str) -> list[str]:
-    raw = tokenize_for_fts((text or "").replace("\0", "")[:2000]).split()
-    return list(dict.fromkeys(tok for tok in raw if _is_informative_token(tok)))
-
-
-def _build_rag_fts_query(query: str, max_tokens: int = 48) -> str:
-    tokens = _extract_informative_tokens(query)
-    if not tokens:
-        return ""
-    # Prioritize ASCII technical terms (e.g. fastapi, sqlite, tool_call_id) before CJK bigrams so long noisy queries never drop them.
-    ascii_toks = [t for t in tokens if t[0].isascii()]
-    cjk_toks = [t for t in tokens if not t[0].isascii()]
-    chosen = (ascii_toks + cjk_toks)[:max_tokens]
-    return " OR ".join(f'"{tok}"' for tok in chosen)
 
 
 def _passes_fts_only_gate(query_tokens: set[str], title_tokens: set[str], body_tokens: set[str]) -> bool:
@@ -116,8 +74,8 @@ def _score_domain_candidate(
     base = _CHANNEL_BASE[channel] + (0.35 if channel == "fts_card" and card_kind == "misconception" else 0.0)
     if not query_tokens:
         return base
-    title_toks = set(_extract_informative_tokens(title))
-    body_toks = set(_extract_informative_tokens(body))
+    title_toks = set(informative_tokens(title))
+    body_toks = set(informative_tokens(body))
     title_hits = len(query_tokens & title_toks)
     body_hits = len((query_tokens & body_toks) - title_toks)
     tech_hits = sum(1 for t in (query_tokens & (title_toks | body_toks)) if t[0].isascii() and len(t) >= 3)
@@ -143,49 +101,9 @@ def trace_graph_1hop(
         gview = graph_for(manager, pack_id)
     except HTTPException:
         return direct, [], []
-    valid_ids, seen_direct = {node.id for node in gview.nodes}, set(direct)
-    prereqs: list[str] = []
-    seen_prereqs: set[str] = set()
-    for edge in gview.edges:
-        if (
-            edge.source in seen_direct and edge.kind in PREREQ_EDGE_KINDS
-            and edge.target in valid_ids and edge.target not in seen_direct and edge.target not in seen_prereqs
-        ):
-            seen_prereqs.add(edge.target)
-            prereqs.append(edge.target)
-    neighbors: list[str] = []
-    seen_neighbors: set[str] = set()
-    for edge in gview.edges:
-        cand = edge.target if edge.source in seen_direct else (edge.source if edge.target in seen_direct else None)
-        if cand and cand in valid_ids and cand not in seen_direct and cand not in seen_prereqs and cand not in seen_neighbors:
-            seen_neighbors.add(cand)
-            neighbors.append(cand)
+    edges = ((edge.source, edge.target, edge.kind) for edge in gview.edges)
+    prereqs, neighbors = graph_1hop(edges, set(direct), {node.id for node in gview.nodes})
     return direct, prereqs, neighbors
-
-
-def _collect_fts_candidates(db: sqlite3.Connection, query: str) -> list[tuple[float, str, tuple]]:
-    fts_query = _build_rag_fts_query(query)
-    if not fts_query:
-        return []
-    cards = db.execute(
-        f"SELECT {_CARD_COLS}, bm25(knowledge_fts, 0, 0, 0, 0, 3.0, 1.0) AS score "
-        "FROM knowledge_fts JOIN memory_cards c ON knowledge_fts.doc_key = 'card:' || c.id "
-        "WHERE knowledge_fts.kind = 'card' AND c.status = 'active' AND c.kind != 'preference' "
-        "AND knowledge_fts MATCH ? ORDER BY score ASC, c.updated_at DESC, c.id DESC LIMIT 16",
-        (fts_query,),
-    ).fetchall()
-    notes = db.execute(
-        "SELECT n.pack_id, n.node_id, n.markdown, bm25(knowledge_fts, 0, 0, 0, 0, 3.0, 1.0) AS score "
-        "FROM knowledge_fts JOIN knowledge_notes n "
-        "ON knowledge_fts.doc_key = 'note:' || n.pack_id || ':' || n.node_id "
-        "WHERE knowledge_fts.kind = 'note' AND n.legacy = 0 AND trim(n.markdown) != '' AND knowledge_fts MATCH ? "
-        "ORDER BY score ASC, n.updated_at DESC LIMIT 10",
-        (fts_query,),
-    ).fetchall()
-    merged: list[tuple[float, str, tuple]] = [(float(r[7]), "card", r[:7]) for r in cards]
-    merged.extend((float(r[3]), "note", r[:3]) for r in notes)
-    merged.sort(key=lambda item: item[0])
-    return merged
 
 
 def fit_personal_knowledge(
@@ -257,7 +175,7 @@ def _collect_pinned_preferences(db: sqlite3.Connection, max_hits: int) -> tuple[
     pinned: list[tuple[KnowledgeHit, str]] = []
     pinned_keys: set[str] = set()
     for row in db.execute(
-        f"SELECT {_CARD_COLS} FROM memory_cards c "
+        f"SELECT {CARD_COLS} FROM memory_cards c "
         "WHERE c.kind='preference' AND c.status='active' ORDER BY c.updated_at DESC, c.id DESC LIMIT 2"
     ):
         if not row[5].strip() or len(pinned) >= max_hits:
@@ -282,7 +200,7 @@ def _collect_graph_pool(
     ) -> None:
         for nid in node_ids[:8]:
             for row in db.execute(
-                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                f"SELECT {CARD_COLS} FROM memory_cards c "
                 "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind='misconception' "
                 "ORDER BY c.updated_at DESC, c.id DESC LIMIT 6",
                 (pack_id, nid),
@@ -296,7 +214,7 @@ def _collect_graph_pool(
                 title = node_titles.get((pack_id, nid), nid)
                 _upsert_pool_entry(pool, pinned_keys, seq_ref, key=f"wiki:{pack_id}:{nid}", hit=_make_wiki_hit(pack_id, nid, note[0], title, wiki_reason), body=note[0], channel=wiki_ch)
             for row in db.execute(
-                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                f"SELECT {CARD_COLS} FROM memory_cards c "
                 "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' "
                 "AND c.kind NOT IN ('preference','misconception') ORDER BY c.updated_at DESC, c.id DESC LIMIT 6",
                 (pack_id, nid),
@@ -307,7 +225,7 @@ def _collect_graph_pool(
     add_group(prereqs, "prereq_misconception", "前置误区", "prereq_wiki", "前置 Wiki", "prereq_other", "前置记忆")
     for nid in neighbors[:8]:
         for row in db.execute(
-            f"SELECT {_CARD_COLS} FROM memory_cards c "
+            f"SELECT {CARD_COLS} FROM memory_cards c "
             "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind!='preference' "
             "ORDER BY c.updated_at DESC, c.id DESC LIMIT 3",
             (pack_id, nid),
@@ -326,7 +244,7 @@ def collect_personal_knowledge_candidates(
     db = manager.history.db
     _, node_titles = _load_catalog_titles(db)
     direct, prereqs, neighbors = trace_graph_1hop(manager, pack_id, seed_node_ids)
-    query_tokens = set(_extract_informative_tokens(query))
+    query_tokens = set(informative_tokens(query))
 
     pinned, pinned_keys = _collect_pinned_preferences(db, max_hits)
     domain_slots = max(0, max_hits - len(pinned))
@@ -336,19 +254,19 @@ def collect_personal_knowledge_candidates(
     pool, seq_ref = _collect_graph_pool(db, pack_id, direct, prereqs, neighbors, node_titles, pinned_keys)
 
     if query_tokens:
-        for raw_bm25, kind, row in _collect_fts_candidates(db, query):
+        for raw_bm25, kind, row in collect_fts_candidates(db, build_rag_fts_query(query)):
             bm25_norm = min(1.0, max(0.0, -raw_bm25) / 10.0)
             if kind == "card":
                 key, title, body = f"card:{row[0]}", row[4], row[5]
                 if key in pool or _passes_fts_only_gate(
-                    query_tokens, set(_extract_informative_tokens(title)), set(_extract_informative_tokens(body))
+                    query_tokens, set(informative_tokens(title)), set(informative_tokens(body))
                 ):
                     reason = "跨课记忆" if (pack_id and row[1] and row[1] != pack_id) else "相关记忆"
                     _upsert_pool_entry(pool, pinned_keys, seq_ref, key=key, hit=_make_card_hit(row, reason), body=body, channel="fts_card", bm25_norm=bm25_norm)
             else:
                 key, title, body = f"wiki:{row[0]}:{row[1]}", node_titles.get((row[0], row[1]), row[1]), row[2]
                 if key in pool or _passes_fts_only_gate(
-                    query_tokens, set(_extract_informative_tokens(title)), set(_extract_informative_tokens(body))
+                    query_tokens, set(informative_tokens(title)), set(informative_tokens(body))
                 ):
                     _upsert_pool_entry(pool, pinned_keys, seq_ref, key=key, hit=_make_wiki_hit(row[0], row[1], body, title, "相关 Wiki"), body=body, channel="fts_wiki", bm25_norm=bm25_norm)
 

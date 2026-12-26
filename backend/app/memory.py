@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections.abc import Iterable
 from contextlib import nullcontext
@@ -16,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import State
 from .course import ContentId, StepId
 from .knowledge import BUILTIN_GRAPHS, NodeId
+from .knowledge_search import build_fts_query, tokenize_for_fts
 
 router = APIRouter(prefix="/api/memory")
 
@@ -28,7 +28,6 @@ _FTS_DDL = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5("
     "doc_key UNINDEXED, kind UNINDEXED, pack_id UNINDEXED, node_id UNINDEXED, title_tokens, body_tokens)"
 )
-_FTS_PART_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+|[a-z0-9_]+")
 _CARD_SELECT = (
     "c.id, c.pack_id, c.node_id, c.course_id, c.step_id, c.kind, c.title, "
     "c.content, c.status, c.source, c.created_at, c.updated_at"
@@ -46,19 +45,6 @@ def _excerpt(text: str, limit: int = 160) -> str:
 
 def _opt_str(value: str | None) -> str | None:
     return (value or "").replace("\0", "").strip() or None
-
-
-def tokenize_for_fts(text: str) -> str:
-    tokens: list[str] = []
-    for match in _FTS_PART_RE.finditer((text or "").lower()):
-        part = match.group(0)
-        tokens.extend([part] if part[0].isascii() or len(part) == 1 else (part[i : i + 2] for i in range(len(part) - 1)))
-    return " ".join(tokens)
-
-
-def build_fts_query(raw_query: str, max_tokens: int = 24) -> str:
-    tokens = list(dict.fromkeys(tokenize_for_fts((raw_query or "").replace("\0", "")[:1000]).split()))[:max_tokens]
-    return " OR ".join(f'"{tok}"' for tok in tokens)
 
 
 def _load_catalog_titles(db: sqlite3.Connection) -> tuple[dict[str, str], dict[tuple[str, str], str]]:
