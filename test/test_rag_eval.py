@@ -145,7 +145,8 @@ def test_p42a_irrelevant_chitchat_blocks_fts5_false_positives(tmp_path, monkeypa
         manager.history.db.close()
 
 
-def test_p42a_run_rag_eval_cli_passes_all_gates_and_guards_json_out():
+def test_p42a_run_rag_eval_cli_passes_all_gates_and_guards_json_out(monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
     out_rel = f"test-results/_unit-rag-eval-{uuid.uuid4().hex}.json"
     out_abs = ROOT / out_rel
     try:
@@ -159,14 +160,19 @@ def test_p42a_run_rag_eval_cli_passes_all_gates_and_guards_json_out():
             ],
             cwd=str(ROOT),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=False,
         )
         assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert proc.stdout.startswith("# DevLearn P42-A 个人知识库 RAG 离线量化评测\n")
+        assert "| 用例 ID | 类别 | Recall@6 | RR | 误注入 | 来源一致 | 红线 |\n| --- |" in proc.stdout
+        assert "## 第一层确定性红线\n\n- **PASS**" in proc.stdout
+        assert "## 第二层门禁指标汇总\n\n| 指标 | 实测值 | 门禁 | 结果 |\n| --- |" in proc.stdout
         assert "ALL GATES PASSED" in proc.stdout
 
         report = json.loads(out_abs.read_text(encoding="utf-8"))
         assert report["allGatesPassed"] is True
+        assert all(f"| {name} |" in proc.stdout for name in report["gates"])
         m = report["metrics"]
         assert m["deterministicRedlineRate"] == 1.0
         assert m["sourceConsistencyRate"] == 1.0
@@ -180,7 +186,7 @@ def test_p42a_run_rag_eval_cli_passes_all_gates_and_guards_json_out():
             [sys.executable, str(ROOT / "test" / "eval" / "run_rag_eval.py"), "--json-out", "../outside-rag.json"],
             cwd=str(ROOT),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=False,
         )
         assert bad.returncode == 2

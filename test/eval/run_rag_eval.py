@@ -377,26 +377,28 @@ def _resolve_json_out(raw_out: str) -> Path:
 
 
 def _print_summary(report: dict) -> None:
-    print("=== DevLearn P42-A 个人知识库 RAG 离线量化评测 ===\n")
-    print(f"{'用例 ID':<34} {'类别':<25} {'Recall@6':<10} {'RR':<8} {'误注入':<8} {'来源一致':<8} {'红线'}")
-    print("-" * 104)
+    print("# DevLearn P42-A 个人知识库 RAG 离线量化评测\n")
+    print("| 用例 ID | 类别 | Recall@6 | RR | 误注入 | 来源一致 | 红线 |")
+    print("| --- | --- | ---: | ---: | --- | --- | --- |")
     for item in report["cases"]:
         rec = "-" if item["recallAt6"] is None else f"{item['recallAt6']:.2f}"
         rr = "-" if item["rr"] is None else f"{item['rr']:.2f}"
         fp = "-" if item["falsePositive"] is None else ("FP!" if item["falsePositive"] else "OK")
         cons = "OK" if item["sourceConsistent"] else "FAIL"
         red = "LEAK!" if item["redlineLeak"] else "OK"
-        print(f"{item['id']:<34} {item['category']:<25} {rec:<10} {rr:<8} {fp:<8} {cons:<8} {red}")
-    print("-" * 104)
-    print("\n第一层确定性红线：")
+        cells = (item["id"], item["category"], rec, rr, fp, cons, red)
+        print("| " + " | ".join(" ".join(cell.splitlines()).replace("|", r"\|") for cell in cells) + " |")
+    print("\n## 第一层确定性红线\n")
     for r in report["redlines"]:
-        print(f"  [{'PASS' if r['passed'] else 'FAIL'}] {r['id']}: {r['detail']}")
-    print("\n第二层门禁指标汇总：")
+        print(f"- **{'PASS' if r['passed'] else 'FAIL'}** {r['id']} · {r['detail']}")
+    print("\n## 第二层门禁指标汇总\n")
+    print("| 指标 | 实测值 | 门禁 | 结果 |")
+    print("| --- | ---: | --- | --- |")
     for name, info in report["gates"].items():
         status = "PASS" if info["passed"] else "FAIL"
-        print(f"  [{status}] {name:<30} = {info['value']:.4f}  (门禁: {info['op']} {info['threshold']:.2f})")
+        print(f"| {name} | {info['value']:.4f} | {info['op']} {info['threshold']:.2f} | {status} |")
     verdict = "ALL GATES PASSED" if report["allGatesPassed"] else "GATES FAILED"
-    print(f"\n总判定：{verdict}（模式：100% 离线，零外网调用）")
+    print(f"\n**总判定　{verdict}**（100% 离线，零外网调用）")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -418,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"JSON 指标报告已写入：{out_path.relative_to(ROOT).as_posix()}")
+        print(f"\nJSON 指标报告已写入 `{out_path.relative_to(ROOT).as_posix()}`")
 
     if args.check_gates and not report["allGatesPassed"]:
         return 1
@@ -426,4 +428,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     raise SystemExit(main())
