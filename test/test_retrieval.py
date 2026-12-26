@@ -221,8 +221,9 @@ def test_p41b_hybrid_rag_ranking_budget_and_filters(tmp_path, monkeypatch):
         assert text is not None
         assert len(text) <= 1800
         assert len(hits) == 6
+        # P42-A unified scoring ranks query-matched cross-course FTS5 hit ahead of 0-overlap neighbor.
         assert [h.matchReason for h in hits] == [
-            "学习约束", "本节误区", "个人 Wiki", "前置误区", "邻接图谱", "跨课记忆",
+            "学习约束", "本节误区", "个人 Wiki", "前置误区", "跨课记忆", "邻接图谱",
         ]
         assert "TEXTBOOK_MATERIAL_MUST_NOT_BE_RETRIEVED" not in text
         assert "RESOLVED_SHOULD_EXCLUDE" not in text

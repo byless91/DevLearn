@@ -126,21 +126,42 @@ test("cases.json defines 12-15 structured scenarios covering all 5 Mini Agent ch
   assert.ok(compactionCaseCount >= 1, "Expected at least one compaction verification case");
 });
 
-test("default offline evaluation passes all cases cleanly and never touches USERPROFILE/.devlearn", async () => {
+test("default offline evaluation passes all cases cleanly, supports --json-out inside repo, and never touches USERPROFILE/.devlearn", async () => {
   const fakeHome = await mkdtemp(join(tmpdir(), "devlearn-eval-home-"));
+  const jsonRel = join("test-results", `_unit-eval-offline-${randomUUID()}.json`);
+  const jsonAbs = resolve(REPO_ROOT, jsonRel);
   try {
-    const res = await runCli([], {
+    const res = await runCli(["--json-out", jsonRel], {
       USERPROFILE: fakeHome,
       HOME: fakeHome,
     });
     assert.equal(res.code, 0, `Offline eval failed:\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
-    assert.ok(res.stdout.includes("18/18 通过"), `Expected 18/18 pass summary:\n${res.stdout}`);
+    assert.ok(res.stdout.includes("20/20 通过"), `Expected 20/20 pass summary:\n${res.stdout}`);
     assert.ok(res.stdout.includes("OK(6段)"), `Expected compaction 6-section verification:\n${res.stdout}`);
     assert.ok(res.stdout.includes("100% 离线"));
+
+    const report = JSON.parse(await readFile(jsonAbs, "utf8"));
+    assert.equal(report.mode, "offline");
+    assert.equal(report.total, 20);
+    assert.equal(report.passed, 20);
+    assert.equal(report.failed, 0);
+    assert.equal(report.passRate, 1);
+    assert.equal(report.complianceRate, 1);
+    assert.equal(report.privacyIsolationRate, 1);
+    assert.equal(report.cases.length, 20);
+
+    // Reject path traversal outside repo root for --json-out
+    const badJsonOut = await runCli(["--json-out", "../outside-eval.json"], {
+      USERPROFILE: fakeHome,
+      HOME: fakeHome,
+    });
+    assert.equal(badJsonOut.code, 2);
+    assert.ok(badJsonOut.stderr.includes("拒绝执行"));
 
     // Verify fakeHome/.devlearn was NOT created or touched.
     await assert.rejects(access(join(fakeHome, ".devlearn")));
   } finally {
+    await rm(jsonAbs, { force: true });
     await rm(fakeHome, { recursive: true, force: true });
   }
 });

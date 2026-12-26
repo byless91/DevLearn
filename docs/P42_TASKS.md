@@ -117,8 +117,8 @@
 
 ## 5. 交付与验收追踪
 
-- **P42-0**：已独立复验通过（R1–R6 全部闭合；`ruff` / `pnpm lint` / `check_structure.py --check-ratchet HEAD` / OpenAPI 0 漂移 / `pnpm build` / Eval 18/18 / Node 70/70 / `pytest` 183 passed, 2 skipped / 串行 Edge `--p41` & `--p40` 及 3 张高清截图复核通过）
-- **P42-A**：进行中（已派发）
-- **P42-B**：待派发
+- **P42-0**：已独立复验通过（`d703b40`；R1–R6 全部闭合；`ruff` / `pnpm lint` / `check_structure.py --check-ratchet HEAD` / OpenAPI 0 漂移 / `pnpm build` / Eval 18/18 / Node 70/70 / `pytest` 183 passed, 2 skipped / 串行 Edge `--p41` & `--p40` 及 3 张高清截图复核通过）
+- **P42-A**：已独立复验通过（固定语料 3 专区 40 卡片 18 用例先测基线再升召回：`Recall@6` 0.6923→1.0000、`MRR` 0.7692→1.0000、前置误区召回 0.3750→1.0000、无关误注入 1.0000→0.0000、红线与来源一致率 100%；离线教学 Eval 20/20 + `--json-out` 与 `run_rag_eval.py --check-gates` 均接入 CI；Node 74/74 / `pytest` 186 passed, 2 skipped）
+- **P42-B**：进行中（已派发）
 - **P42-C**：待派发
 - **P42-D**：待派发

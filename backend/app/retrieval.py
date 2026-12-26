@@ -22,7 +22,7 @@ from .contracts import (
 )
 from .knowledge import graph_for, knowledge_pack_for
 from .knowledge_notes import resolve_node_study
-from .memory import _load_catalog_titles, build_fts_query
+from .memory import _load_catalog_titles, tokenize_for_fts
 from .tutor_settings import SKILL, preferences, provider_config_for
 
 MAX_PERSONAL_KNOWLEDGE_CHARS = 1800
@@ -35,6 +35,94 @@ PREREQ_EDGE_KINDS = frozenset({"requires", "uses", "implements", "extends"})
 _CARD_KIND_LABELS = {"misconception": "误区", "insight": "心得", "qa": "问答", "preference": "约束"}
 _WS_RE = re.compile(r"\s+")
 _CARD_COLS = "c.id, c.pack_id, c.node_id, c.kind, c.title, c.content, c.status"
+_ZH_PARTICLE_CHARS = frozenset("的了呢吧呀啊么啦哦嗯吗嘛哪啥咱")
+_EN_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "could", "do", "for", "from",
+    "has", "have", "he", "how", "i", "if", "in", "into", "is", "it", "its", "just", "me", "more",
+    "my", "no", "not", "of", "on", "or", "she", "should", "so", "some", "than", "that", "the",
+    "their", "then", "there", "they", "this", "to", "too", "up", "very", "was", "we", "were",
+    "what", "when", "where", "which", "why", "will", "with", "would", "you", "your",
+})
+_ZH_STOP_BIGRAMS = frozenset({
+    "什么", "怎么", "怎样", "为什", "有什", "可以", "一下", "一个", "这个", "那个", "这些", "那些",
+    "自己", "我们", "你们", "他们", "请问", "帮我", "帮忙", "麻烦", "你好", "您好", "谢谢", "感谢",
+    "今天", "昨天", "明天", "最近", "平时", "每天", "周末", "时候", "时间", "问题", "方法", "办法",
+    "建议", "推荐", "感觉", "觉得", "好像", "应该", "需要", "想要", "希望", "知道", "了解", "学习",
+    "入门", "简单", "容易", "比较", "合理", "安排", "节奏", "背景", "情况", "地方", "内容", "东西",
+    "事情", "随便", "不要", "不会", "没有", "不是", "还是", "或者", "如果", "因为", "所以", "但是",
+    "然后", "而且", "就是", "其实", "一般", "通常", "大概", "可能", "一定", "总是", "一直", "老是",
+    "已经", "正在", "继续", "开始", "结束", "一点", "一些", "很多", "特别", "非常", "有点", "如何",
+    "为何", "哪些", "哪里", "多少", "多久", "能否", "是否", "分别", "注意", "对应", "相关", "联系",
+    "关系", "区别", "不同", "之间", "通过", "使用", "进行", "处理", "实现", "解决", "排查", "看看",
+    "聊聊", "说说", "讲讲", "理一", "理理", "对比",
+})
+_CHANNEL_BASE = {
+    "direct_misconception": 3.4,
+    "prereq_misconception": 2.7,
+    "direct_wiki": 2.2,
+    "prereq_wiki": 1.7,
+    "direct_other": 1.1,
+    "prereq_other": 0.9,
+    "neighbor_card": 0.8,
+    "fts_card": 0.2,
+    "fts_wiki": 0.15,
+}
+_CHANNEL_RANK = {name: idx for idx, name in enumerate(_CHANNEL_BASE)}
+
+
+def _is_informative_token(tok: str) -> bool:
+    if not tok:
+        return False
+    if tok[0].isascii():
+        return len(tok) >= 2 and tok not in _EN_STOPWORDS
+    if len(tok) < 2 or tok in _ZH_STOP_BIGRAMS:
+        return False
+    return not any(ch in _ZH_PARTICLE_CHARS for ch in tok)
+
+
+def _extract_informative_tokens(text: str) -> list[str]:
+    raw = tokenize_for_fts((text or "").replace("\0", "")[:2000]).split()
+    return list(dict.fromkeys(tok for tok in raw if _is_informative_token(tok)))
+
+
+def _build_rag_fts_query(query: str, max_tokens: int = 48) -> str:
+    tokens = _extract_informative_tokens(query)
+    if not tokens:
+        return ""
+    # Prioritize ASCII technical terms (e.g. fastapi, sqlite, tool_call_id) before CJK bigrams so long noisy queries never drop them.
+    ascii_toks = [t for t in tokens if t[0].isascii()]
+    cjk_toks = [t for t in tokens if not t[0].isascii()]
+    chosen = (ascii_toks + cjk_toks)[:max_tokens]
+    return " OR ".join(f'"{tok}"' for tok in chosen)
+
+
+def _passes_fts_only_gate(query_tokens: set[str], title_tokens: set[str], body_tokens: set[str]) -> bool:
+    if not query_tokens:
+        return False
+    all_hits = query_tokens & (title_tokens | body_tokens)
+    if len(all_hits) >= 2:
+        return True
+    title_hits = query_tokens & title_tokens
+    if not title_hits:
+        return False
+    has_tech = any(t[0].isascii() and len(t) >= 3 for t in title_hits)
+    return has_tech or len(query_tokens) <= 4
+
+
+def _score_domain_candidate(
+    *, channel: str, card_kind: str | None, title: str, body: str,
+    query_tokens: set[str], bm25_norm: float,
+) -> float:
+    base = _CHANNEL_BASE[channel] + (0.35 if channel == "fts_card" and card_kind == "misconception" else 0.0)
+    if not query_tokens:
+        return base
+    title_toks = set(_extract_informative_tokens(title))
+    body_toks = set(_extract_informative_tokens(body))
+    title_hits = len(query_tokens & title_toks)
+    body_hits = len((query_tokens & body_toks) - title_toks)
+    tech_hits = sum(1 for t in (query_tokens & (title_toks | body_toks)) if t[0].isascii() and len(t) >= 3)
+    overlap = min(2.4, 0.70 * title_hits + 0.35 * body_hits) + min(1.2, 0.45 * tech_hits)
+    return base + overlap + 1.1 * bm25_norm
 
 
 def _collapse(text: str, limit: int) -> str:
@@ -76,14 +164,14 @@ def trace_graph_1hop(
 
 
 def _collect_fts_candidates(db: sqlite3.Connection, query: str) -> list[tuple[float, str, tuple]]:
-    fts_query = build_fts_query(query)
+    fts_query = _build_rag_fts_query(query)
     if not fts_query:
         return []
     cards = db.execute(
         f"SELECT {_CARD_COLS}, bm25(knowledge_fts, 0, 0, 0, 0, 3.0, 1.0) AS score "
         "FROM knowledge_fts JOIN memory_cards c ON knowledge_fts.doc_key = 'card:' || c.id "
-        "WHERE knowledge_fts.kind = 'card' AND c.status = 'active' AND knowledge_fts MATCH ? "
-        "ORDER BY score ASC, c.updated_at DESC, c.id DESC LIMIT 12",
+        "WHERE knowledge_fts.kind = 'card' AND c.status = 'active' AND c.kind != 'preference' "
+        "AND knowledge_fts MATCH ? ORDER BY score ASC, c.updated_at DESC, c.id DESC LIMIT 16",
         (fts_query,),
     ).fetchall()
     notes = db.execute(
@@ -91,7 +179,7 @@ def _collect_fts_candidates(db: sqlite3.Connection, query: str) -> list[tuple[fl
         "FROM knowledge_fts JOIN knowledge_notes n "
         "ON knowledge_fts.doc_key = 'note:' || n.pack_id || ':' || n.node_id "
         "WHERE knowledge_fts.kind = 'note' AND n.legacy = 0 AND trim(n.markdown) != '' AND knowledge_fts MATCH ? "
-        "ORDER BY score ASC, n.updated_at DESC LIMIT 8",
+        "ORDER BY score ASC, n.updated_at DESC LIMIT 10",
         (fts_query,),
     ).fetchall()
     merged: list[tuple[float, str, tuple]] = [(float(r[7]), "card", r[:7]) for r in cards]
@@ -134,111 +222,152 @@ def fit_personal_knowledge(
     return ("\n".join(lines), kept) if lines else (None, [])
 
 
-def collect_personal_knowledge_candidates(
-    manager, *, pack_id: str | None, seed_node_ids: Iterable[str], query: str,
-    max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
-) -> list[tuple[KnowledgeHit, str]]:
-    """Collect ordered active memory cards and personal wiki candidates via 4-way graph + FTS5 ranking."""
-    db = manager.history.db
-    _, node_titles = _load_catalog_titles(db)
-    direct, prereqs, neighbors = trace_graph_1hop(manager, pack_id, seed_node_ids)
-    candidates: list[tuple[KnowledgeHit, str]] = []
-    seen: set[str] = set()
+def _make_card_hit(row: tuple, match_reason: str) -> KnowledgeHit:
+    cid, c_pack, c_node, c_kind, title, content, status = row
+    return KnowledgeHit(
+        kind="card", id=cid, packId=c_pack, nodeId=c_node, title=title,
+        cardKind=c_kind, status=status, matchReason=match_reason, excerpt=_collapse(content, 160),
+    )
 
-    def add_card(row: tuple, match_reason: str) -> None:
-        if len(candidates) >= max_hits:
-            return
-        cid, c_pack, c_node, c_kind, title, content, status = row
-        key = f"card:{cid}"
-        if key in seen or status != "active" or not content.strip():
-            return
-        seen.add(key)
-        candidates.append((
-            KnowledgeHit(
-                kind="card", id=cid, packId=c_pack, nodeId=c_node, title=title,
-                cardKind=c_kind, status=status, matchReason=match_reason, excerpt=_collapse(content, 160),
-            ),
-            content,
-        ))
 
-    def add_wiki(w_pack: str, w_node: str, markdown: str, match_reason: str) -> None:
-        if len(candidates) >= max_hits:
-            return
-        key = f"wiki:{w_pack}:{w_node}"
-        if key in seen or not markdown.strip():
-            return
-        seen.add(key)
-        candidates.append((
-            KnowledgeHit(
-                kind="wiki", id=f"{w_pack}:{w_node}", packId=w_pack, nodeId=w_node,
-                title=node_titles.get((w_pack, w_node), w_node),
-                matchReason=match_reason, excerpt=_collapse(markdown, 160),
-            ),
-            markdown,
-        ))
+def _make_wiki_hit(w_pack: str, w_node: str, markdown: str, title: str, match_reason: str) -> KnowledgeHit:
+    return KnowledgeHit(
+        kind="wiki", id=f"{w_pack}:{w_node}", packId=w_pack, nodeId=w_node,
+        title=title, matchReason=match_reason, excerpt=_collapse(markdown, 160),
+    )
 
-    def add_node_group(node_ids: list[str], misc_reason: str, wiki_reason: str, other_reason: str) -> None:
-        if not pack_id or not node_ids:
-            return
-        for nid in node_ids:
-            if len(candidates) >= max_hits:
-                return
-            for row in db.execute(
-                f"SELECT {_CARD_COLS} FROM memory_cards c "
-                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind='misconception' "
-                "ORDER BY c.updated_at DESC, c.id DESC LIMIT 4",
-                (pack_id, nid),
-            ):
-                add_card(row, misc_reason)
-            note = db.execute(
-                "SELECT markdown FROM knowledge_notes WHERE pack_id=? AND node_id=? AND legacy=0 AND trim(markdown)!=''",
-                (pack_id, nid),
-            ).fetchone()
-            if note:
-                add_wiki(pack_id, nid, note[0], wiki_reason)
-            for row in db.execute(
-                f"SELECT {_CARD_COLS} FROM memory_cards c "
-                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' "
-                "AND c.kind NOT IN ('preference','misconception') ORDER BY c.updated_at DESC, c.id DESC LIMIT 4",
-                (pack_id, nid),
-            ):
-                add_card(row, other_reason)
 
-    # 1. Global active preference cards (max 2)
+def _upsert_pool_entry(
+    pool: dict[str, dict], pinned_keys: set[str], seq_ref: list[int],
+    *, key: str, hit: KnowledgeHit, body: str, channel: str, bm25_norm: float = 0.0,
+) -> None:
+    if key in pinned_keys or not body.strip():
+        return
+    existing = pool.get(key)
+    if existing is not None:
+        existing["bm25"] = max(existing["bm25"], bm25_norm)
+        if _CHANNEL_RANK[channel] < _CHANNEL_RANK[existing["channel"]]:
+            existing["channel"], existing["hit"] = channel, hit
+        return
+    seq_ref[0] += 1
+    pool[key] = {"hit": hit, "body": body, "channel": channel, "bm25": bm25_norm, "seq": seq_ref[0]}
+
+
+def _collect_pinned_preferences(db: sqlite3.Connection, max_hits: int) -> tuple[list[tuple[KnowledgeHit, str]], set[str]]:
+    pinned: list[tuple[KnowledgeHit, str]] = []
+    pinned_keys: set[str] = set()
     for row in db.execute(
         f"SELECT {_CARD_COLS} FROM memory_cards c "
         "WHERE c.kind='preference' AND c.status='active' ORDER BY c.updated_at DESC, c.id DESC LIMIT 2"
     ):
-        add_card(row, "学习约束")
+        if not row[5].strip() or len(pinned) >= max_hits:
+            continue
+        pinned_keys.add(f"card:{row[0]}")
+        pinned.append((_make_card_hit(row, "学习约束"), row[5]))
+    return pinned, pinned_keys
 
-    # 2. Direct graph nodes; 3. 1-hop prerequisite nodes
-    add_node_group(direct, "本节误区", "个人 Wiki", "关联记忆")
-    add_node_group(prereqs, "前置误区", "前置 Wiki", "前置记忆")
 
-    # 4a. 1-hop neighbor nodes (cards)
-    if pack_id and neighbors and len(candidates) < max_hits:
-        for nid in neighbors:
-            if len(candidates) >= max_hits:
-                break
+def _collect_graph_pool(
+    db: sqlite3.Connection, pack_id: str | None, direct: list[str], prereqs: list[str],
+    neighbors: list[str], node_titles: dict[tuple[str, str], str], pinned_keys: set[str],
+) -> tuple[dict[str, dict], list[int]]:
+    pool: dict[str, dict] = {}
+    seq_ref = [0]
+    if not pack_id:
+        return pool, seq_ref
+
+    def add_group(
+        node_ids: list[str], misc_ch: str, misc_reason: str, wiki_ch: str, wiki_reason: str,
+        other_ch: str, other_reason: str,
+    ) -> None:
+        for nid in node_ids[:8]:
             for row in db.execute(
                 f"SELECT {_CARD_COLS} FROM memory_cards c "
-                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind!='preference' "
-                "ORDER BY c.updated_at DESC, c.id DESC LIMIT 3",
+                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind='misconception' "
+                "ORDER BY c.updated_at DESC, c.id DESC LIMIT 6",
                 (pack_id, nid),
             ):
-                add_card(row, "邻接图谱")
+                _upsert_pool_entry(pool, pinned_keys, seq_ref, key=f"card:{row[0]}", hit=_make_card_hit(row, misc_reason), body=row[5], channel=misc_ch)
+            note = db.execute(
+                "SELECT markdown FROM knowledge_notes WHERE pack_id=? AND node_id=? AND legacy=0 AND trim(markdown)!=''",
+                (pack_id, nid),
+            ).fetchone()
+            if note and note[0].strip():
+                title = node_titles.get((pack_id, nid), nid)
+                _upsert_pool_entry(pool, pinned_keys, seq_ref, key=f"wiki:{pack_id}:{nid}", hit=_make_wiki_hit(pack_id, nid, note[0], title, wiki_reason), body=note[0], channel=wiki_ch)
+            for row in db.execute(
+                f"SELECT {_CARD_COLS} FROM memory_cards c "
+                "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' "
+                "AND c.kind NOT IN ('preference','misconception') ORDER BY c.updated_at DESC, c.id DESC LIMIT 6",
+                (pack_id, nid),
+            ):
+                _upsert_pool_entry(pool, pinned_keys, seq_ref, key=f"card:{row[0]}", hit=_make_card_hit(row, other_reason), body=row[5], channel=other_ch)
 
-    # 4b. Cross-course / cross-zone FTS5 BM25 search
-    if len(candidates) < max_hits and query.strip():
-        for _, kind, row in _collect_fts_candidates(db, query):
-            if len(candidates) >= max_hits:
-                break
+    add_group(direct, "direct_misconception", "本节误区", "direct_wiki", "个人 Wiki", "direct_other", "关联记忆")
+    add_group(prereqs, "prereq_misconception", "前置误区", "prereq_wiki", "前置 Wiki", "prereq_other", "前置记忆")
+    for nid in neighbors[:8]:
+        for row in db.execute(
+            f"SELECT {_CARD_COLS} FROM memory_cards c "
+            "WHERE c.pack_id=? AND c.node_id=? AND c.status='active' AND c.kind!='preference' "
+            "ORDER BY c.updated_at DESC, c.id DESC LIMIT 3",
+            (pack_id, nid),
+        ):
+            _upsert_pool_entry(pool, pinned_keys, seq_ref, key=f"card:{row[0]}", hit=_make_card_hit(row, "邻接图谱"), body=row[5], channel="neighbor_card")
+    return pool, seq_ref
+
+
+def collect_personal_knowledge_candidates(
+    manager, *, pack_id: str | None, seed_node_ids: Iterable[str], query: str,
+    max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
+) -> list[tuple[KnowledgeHit, str]]:
+    """Collect active memory cards & personal wikis across bounded channels, score & deduplicate to Top-K."""
+    if max_hits <= 0:
+        return []
+    db = manager.history.db
+    _, node_titles = _load_catalog_titles(db)
+    direct, prereqs, neighbors = trace_graph_1hop(manager, pack_id, seed_node_ids)
+    query_tokens = set(_extract_informative_tokens(query))
+
+    pinned, pinned_keys = _collect_pinned_preferences(db, max_hits)
+    domain_slots = max(0, max_hits - len(pinned))
+    if domain_slots == 0:
+        return pinned
+
+    pool, seq_ref = _collect_graph_pool(db, pack_id, direct, prereqs, neighbors, node_titles, pinned_keys)
+
+    if query_tokens:
+        for raw_bm25, kind, row in _collect_fts_candidates(db, query):
+            bm25_norm = min(1.0, max(0.0, -raw_bm25) / 10.0)
             if kind == "card":
-                add_card(row, "跨课记忆" if (pack_id and row[1] and row[1] != pack_id) else "相关记忆")
+                key, title, body = f"card:{row[0]}", row[4], row[5]
+                if key in pool or _passes_fts_only_gate(
+                    query_tokens, set(_extract_informative_tokens(title)), set(_extract_informative_tokens(body))
+                ):
+                    reason = "跨课记忆" if (pack_id and row[1] and row[1] != pack_id) else "相关记忆"
+                    _upsert_pool_entry(pool, pinned_keys, seq_ref, key=key, hit=_make_card_hit(row, reason), body=body, channel="fts_card", bm25_norm=bm25_norm)
             else:
-                add_wiki(row[0], row[1], row[2], "相关 Wiki")
+                key, title, body = f"wiki:{row[0]}:{row[1]}", node_titles.get((row[0], row[1]), row[1]), row[2]
+                if key in pool or _passes_fts_only_gate(
+                    query_tokens, set(_extract_informative_tokens(title)), set(_extract_informative_tokens(body))
+                ):
+                    _upsert_pool_entry(pool, pinned_keys, seq_ref, key=key, hit=_make_wiki_hit(row[0], row[1], body, title, "相关 Wiki"), body=body, channel="fts_wiki", bm25_norm=bm25_norm)
 
-    return candidates
+    scored = sorted(
+        pool.items(),
+        key=lambda item: (
+            -_score_domain_candidate(
+                channel=item[1]["channel"],
+                card_kind=item[1]["hit"].cardKind,
+                title=item[1]["hit"].title,
+                body=item[1]["body"],
+                query_tokens=query_tokens,
+                bm25_norm=item[1]["bm25"],
+            ),
+            _CHANNEL_RANK[item[1]["channel"]],
+            item[1]["seq"],
+        ),
+    )
+    return pinned + [(entry["hit"], entry["body"]) for _, entry in scored[:domain_slots]]
 
 
 def retrieve_personal_knowledge(

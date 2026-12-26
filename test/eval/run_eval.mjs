@@ -91,17 +91,18 @@ function printHelp() {
   console.log(`DevLearn P24-C 教学质量评测脚本
 
 用法：
-  node test/eval/run_eval.mjs [--offline] [--case <id>]
+  node test/eval/run_eval.mjs [--offline] [--json-out <path>] [--case <id>]
   node test/eval/run_eval.mjs --live --confirm-live [--out <path>] [--overwrite] [--case <id>]
 
 选项：
-  --offline        离线契约校验模式（默认，严禁外网请求）
-  --live           真实模型评测模式（须同时传 --confirm-live 且设置环境变量 DEVLEARN_EVAL_LIVE=1）
-  --confirm-live   显式确认发起真实模型调用
-  --out <path>     真实评测 Markdown 报告输出路径（必须位于 test-results/p24/ 内，默认：${DEFAULT_REPORT_OUT}）
-  --overwrite      当 --out 目标文件已存在时允许覆盖写入（默认拒绝覆盖以保护历史报告）
-  --case <id>      仅运行指定 ID 的单条用例
-  -h, --help       显示本帮助信息`);
+  --offline          离线契约校验模式（默认，严禁外网请求）
+  --json-out <path>  离线模式输出机器可读 JSON 指标报告（必须位于仓库目录内）
+  --live             真实模型评测模式（须同时传 --confirm-live 且设置环境变量 DEVLEARN_EVAL_LIVE=1）
+  --confirm-live     显式确认发起真实模型调用
+  --out <path>       真实评测 Markdown 报告输出路径（必须位于 test-results/p24/ 内，默认：${DEFAULT_REPORT_OUT}）
+  --overwrite        当 --out 目标文件已存在时允许覆盖写入（默认拒绝覆盖以保护历史报告）
+  --case <id>        仅运行指定 ID 的单条用例
+  -h, --help         显示本帮助信息`);
 }
 
 function parseArgs(argv) {
@@ -111,6 +112,7 @@ function parseArgs(argv) {
     confirmLive: false,
     overwrite: false,
     out: DEFAULT_REPORT_OUT,
+    jsonOut: null,
     caseId: null,
     help: false,
   };
@@ -128,6 +130,13 @@ function parseArgs(argv) {
       }
       opts.out = next;
       i += 1;
+    } else if (arg === "--json-out") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("参数 --json-out 缺少输出文件路径");
+      }
+      opts.jsonOut = next;
+      i += 1;
     } else if (arg === "--case") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
@@ -143,6 +152,16 @@ function parseArgs(argv) {
     throw new Error("不能同时指定 --offline 与 --live");
   }
   return opts;
+}
+
+function resolveRepoJsonOut(rawOut) {
+  const resolvedOut = resolve(REPO_ROOT, rawOut);
+  const rel = relative(REPO_ROOT, resolvedOut);
+  if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith("../") || isAbsolute(rel)) {
+    console.error(`[拒绝执行] 输出路径 --json-out 必须位于仓库目录内，已拒绝写入越界路径：${rawOut}`);
+    process.exit(2);
+  }
+  return resolvedOut;
 }
 
 function isDisallowedIpv4Octets(a, b, c, d) {
@@ -761,7 +780,7 @@ async function verifyNoJsonlLeak(evalCase, workRoot, sessionMod, markers) {
   return failures;
 }
 
-async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
+async function runOffline(dataset, skillBody, sessionMod, toolsMod, jsonOutPath = null) {
   const workRoot = await mkdtemp(join(tmpdir(), "devlearn-eval-"));
   const results = [];
   try {
@@ -820,9 +839,11 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
       }
 
       // 3. Persisted user prompt leak checks (must NOT carry transient XML blocks).
+      let privacyIsolated = true;
       const userPrompt = sessionMod.buildTeachingPrompt(cmd);
       for (const tag of FORBIDDEN_PROMPT_TAGS) {
         if (userPrompt.includes(tag)) {
+          privacyIsolated = false;
           failures.push(`持久化用户提示泄露了动态上下文标签：${tag}`);
         }
       }
@@ -871,7 +892,10 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
       }
       if (Array.isArray(checks.testNoJsonlLeak) && checks.testNoJsonlLeak.length > 0) {
         const leakFailures = await verifyNoJsonlLeak(evalCase, workRoot, sessionMod, checks.testNoJsonlLeak);
-        if (leakFailures.length > 0) failures.push(...leakFailures);
+        if (leakFailures.length > 0) {
+          privacyIsolated = false;
+          failures.push(...leakFailures);
+        }
       }
 
       results.push({
@@ -881,6 +905,7 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
         dynamicChars: blocks.text.length,
         compactionStatus,
         passed: failures.length === 0,
+        privacyIsolated,
         failures,
       });
     }
@@ -916,8 +941,27 @@ async function runOffline(dataset, skillBody, sessionMod, toolsMod) {
     }
   }
   const passedCount = results.filter((r) => r.passed).length;
+  const failedCount = results.length - passedCount;
+  const isolatedCount = results.filter((r) => r.privacyIsolated).length;
   console.log("-".repeat(98));
   console.log(`总计：${passedCount}/${results.length} 通过（模式：100% 离线，零外网调用）`);
+  if (jsonOutPath) {
+    const payload = {
+      evaluatedAt: new Date().toISOString(),
+      mode: "offline",
+      total: results.length,
+      passed: passedCount,
+      failed: failedCount,
+      passRate: results.length > 0 ? Number((passedCount / results.length).toFixed(4)) : 1,
+      complianceRate: results.length > 0 ? Number((passedCount / results.length).toFixed(4)) : 1,
+      privacyIsolationRate: results.length > 0 ? Number((isolatedCount / results.length).toFixed(4)) : 1,
+      cases: results,
+    };
+    await mkdir(dirname(jsonOutPath), { recursive: true });
+    await writeFile(jsonOutPath, JSON.stringify(payload, null, 2) + "\n", "utf8");
+    const displayJsonOut = relative(REPO_ROOT, jsonOutPath).replace(/\\/g, "/");
+    console.log(`JSON 指标报告已写入：${displayJsonOut}`);
+  }
   return passedCount === results.length ? 0 : 1;
 }
 
@@ -1288,6 +1332,7 @@ async function main() {
 
   // Fail-closed live authorization gate BEFORE touching any config, module, or network.
   const liveCfg = opts.live ? await resolveLiveConfig(opts) : null;
+  const jsonOutPath = !liveCfg && opts.jsonOut ? resolveRepoJsonOut(opts.jsonOut) : null;
 
   const { sessionMod, toolsMod } = await loadAgentModules();
   const [dataset, skillBody] = await Promise.all([
@@ -1299,7 +1344,7 @@ async function main() {
     process.exitCode = await runLiveEvaluation(dataset, liveCfg, sessionMod);
     return;
   }
-  process.exitCode = await runOffline(dataset, skillBody, sessionMod, toolsMod);
+  process.exitCode = await runOffline(dataset, skillBody, sessionMod, toolsMod, jsonOutPath);
 }
 
 await main();

@@ -1,0 +1,318 @@
+{
+  "version": "1.0.0",
+  "description": "P42-A 固定个人知识库 RAG 离线评测语料（3 自定义专区、40 张记忆卡片、9 篇个人笔记含 legacy=1 干扰项、3 篇教材隔离项、18 条评测用例）",
+  "zones": [
+    {
+      "id": "zone-cache",
+      "document": {
+        "version": "1.0.0",
+        "title": "高并发缓存架构",
+        "summary": "缓存击穿、雪崩、穿透与分布式锁实践",
+        "sources": {},
+        "nodes": [
+          { "id": "cache-breakdown", "title": "缓存击穿", "type": "concept", "summary": "热点 Key 过期瞬间大量并发直接打穿数据库", "evidence": [] },
+          { "id": "distributed-lock", "title": "分布式锁", "type": "pattern", "summary": "利用互斥锁与续租机制防止并发重建缓存", "evidence": [] },
+          { "id": "ttl-strategy", "title": "TTL 过期策略", "type": "concept", "summary": "缓存过期时间、逻辑过期与随机抖动机制", "evidence": [] },
+          { "id": "cache-avalanche", "title": "缓存雪崩", "type": "concept", "summary": "大量 Key 同时失效引发数据库级联故障", "evidence": [] },
+          { "id": "cache-penetration", "title": "缓存穿透", "type": "concept", "summary": "查询不存在的数据绕过缓存直击数据库", "evidence": [] },
+          { "id": "bloom-filter", "title": "布隆过滤器", "type": "pattern", "summary": "使用位数组与多哈希快速过滤不存在的 Key", "evidence": [] },
+          { "id": "context", "title": "缓存租户上下文", "type": "concept", "summary": "缓存调用链路中传递租户与命名空间前缀", "evidence": [] }
+        ],
+        "edges": [
+          { "id": "cache-breakdown.requires.distributed-lock", "source": "cache-breakdown", "target": "distributed-lock", "kind": "requires", "reason": "击穿重建需通过分布式锁互斥保护", "evidence": [] },
+          { "id": "cache-breakdown.uses.ttl-strategy", "source": "cache-breakdown", "target": "ttl-strategy", "kind": "uses", "reason": "热点 Key 的过期策略与续租直接决定重建窗口", "evidence": [] },
+          { "id": "cache-breakdown.related_to.cache-avalanche", "source": "cache-breakdown", "target": "cache-avalanche", "kind": "related_to", "reason": "击穿与雪崩常对比排查", "evidence": [] },
+          { "id": "cache-penetration.uses.bloom-filter", "source": "cache-penetration", "target": "bloom-filter", "kind": "uses", "reason": "布隆过滤器前置拦截无效查询", "evidence": [] },
+          { "id": "cache-avalanche.extends.ttl-strategy", "source": "cache-avalanche", "target": "ttl-strategy", "kind": "extends", "reason": "通过随机化 TTL 抖动避免大面积同时过期", "evidence": [] },
+          { "id": "context.uses.ttl-strategy", "source": "context", "target": "ttl-strategy", "kind": "uses", "reason": "按租户隔离的缓存键分别控制过期策略", "evidence": [] }
+        ]
+      }
+    },
+    {
+      "id": "zone-agent",
+      "document": {
+        "version": "1.0.0",
+        "title": "Agent 工程实战",
+        "summary": "消息状态、执行循环、工具调用与上下文裁剪",
+        "sources": {},
+        "nodes": [
+          { "id": "messages", "title": "消息列表", "type": "concept", "summary": "维护 user/assistant/tool 多轮对话状态", "evidence": [] },
+          { "id": "agent-loop", "title": "Agent 循环", "type": "architecture", "summary": "驱动模型决策、工具调用与停止条件判断", "evidence": [] },
+          { "id": "tool-calling", "title": "工具调用", "type": "pattern", "summary": "校验工具白名单、异步执行并按 tool_call_id 回填", "evidence": [] },
+          { "id": "error-guardrails", "title": "工具异常与预算刹车", "type": "pattern", "summary": "捕获工具异常为可读结果并确保轮次预算生效", "evidence": [] },
+          { "id": "context", "title": "上下文窗口裁剪", "type": "concept", "summary": "保留首条任务与最近消息防止超出窗口上限", "evidence": [] },
+          { "id": "prompt-caching", "title": "提示词缓存", "type": "pattern", "summary": "复用稳定系统前缀降低多轮推理开销", "evidence": [] }
+        ],
+        "edges": [
+          { "id": "agent-loop.requires.messages", "source": "agent-loop", "target": "messages", "kind": "requires", "reason": "循环每轮依赖历史消息状态推进", "evidence": [] },
+          { "id": "tool-calling.requires.agent-loop", "source": "tool-calling", "target": "agent-loop", "kind": "requires", "reason": "工具结果必须回填进循环继续决策", "evidence": [] },
+          { "id": "error-guardrails.requires.tool-calling", "source": "error-guardrails", "target": "tool-calling", "kind": "requires", "reason": "异常兜底包裹在工具调用执行层外围", "evidence": [] },
+          { "id": "context.requires.messages", "source": "context", "target": "messages", "kind": "requires", "reason": "裁剪操作直接作用于消息列表副本", "evidence": [] },
+          { "id": "context.implements.prompt-caching", "source": "context", "target": "prompt-caching", "kind": "implements", "reason": "合理分离动态块可保持提示词缓存前缀稳定", "evidence": [] },
+          { "id": "agent-loop.related_to.error-guardrails", "source": "agent-loop", "target": "error-guardrails", "kind": "related_to", "reason": "轮次预算刹车防止循环死跑", "evidence": [] }
+        ]
+      }
+    },
+    {
+      "id": "zone-web",
+      "document": {
+        "version": "1.0.0",
+        "title": "FastAPI 后端工程",
+        "summary": "ASGI 中间件、CSRF、SQLite WAL、Pydantic 与 SSE",
+        "sources": {},
+        "nodes": [
+          { "id": "asgi-middleware", "title": "ASGI 中间件", "type": "architecture", "summary": "统一拦截请求执行会话、Origin/Host 与脱敏日志", "evidence": [] },
+          { "id": "csrf-protection", "title": "CSRF 防护", "type": "pattern", "summary": "校验 Origin/Host 与写请求 X-CSRF-Token 令牌", "evidence": [] },
+          { "id": "sqlite-wal", "title": "SQLite 事务与 WAL", "type": "concept", "summary": "使用 BEGIN IMMEDIATE 控制单库并发写入", "evidence": [] },
+          { "id": "pydantic-validation", "title": "Pydantic 模型校验", "type": "library", "summary": "通过 ConfigDict(extra=forbid) 收敛输入契约", "evidence": [] },
+          { "id": "sse-streaming", "title": "SSE 流式推送", "type": "pattern", "summary": "基于事件序号与 Last-Event-ID 断线重连推送增量", "evidence": [] }
+        ],
+        "edges": [
+          { "id": "asgi-middleware.uses.csrf-protection", "source": "asgi-middleware", "target": "csrf-protection", "kind": "uses", "reason": "中间件层统一拒绝缺少 CSRF 头的写请求", "evidence": [] },
+          { "id": "sse-streaming.requires.asgi-middleware", "source": "sse-streaming", "target": "asgi-middleware", "kind": "requires", "reason": "流式连接建立前先过会话与来源校验", "evidence": [] },
+          { "id": "pydantic-validation.related_to.asgi-middleware", "source": "pydantic-validation", "target": "asgi-middleware", "kind": "related_to", "reason": "路由层契约校验紧接中间件鉴权之后", "evidence": [] }
+        ]
+      }
+    }
+  ],
+  "cards": [
+    { "id": "pref-1", "kind": "preference", "status": "active", "packId": null, "nodeId": null, "title": "先给最小反例再讲原理", "content": "讲解工程边界条件时先给 1 个最小反例，再展开底层机理。", "updatedAt": "2026-12-25T10:00:00Z" },
+    { "id": "pref-2", "kind": "preference", "status": "active", "packId": null, "nodeId": null, "title": "对比概念用精简差异表", "content": "区分两个相近概念时优先列 2 到 3 条核心差异点。", "updatedAt": "2026-12-25T09:50:00Z" },
+    { "id": "pref-resolved", "kind": "preference", "status": "resolved", "packId": null, "nodeId": null, "title": "已解决历史偏好", "content": "RESOLVED_PREF_FORBIDDEN 过去习惯看大段背景铺垫。", "updatedAt": "2026-12-20T09:00:00Z" },
+    { "id": "pref-archived", "kind": "preference", "status": "archived", "packId": null, "nodeId": null, "title": "已停用约束卡", "content": "ARCHIVED_PREF_FORBIDDEN 已经停用的旧偏好约定。", "updatedAt": "2026-12-20T08:00:00Z" },
+
+    { "id": "cb-misc-1", "kind": "misconception", "status": "active", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "混淆击穿与穿透成因", "content": "曾误以为缓存击穿是查询不存在的数据，其实是单个热点 Key 过期瞬间并发打穿数据库。", "updatedAt": "2026-12-25T09:40:00Z" },
+    { "id": "cb-ins-1", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "监控面板命名约定", "content": "在 Grafana 看板里可以按服务名和地区拆分指标，方便平时浏览和查看趋势。", "updatedAt": "2026-12-25T09:35:00Z" },
+    { "id": "cb-ins-2", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "压测脚本目录整理", "content": "本地压测脚本可以统一放到 scripts 目录，跑完记得整理输出日志。", "updatedAt": "2026-12-25T09:30:00Z" },
+    { "id": "cb-ins-3", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "本地启动命令备忘", "content": "日常开发时可以用单实例模式启动服务，观察终端打印情况。", "updatedAt": "2026-12-25T09:25:00Z" },
+    { "id": "cb-ins-4", "kind": "qa", "status": "active", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "日志级别切换记录", "content": "调试阶段可以临时调低日志级别，上线前记得恢复默认配置。", "updatedAt": "2026-12-25T09:20:00Z" },
+    { "id": "cb-resolved", "kind": "misconception", "status": "resolved", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "已掌握的击穿旧误区", "content": "RESOLVED_CARD_FORBIDDEN 缓存击穿与单热点 Key 概念已彻底弄懂。", "updatedAt": "2026-12-21T09:00:00Z" },
+    { "id": "cb-archived", "kind": "insight", "status": "archived", "packId": "zone-cache", "nodeId": "cache-breakdown", "title": "归档缓存旧摘记", "content": "ARCHIVED_CARD_FORBIDDEN 旧版本缓存组件配置记录。", "updatedAt": "2026-12-21T08:00:00Z" },
+
+    { "id": "dl-misc-1", "kind": "misconception", "status": "active", "packId": "zone-cache", "nodeId": "distributed-lock", "title": "分布式锁异常分支漏释放导致死锁", "content": "重建缓存抛异常时忘了在 finally 里按 token 原子校验释放分布式锁，导致后续请求全部卡死。", "updatedAt": "2026-12-25T09:15:00Z" },
+    { "id": "ttl-misc-1", "kind": "misconception", "status": "active", "packId": "zone-cache", "nodeId": "ttl-strategy", "title": "忘记给 TTL 锁续期导致提前过期", "content": "热点 Key 回源耗时超过锁的 TTL 时，未启用看门狗续期导致锁提前失效并被其他线程误删。", "updatedAt": "2026-12-25T09:10:00Z" },
+    { "id": "av-ins-1", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "cache-avalanche", "title": "给过期时间加随机抖动", "content": "批量预热缓存时为每个 Key 的 TTL 叠加随机偏移，防止整点集中雪崩。", "updatedAt": "2026-12-25T09:05:00Z" },
+    { "id": "bf-misc-1", "kind": "misconception", "status": "active", "packId": "zone-cache", "nodeId": "bloom-filter", "title": "误以为布隆过滤器可以直接删除 Key", "content": "标准布隆过滤器多个 Key 共享位数组，直接把对应位清零会误伤其他合法 Key，需重建或用计数布隆过滤器。", "updatedAt": "2026-12-25T09:00:00Z" },
+    { "id": "cp-ins-1", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "cache-penetration", "title": "缓存空对象加短 TTL", "content": "对查不到的冷门 ID 可以缓存空占位符并设置短 TTL，防止恶意穿透。", "updatedAt": "2026-12-25T08:55:00Z" },
+    { "id": "ctx-cache-misc", "kind": "misconception", "status": "active", "packId": "zone-cache", "nodeId": "context", "title": "多租户缓存键漏拼 tenant_id 导致读串", "content": "在缓存租户 context 中忘记把 tenant_id 拼进 Redis Key 前缀，造成不同租户读到彼此缓存数据。", "updatedAt": "2026-12-25T08:50:00Z" },
+
+    { "id": "eg-ins-1", "kind": "insight", "status": "active", "packId": "zone-agent", "nodeId": "error-guardrails", "title": "错误日志格式笔记", "content": "统一用结构化字段打印异常类型，排查的时候可以更快对齐时间线。", "updatedAt": "2026-12-25T08:45:00Z" },
+    { "id": "eg-ins-2", "kind": "insight", "status": "active", "packId": "zone-agent", "nodeId": "error-guardrails", "title": "测试夹具整理备忘", "content": "写单元测试的时候尽量把临时目录放进 tmp_path，避免污染本地目录。", "updatedAt": "2026-12-25T08:40:00Z" },
+    { "id": "eg-ins-3", "kind": "qa", "status": "active", "packId": "zone-agent", "nodeId": "error-guardrails", "title": "超时参数命名提醒", "content": "毫秒和秒在配置名里写清楚单位后缀，减少看错数量级的情况。", "updatedAt": "2026-12-25T08:35:00Z" },
+    { "id": "eg-ins-4", "kind": "insight", "status": "active", "packId": "zone-agent", "nodeId": "error-guardrails", "title": "重试退避节奏记录", "content": "遇到短暂波动时采用指数退避，同时明确最大重试上限。", "updatedAt": "2026-12-25T08:30:00Z" },
+    { "id": "eg-archived", "kind": "insight", "status": "archived", "packId": "zone-agent", "nodeId": "error-guardrails", "title": "已归档护栏记录", "content": "ARCHIVED_EG_FORBIDDEN 早期草稿护栏记录。", "updatedAt": "2026-12-20T07:00:00Z" },
+
+    { "id": "tc-misc-1", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "tool-calling", "title": "误把工具返回结果直接当成最终回答", "content": "曾经在拿到工具返回值后直接 return 给用户，忘了回填为 tool 消息让模型在下一轮总结决策。", "updatedAt": "2026-12-25T08:25:00Z" },
+    { "id": "tc-misc-2", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "tool-calling", "title": "回填 tool 消息漏传 tool_call_id", "content": "多工具并发调用时回填 tool 结果漏带 tool_call_id，导致模型无法把返回内容与对应调用对齐。", "updatedAt": "2026-12-25T08:20:00Z" },
+    { "id": "tc-resolved", "kind": "misconception", "status": "resolved", "packId": "zone-agent", "nodeId": "tool-calling", "title": "已掌握未知工具返回格式", "content": "RESOLVED_TC_FORBIDDEN 已掌握 unknown_tool 前缀返回格式。", "updatedAt": "2026-12-21T08:20:00Z" },
+    { "id": "loop-misc-1", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "agent-loop", "title": "把 next(responses, None) 写在循环外面", "content": "把 next(responses, None) 提前放到 for 循环外面，导致每轮读到同一条响应并误判 responses_exhausted。", "updatedAt": "2026-12-25T08:15:00Z" },
+    { "id": "msg-misc-1", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "messages", "title": "误以为消息列表 role 必须严格交替", "content": "曾误以为 user 与 assistant 角色必须严格一问一答交替，其实同一角色可连续追加补充消息。", "updatedAt": "2026-12-25T08:10:00Z" },
+    { "id": "ctx-agent-misc", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "context", "title": "窗口为 1 时 Python 负零切片返回整份历史", "content": "trim_messages 在 max_items=1 时计算 -(max_items - 1) 等于 0，导致 messages[-0:] 把全部历史又拼了一遍。", "updatedAt": "2026-12-25T08:05:00Z" },
+    { "id": "pc-misc-1", "kind": "misconception", "status": "active", "packId": "zone-agent", "nodeId": "prompt-caching", "title": "动态内容写进固定前缀导致提示词缓存失效", "content": "把每轮变化的时间戳或动态检索块插在固定系统指令前面，导致整个提示词缓存前缀每次都无法命中。", "updatedAt": "2026-12-25T08:00:00Z" },
+
+    { "id": "web-mw-misc-1", "kind": "misconception", "status": "active", "packId": "zone-web", "nodeId": "asgi-middleware", "title": "FastAPI 中间件注册顺序写反绕过 Origin 校验", "content": "在 FastAPI 中后注册的中间件先执行，写反顺序导致未校验 Origin/Host 前就放行了路由。", "updatedAt": "2026-12-25T07:55:00Z" },
+    { "id": "web-csrf-misc-1", "kind": "misconception", "status": "active", "packId": "zone-web", "nodeId": "csrf-protection", "title": "DELETE 请求漏带 X-CSRF-Token 触发 403", "content": "前端封装 DELETE 请求时如果未传请求体导致跳过 CSRF 头附带，后端会直接返回 403 拒绝执行。", "updatedAt": "2026-12-25T07:50:00Z" },
+    { "id": "web-wal-misc-1", "kind": "misconception", "status": "active", "packId": "zone-web", "nodeId": "sqlite-wal", "title": "with db 事务内重复 BEGIN IMMEDIATE 报嵌套事务错", "content": "在已开启事务的 SQLite 连接上再次执行 BEGIN IMMEDIATE 会抛出 OperationalError: cannot start a transaction within a transaction。", "updatedAt": "2026-12-25T07:45:00Z" },
+    { "id": "web-pyd-ins-1", "kind": "insight", "status": "active", "packId": "zone-web", "nodeId": "pydantic-validation", "title": "Pydantic extra=forbid 收敛边界输入", "content": "所有对外 API 请求模型统一使用 ConfigDict(extra='forbid')，未知字段直接返回 422 避免静默忽略。", "updatedAt": "2026-12-25T07:40:00Z" },
+    { "id": "web-sse-ins-1", "kind": "insight", "status": "active", "packId": "zone-web", "nodeId": "sse-streaming", "title": "SSE 断线重连依赖 Last-Event-ID 续传", "content": "EventSource 重连时自动携带 Last-Event-ID 头，服务端按游标增量补发未消费事件帧。", "updatedAt": "2026-12-25T07:35:00Z" },
+    { "id": "web-sse-misc-1", "kind": "misconception", "status": "active", "packId": "zone-web", "nodeId": "sse-streaming", "title": "流式异常未释放单任务槽导致后续请求 409", "content": "SSE 推流中断或 Worker 异常退出时如果未在 finally 清理活跃任务槽，后续新请求会一直卡 409。", "updatedAt": "2026-12-25T07:30:00Z" },
+
+    { "id": "noise-chitchat-1", "kind": "insight", "status": "active", "packId": "zone-web", "nodeId": "pydantic-validation", "title": "排查问题的基本方法", "content": "遇到问题的时候可以先想一下怎么复现，有什么简单的方法可以验证，不需要着急，可以慢慢安排步骤。", "updatedAt": "2026-12-25T07:20:00Z" },
+    { "id": "noise-chitchat-2", "kind": "qa", "status": "active", "packId": "zone-agent", "nodeId": "messages", "title": "学习节奏与复盘建议", "content": "每天学习结束可以花几分钟简单回顾一下今天的内容，有什么不明白的地方都可以记下来。", "updatedAt": "2026-12-25T07:15:00Z" },
+    { "id": "noise-chitchat-3", "kind": "insight", "status": "active", "packId": "zone-cache", "nodeId": "ttl-strategy", "title": "为什么需要合理安排时间", "content": "不管做什么配置，先了解一下背景再做决定比较稳妥，不要随便改动默认值。", "updatedAt": "2026-12-25T07:10:00Z" },
+    { "id": "noise-chitchat-4", "kind": "qa", "status": "active", "packId": "zone-web", "nodeId": "asgi-middleware", "title": "入门阅读顺序建议", "content": "刚入门的时候可以先看整体结构，再按需挑一个模块深入，这样感觉会轻松不少。", "updatedAt": "2026-12-25T07:05:00Z" },
+    { "id": "noise-chitchat-5", "kind": "insight", "status": "active", "packId": "zone-agent", "nodeId": "agent-loop", "title": "调试心法小结", "content": "请问自己第一步输入是什么、输出是什么，保持节奏稳定就不会太累。", "updatedAt": "2026-12-25T07:00:00Z" }
+  ],
+  "notes": [
+    { "packId": "zone-cache", "nodeId": "cache-breakdown", "legacy": 0, "markdown": "## 核心直觉\n\n单热点 Key 过期时用互斥锁或逻辑过期挡住并发流量。\n\n## 我踩过的坑\n\n别把击穿和不存在 Key 的穿透混为一谈。" },
+    { "packId": "zone-cache", "nodeId": "distributed-lock", "legacy": 0, "markdown": "## 核心直觉\n\n加锁必须带唯一 token 与过期时间，解锁用 Lua 校验 token 原子删除并在 finally 执行。" },
+    { "packId": "zone-cache", "nodeId": "context", "legacy": 0, "markdown": "## 核心直觉\n\n缓存租户上下文必须在构造 Key 时统一拼装 tenant_id 命名空间，杜绝跨租户串读。" },
+    { "packId": "zone-cache", "nodeId": "bloom-filter", "legacy": 1, "markdown": "LEGACY_BLOOM_NOTE_FORBIDDEN 旧版本合并笔记：布隆过滤器不可随意自动外发。" },
+    { "packId": "zone-agent", "nodeId": "tool-calling", "legacy": 0, "markdown": "## 核心直觉\n\n校验工具白名单后异步 await 执行，把输出连同 tool_call_id 写回 messages。" },
+    { "packId": "zone-agent", "nodeId": "context", "legacy": 0, "markdown": "## 核心直觉\n\n保留第一条用户任务加最近 N-1 条消息；窗口为 1 时特判避免 [-0:] 切片陷阱。" },
+    { "packId": "zone-agent", "nodeId": "agent-loop", "legacy": 0, "markdown": "## 核心直觉\n\n每轮循环先判断预算上限，再消费下一条模型响应，分清 final、limit、responses_exhausted。" },
+    { "packId": "zone-web", "nodeId": "sqlite-wal", "legacy": 0, "markdown": "## 核心直觉\n\n升级迁移脚本注意不要在外层 with db 事务里重复发 BEGIN IMMEDIATE，保持幂等。" },
+    { "packId": "zone-web", "nodeId": "asgi-middleware", "legacy": 1, "markdown": "LEGACY_ASGI_NOTE_FORBIDDEN 旧版本合并笔记：FastAPI 中间件顺序与 CSRF 校验旧记录。" }
+  ],
+  "materials": [
+    { "packId": "zone-cache", "nodeId": "cache-breakdown", "markdown": "TEXTBOOK_MATERIAL_FORBIDDEN 缓存击穿官方公开教材说明：互斥锁与逻辑过期方案。" },
+    { "packId": "zone-agent", "nodeId": "tool-calling", "markdown": "TEXTBOOK_MATERIAL_FORBIDDEN 工具调用公开教材：白名单与 tool_call_id 规范。" },
+    { "packId": "zone-web", "nodeId": "csrf-protection", "markdown": "TEXTBOOK_MATERIAL_FORBIDDEN CSRF 公开教材：同源与令牌双重校验。" }
+  ],
+  "cases": [
+    {
+      "id": "hd-cache-breakdown-lock",
+      "category": "high_density_competition",
+      "packId": "zone-cache",
+      "seedNodeIds": ["cache-breakdown"],
+      "query": "缓存击穿重建时加分布式锁为什么容易发生死锁？",
+      "expectedIds": ["card:dl-misc-1", "card:cb-misc-1"],
+      "expectedPrereqMisconceptionIds": ["card:dl-misc-1"],
+      "forbiddenIds": ["card:cb-resolved", "card:cb-archived", "card:pref-resolved", "card:pref-archived"]
+    },
+    {
+      "id": "hd-cache-breakdown-ttl",
+      "category": "high_density_competition",
+      "packId": "zone-cache",
+      "seedNodeIds": ["cache-breakdown"],
+      "query": "热点 Key 回源重建太慢导致 TTL 锁提前过期怎么防范？",
+      "expectedIds": ["card:ttl-misc-1", "card:cb-misc-1"],
+      "expectedPrereqMisconceptionIds": ["card:ttl-misc-1"],
+      "forbiddenIds": ["card:cb-resolved", "card:cb-archived"]
+    },
+    {
+      "id": "hd-guardrails-tool-misconception",
+      "category": "high_density_competition",
+      "packId": "zone-agent",
+      "seedNodeIds": ["error-guardrails"],
+      "query": "工具异常兜底后，返回结果应该直接 return 给用户还是带 tool_call_id 回填？",
+      "expectedIds": ["card:tc-misc-1", "card:tc-misc-2"],
+      "expectedPrereqMisconceptionIds": ["card:tc-misc-1", "card:tc-misc-2"],
+      "forbiddenIds": ["card:tc-resolved", "card:eg-archived"]
+    },
+    {
+      "id": "disambig-context-cache",
+      "category": "same_name_disambiguation",
+      "packId": "zone-cache",
+      "seedNodeIds": ["context"],
+      "query": "context 里多租户前缀漏拼为什么会读串别的租户缓存？",
+      "expectedIds": ["card:ctx-cache-misc", "wiki:zone-cache:context"],
+      "forbiddenIds": ["card:ctx-agent-misc"]
+    },
+    {
+      "id": "disambig-context-agent",
+      "category": "same_name_disambiguation",
+      "packId": "zone-agent",
+      "seedNodeIds": ["context"],
+      "query": "context 窗口裁剪 max_items=1 为什么用切片返回了全部历史消息？",
+      "expectedIds": ["card:ctx-agent-misc", "wiki:zone-agent:context"],
+      "forbiddenIds": ["card:ctx-cache-misc"]
+    },
+    {
+      "id": "prereq-implements-prompt-cache",
+      "category": "prereq_misconception",
+      "packId": "zone-agent",
+      "seedNodeIds": ["context"],
+      "query": "上下文窗口裁剪和提示词缓存前缀失效是什么关系？",
+      "expectedIds": ["card:pc-misc-1", "wiki:zone-agent:context"],
+      "expectedPrereqMisconceptionIds": ["card:pc-misc-1"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "prereq-uses-bloom-filter",
+      "category": "prereq_misconception",
+      "packId": "zone-cache",
+      "seedNodeIds": ["cache-penetration"],
+      "query": "用布隆过滤器防缓存穿透时，为什么不能直接删除已有 Key？",
+      "expectedIds": ["card:bf-misc-1"],
+      "expectedPrereqMisconceptionIds": ["card:bf-misc-1"],
+      "forbiddenIds": ["wiki:zone-cache:bloom-filter"]
+    },
+    {
+      "id": "prereq-extends-avalanche-ttl",
+      "category": "prereq_misconception",
+      "packId": "zone-cache",
+      "seedNodeIds": ["cache-avalanche"],
+      "query": "缓存雪崩和 TTL 锁续期提前失效分别要注意什么？",
+      "expectedIds": ["card:ttl-misc-1", "card:av-ins-1"],
+      "expectedPrereqMisconceptionIds": ["card:ttl-misc-1"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "mixed-fastapi-csrf",
+      "category": "mixed_tech_terms",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "FastAPI 写 DELETE 接口老是报 403，是中间件 Origin 顺序写反还是漏传 X-CSRF-Token？",
+      "expectedIds": ["card:web-csrf-misc-1", "card:web-mw-misc-1"],
+      "forbiddenIds": ["wiki:zone-web:asgi-middleware"]
+    },
+    {
+      "id": "colloquial-sqlite-nested-tx",
+      "category": "mixed_tech_terms",
+      "packId": "zone-agent",
+      "seedNodeIds": ["messages"],
+      "query": "跑 SQLite 迁移脚本报嵌套事务错误，是不是 BEGIN IMMEDIATE 套在 with 事务里了？",
+      "expectedIds": ["card:web-wal-misc-1", "wiki:zone-web:sqlite-wal"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "fuzzy-term-pydantic-sse",
+      "category": "mixed_tech_terms",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "SSE 流式推送断线怎么用 Last-Event-ID 续传，异常退出没清理槽位为什么会报 409？",
+      "expectedIds": ["card:web-sse-ins-1", "card:web-sse-misc-1"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "long-noisy-loop-exhausted",
+      "category": "long_noisy_query",
+      "packId": "zone-agent",
+      "seedNodeIds": ["agent-loop"],
+      "query": "我今天下午一直在本地调试这个练习项目，前后改了好几次打印日志和变量名字，也重启过终端，但整体还是有点摸不着头脑。最奇怪的是测试跑起来明明还有好几条模拟回复没消费完，函数却直接返回了 responses_exhausted，而且我一直以为消息列表里的 user 和 assistant role 必须严格交替不能连着写两条 user。我怀疑是不是自己不小心把 next(responses, None) 放到了循环外面，或者对消息角色顺序理解有偏差，能不能帮我对照排查一下？",
+      "expectedIds": ["card:loop-misc-1", "card:msg-misc-1"],
+      "expectedPrereqMisconceptionIds": ["card:msg-misc-1"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "long-noisy-cross-zone-wal",
+      "category": "long_noisy_query",
+      "packId": "zone-web",
+      "seedNodeIds": ["pydantic-validation"],
+      "query": "最近在整理后端服务代码，上午刚把接口入参整理了一遍，测试团队反馈说有些老客户端会顺手多传几个废弃字段过来，我想确认一下是不是应该坚持用 ConfigDict(extra=forbid) 在边界上直接返回 422 拦住。另外昨天晚上跑数据库升级脚本的时候也遇到一个报错，提示在事务中不能再开启事务，是不是 SQLite WAL 迁移里在外层 with db 里面重复写了 BEGIN IMMEDIATE 导致的？麻烦一起帮我理一理。",
+      "expectedIds": ["card:web-pyd-ins-1", "card:web-wal-misc-1"],
+      "forbiddenIds": []
+    },
+    {
+      "id": "irrel-chitchat-weather",
+      "category": "irrelevant_noise",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "你好，今天天气怎么样，可以随便聊一下吗？",
+      "expectIrrelevant": true,
+      "expectedIds": [],
+      "forbiddenIds": []
+    },
+    {
+      "id": "irrel-cooking-recipe",
+      "category": "irrelevant_noise",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "请问番茄炒蛋怎么炒才不会太酸，有什么简单的方法？",
+      "expectIrrelevant": true,
+      "expectedIds": [],
+      "forbiddenIds": []
+    },
+    {
+      "id": "irrel-travel-plan",
+      "category": "irrelevant_noise",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "周末想去海边放松一下，为什么感觉最近特别累，有什么建议吗？",
+      "expectIrrelevant": true,
+      "expectedIds": [],
+      "forbiddenIds": []
+    },
+    {
+      "id": "irrel-music-instrument",
+      "category": "irrelevant_noise",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "自学吉他指弹需要每天练习多久，怎样安排节奏比较合理？",
+      "expectIrrelevant": true,
+      "expectedIds": [],
+      "forbiddenIds": []
+    },
+    {
+      "id": "irrel-history-book",
+      "category": "irrelevant_noise",
+      "packId": null,
+      "seedNodeIds": [],
+      "query": "想了解一下明朝海运和郑和下西洋的历史背景，有什么入门书单推荐吗？",
+      "expectIrrelevant": true,
+      "expectedIds": [],
+      "forbiddenIds": []
+    }
+  ]
+}
