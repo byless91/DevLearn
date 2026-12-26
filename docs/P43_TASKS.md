@@ -71,7 +71,7 @@
 | **B2 必要整理与旧题排版修复** | 1）按用户确认在 [backend/app/course.py](../backend/app/course.py) 与 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py) 同步实现旧 `python_code` 题多行纯代码 `answer` 自动套 Python 代码块围栏（保留超长截断保护与非 `python_code` 不包裹语义），在 [test_page_exercises.py](../test/test_page_exercises.py) 新增 6 场景单测并用 `v2.0.0-rc1` 候选便携包恢复旧 v14 备份截得 Edge 效果图 `test-results/p43c/b2-fenced-legacy-answer.png` 核实排版清晰；<br>2）收紧 [structure_baseline.json](../tooling/structure_baseline.json) 7 个热点阈值（零放宽、零新豁免），`scripts/check_structure.py --check-ratchet 98e812d` 通过（67 文件、26 热点全部达标）；修复 [test_structure_guard.py](../test/test_structure_guard.py) 提交前棘轮断言；<br>3）按 D-08 保留既有 Vite 大分块与 Starlette 弃用提示，无无证据重构。 | **通过** |
 | **B3 全量离线后端、Node 与评测门禁** | 依次独立执行：`ruff`（含 `mcp`）、`pnpm run lint`、`check_structure.py --check-ratchet 98e812d`、`pnpm build`、`export_api.py` + `openapi-typescript --check`、`node test/eval/run_eval.mjs --json-out test-results/eval-offline.json`、`test/eval/run_rag_eval.py --check-gates --json-out test-results/rag-eval-offline.json`、Node 全部 10 组单测、`pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs`。 | **全部通过**：离线教学 **20/20**、RAG 门禁 **6/6**、Node **81/81**、Python **198 passed, 2 skipped（显式在线测试）, 0 failed**（较 197 基线 +1） |
 | **B3 隔离构建串行 Edge 桌面回归** | 将 `frontend/dist` 复制至独立隔离目录 `test-results/p43b-web`，严格串行跑完 10 组桌面端 Edge 套件：`pairing_browser.mjs`、`course_browser.mjs`、`author_browser.mjs` 的 `--p40`、`--p41`、`--p42-b`、`--p42-c`、`--p34-a`、`--p34-b`、`--workbench-visual`、`--p23`。复验中捕获 `--workbench-visual` 4 处 P40/P41 演进未同步旧断言（如「结合我的知识库」复选框、轻量题卡文案与导出弹窗），已做精准对齐并复跑全通；覆盖配对、学习、编课、图谱、知识库、自检、读码、恢复、费用、1280/1440 px、原生 125% 与键盘焦点。 | **10/10 通过** |
-| **B4 环境隔离边界** | 严格保留本机 `127.0.0.1:8765` 与日常用户目录，按约定跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；便携包以随机回环端口与独立 `DEVLEARN_DATA_DIR` 完成完整服务/跨包/MCP 验收，**真实 `8765` 启动器双击、重复启动提示与退出重启记为未测项**（待独立 Windows 环境或用户本地退出日常实例后体验）。 | **按边界执行（启动器单列未测）** |
+| **B4 环境隔离边界** | 严格保留本机 `127.0.0.1:8765` 与日常用户目录，按约定跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；便携包以随机回环端口与独立 `DEVLEARN_DATA_DIR` 完成完整服务/跨包/MCP 验收，**首轮未覆盖真实启动器**。用户退出日常实例后已补验，见 §6.4。 | 首轮未测，后续已按 §6.4 补验通过 |
 
 ### 6.2 P43-C 候选双包构建与独立验收（C1–C4）
 
@@ -92,10 +92,22 @@
 
 - **非阻断提示**：前端 Vite 构建仍有既有 >500 kB chunk 提示、`pytest` 仍有 `StarletteDeprecationWarning`（按 §1 不扩范围）。
 - **未测范围**：
-  1. 本机保留 `127.0.0.1:8765` 与日常数据，跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`DevLearn.cmd` 双击真实启动入口、重复启动提示与退出重启未在本机 8765 端口实测）。
+  1. 常规回归按约定跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`。另用实际候选 ZIP 完成 B4，范围见 §6.4。
   2. 本机未登录 GitHub CLI，本次 `v2.0.0-rc1` 候选双包在本地以与 `release.yml` 完全同口径的脚本在 `3bd2ac9`（已通过远程 CI `51931591595`）上构建并验完，未远程手动触发 `workflow_dispatch`；后续进入 D 推送 `v2.0.0` 标签时，GitHub Actions `release.yml` 将在干净 `windows-latest` runner 自动重跑全部门禁、打包双包与跨包/MCP 冒烟，并在发布后按 D 要求重新下载正式资产二次校验与复跑关键路径。
   3. 未执行移动端专项、真实外网模型调用或打任何发布标签。
 - **验收建议**：P43-B（B1–B4）与 P43-C（C1–C4）全部已授权验收条件均已独立验证通过且无阻断缺陷，**建议签核 P43-B 与 P43-C**；签核后如决定正式发行，请单独明确授权执行 **P43-D（基于已验提交创建并推送 `v2.0.0` 标签、跟进 GitHub Actions 发布流水线、重新下载正式双包与 `.sha256` 做二次独立校验和关键路径复跑）**。
+
+### 6.4 P43-B4 真实启动器补验（2026-12-26）
+
+用户要求补齐 B4 并自行关闭日常实例。确认 8765 空闲后，在同一台 Windows 机器用新解压目录、独立 `DEVLEARN_DATA_DIR` 和两份全新的 Edge 配置完成专项复验。未使用日常学习库。验证时仓库为 `1034130`，相对交付提交 `3bd2ac9` 只有文档差异。重新核对 §6.2 便携 ZIP 的 SHA-256，并比对包内 `DevLearn.cmd`、`backend/serve.py`、`backend/app/main.py` 与交付源码，均一致。
+
+| 检查 | 实际操作与结果 |
+|---|---|
+| 真实入口与自动配对 | 两轮均以 Windows Shell 的 Open 动作打开原包 `DevLearn.cmd`。确认监听 `127.0.0.1:8765` 的进程为该批处理启动的包内 Python。启动器经进程级 `BROWSER` 自动打开独立无头 Edge，均进入「消息与单次调用」，配对片段已从地址栏移除，HttpOnly 会话生效，健康检查返回 200 和 ready。 |
+| 重复启动 | 首个服务仍在运行时再次执行相同批处理，第二个进程以 1 退出并提示「无法绑定 127.0.0.1:8765，请检查是否已经启动」，未生成新配对码。原监听进程保持不变，原页面仍能保存进度。 |
+| 退出、重启与持久化 | 第一轮在页面点击「标记完成」，进度请求返回 200。向测试控制台发送 Ctrl+C，两轮服务均自行退出，随后仅清理等待输入的测试命令窗口，确认端口释放。第二轮以全新浏览器配置自动配对，显示 1/5 和「取消完成」。关停后只读核对独立 v15 库，完整性检查为 ok，只有一条完成记录 `messages`。 |
+
+截图仅存本机 `test-results/p43b4/rc1/exam01/round1.png`、`round2.png`。这是 Windows 打开动作和真实浏览器的自动化验证，未人工鼠标双击或检查用户个人默认浏览器配置。B4 已通过，建议签核 B–C。D 仍须用户明确授权，未创建标签或发布。
 
 ## 5. P43-A 独立演练与验收记录（2026-12-26）
 
