@@ -107,6 +107,6 @@
 | P40 工程护栏、编题体系彻底减负与引擎基础解耦 | 用户已签核 | [P40 验收与签核记录](docs/P40_TASKS.md) |
 | P41 个人知识库闭环（记忆卡片 + LLM Wiki + 图谱/FTS5 混合 RAG + 压缩记忆卡） | 用户已签核 | [P41 验收与签核记录](docs/P41_TASKS.md) |
 | P42 Agent 教学质量、运行可靠性与知识协作闭环 | 用户已签核 | [P42 验收与签核记录](docs/P42_TASKS.md) |
-| P43 终期收尾与 v2.0.0 正式发布 | A–C 用户已签核，D 已复验待用户签核 | [P43 任务书](docs/P43_TASKS.md) |
+| P43 终期收尾与 v2.0.0 正式发布 | 用户已签核 | [P43 任务书](docs/P43_TASKS.md) |
 
-**当前活跃阶段为 P43-D（已复验待用户签核）。** 最新正式版 [v2.0.0](https://github.com/byless91/DevLearn/releases/tag/v2.0.0) 提供 Windows 便携包及独立创课 Skill。发布后以真实学习与创课反馈驱动维护。详见[发布验收](docs/P43_TASKS.md)、[路线图](docs/ROADMAP_P40_P43.md)和[阶段索引](docs/PHASE_INDEX.md)。
+**当前处于稳定维护期。** P43 全部签核，集中开发阶段已结束。最新正式版 [v2.0.0](https://github.com/byless91/DevLearn/releases/tag/v2.0.0) 提供 Windows 便携包及独立创课 Skill。按真实学习与创课反馈修复缺陷、处理兼容性问题和小幅优化体验。详见[发布验收](docs/P43_TASKS.md)、[路线图](docs/ROADMAP_P40_P43.md)和[阶段索引](docs/PHASE_INDEX.md)。
