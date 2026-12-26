@@ -1,6 +1,6 @@
 # DevLearn 架构现状
 
-> 本文档已更新至 **P41**（SQLite `v15`，`guided-hints 1.1.0`，个人知识库闭环：记忆卡片 `memory_cards` + 零 Trigger 中文 bigram FTS5 `knowledge_fts` + 图谱 1-hop/FTS5 4 路混合 RAG + 个人 Wiki Diff 整理 + 压缩工作记忆卡与手动「整理一下」）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
+> 本文档已更新至 **P42**（SQLite `v15`，`guided-hints 1.1.0`，个人知识库闭环：记忆卡片 `memory_cards` + 零 Trigger 中文 bigram FTS5 `knowledge_fts` + 图谱一跳与 FTS5 候选统一排序 + 个人 Wiki Diff 整理 + 压缩工作记忆卡与手动「整理一下」）。设计取舍与有效约束见 [有效决策](DECISIONS.md)，多 Agent 协作流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 运行时进程拓扑
 
@@ -31,12 +31,16 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 ---
 
+### 可选的本地只读 MCP 进程
+
+外部客户端按需通过 stdio 启动 [devlearn_mcp.py](../mcp/devlearn_mcp.py)，独立于 HTTP 服务和 Worker。它与导师共用纯标准库 [knowledge_search.py](../backend/app/knowledge_search.py) 的分词、FTS5 候选和图谱遍历逻辑。每次工具调用以只读事务查询 v15 学习库，无数据库时读取内置内容。四项工具和授权边界见 [MCP 使用说明](../mcp/README.md)。课程 ZIP 仍由创课 Skill 另行生成，经原有专区包预览与确认接口导入。
+
 ## 2. 后端 API 路由分区（与源码同步）
 
 | 模块 | 路由前缀 / 实际端点 | 职责 |
 |---|---|---|
 | [main.py](../backend/app/main.py) | `POST /api/pair`、`GET /api/health`、`GET /api/knowledge/graph`、`GET/POST /api/knowledge/tags`、`GET /api/history`、`POST /api/sessions/reset`、`POST /api/sessions/clear`、`POST /api/sessions/compact`、`POST /api/maintenance/backup`、`GET /api/projects/{project}`、`POST /api/exercises/run`、`POST /api/workspaces/{workspace}/tests/preview`、`GET /api/workspaces/{workspace}/tests/{step}`、`POST /api/progress` | 配对鉴权与健康检查、图谱与标签（含关联章节完成态）、多场景会话历史/重置/清空/手动压缩整理、独立个人 `.db` 备份导出、课程加载、内置 `Mini Agent` 页面检查（更新 `page_passes`）、磁盘测试预览与进度更新 |
-| [memory.py](../backend/app/memory.py) · [retrieval.py](../backend/app/retrieval.py) | `/api/memory`：`GET/POST /cards`、`PUT/DELETE /cards/{card_id}`、`GET /overview`、`POST /wiki/{pack_id}/{node_id}/synthesize`、`GET /wiki/{pack_id}/{node_id}/tasks/{run_id}` | SQLite `v14→v15` 迁移、纯标准库中文 bigram 分词与零 Trigger FTS5 同步/自愈、全仓删区/删节点/删课无损解绑钩子、记忆卡片 CRUD 与总览、图谱 1-hop + FTS5 4 路混合 RAG（≤1,800 字，自动跳过 `legacy=1` 与 `archived`/`resolved`）及 4 段个人 Wiki 合成预览任务 |
+| [memory.py](../backend/app/memory.py) · [retrieval.py](../backend/app/retrieval.py) | `/api/memory`：`GET/POST /cards`、`PUT/DELETE /cards/{card_id}`、`GET /overview`、`POST /wiki/{pack_id}/{node_id}/synthesize`、`GET /wiki/{pack_id}/{node_id}/tasks/{run_id}` | SQLite `v14→v15` 迁移、纯标准库中文 bigram 分词与零 Trigger FTS5 同步/自愈、全仓删区/删节点/删课无损解绑钩子、记忆卡片 CRUD 与总览、图谱一跳与 FTS5 混合检索（≤1,800 字，自动跳过 `legacy=1` 与 `archived`/`resolved`）及 4 段个人 Wiki 合成预览任务 |
 | [runs.py](../backend/app/runs.py) · [context.py](../backend/app/context.py) | `/api/runs`：`POST ""`、`GET /{run_id}`、`POST /{run_id}/cancel`、`POST /{run_id}/approval`、`GET /{run_id}/events` | 单任务槽调度（课程/知识点/图谱/检查/编课/手动压缩共享）、由 `context.py` 承担纯只读动态上下文预算裁剪（含 `personalKnowledgeContext`）/`@` 引用解析/`learnerContext`/受控 `exerciseContext` 组装、`usePersonalKnowledge` 隔离开关与 `knowledgeHits`/`compactionSummary` 透明回传、内置 `Mini Agent` 逐级引导与迁移题校验、通用轻量题卡静态点评 `self_test_review` 与知识点隔离自检 `node_check_*`、普通问答下发 `expressionStyle`、优雅超时取消、幂等提交键与 SSE 分发 |
 | [workspaces.py](../backend/app/workspaces.py) | `/api/workspaces`：`GET ""`、`POST /folder-picker`、`POST /preview`、`POST /confirm`、`GET /{workspace}/file`、`POST /{workspace}/unbind`、`POST /{workspace}/save/preview`、`POST /{workspace}/undo/preview`、`GET /{workspace}/changes/{change_id}`、`GET /{workspace}/recovery`、`POST /{workspace}/commit` | NTFS 目录校验与绑定、Windows 文件夹选择器、文件读写/哈希核对、保存/Assist/撤销预览、统一原子落盘与中断恢复 |
 | [packs.py](../backend/app/packs.py) | `/api/packs`：`GET ""`、`POST /preview`、`POST /confirm`、`POST /cancel`、`POST /{pack_id}/remove` | 已安装包列表、本机目录导入预览/确认/取消与已安装只读包移除 |
@@ -44,7 +48,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | [zone_bundles.py](../backend/app/zone_bundles.py) | `/api/zones/{zone_id}/bundle`（`GET /summary`、`POST /export` 下载）与 `/api/zones/bundles`（`POST /preview/zip`、`POST /preview/github`、`POST /confirm`、`POST /cancel`） | 开放学习专区包（`.zip` / 公开 GitHub URL）打包导出、防 Zip-Bomb 与结构校验、冲突策略（升级/副本）与单事务导入 |
 | [knowledge_notes.py](../backend/app/knowledge_notes.py) | `/api/knowledge/nodes/{pack_id}/{node_id}`：`GET/PUT/DELETE ""`、`POST /append`、`POST /mastery`、`GET /digest`、`POST /digest/preview`、`POST /digest/cancel`、`POST /digest/apply`、`DELETE /digest`、`POST /ai/draft-material`、`GET /ai/tasks/{run_id}` | 可分享教材（`knowledge_materials`）与私人笔记（`knowledge_notes`）分区读写、导师摘记追加、已学标记切换、节点级两阶段项目读码保护与基于关联章节/材料的 AI 微课起草 |
 | [project_sources.py](../backend/app/project_sources.py) | `/api/projects/{project}/digest`：`GET ""`、`POST /preview`、`POST /cancel`、`POST /apply`、`DELETE ""` | 课程级外部 GitHub / 本机只读项目核心源码精选（≤12 文件 / 64 KiB、敏感文件过滤）与静态 HTTPS 参考文档直读（SSRF 校验 + `html.parser` 正文提取 ≤32 KiB），统一走两阶段预览确认替换 |
-| [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /legacy`、`POST /test` | 可插拔 OpenAI 兼容服务商偏好（含 `expressionStyle` 三档表达偏好：`plain` / `concise` / `deep`）、防 SSRF 校验、内存/DPAPI 独立凭据管理、旧明文迁移/清除与 `/models` 连通性探测 |
+| [tutor_settings.py](../backend/app/tutor_settings.py) | `/api/settings/tutor`：`GET ""`、`POST ""`、`POST /legacy`、`POST /test`、`POST /ollama-probe` | 可插拔 OpenAI 兼容服务商偏好（含 `expressionStyle` 三档表达偏好：`plain` / `concise` / `deep`）、防 SSRF 校验、内存/DPAPI 独立凭据管理、旧明文迁移/清除、可选模型单价、`/models` 连通性检查与手动本机 Ollama 探测 |
 | [author.py](../backend/app/author.py) | `/api/author/drafts`：`GET/POST ""`、`GET/POST /{draft_id}`、`POST /{draft_id}/copy`、`POST /{draft_id}/delete`、`POST /{draft_id}/publication`、`POST /{draft_id}/publish`、`POST /{draft_id}/tasks`、`GET /{draft_id}/tasks/{run_id}` | 自编排阅读课草稿 CRUD（含 `POST ""` 多章原子初始化与通用轻量 Markdown 题卡）、乐观修订锁、原地再发布与进度迁移、编课自由问答（`chat`，支持默认勾选附带当前正在编辑的实时章节/题卡/选区上下文及 6,000 字裁剪）与章节 AI 补目标/知识点关联（`chapter_assist`） |
 
 ---
@@ -69,7 +73,7 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 | `course_drafts` | `id`, `revision`, `document`, `published_id` | 自编排阅读课草稿、乐观修订锁与发布课程 ID 绑定 |
 | `custom_zones` | `id`, `revision`, `document` | 用户自建学习专区图谱与节点/关系定义 |
 | `project_digests` | `scope PRIMARY KEY`, `source_type`, `source_ref`, `manifest`, `payload` | 课程或知识点关联的外部 GitHub / 本机只读项目或静态参考文档摘要缓存 |
-| `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at`, `legacy` | 私人笔记、导师摘记、个人链接及旧库混合内容（默认不导出、不注入直接提问） |
+| `knowledge_notes` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at`, `legacy` | 私人笔记、导师摘记、个人链接及旧库混合内容（专区包永不导出，非历史笔记默认可参与普通提问的个人知识检索） |
 | `knowledge_materials` | `PRIMARY KEY (pack_id, node_id)`, `markdown`, `resources`, `updated_at` | 可编辑、复制与确认导入/分享的教材正文及链接（直接提问与 `@` 引用默认来源） |
 | `node_mastery` | `PRIMARY KEY (pack_id, node_id)`, `mastered_at` | 知识点微课手动「已学」状态（独立于标签，导出自动排除，删除专区/节点级联清理） |
 | `tutor_sessions` | `scope PRIMARY KEY`, `epoch`, `updated_at` | 课程 / 知识点 / 图谱连续对话会话代际号，支持独立“新对话”重置 |
@@ -90,10 +94,12 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 ## 4. Agent Harness、教学上下文与安全边界
 
+- **运行恢复与指标**。Pi 会话最多退避重试两次，关闭 Provider 层额外重试。Worker 通过 `retry` 事件通知页面。首次文本输出后断流，保留已生成内容并交给用户重试。前端 [TutorResilience.tsx](../frontend/src/TutorResilience.tsx) 只暂存一条待发消息，等待旧任务终态后再核对上下文与服务商。已有 `runId` 关联 `State.metrics` 和轮转日志，记录上下文准备、检索耗时、候选和实际附带条数、是否裁剪、重试次数与可选估算费用。检索耗时包含在上下文准备中。
 - **单任务槽与协议护栏**（[bridge.py](../backend/app/bridge.py)、[runs.py](../backend/app/runs.py)、[agent/src/index.ts](../agent/src/index.ts)）：
   - 启动仅传递最小系统环境变量白名单、`PI_OFFLINE=1`、`PI_CODING_AGENT_DIR`；密钥仅随单次 JSONL `runtimeKey` 传入。
   - 强校验 `{"v": 1, "type": "ready", "sdk": "1.6.0"}`（15 s 超时）；单帧上限 `262144` 字节；任务总超时 150 s（先发 `cancel` 宽限 5 s 保持 Worker 常驻）；单次回答上限 512 KiB、SSE 缓冲上限 256 条 / 1 MiB。
   - 版本握手从包元数据读取。离线导师与确认反馈无需加载 Pi SDK；导师、编课与评测使用模型时按需加载 SDK。
+- **检索与来源**。最多固定两条生效学习约束。图谱与跨课 FTS5 候选按相关性、误区类型与图谱距离统一去重排序，合计最多六条。后端以 UTF-16 长度核算动态预算，预留标签开销，按条装配，`knowledgeHits` 只记录实际附带的来源。
 - **动态伴读上下文、混合 RAG、学习向压缩与教学策略**（[agent/src/session.ts](../agent/src/session.ts)、[agent/src/session-runtime.ts](../agent/src/session-runtime.ts)、[agent/src/memory-prompts.ts](../agent/src/memory-prompts.ts)、[coaching.json](../content/project-packs/mini-agent/coaching.json)、[SKILL.md](../content/skills/guided-hints/SKILL.md)）：
   - `session-runtime.ts` 统一封装三套受控会话生命周期（`withManagedSession`）、事件观察器（`observeRun`）与防 SSRF Provider Runtime 传输护栏；`memory-prompts.ts` 独立承载 `<personal_knowledge_context>` 安全策略、`personal_wiki` 合成提示与 `compactOnly` 手动压缩；内置 `Mini Agent` 5 步辅导线索与迁移题外置为纯数据文件 `content/project-packs/mini-agent/coaching.json`。
   - 通过 Pi `before_agent_start` 动态投影每轮系统提示（不污染跨轮 `.jsonl` 历史），总预算 ≤ 8000 字符，按优先级 `referenced → learner → code → test → exercise → lesson / node / graph → personal_knowledge(≤1800) → project` 裁剪。
@@ -134,9 +140,10 @@ FastAPI / Uvicorn (backend/serve.py → backend/app/main.py)
 
 | 层级 | 命令 | 覆盖范围 |
 |---|---|---|
-| 静态检查与结构护栏 | `backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py`；`pnpm.cmd run lint`；`backend\.venv\Scripts\python.exe scripts/check_structure.py` | Python `E/F/I` 规范、前端与 Worker ESLint（零 `any` / `@ts-ignore`）、热点文件与新文件结构阈值门禁 |
+| 静态检查与结构护栏 | `backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend scripts test mcp skills/devlearn-creator/scripts/devlearn_pack.py`；`pnpm.cmd run lint`；`backend\.venv\Scripts\python.exe scripts/check_structure.py --check-ratchet HEAD` | Python `E/F/I` 规范、前端与 Worker ESLint（零 `any` / `@ts-ignore`）、热点文件与新文件结构阈值门禁 |
 | 构建与契约 | `pnpm.cmd build`；`backend\.venv\Scripts\python.exe scripts/export_api.py`；`pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check` | Worker `tsc`、前端 `tsc` + Vite 生产构建、OpenAPI 与 TS 类型一致性 |
-| Node 单元与协议 | `node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | Markdown 渲染与拆章、路由、Pi 会话、学习向压缩、工具策略、授权、编课/图谱/微课 AI 会话、代理与评测护栏 |
-| 离线教学质量契约评测 | `node test/eval/run_eval.mjs` | 18 条结构化场景（覆盖 Mini Agent 5 章、本机桩 4096 窗口 6 段压缩、轻量代码题卡静态点评诚实边界、阅读课自测点评、个人知识库防泄题优先级与动态注入不落盘 `.jsonl`）；真实模型评测须经用户授权并传 `--live --confirm-live` + `DEVLEARN_EVAL_LIVE=1` |
+| Node 单元与协议 | `node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/retry.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs` | Markdown 渲染与拆章、路由、Pi 会话、学习向压缩、工具策略、授权、编课/图谱/微课 AI 会话、代理与评测护栏 |
+| 离线教学质量契约评测 | `node test/eval/run_eval.mjs --json-out test-results/eval-offline.json` | 20 条结构化场景（覆盖 Mini Agent 5 章、本机桩 4096 窗口 6 段压缩、轻量代码题卡静态点评诚实边界、阅读课自测点评、个人知识库防泄题优先级与动态注入不落盘 `.jsonl`）；真实模型评测须经用户授权并传 `--live --confirm-live` + `DEVLEARN_EVAL_LIVE=1` |
+| 检索质量门禁 | `backend\.venv\Scripts\python.exe test/eval/run_rag_eval.py --check-gates` | 固定语料测 Recall@6、MRR、前置误区召回、无关误注入、来源一致和隔离红线。实际模型效果仍需单独授权抽检。 |
 | 后端离线 `pytest` | `backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q` | 全部后端 API、SQLite `v15` 迁移与 FTS5、备份恢复、混合 RAG、个人 Wiki 合成与手动压缩、凭据 DPAPI、读码保护、专区包、轻量题卡与旧包平滑降级 |
-| 隔离端口 Edge 回归（**严格串行**） | 依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p41`、`--p40`、`--p38`、`--p37-0`、`--p37-a`、`--p37-b`、`--p37-c`、`--p34-a`、`--p34-b`、`--p33`、`--p33-supplement`、`--p30`、`--p28`、`--p26`、`--p23`、`--p22`、`--visual`、`--workbench-visual`、`--p21-c --desktop`、`--p21-d` 及 `node test/course_browser.mjs frontend/dist` | 桌面端 1280/1440 px、原生 125% 缩放、键盘焦点、视觉与端到端业务闭环 |
+| 隔离端口 Edge 回归（**严格串行**） | 依次执行 `node test/author_browser.mjs frontend/dist` 加 `--p42-b`、`--p42-c`、`--p41`、`--p40`、`--p38`、`--p37-0`、`--p37-a`、`--p37-b`、`--p37-c`、`--p34-a`、`--p34-b`、`--p33`、`--p33-supplement`、`--p30`、`--p28`、`--p26`、`--p23`、`--p22`、`--visual`、`--workbench-visual`、`--p21-c --desktop`、`--p21-d` 及 `node test/course_browser.mjs frontend/dist` | 桌面端 1280/1440 px、原生 125% 缩放、键盘焦点、视觉与端到端业务闭环 |

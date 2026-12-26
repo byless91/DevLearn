@@ -6,7 +6,9 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 
 - **开箱即用，零费用体验**：默认以**离线演示模式**启动，无需注册账号、无需先买 API Key，解压双击即可体验完整学习、练习、图谱与编课闭环。
 - **自带模型，无厂商锁定**：随时在「导师设置」接入自己的 **OpenAI / DeepSeek / Ollama（本机）/ DoCode / 任意 OpenAI 兼容端点**。
-- **数据完全留在本机**：学习进度、私人笔记、自编课程与专区包都存在你自己的电脑上，无中心服务器；私人笔记与可分享教材严格隔离。
+- **本地保存，按需分享**。学习进度、私人笔记和课程保存在本机。使用真实模型时，本轮附带的内容会发给所选服务商。请在发送前检查「本轮附带」。
+
+> 下文描述当前源码版。已发布的 v1.3.0 便携包不含新版个人知识库、排队追问和只读 MCP。首次用源码版打开旧学习库前，请先在旧版备份。升级到 v15 后，若要退回旧版，请用升级前的备份恢复到新目录。
 
 **按你的目的快速直达：**
 [30 秒安装上手](#快速上手3-步开始) · [学习与练习怎么用](#核心体验) · [制作与分享课程（网页 / 外部 Agent Skill）](#制作与分享课程) · [备份与升级](#备份恢复与版本升级) · [安全与隐私](#安全与隐私边界) · [本地开发与测试](#本地开发与离线验证)
@@ -19,7 +21,7 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 |---|---|
 | ![课程学习与导师工作台](docs/assets/workbench-study.png) | ![知识关系图谱与学习证据](docs/assets/knowledge-graph.png) |
 
-| 知识点微课「教材 / 我的笔记」直达视图 | 自编课 AI 辅助编题与双向试跑校验 |
+| 知识点微课「教材 / 我的笔记」直达视图 | v1.3.0 历史界面，源码版已改用轻量题卡 |
 |---|---|
 | ![知识点微课与私人笔记](docs/assets/node-study-notes.png) | ![自编课 AI 编题与双向试跑校验](docs/assets/author-ai-exercise.png) |
 
@@ -72,7 +74,10 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 ### 第 3 步：练习、自检、记笔记
 
 - **动手练习与轻量化自测**：在内置 `Mini Agent` 中直接编辑并运行 5 步 Python 检查，失败时点「问导师排查」获得不直接剧透的分级提示，全部通过后点「换个情境试试」做迁移追问；在阅读课与自编课中，通过轻量 Markdown 题卡作答（支持代码等宽输入与 Tab 缩进），完成后可点「请导师点评」或随时跳过继续学习。
-- **知识点微课与私人笔记分离**：在知识点页顶部切换「教材」与「我的笔记」——「教材」用于沉淀可复用、可分享的讲解，「我的笔记」存放你的私人想法和导师划词摘记，**默认既不发给 AI 提问，也不会随专区包导出**。
+- **个人知识库**。把导师回复或划选片段存为记忆卡片，在「我的知识库」搜索、归档或停用学习约束。知识点的「我的笔记」可用 AI 整理成个人 Wiki。核对差异后再确认写入，整理期间笔记有更新时，需要重新生成预览。
+- **控制每轮附带内容**。普通提问默认开启「结合我的知识库」，可能附带其他课程的相关卡片或个人 Wiki 摘录。展开「本轮附带」可关闭，偏好保存在当前标签页。关闭后停止新检索，已有对话仍保留。知识点自检、图谱关系解释与编课助手不自动读取这些内容。
+- **追问与恢复**。导师回答时，可以「排队下一问」或「打断改问」。请先核对暂停的提问，再决定是否发送。连接中断后已显示的回答会保留。题卡点评最多提交 3,000 字，普通提问最多 1,500 字。
+- **查看耗时和费用**。展开回答下的「调用详情」查看检索与实际附带条数、重试次数和用量。可在「导师设置」填写当前模型每百万 Token 的输入、输出单价，两项都填后才显示估算，缺一项显示「—」。换模型时请核对价格，估算仅供参考。使用本机 Ollama 时，可点击「探测本机 Ollama」，选择模型后保存。
 - **章节进度可逆**：章末可随时「标记完成」或「取消完成」（不会丢失代码、笔记与对话）；图谱中会区分「已接触」（完成过关联章节）与「已学」（你在知识点页手动确认掌握）。
 
 ---
@@ -111,6 +116,10 @@ python -I -S scripts/devlearn_pack.py build ./my-zone ./my-zone-v1.0.0.devlearn-
 
 ---
 
+### 可选步骤 · 让外部 Agent 根据进度创课
+
+源码版可按[只读 MCP 配置说明](mcp/README.md)限制访问专区。先让外部 Agent 查询进度、找出尚未掌握的前置知识，再用上面的 Skill 制作补缺课程包。请在 DevLearn 预览课程、教材和冲突处理方式，确认后导入。MCP 本身只提供查询，外部 Agent 的文件操作和模型服务由其自身配置决定。
+
 ## 备份、恢复与版本升级
 
 - **更新便携包（例如从 `v1.2.0` 升级到 `v1.3.0`）**：
@@ -146,7 +155,7 @@ $env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
 .\DevLearn.cmd
 ```
 
-- 仅恢复本命令生成的独立快照（支持 `v13` / `v14`），切勿直接覆盖运行中的原 `learning.db`；恢复后原磁盘绑定自动降为只读。
+- 源码版支持恢复本命令生成的 `v13`、`v14`、`v15` 独立快照。切勿直接覆盖运行中的原 `learning.db`，恢复后原磁盘绑定自动降为只读。
 - **备份快照未加密且包含私人笔记与历史代码，请勿当作课程分享包发送他人**（不包含 API 密钥）。
 
 **进阶：本机 NTFS 目录练习（`Mini Agent`）**：普通学习推荐直接使用页面内编辑器与自测。如需在真实磁盘目录里跟写 `loop.py`，可在课程代码视图点「进阶：本机目录练习」，在固定 NTFS 磁盘新建空目录初始化（已有非空目录默认只读），支持 Diff 预览落盘与单步撤销。
@@ -160,7 +169,7 @@ $env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
 - **Q：不配 API Key 或没装 Ollama 能用吗？**
   可以。默认「离线演示」模式支持完整阅读、代码运行测试、图谱、笔记、Markdown 拆章建课和专区包导入导出；需要真实 AI 导师对话或网页 AI 创作辅助时再填模型配置即可。
 - **Q：我的私人笔记和 API Key 安全吗？**
-  安全。API Key 默认仅留本次服务内存，勾选「在此 Windows 账户保存」才以 Windows DPAPI 加密写入独立文件，**绝不进入数据库、日志、前端或导出包**；「我的笔记」与「教材」双表隔离，直接提问、AI 创作辅助和导出专区包默认都不会读取私人笔记。
+  API Key 默认只留在本次服务内存，选择保存后由当前 Windows 账户的 DPAPI 加密存入独立文件。导出的专区包排除私人笔记、记忆卡片和个人进度。真实模型整理 Wiki 时会收到待整理材料，普通提问也可能附带个人知识。只读 MCP 默认提供教材、图谱和进度，需另行授权才允许外部 Agent 读取个人 Wiki 和活跃卡片。
 - **Q：双击 `DevLearn.cmd` 提示 8765 端口被占用怎么办？**
   通常说明已有一个 DevLearn 窗口在运行；切回原终端按 `Ctrl+C` 停止后再重新启动即可。
 - **Q：导出的 `.devlearn-zone.zip` 给别人导入后，对方能继续在网页编课草稿里改吗？**
@@ -193,18 +202,19 @@ pnpm.cmd dev
 .\scripts\package_portable.ps1 -Version "v1.3.0"
 ```
 
-所有自动化测试与 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）默认 **100% 离线运行**（切勿设置 `DEVLEARN_TEST_REAL` 或 `DEVLEARN_EVAL_LIVE`）：
+在 Windows 终端或重定向日志时，建议使用 UTF-8 输出，避免中文评测报告因系统编码报错。所有自动化测试与 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）默认 **100% 离线运行**（切勿设置 `DEVLEARN_TEST_REAL` 或 `DEVLEARN_EVAL_LIVE`）：
 
 ```powershell
 Remove-Item Env:DEVLEARN_TEST_REAL, Env:DEVLEARN_EVAL_LIVE -ErrorAction SilentlyContinue
-.\backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+.\backend\.venv\Scripts\ruff.exe check --config backend/pyproject.toml backend scripts test mcp skills/devlearn-creator/scripts/devlearn_pack.py
 pnpm.cmd run lint
-.\backend\.venv\Scripts\python.exe scripts/check_structure.py
+.\backend\.venv\Scripts\python.exe scripts/check_structure.py --check-ratchet HEAD
 pnpm.cmd build
 .\backend\.venv\Scripts\python.exe scripts/export_api.py
 pnpm.cmd --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
-node test/eval/run_eval.mjs
-node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+node test/eval/run_eval.mjs --json-out test-results/eval-offline.json
+.\backend\.venv\Scripts\python.exe test/eval/run_rag_eval.py --check-gates --json-out test-results/rag-eval-offline.json
+node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/retry.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
 .\backend\.venv\Scripts\python.exe -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q
 ```
 
@@ -244,6 +254,9 @@ node test/author_browser.mjs frontend/dist --p37-b
 node test/author_browser.mjs frontend/dist --p37-c
 node test/author_browser.mjs frontend/dist --p38
 node test/author_browser.mjs frontend/dist --p40
+node test/author_browser.mjs frontend/dist --p41
+node test/author_browser.mjs frontend/dist --p42-b
+node test/author_browser.mjs frontend/dist --p42-c
 node test/author_browser.mjs frontend/dist --workbench-visual
 node test/author_browser.mjs frontend/dist --p21-c --desktop
 node test/author_browser.mjs frontend/dist --p21-d
@@ -260,5 +273,5 @@ node test/course_browser.mjs frontend/dist
 
 - **课程制作与外部创课**：[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md) · [创课样章](docs/CONTENT_AUTHORING.md) · [外部 Agent 创课 Skill（devlearn-creator）](skills/devlearn-creator/SKILL.md)
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**：[协作规范（AGENTS.md）](AGENTS.md) · [阶段档案总索引（P0 – P40）](docs/PHASE_INDEX.md) · 最近阶段：[P38](docs/P38_TASKS.md) · [P39 与 v1.3.0 发布记录](docs/P39_TASKS.md) · [P40 工程护栏、轻量化编题与引擎解耦](docs/P40_TASKS.md)
+- **多 Agent 协作与阶段档案**　[协作规范](AGENTS.md) · [阶段档案总索引](docs/PHASE_INDEX.md) · [v1.3.0 发布记录](docs/P39_TASKS.md) · [个人知识库](docs/P41_TASKS.md) · [教学质量、运行可靠性与知识协作](docs/P42_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。

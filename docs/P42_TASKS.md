@@ -1,6 +1,6 @@
 # P42 阶段任务书：Agent 教学质量、运行可靠性与知识协作闭环
 
-- **阶段状态**：`已批准实施`
+- **阶段状态**：`已复验待用户签核`
 - **起始提交**：`7834f38`（`main`，P41 用户签核完成）
 - **批准日期**：2026-12-26（采纳独立复核建议并收紧 P42 范围后由用户批准）
 - **协作分工**：规划、独立复核、文档登记与提交流水由主会话负责；全部业务源码、测试与契约生成统一派发给长期执行子代理 `DevLearn Persistent Executor` 实施。
@@ -120,5 +120,32 @@
 - **P42-0**：已独立复验通过（`d703b40`；R1–R6 全部闭合；`ruff` / `pnpm lint` / `check_structure.py --check-ratchet HEAD` / OpenAPI 0 漂移 / `pnpm build` / Eval 18/18 / Node 70/70 / `pytest` 183 passed, 2 skipped / 串行 Edge `--p41` & `--p40` 及 3 张高清截图复核通过）
 - **P42-A**：已独立复验通过（`7b8161a`；固定语料 3 专区 40 卡片 18 用例先测基线再升召回：`Recall@6` 0.6923→1.0000、`MRR` 0.7692→1.0000、前置误区召回 0.3750→1.0000、无关误注入 1.0000→0.0000、红线与来源一致率 100%；离线教学 Eval 20/20 + `--json-out` 与 `run_rag_eval.py --check-gates` 均接入 CI；Node 74/74 / `pytest` 186 passed, 2 skipped）
 - **P42-B**：已独立复验通过（`fbe7655`；Pi SDK 1.6.0 单层重试收口 + 关闭 Provider 隐藏重试 + 半途断流 0 重试保残片 + 27ms 即时退避取消 + `TutorResilience.tsx` 恢复卡片/终态防 `409` 打断改问/单条排队下一问；`Tutor.tsx` 净减 58 行；`test/retry.test.mjs` 真实 HTTP 计数 7/7、Node 81/81、`pytest` 188 passed/2 skipped、串行 Edge `--p42-b` 及 5 张高清截图复核通过）
-- **P42-C**：已独立复验通过（复用 `runId` 扩展 `State.metrics` 与脱敏 `runs.jsonl` 阶段耗时/RAG 附带/重试次数 + `Preferences` 可选单价与 `estimate_run_cost` + `TutorRunDetails` 默认折叠调用详情 + `TutorOfflineGuide` + 防 SSRF 按需 `POST /api/settings/tutor/ollama-probe`；`tutor_settings.py` -10、`runs.py` -12、`TutorSettingsDialog.tsx` -33、`TutorThread.tsx` -34；Eval 20/20、RAG Eval 6/6、Node 81/81、`pytest` 190 passed/2 skipped、串行 Edge `--p42-c` 及 3 张高清截图复核通过）
-- **P42-D**：进行中（已派发）
+- **P42-C**：已独立复验通过（`71d97af`；复用 `runId` 扩展 `State.metrics` 与脱敏 `runs.jsonl` 阶段耗时/RAG 附带/重试次数 + `Preferences` 可选单价与 `estimate_run_cost` + `TutorRunDetails` 默认折叠调用详情 + `TutorOfflineGuide` + 防 SSRF 按需 `POST /api/settings/tutor/ollama-probe`；`tutor_settings.py` -10、`runs.py` -12、`TutorSettingsDialog.tsx` -33、`TutorThread.tsx` -34；Eval 20/20、RAG Eval 6/6、Node 81/81、`pytest` 190 passed/2 skipped、串行 Edge `--p42-c` 及 3 张高清截图复核通过）
+- **P42-D**：已独立复验通过（`376ae76`）。[MCP 使用说明](../mcp/README.md) 与 [6 项离线协议及导入测试](../test/test_mcp_server.py) 已交付。
+
+## 6. 2026-12-26 接手、补充修订与独立复验
+
+接手时 P42-0 至 C 已提交，D 的 MCP、测试和 CI 配置尚在工作区。保留现场后由执行者补齐实现，主会话独立复验。没有新增运行依赖、数据库迁移或常驻服务。
+
+### 修订与取舍
+
+- **D · 授权与可恢复性**。原候选查询先截断再筛专区，可能遗漏允许读取的内容。现先限定专区，再排序和截取。修复了内置节点 `task-decomposition` 被误判为密钥的问题。无库可读内置内容，库损坏、版本不兼容时拒绝查询，修复后同一进程可重试。默认仅查教材、图谱与进度，授权个人内容后才能读取生效卡片和非历史 Wiki。授权范围和客户端转发风险见 MCP 使用说明。
+- **D · 复用**。将分词、FTS5 候选查询与图谱遍历提取到 [knowledge_search.py](../backend/app/knowledge_search.py)，供应用与独立标准库进程共用，避免引入 FastAPI 或复制检索逻辑。只读 MCP 进程不负责打包或导入。
+- **C · 费用与探测**（`d720fa4`）。原先缺一个价格时会把缺失项当作零。现在 `TutorSettingsDialog` 通过 `PricingSettingsSection` 更新契约类型 `Preferences`。后端 `estimate_run_cost` 在有用量且输入输出单价齐全时才估算，允许显式零价格。`TutorThread` 将 `State` 交给 `TutorRunDetails`，缺价显示「—」。[TutorSettingsExtras.tsx](../frontend/src/TutorSettingsExtras.tsx) 单独承接探测和价格控件，避免继续扩大设置弹窗。生产探测仅访问固定本机地址，测试桩端口仅由测试注入。增加 800 ms 整体等待上限，覆盖缓慢分段响应和超时后恢复。
+- **A · Windows CI**（`41122ef`）。[首次远端失败](https://github.com/byless91/DevLearn/actions/runs/51917684065) 定位到 Windows 以 cp1252 输出中文报告，后续 Node 和 Python 测试没有执行。验证任务统一启用 Python UTF-8。结构护栏、检索门禁和退避测试各自隔离 Git 历史、临时学习库和本机 HTTP 桩，便于单独复现。
+- **A · 可读评测报告**（`3469280`）。直接将已有汇总输出排成 Markdown 表格，保留 `--json-out` 和失败退出码。重定向时显式使用 UTF-8。模拟 cp1252 并禁用 Python 默认 UTF-8 模式，重新核对中文标题、18 个用例和 6 项指标，确认与原 JSON 一致。`python -m pytest test/test_rag_eval.py -q` 另跑 3 项通过，不重复计数。
+
+### 独立复验结果
+
+| 项目 | 执行与证据 |
+|---|---|
+| 工程与契约 | Ruff、前端及 Worker ESLint、TypeScript、Vite 生产构建通过。隔离构建的 Worker JS 与测试所用产物逐一比对一致。OpenAPI 内存导出与仓库内容一致，`openapi-typescript --check` 通过。`python scripts/check_structure.py --check-ratchet 7834f38` 检查 67 个文件，26 个热点未放宽。 |
+| Python | `python -m pytest -p no:cacheprovider test --ignore=test/test_launcher.py --ignore=test/test_structure_guard.py -q -rs` 通过 191 项、跳过 2 项真实调用。结构测试依赖 Git 环境，单独执行 `python -m pytest -p no:cacheprovider test/test_structure_guard.py -q` 通过 6 项，共 197 项通过。 |
+| 运行恢复 | 按 [README](../README.md) 的 Node 清单执行 81/81 通过。另用同一本机桩独立计数，503 后成功共发出 2 个请求，403 仅发出 1 个请求。 |
+| 教学与检索 | `node test/eval/run_eval.mjs --json-out test-results/verify42final/teaching.json` 为 20/20。`python test/eval/run_rag_eval.py --check-gates --json-out test-results/verify42final/rag.json` 为 6/6。固定语料 18 例，Recall@6、MRR、前置误区召回、来源一致率、隔离红线均为 1，无关误注入为 0。结果仅适用于固定语料。 |
+| 桌面复验 | 依据 `frontend-design`（`~/.codex/skills/frontend-design/SKILL.md`）及现行浅色界面。使用 `node test/author_browser.mjs test-results/verify42final/web` 分别串行执行 `--p42-c`、`--p42-b`、`--p41`、`--p40`，均通过。补修前另跑过 `--p38`。复核中文显示、调用详情、单价留空、排队暂停、原生 125% 键盘焦点和横向溢出。截图保存在本机 `test-results/p42-visual/`。 |
+| 创课与导入 | 真实 stdio 子进程查找前置缺口，按结果用确定性样例编写补缺课，调用创课 Skill 的 `init / validate / build`，经 FastAPI 预览、确认导入隔离学习库。核对图谱和章节，再用 MCP 回读新专区及学习进度。 |
+
+### 范围与遗留
+
+未连接第三方 MCP 客户端或真实付费模型，未操作日常 8765 实例，按约定跳过启动器、占用该端口的两个浏览器套件及移动端专项。保留 Vite 大分块与 Starlette 测试客户端弃用警告。未发布新版便携包，P43 与正式发布需另行确认。
