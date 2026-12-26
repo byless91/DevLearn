@@ -8,7 +8,7 @@
   },
   "trackedHotspots": {
     "agent/src/session.ts": {
-      "maxLines": 1217,
+      "maxLines": 1215,
       "maxFunctionLines": 88
     },
     "backend/app/author.py": {
@@ -24,16 +24,16 @@
       "maxFunctionLines": 70
     },
     "backend/app/runs.py": {
-      "maxLines": 1255,
+      "maxLines": 1243,
       "maxFunctionLines": 106
     },
     "backend/app/tutor_settings.py": {
-      "maxLines": 711,
-      "maxFunctionLines": 67
+      "maxLines": 704,
+      "maxFunctionLines": 50
     },
     "backend/app/zone_bundles.py": {
-      "maxLines": 1626,
-      "maxFunctionLines": 236
+      "maxLines": 1619,
+      "maxFunctionLines": 229
     },
     "backend/app/zones.py": {
       "maxLines": 1099,
@@ -106,20 +106,20 @@
       "maxUseEffect": 5
     },
     "frontend/src/Tutor.tsx": {
-      "maxLines": 2044,
-      "maxFunctionLines": 1875,
+      "maxLines": 1987,
+      "maxFunctionLines": 1823,
       "maxUseState": 28,
       "maxUseEffect": 11
     },
     "frontend/src/TutorSettingsDialog.tsx": {
-      "maxLines": 533,
-      "maxFunctionLines": 471,
+      "maxLines": 500,
+      "maxFunctionLines": 437,
       "maxUseState": 13,
       "maxUseEffect": 2
     },
     "frontend/src/TutorThread.tsx": {
-      "maxLines": 1256,
-      "maxFunctionLines": 575,
+      "maxLines": 1222,
+      "maxFunctionLines": 548,
       "maxUseState": 12,
       "maxUseEffect": 8
     },

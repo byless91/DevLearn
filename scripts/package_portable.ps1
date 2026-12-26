@@ -9,8 +9,8 @@
 
 $ErrorActionPreference = "Stop"
 
-if ([string]::IsNullOrWhiteSpace($Version) -or $Version -match '[\\/:*?"<>|\s]' -or $Version.Contains("..")) {
-    throw "无效的 -Version 参数：$Version（仅允许不含空格与路径分隔符的版本标识）。"
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $Version.Contains("..")) {
+    throw "无效的 -Version 参数：$Version（仅允许以字母或数字开头、长度 1–64、仅含字母/数字/点/下划线/短横线且不含 .. 的版本标识）。"
 }
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -189,11 +189,14 @@ try {
         "2. 浏览器兼容：支持任意现代桌面浏览器（Chrome / Edge / Firefox 等），无需安装特定浏览器。"
         "3. 目录完整：请保持整个 DevLearn 文件夹完整，不要将 DevLearn.cmd 单独移出（可右键创建快捷方式）。"
         "4. 离线与模型：默认以本机离线演示模式启动；可在左下角「导师设置」（或导师栏顶部「离线演示 / 设置」入口）中接入 OpenAI / DeepSeek / Ollama 等兼容模型。"
-        "5. 数据位置：学习进度、个人笔记和自建课程默认保存在 %USERPROFILE%\.devlearn，可由 DEVLEARN_DATA_DIR 覆盖。"
-        "6. 更新和试用：先在「课程与内容」导出学习库备份（不含 API 密钥），再将新包解压到新目录。"
+        "5. 课程与题卡：内置 Mini Agent 保留 Python 代码练习与检查；自编与导入课程统一采用轻量 Markdown 题卡（旧版含 Python 题的课程包导入后自动平滑降级阅读，不执行外部测试脚本）。"
+        "6. 数据位置：学习进度、个人笔记、记忆卡片和自建课程默认保存在 %USERPROFILE%\.devlearn，可由 DEVLEARN_DATA_DIR 覆盖。"
+        "7. 备份、升级与退回：升级前请先在旧版「课程与内容」导出学习库备份（不含 API 密钥），退出旧版后再将新包解压到新目录。"
+        "   升级后如需退回旧版，请退出当前版本并用升级前的旧版备份在旧版中恢复到新空目录（升级后新增记录不会自动回到旧版）。"
         '   如需用独立数据试用，先在 PowerShell 设置 $env:DEVLEARN_DATA_DIR = (Join-Path $env:TEMP "DevLearn-候选测试")，并换用新的空目录名。'
         "   从同一个 PowerShell 运行 .\DevLearn.cmd，让启动器继承设置。"
-        "7. 停止服务：直接关闭 DevLearn 命令行窗口，或在窗口内按 Ctrl+C 即可优雅退出。"
+        "8. 可选只读 MCP：随包附带 mcp\devlearn_mcp.py（默认不启用、不新增后台服务），如需让外部编码 Agent 只读查询教材、图谱或进度，请按 mcp\README.md 手动配置；默认绝不暴露私人笔记与记忆卡片。"
+        "9. 停止服务：直接关闭 DevLearn 命令行窗口，或在窗口内按 Ctrl+C 即可优雅退出。"
     ) -join "`r`n"
     [System.IO.File]::WriteAllText(
         (Join-Path $StageDir "README-便携版说明.txt"),
@@ -299,8 +302,8 @@ try {
     New-Item -ItemType Directory -Path $PortableNodeDir -Force | Out-Null
     Copy-Item -LiteralPath $nodeInfo.Path -Destination (Join-Path $PortableNodeDir "node.exe") -Force
 
-    # 6. Copy backend, frontend/dist, agent (deployed prod hoisted), content
-    Write-Host "[package] [5/7] 组装 backend、frontend/dist、agent 与 content..."
+    # 6. Copy backend, frontend/dist, agent (deployed prod hoisted), content, mcp
+    Write-Host "[package] [5/7] 组装 backend、frontend/dist、agent、content 与 mcp..."
     $StageBackend = Join-Path $StageDir "backend"
     New-Item -ItemType Directory -Path $StageBackend -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $RepoRoot "backend\serve.py") -Destination (Join-Path $StageBackend "serve.py") -Force
@@ -346,6 +349,16 @@ try {
 
     Copy-TreeClean -SourceDir (Join-Path $RepoRoot "content") -DestDir (Join-Path $StageDir "content")
 
+    $StageMcp = Join-Path $StageDir "mcp"
+    New-Item -ItemType Directory -Path $StageMcp -Force | Out-Null
+    foreach ($mcpFile in @("devlearn_mcp.py", "README.md")) {
+        $mcpSrc = Join-Path $RepoRoot (Join-Path "mcp" $mcpFile)
+        if (-not (Test-Path -LiteralPath $mcpSrc -PathType Leaf)) {
+            throw "缺少必需的只读 MCP 文件：mcp\$mcpFile"
+        }
+        Copy-Item -LiteralPath $mcpSrc -Destination (Join-Path $StageMcp $mcpFile) -Force
+    }
+
     # 7. Strict hygiene & integrity checks
     Write-Host "[package] [6/7] 执行便携包纯净度与路径完整性校验..."
     $RequiredRelFiles = @(
@@ -356,9 +369,12 @@ try {
         "runtime\node\node.exe",
         "backend\serve.py",
         "backend\app\main.py",
+        "backend\app\knowledge_search.py",
         "frontend\dist\index.html",
         "agent\dist\index.js",
-        "content\skills\guided-hints\SKILL.md"
+        "content\skills\guided-hints\SKILL.md",
+        "mcp\devlearn_mcp.py",
+        "mcp\README.md"
     )
     foreach ($req in $RequiredRelFiles) {
         $fullReq = Join-Path $StageDir $req

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (e.g. v1.0.0)"
+        description: "Release version label (e.g. v2.0.0-rc1)"
         required: false
         default: "preview"
 
@@ -24,23 +24,29 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Determine version label
         id: meta
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq "tag") {
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF_TYPE -eq "tag") {
             $ver = $env:GITHUB_REF_NAME
-          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.version }}")) {
-            $ver = "${{ inputs.version }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+            $ver = $env:INPUT_VERSION.Trim()
           } else {
             $ver = "preview"
           }
-          if ($ver -match '[\\/:*?"<>|\s]' -or $ver.Contains("..")) {
-            throw "Invalid version label: $ver"
+          if ($ver -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $ver.Contains("..")) {
+            throw "Invalid version label: $ver (must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ without '..')"
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Release version: $ver"
+          Write-Host "Release version: $ver (event=$($env:GITHUB_EVENT_NAME), refType=$($env:GITHUB_REF_TYPE))"
 
       - name: Setup Python 3.13
         uses: actions/setup-python@v5
@@ -50,8 +56,12 @@ jobs:
       - name: Install uv and sync backend dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --upgrade pip uv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv sync --project backend --locked --python 3.13
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -69,34 +79,65 @@ jobs:
       - name: Lint & structure guardrails
         shell: pwsh
         run: |
-          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test mcp skills/devlearn-creator/scripts/devlearn_pack.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run lint
-          backend/.venv/Scripts/python.exe scripts/check_structure.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse --verify HEAD~1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Required ratchet base commit 'HEAD~1' is unavailable (check checkout fetch-depth: 0)."
+          }
+          git cat-file -e "HEAD~1:tooling/structure_baseline.json"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Required baseline 'HEAD~1:tooling/structure_baseline.json' is missing."
+          }
+          backend/.venv/Scripts/python.exe scripts/check_structure.py --check-ratchet HEAD~1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Agent Worker and Frontend
         shell: pwsh
         run: pnpm build
 
-      - name: Verify OpenAPI contract, eval, Node tests, and offline pytest
-        shell: pwsh
-        run: |
-          backend/.venv/Scripts/python.exe scripts/export_api.py
-          git diff --exit-code frontend/openapi.json
-          pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
-          node test/eval/run_eval.mjs
-          node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
-          backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q
-
-      - name: Package Windows portable ZIP and SHA-256
-        shell: pwsh
-        run: |
-          ./scripts/package_portable.ps1 -Version "${{ steps.meta.outputs.version }}" -OutputDir "dist" -SkipBuild
-
-      - name: Package standalone devlearn-creator Skill ZIP and SHA-256
+      - name: Verify OpenAPI contract, eval, RAG gates, Node tests, and offline pytest
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $ver = "${{ steps.meta.outputs.version }}"
+          $PSNativeCommandUseErrorActionPreference = $true
+          backend/.venv/Scripts/python.exe scripts/export_api.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code frontend/openapi.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node test/eval/run_eval.mjs --json-out test-results/eval-offline.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          backend/.venv/Scripts/python.exe test/eval/run_rag_eval.py --check-gates --json-out test-results/rag-eval-offline.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/retry.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          backend/.venv/Scripts/python.exe -m pytest test --ignore=test/test_launcher.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows portable ZIP and SHA-256
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/package_portable.ps1 -Version $env:RELEASE_VERSION -OutputDir "dist" -SkipBuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package standalone devlearn-creator Skill ZIP and SHA-256
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:RELEASE_VERSION
           $skillZip = "dist/devlearn-creator-skill-$ver.zip"
           $skillSha = "$skillZip.sha256"
           $pkgScript = @'
@@ -139,9 +180,12 @@ jobs:
 
       - name: Smoke-test standalone devlearn-creator Skill with zero repo files
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          $ver = "${{ steps.meta.outputs.version }}"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:RELEASE_VERSION
           $zip = (Resolve-Path "dist/devlearn-creator-skill-$ver.zip").Path
           $shaFile = "$zip.sha256"
           $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(" ")[0]
@@ -194,21 +238,43 @@ jobs:
 
       - name: Smoke-test unzipped portable bundle with zero system Python/Node PATH
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          $ver = "${{ steps.meta.outputs.version }}"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:RELEASE_VERSION
           $zip = (Resolve-Path "dist/DevLearn-$ver-win-x64.zip").Path
           $shaFile = "$zip.sha256"
           $expected = (Get-Content -LiteralPath $shaFile -Raw).Trim().Split(" ")[0]
           $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "SHA256 mismatch: $expected vs $actual" }
 
+          $skillBundleZip = Join-Path $env:RUNNER_TEMP "DevLearn Skill Work\demo-zone-v1.devlearn-zone.zip"
+          if (-not (Test-Path -LiteralPath $skillBundleZip -PathType Leaf)) {
+            throw "Expected Skill bundle ZIP from previous step not found: $skillBundleZip"
+          }
+
           $extractBase = Join-Path $env:RUNNER_TEMP "DevLearn Portable 冒烟测试"
           $dataDir = Join-Path $env:RUNNER_TEMP "DevLearn Portable Data"
+          $emptyMcpDir = Join-Path $env:RUNNER_TEMP "DevLearn Empty MCP Data"
+          foreach ($dir in @($extractBase, $dataDir, $emptyMcpDir)) {
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          }
+          New-Item -ItemType Directory -Path $emptyMcpDir -Force | Out-Null
+
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extractBase)
           $appRoot = Join-Path $extractBase "DevLearn"
           $pyExe = Join-Path $appRoot "runtime\python\python.exe"
+          $mcpPy = Join-Path $appRoot "mcp\devlearn_mcp.py"
+          $mcpReadme = Join-Path $appRoot "mcp\README.md"
+          if (-not (Test-Path -LiteralPath $mcpPy -PathType Leaf)) {
+            throw "Missing bundled read-only MCP script: $mcpPy"
+          }
+          if (-not (Test-Path -LiteralPath $mcpReadme -PathType Leaf)) {
+            throw "Missing bundled read-only MCP README: $mcpReadme"
+          }
 
           $smoke = @'
           import http.client, json, os, shutil, socket, sys, threading, time, uuid
@@ -235,16 +301,22 @@ jobs:
           t = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
           t.start()
 
-          def raw_req(method, path, body=None, extra_headers=None):
+          def raw_req(method, path, body=None, extra_headers=None, raw_bytes=None, content_type=None):
               conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
               headers = {"Host": "127.0.0.1:8765"}
               if extra_headers:
                   headers.update(extra_headers)
               payload = None
-              if body is not None:
-                  headers["Content-Type"] = "application/json"
+              if raw_bytes is not None:
+                  headers["Content-Type"] = content_type or "application/octet-stream"
+                  headers["Origin"] = "http://127.0.0.1:8765"
+                  payload = raw_bytes
+              elif body is not None:
+                  headers["Content-Type"] = content_type or "application/json"
                   headers["Origin"] = "http://127.0.0.1:8765"
                   payload = json.dumps(body).encode()
+              elif method not in ("GET", "HEAD"):
+                  headers["Origin"] = "http://127.0.0.1:8765"
               try:
                   conn.request(method, path, body=payload, headers=headers)
                   resp = conn.getresponse()
@@ -287,6 +359,47 @@ jobs:
                   "code": "def build_messages(question, reply):\n    return [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': reply}]\n",
               }, extra_headers=auth)
               assert st == 200 and json.loads(data)["passed"] is True
+
+              # Cross-bundle smoke: preview -> cancel (no write) -> preview -> confirm -> verify course & lightweight card.
+              skill_zip_bytes = Path(os.environ["DEVLEARN_SMOKE_SKILL_ZIP"]).read_bytes()
+              st, _, data = raw_req(
+                  "POST", "/api/zones/bundles/preview/zip",
+                  extra_headers=auth, raw_bytes=skill_zip_bytes, content_type="application/zip",
+              )
+              assert st == 200, data
+              prev1 = json.loads(data)
+              assert prev1["zoneId"] == "http-workshop"
+              assert prev1["conflict"] == "none"
+              st, _, data = raw_req("POST", "/api/zones/bundles/cancel", {"token": prev1["token"]}, extra_headers=auth)
+              assert st == 200 and json.loads(data)["cancelled"] is True
+              st, _, _ = raw_req("GET", "/api/projects/read-http-request?workspace=practice-a", extra_headers=auth)
+              assert st == 404, f"Expected 404 after cancelled preview, got {st}"
+
+              st, _, data = raw_req(
+                  "POST", "/api/zones/bundles/preview/zip",
+                  extra_headers=auth, raw_bytes=skill_zip_bytes, content_type="application/zip",
+              )
+              assert st == 200, data
+              prev2 = json.loads(data)
+              st, _, data = raw_req(
+                  "POST", "/api/zones/bundles/confirm",
+                  {"token": prev2["token"], "mode": "auto", "importMaterials": True},
+                  extra_headers=auth,
+              )
+              assert st == 200, data
+              installed = json.loads(data)
+              assert installed["zoneId"] == "http-workshop" and installed["upgraded"] is False
+
+              st, _, data = raw_req("GET", "/api/projects/read-http-request?workspace=practice-a", extra_headers=auth)
+              assert st == 200, data
+              course = json.loads(data)
+              assert course["builtIn"] is False and len(course["lessons"]) == 2
+              ex = course["lessons"][1]["exercise"]
+              assert ex and set(ex.keys()) == {"prompt", "answer"}
+              assert ex["prompt"].strip() and ex["answer"].strip()
+              st, _, data = raw_req("GET", "/api/knowledge/nodes/http-workshop/request-line", extra_headers=auth)
+              assert st == 200, data
+              assert "请求行的三个位置" in json.loads(data)["markdown"]
               print("CI_PORTABLE_SMOKE_PASS")
           finally:
               server.should_exit = True
@@ -294,12 +407,84 @@ jobs:
               sock.close()
           '@
 
+          $mcpSmoke = @'
+          import json, os, shutil, subprocess, sys
+          from pathlib import Path
+
+          app_root = Path(os.getcwd()).resolve()
+          assert shutil.which("node") is None
+          assert shutil.which("python") is None
+          mcp_py = app_root / "mcp" / "devlearn_mcp.py"
+          empty_dir = Path(os.environ["DEVLEARN_EMPTY_MCP_DIR"]).resolve()
+          data_dir = Path(os.environ["DEVLEARN_DATA_DIR"]).resolve()
+
+          def run_mcp(target_dir, requests):
+              payload = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+              proc = subprocess.run(
+                  [sys.executable, "-I", "-B", str(mcp_py), "--data-dir", str(target_dir)],
+                  input=payload,
+                  capture_output=True,
+                  timeout=20,
+                  check=False,
+              )
+              assert proc.returncode == 0, f"MCP exit={proc.returncode} stderr={proc.stderr.decode('utf-8', 'replace')}"
+              lines = [ln for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+              assert len(lines) == len(requests), f"Expected {len(requests)} responses, got {len(lines)}"
+              return [json.loads(ln) for ln in lines]
+
+          # 1. Empty directory: must NOT create learning.db, initialize + tools/list returns 4 tools.
+          empty_resps = run_mcp(empty_dir, [
+              {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+              {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+          ])
+          assert empty_resps[0]["result"]["protocolVersion"] == "2024-11-05"
+          tool_names = {t["name"] for t in empty_resps[1]["result"]["tools"]}
+          assert tool_names == {"search_knowledge", "read_topic", "get_progress", "trace_prerequisites"}
+          assert not (empty_dir / "learning.db").exists(), "MCP must not create learning.db in empty dir"
+          assert list(empty_dir.iterdir()) == [], "Empty MCP data dir must stay empty"
+
+          # 2. Populated data dir: search_knowledge + get_progress readable, personalDataAuthorized defaults to false.
+          pop_resps = run_mcp(data_dir, [
+              {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+              {
+                  "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {
+                      "name": "search_knowledge",
+                      "arguments": {"query": "请求行", "zoneId": "http-workshop", "includePersonal": True},
+                  },
+              },
+              {
+                  "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                  "params": {"name": "get_progress", "arguments": {"zoneId": "http-workshop"}},
+              },
+          ])
+          search_res = pop_resps[1]["result"]
+          assert search_res["isError"] is False, search_res
+          search_data = json.loads(search_res["content"][0]["text"])
+          assert search_data["personalDataAuthorized"] is False
+          assert search_data["personalIncluded"] is False
+          assert any(r["zoneId"] == "http-workshop" and r["nodeId"] == "request-line" for r in search_data["results"])
+
+          prog_res = pop_resps[2]["result"]
+          assert prog_res["isError"] is False, prog_res
+          prog_data = json.loads(prog_res["content"][0]["text"])
+          assert prog_data["personalDataAuthorized"] is False
+          assert "activeMisconceptions" not in prog_data
+          assert any(z["zoneId"] == "http-workshop" for z in prog_data["zones"])
+          assert any(c["courseId"] == "read-http-request" for c in prog_data["courses"])
+          print("CI_PORTABLE_MCP_SMOKE_PASS")
+          '@
+
           $env:PATH = "C:\Windows\System32;C:\Windows"
           $env:DEVLEARN_DATA_DIR = $dataDir
           $env:DEVLEARN_NO_BROWSER = "1"
+          $env:DEVLEARN_SMOKE_SKILL_ZIP = $skillBundleZip
+          $env:DEVLEARN_EMPTY_MCP_DIR = $emptyMcpDir
           Push-Location $appRoot
           try {
             $smoke | & $pyExe -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $mcpSmoke | & $pyExe -I -B -
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
@@ -316,12 +501,15 @@ jobs:
             dist/devlearn-creator-skill-${{ steps.meta.outputs.version }}.zip.sha256
 
       - name: Publish GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          $tag = "${{ steps.meta.outputs.version }}"
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = $env:RELEASE_VERSION
           $zip = "dist/DevLearn-$tag-win-x64.zip"
           $sha = "$zip.sha256"
           $skillZip = "dist/devlearn-creator-skill-$tag.zip"
@@ -329,3 +517,4 @@ jobs:
           gh release create $tag $zip $sha $skillZip $skillSha `
             --title "DevLearn $tag (Windows 绿色便携版 & devlearn-creator Skill)" `
             --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

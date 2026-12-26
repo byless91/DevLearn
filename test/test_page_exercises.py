@@ -229,9 +229,91 @@ def test_p40_lightweight_card_open_answer_and_legacy_python_snapshot_downgrade(t
         downgraded_ex = legacy_view.json()["lessons"][0]["exercise"]
         assert "实现 safe_sum(nums)" in downgraded_ex["prompt"]
         assert "```python\ndef safe_sum(nums):" in downgraded_ex["prompt"]
-        assert "return sum(nums) if nums else 0" in downgraded_ex["answer"]
-        assert "先处理空输入再求和。" in downgraded_ex["answer"]
+        assert downgraded_ex["answer"].startswith("```python\ndef safe_sum(nums):\n    return sum(nums) if nums else 0\n```")
+        assert "\n\n**判断依据 / 解析**\n先处理空输入再求和。" in downgraded_ex["answer"]
         assert set(downgraded_ex.keys()) == {"prompt", "answer"}
+
+
+def test_p43_normalize_legacy_python_code_answer_fencing_cases():
+    from backend.app.course import EXERCISE_TEXT_LIMIT, SelfTest
+
+    # 1. Multiline python_code answer without rationale gets fenced automatically.
+    no_rat = SelfTest.model_validate(
+        {
+            "kind": "python_code",
+            "prompt": "实现 add(a, b)。",
+            "answer": "def add(a, b):\n    return a + b\n",
+        }
+    )
+    assert no_rat.answer == "```python\ndef add(a, b):\n    return a + b\n```"
+
+    # 2. Multiline python_code answer with rationale gets fenced before rationale section.
+    with_rat = SelfTest.model_validate(
+        {
+            "kind": "python_code",
+            "prompt": "实现 add(a, b)。",
+            "answer": "def add(a, b):\r\n    return a + b\r\n",
+            "rationale": "直接返回两数之和。",
+        }
+    )
+    assert with_rat.answer == "```python\ndef add(a, b):\n    return a + b\n```\n\n**判断依据 / 解析**\n直接返回两数之和。"
+
+    # 3. Already-fenced python_code answer is not double-wrapped (with or without rationale).
+    fenced_raw = "```python\ndef add(a, b):\n    return a + b\n```"
+    already_fenced = SelfTest.model_validate({"kind": "python_code", "prompt": "题干", "answer": fenced_raw})
+    assert already_fenced.answer == fenced_raw
+    assert already_fenced.answer.count("```") == 2
+
+    already_fenced_rat = SelfTest.model_validate(
+        {"kind": "python_code", "prompt": "题干", "answer": fenced_raw, "rationale": "已有围栏。"}
+    )
+    assert already_fenced_rat.answer == f"{fenced_raw}\n\n**判断依据 / 解析**\n已有围栏。"
+    assert already_fenced_rat.answer.count("```") == 2
+
+    # 4. Oversized python_code answer truncates safely with `# ...` and intact closing fence.
+    long_code = "\n".join(f"x_{i} = {i}" for i in range(600))
+    long_no_rat = SelfTest.model_validate({"kind": "python_code", "prompt": "长答案", "answer": long_code})
+    assert len(long_no_rat.answer) <= EXERCISE_TEXT_LIMIT
+    assert long_no_rat.answer.startswith("```python\n")
+    assert long_no_rat.answer.endswith("\n# ...\n```")
+
+    long_with_rat = SelfTest.model_validate(
+        {"kind": "python_code", "prompt": "长答案", "answer": long_code, "rationale": "附加解析"}
+    )
+    assert len(long_with_rat.answer) <= EXERCISE_TEXT_LIMIT
+    assert long_with_rat.answer.startswith("```python\n")
+    assert long_with_rat.answer.endswith("\n# ...\n```")
+
+    # Short fenced code + oversized rationale keeps fence intact and truncates rationale with ellipsis.
+    long_rat = SelfTest.model_validate(
+        {
+            "kind": "python_code",
+            "prompt": "长解析",
+            "answer": "def ok():\n    return True",
+            "rationale": "解析" * 2500,
+        }
+    )
+    assert len(long_rat.answer) <= EXERCISE_TEXT_LIMIT
+    assert long_rat.answer.startswith("```python\ndef ok():\n    return True\n```\n\n**判断依据 / 解析**\n")
+    assert long_rat.answer.endswith("…")
+
+    # 5. Non-python_code legacy answers are NOT wrapped in code fences.
+    short_ans = SelfTest.model_validate(
+        {
+            "kind": "short_answer",
+            "prompt": "为什么返回 404？",
+            "answer": "路径与路由不匹配。",
+            "rationale": "核对 Host 与请求路径。",
+        }
+    )
+    assert "```" not in short_ans.answer
+    assert short_ans.answer == "路径与路由不匹配。\n\n**判断依据 / 解析**\n核对 Host 与请求路径。"
+
+    # 6. python_code with empty answer + rationale keeps rationale without empty code fence.
+    empty_code = SelfTest.model_validate(
+        {"kind": "python_code", "prompt": "开放思考", "answer": "   ", "rationale": "仅给思路"}
+    )
+    assert empty_code.answer == "仅给思路"
 
 
 def test_check_case_expected_actual_truncation_and_openapi_contract():

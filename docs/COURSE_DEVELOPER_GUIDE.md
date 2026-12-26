@@ -2,7 +2,7 @@
 
 这份指南面向准备交付教学内容的作者。你将用一段虚构的 HTTP 报文，做出一门能试学、能自测、能交给别人安装的课程，再练习只改第二章。
 
-**先认版本。** 本文按 `v1.3.0` 便携包与当前源码版口径编写（含 P36–P39）。打开「课程与内容 → 创建内容 ▾」，菜单中应有「从 Markdown 创建」，顶栏有「创作指南」。早期 `v1.2.0` 便携包缺少 P37/P38 创作者界面入口、下述三项 AI 辅助与自包含外部创课 Skill，仅可用「新建阅读课」手工录入。要使用完整流程，请使用 `v1.3.0` 及以上便携包，或按 [README](../README.md)「快速上手」里的方式二从当前源码运行。
+**先认版本。** 当前最新正式发行版为 `v1.3.0` 便携包（支持 Markdown 拆章、创作指南、AI 辅助与独立 `devlearn-creator` Skill，仍含旧版题型）。本文同时覆盖**当前源码版 / 候选版**：自编与导入课程已统一改用通用轻量 Markdown 题卡（旧 `v1.3.0` 含 Python 题的草稿与专区包在导入或重新构建时自动平滑降级为轻量题卡，不执行外部测试脚本），并随包附带按需启用的只读 [MCP 入口](../mcp/README.md)（默认不启用、不暴露私人笔记与记忆卡片）。早期 `v1.2.0` 便携包缺少 Markdown 拆章、创作指南与独立创课 Skill。升级或试用候选版前，请先在旧版导出备份；若升级后需退回旧版，请用升级前备份在旧版中恢复到新空目录。打开「课程与内容 → 创建内容 ▾」，菜单中应有「从 Markdown 创建」，顶栏有「创作指南」。要体验最新轻量题卡与只读 MCP，请使用候选版或按 [README](../README.md)「快速上手」从当前源码运行。
 
 ## 先选入口
 
@@ -119,7 +119,7 @@ backend/.venv/Scripts/python.exe scripts/zone_pack.py build ../http-workshop ../
 
 ### 在外部 AI Agent 中零依赖独立制作（`devlearn-creator` Skill）
 
-如果希望在独立笔记库或代码仓库中用外部 AI Agent（Claude Code、Codex、Cursor、Antigravity 等）直接产出 `.devlearn-zone.zip`，无需克隆 DevLearn 仓库或安装后端 `.venv`：从 GitHub Releases 下载 `devlearn-creator-skill-*.zip`（或复制仓库的 `skills/devlearn-creator/`）放入 Agent 技能目录，按 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 驱动随包附带的纯 Python 3.10+ 标准库脚本 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)。该脚本零第三方依赖，支持 `init`（生成含通用轻量 Markdown 题卡与微课的合法骨架）、`validate --json`（一次收集全部契约错误并平滑兼容历史旧包）、`check-upgrade`（升级防破坏比对）和 `build`（内存重算清单与哈希输出确定性 ZIP）。完整字段限制与模板已随 Skill 自包含在 `references/` 中。
+如果希望在独立笔记库或代码仓库中用外部 AI Agent（Claude Code、Codex、Cursor、Antigravity 等）直接产出 `.devlearn-zone.zip`，无需克隆 DevLearn 仓库或安装后端 `.venv`：从 GitHub Releases 下载 `devlearn-creator-skill-*.zip`（或复制仓库的 `skills/devlearn-creator/`）放入 Agent 技能目录，按 [devlearn-creator Skill](../skills/devlearn-creator/SKILL.md) 驱动随包附带的纯 Python 3.10+ 标准库脚本 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py)。该脚本零第三方依赖，支持 `init`（生成含通用轻量 Markdown 题卡与微课的合法骨架）、`validate --json`（一次收集全部契约错误并平滑兼容历史旧包）、`check-upgrade`（升级防破坏比对）和 `build`（内存重算清单与哈希输出确定性 ZIP）。完整字段限制与模板已随 Skill 自包含在 `references/` 中。配合源码版或候选/新版便携包附带的只读 [MCP 配置说明](../mcp/README.md)（默认不暴露私人笔记与卡片），外部 Agent 还可先按专区查询学习缺口再针对性定制课程包。
 
 ## 需要 AI 时再打开
 

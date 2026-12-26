@@ -523,8 +523,8 @@ def test_p40_legacy_python_code_draft_downgrades_smoothly_on_read_and_publish(tm
         ex = loaded.json()["document"]["chapters"][0]["exercise"]
         assert "实现 safe_sum(nums)。" in ex["prompt"]
         assert "```python\ndef safe_sum(nums):" in ex["prompt"]
-        assert "return sum(nums) if nums else 0" in ex["answer"]
-        assert "空列表返回 0。" in ex["answer"]
+        assert ex["answer"].startswith("```python\ndef safe_sum(nums):\n    return sum(nums) if nums else 0\n```")
+        assert "\n\n**判断依据 / 解析**\n空列表返回 0。" in ex["answer"]
         assert set(ex.keys()) == {"prompt", "answer"}
 
         saved = client.post(f"{DRAFTS}/{draft_id}", json={"revision": 1, "document": loaded.json()["document"]})

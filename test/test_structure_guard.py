@@ -110,8 +110,15 @@ def test_r6_cli_check_ratchet_passes_head_and_rejects_relaxed_copy(tmp_path):
     assert "ratchet verified against HEAD" in ok.stdout
 
     current_baseline = json.loads((ROOT / "tooling" / "structure_baseline.json").read_text(encoding="utf-8"))
+    head_baseline = cs.load_baseline_from_ref("HEAD")
     relaxed = copy.deepcopy(current_baseline)
-    relaxed["trackedHotspots"]["backend/app/runs.py"]["maxLines"] += 10
+    relaxed["trackedHotspots"]["backend/app/runs.py"]["maxLines"] = (
+        max(
+            current_baseline["trackedHotspots"]["backend/app/runs.py"]["maxLines"],
+            head_baseline["trackedHotspots"]["backend/app/runs.py"]["maxLines"],
+        )
+        + 10
+    )
     bad_path = tmp_path / "relaxed_baseline.json"
     bad_path.write_text(json.dumps(relaxed, indent=2) + "\n", encoding="utf-8")
 

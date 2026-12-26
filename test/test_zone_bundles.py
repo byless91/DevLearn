@@ -1524,7 +1524,8 @@ def test_p39_multi_error_collection_and_legacy_build_normalization(tmp_path, cap
     out_ex = out_manifest["lessons"][1]["exercise"]
     assert set(out_ex.keys()) == {"prompt", "answer"}
     assert "```python\ndef f(x):" in out_ex["prompt"]
-    assert "原样返回 x" in out_ex["answer"]
+    assert out_ex["answer"].startswith("```python\ndef f(x):\n    return x\n```")
+    assert "\n\n**判断依据 / 解析**\n原样返回 x" in out_ex["answer"]
     out_bundle = json.loads(out_files["bundle.json"].decode("utf-8"))
     assert "hasPythonExercise" not in out_bundle["courses"][0]
 

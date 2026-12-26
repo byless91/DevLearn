@@ -152,14 +152,24 @@ def normalize_legacy_exercise(data: Any) -> Any:
         if isinstance(raw_prompt, str):
             cleaned["prompt"] = _append_fenced_python(raw_prompt, starter_code)
 
-    rationale = legacy_values["rationale"]
-    if isinstance(rationale, str) and rationale.strip():
-        rat = rationale.replace("\r\n", "\n").strip()
-        raw_answer = cleaned.get("answer", "")
-        if isinstance(raw_answer, str):
-            ans = raw_answer.replace("\r\n", "\n").strip()
+    raw_answer = cleaned.get("answer", "")
+    if isinstance(raw_answer, str):
+        ans = raw_answer.replace("\r\n", "\n").strip()
+        if kind == "python_code" and ans and "```" not in ans:
+            ans = _append_fenced_python("", ans)
+            cleaned["answer"] = ans
+
+        rationale = legacy_values["rationale"]
+        if isinstance(rationale, str) and rationale.strip():
+            rat = rationale.replace("\r\n", "\n").strip()
             if len(ans) <= EXERCISE_TEXT_LIMIT:
-                merged = f"{ans}\n\n**判断依据 / 解析**\n{rat}" if ans else rat
+                header = "\n\n**判断依据 / 解析**\n"
+                if not ans:
+                    merged = rat
+                elif kind == "python_code" and len(ans) + len(header) + 1 >= EXERCISE_TEXT_LIMIT:
+                    merged = ans
+                else:
+                    merged = f"{ans}{header}{rat}"
                 if len(merged) > EXERCISE_TEXT_LIMIT:
                     merged = merged[: EXERCISE_TEXT_LIMIT - 1].rstrip() + "…"
                 cleaned["answer"] = merged

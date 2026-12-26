@@ -1,12 +1,12 @@
 # DevLearn 只读 MCP Server（零依赖标准库）
 
-`mcp/devlearn_mcp.py` 面向外部编码代理（Claude Code、Codex、Cursor 等），按需启动，只使用 Python 标准库。请使用含 P42-D 的源码仓库和 Python 3.13（含 SQLite FTS5）。**v1.3.0 绿色发行包不含此入口**。保留源码目录结构，脚本需要同一版本的 `backend/app/knowledge_search.py` 和 `content/`。
+`mcp/devlearn_mcp.py` 面向外部编码代理（Claude Code、Codex、Cursor 等），按需经 stdio 启动，只使用 Python 标准库，默认不启用、不新增常驻服务。**当前源码仓库与 `v2.0.0` 起（含候选版）的 Windows 绿色便携包均包含此入口**（`v1.3.0` 旧便携包不含）。请保持目录完整，脚本需要同一版本的 `backend/app/knowledge_search.py` 和 `content/`（源码版需本机 Python 3.13 含 SQLite FTS5；便携包可直接复用内置 `runtime/python/python.exe`）。
 
 ---
 
 ## 安全与隐私边界
 
-1. **强制只读数据库**：以 `SQLite URI ?mode=ro` + `PRAGMA query_only = ON` + `PRAGMA trusted_schema = OFF` 打开 `learning.db`。若尚无 `learning.db`，则自动降级为只读仓库内 `content/knowledge-packs/` 与 `content/knowledge-docs/`。
+1. **强制只读数据库与无库不建库**：以 `SQLite URI ?mode=ro` + `PRAGMA query_only = ON` + `PRAGMA trusted_schema = OFF` 打开 `learning.db`。若目标数据目录尚无 `learning.db`，脚本**绝不会创建空库或写入任何文件**，自动降级为只读目录内 `content/knowledge-packs/` 与 `content/knowledge-docs/`。
 2. **默认不暴露个人数据**：未显式传入 `--allow-personal`（或设置 `DEVLEARN_MCP_ALLOW_PERSONAL=1`）时，即使外部 Agent 传入 `includePersonal: true`，也**绝不查询或返回**个人笔记（`knowledge_notes`）与记忆卡片（`memory_cards`）。
 3. **显式开启后仍严格过滤**：即便传入 `--allow-personal`，也只返回 `legacy = 0` 的个人 Wiki 与 `status = 'active'` 的记忆卡片，永远排除 `legacy = 1` 历史混合笔记与已掌握/已归档卡片。
 4. **专区白名单隔离**：可通过 `--zone <zoneId>`（支持多次传参或逗号分隔）或 `DEVLEARN_MCP_ZONES` 将访问限制到指定专区，越权访问直接拒绝且不暴露未授权专区是否存在。
@@ -17,11 +17,13 @@
 
 ## 外部 Agent 配置示例
 
-将 `<DevLearn目录>` 替换为源码仓库所在目录，`python` 替换为 Python 可执行命令。数据目录默认读取 `DEVLEARN_DATA_DIR`，未设置时使用 `~/.devlearn`。要访问其他学习库，在参数末尾加上 `"--data-dir", "<数据目录>"`。
+- **源码版**：将 `<DevLearn目录>` 替换为源码仓库所在目录，`python` 替换为 Python 3.13 可执行命令。
+- **Windows 绿色便携包（`v2.0.0` 及候选版起）**：无需本机安装 Python，将 `command` 设为便携包内置 `<便携包DevLearn目录>/runtime/python/python.exe`，并在 `args` 开头加上 `"-I", "-B"`。
+- **数据目录**：默认读取 `DEVLEARN_DATA_DIR`，未设置时使用 `~/.devlearn`（若目标目录尚无 `learning.db`，只读返回内置图谱与教材，不会新建数据库）。要访问其他学习库，在参数末尾加上 `"--data-dir", "<数据目录>"`。
 
 ### 1. 默认公开模式（仅开放教材、知识图谱与学习进度）
 
-适用于 Claude Code / Cursor（JSON MCP 配置）：
+源码版（Claude Code / Cursor JSON MCP 配置）：
 
 ```json
 {
@@ -30,6 +32,23 @@
       "command": "python",
       "args": [
         "<DevLearn目录>/mcp/devlearn_mcp.py"
+      ]
+    }
+  }
+}
+```
+
+Windows 绿色便携包（无需系统 Python，复用内置运行时）：
+
+```json
+{
+  "mcpServers": {
+    "devlearn": {
+      "command": "<便携包DevLearn目录>/runtime/python/python.exe",
+      "args": [
+        "-I",
+        "-B",
+        "<便携包DevLearn目录>/mcp/devlearn_mcp.py"
       ]
     }
   }

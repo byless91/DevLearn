@@ -1392,7 +1392,9 @@ async function verifyWorkbench(service) {
   assert.equal(await quickPrompts.locator(".tutor-prompt-arrow").count(), 2);
   await page.locator(".tutor-context-chip.is-auto-code").getByText("loop.py · 已自动附带本步代码", { exact: true }).waitFor();
   await page.locator(".tutor-context-chip.is-lesson").getByText("附带本章内容", { exact: true }).waitFor();
-  assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 0);
+  // P41: only the transparent 结合我的知识库 toggle lives in .tutor-attachments; legacy 审批工具演练/获取本步反馈 checkboxes stay removed.
+  assert.equal(await page.locator('.tutor input[type="checkbox"]').count(), 1);
+  assert.equal(await tutorPaneInit.getByLabel("结合我的知识库").isChecked(), true);
   assert.equal(await page.getByLabel(/审批工具演练|获取本步反馈/).count(), 0);
   assert.ok(await viewportFits());
   const composerBox = await page.locator(".tutor-composer-box").boundingBox();
@@ -1565,11 +1567,15 @@ async function verifyWorkbench(service) {
   await button(tutor, "清除引用选区").click();
   assert.equal(await tutor.locator(".tutor-selection-quote").count(), 0);
   assert.equal(await tutorPrompt.getAttribute("placeholder"), "问问本章内容，或用 @ 引用资料");
-  // P14-A / P17-A: 审批工具演练 checkbox removed; dismissible 附带本章内容 × toggles includeLessonContext.
-  assert.equal(await tutor.locator('input[type="checkbox"]').count(), 0);
+  // P14-A / P17-A / P41: only the 结合我的知识库 toggle exists in .tutor; dismissible 附带本章内容 × toggles includeLessonContext.
+  assert.equal(await tutor.locator('input[type="checkbox"]').count(), 1);
+  assert.equal(await tutor.getByLabel("结合我的知识库").isChecked(), true);
+  assert.equal(await tutor.getByLabel(/审批工具演练|获取本步反馈/).count(), 0);
   await button(tutor, "取消附带本章内容").click();
   await button(tutor, "+ 附带本章内容").waitFor();
-  assert.match(await summary.innerText(), /仅当前步骤信息/);
+  const afterDismissSummary = await summary.innerText();
+  assert.match(afterDismissSummary, /个人知识库/);
+  assert.doesNotMatch(afterDismissSummary, /本章正文|本步代码/);
   await summary.press("Escape");
   assert.ok(await summary.evaluate(el => !el.parentElement.open && el === document.activeElement));
   const ch1NoLessonReq = page.waitForRequest((request) =>
@@ -2181,17 +2187,16 @@ async function verifyWorkbench(service) {
   await chapterLinks.getByLabel("链接地址（HTTPS）").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await chapterLinks.getByLabel("备注或视频要点（可选）").fill("前 5 分钟梳理目录结构");
   await button(chapterLinks, "确认添加链接").click();
-  const emptyQuestionBtnStyle = await button(page, "添加自测题").evaluate((node) => {
+  const emptyQuestionBtnStyle = await button(page, "添加自测题卡").evaluate((node) => {
     const style = getComputedStyle(node);
     return { bg: style.backgroundColor, borderColor: style.borderTopColor, borderWidth: style.borderTopWidth };
   });
   assert.equal(emptyQuestionBtnStyle.bg, "rgb(255, 255, 255)", JSON.stringify(emptyQuestionBtnStyle));
   assert.equal(emptyQuestionBtnStyle.borderWidth, "1px", JSON.stringify(emptyQuestionBtnStyle));
   assert.notEqual(emptyQuestionBtnStyle.borderColor, "rgba(0, 0, 0, 0)", JSON.stringify(emptyQuestionBtnStyle));
-  await button(page, "添加自测题").click();
-  await page.getByLabel("题干").fill("同步项目后应先阅读哪类文件？");
-  await page.getByLabel("参考答案").fill("先读 README.md，再看核心入口文件。");
-  await page.getByLabel("判断依据").fill("项目摘要按说明、配置、核心入口依次精选文件。");
+  await button(page, "添加自测题卡").click();
+  await page.getByLabel(/题目（Markdown）/).fill("同步项目后应先阅读哪类文件？");
+  await page.getByLabel("参考答案或判分要点（可选 Markdown）").fill("先读 README.md，再看核心入口文件。\n\n判分要点：项目摘要按说明、配置、核心入口依次精选文件。");
   await page.evaluate(() => document.querySelector(".author-chapter")?.scrollTo(0, 0));
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p10b-author-links.png") });
@@ -2741,50 +2746,30 @@ async function verifyWorkbench(service) {
     null,
   );
 
-  // P11-D (2): Author a custom Python code exercise -> dry-run test -> publish -> solve in page editor & run tests.
+  // P40: Author a custom course with a lightweight Markdown code card -> Ctrl+S 3-layer save -> preview -> publish -> code-mode Tab indent & chapter completion -> graph exposed status.
   await button(page, "课程与内容").click();
   await creatorAction(catalog, "新建阅读课");
   await page.getByRole("region", { name: "编辑本章", exact: true }).waitFor();
   await button(page, "课程设置").click();
   const p11dDrawer = page.getByRole("complementary", { name: "课程设置" });
   await p11dDrawer.getByLabel("课程名称").fill("Python 实战代码课");
-  await p11dDrawer.getByLabel("课程目标").fill("在页面编辑器编写 Python 函数并一键跑测");
+  await p11dDrawer.getByLabel("课程目标").fill("用轻量 Markdown 代码题卡练习编写 Python 函数");
   await p11dDrawer.getByLabel("内容来源").fill("自编 Python 代码练习");
   await p11dDrawer.getByLabel("使用说明").fill("供本机学习使用");
   await button(p11dDrawer, "关闭设置").click();
   await page.getByLabel("章节名称").fill("补全求和函数");
-  await page.getByLabel("本章目标").fill("实现 sum_two(a, b) 并通过两条单元测试");
-  await page.getByLabel("本章正文").fill("阅读要求后，在下方的 Python 编辑器补全 `sum_two(a, b)`。");
+  await page.getByLabel("本章目标").fill("实现 sum_two(a, b) 并核对边界输入");
+  await page.getByLabel("本章正文").fill("阅读要求后，在下方的自测题卡写出 `sum_two(a, b)` 的实现。");
   await button(page, "编辑关联").click();
   const p11dPicker = page.getByRole("complementary", { name: "选择知识点" });
   await p11dPicker.getByRole("checkbox").first().check();
   await button(page, "应用到本章（1）").click();
-  await button(page, "添加 Python 代码题").click();
+  await button(page, "添加自测题卡").click();
   const questionSection = page.getByRole("region", { name: "编辑本章自测" });
-  await questionSection.getByLabel("题目说明").fill("实现 sum_two(a, b)，返回两数之和。");
-  // P12-C: verify Tab / Shift+Tab 4-space indentation inside Python code textarea.
-  const starterField = questionSection.getByLabel("初始代码");
-  await starterField.fill("def sum_two(a, b):\nraise NotImplementedError\n");
-  await starterField.focus();
-  await starterField.evaluate((el) => el.setSelectionRange(19, 19));
-  await starterField.press("Tab");
-  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\n    raise NotImplementedError\n");
-  await starterField.press("Shift+Tab");
-  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\nraise NotImplementedError\n");
-  await starterField.press("Tab");
-  assert.equal(await starterField.inputValue(), "def sum_two(a, b):\n    raise NotImplementedError\n");
-  await questionSection.getByLabel("测试脚本").fill("def test_basic():\n    assert sum_two(2, 3) == 5\n\ndef test_negative():\n    assert sum_two(-1, 4) == 3\n");
-  await questionSection.getByLabel("参考实现（可选，试跑时优先使用）").fill("def sum_two(a, b):\n    return a + b\n");
-  await questionSection.getByLabel("解题思路（可选）").fill("直接返回 a + b。");
-  await button(questionSection, "试跑测试").click();
-  const authorTrust = questionSection.getByRole("region", { name: "确认试跑 Python 测试" });
-  await authorTrust.waitFor();
-  await button(authorTrust, "确认并试跑").click();
-  await questionSection.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
-  await questionSection.getByText("通过 · test_basic", { exact: true }).waitFor();
-  await questionSection.getByText("通过 · test_negative", { exact: true }).waitFor();
+  await questionSection.getByLabel(/题目（Markdown）/).fill("实现 `sum_two(a, b)` 返回两数之和：\n\n```python\ndef sum_two(a, b):\n    raise NotImplementedError\n```");
+  await questionSection.getByLabel("参考答案或判分要点（可选 Markdown）").fill("```python\ndef sum_two(a, b):\n    return a + b\n```\n\n直接返回两数之和。");
   await button(page, "试学本章").click();
-  await page.getByRole("region", { name: "Python 代码练习" }).getByText("solution.py", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "本章自测" }).getByText("def sum_two(a, b):").waitFor();
   await button(page, "返回编辑").click();
   // P12-C: verify global Ctrl+S saves dirty authoring draft with 3-layer save feedback.
   await page.keyboard.press("Control+s");
@@ -2795,45 +2780,28 @@ async function verifyWorkbench(service) {
   await page.getByText("课程已发布到本机。", { exact: true }).waitFor();
   await button(page, "开始学习").click();
   await page.getByRole("heading", { name: "补全求和函数", exact: true }).waitFor();
-  const customPySection = page.getByRole("region", { name: "Python 代码练习" });
-  const customEditor = customPySection.locator(".editor .monaco-editor").first();
-  await customEditor.waitFor();
-  await replaceMonacoCode(customEditor, "def sum_two(a, b):\n    return a + b\n");
-  await button(customPySection, "运行测试").click();
-  const learnerTrust = customPySection.getByRole("region", { name: "确认运行自编 Python 测试" });
-  await learnerTrust.waitFor();
-  await learnerTrust.getByText(/当前 Windows 用户权限/).waitFor();
-  const testDisclosure = learnerTrust.locator("details").filter({ hasText: "查看完整测试脚本" });
-  await testDisclosure.locator("summary").press("Enter");
-  assert.match(await testDisclosure.locator("pre").innerText(), /def test_negative/);
-  await learnerTrust.scrollIntoViewIfNeeded();
-  await learnerTrust.screenshot({path:join(screenshots,"p20-trust.png")});
-  await page.setViewportSize({width:390,height:844});
-  assert.ok(await learnerTrust.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-  await learnerTrust.screenshot({path:join(screenshots,"p20-trust-mobile.png")});
-  await page.setViewportSize({width:1440,height:960});
-  await button(learnerTrust,"取消").press("Enter");
-  await learnerTrust.waitFor({state:"hidden"});
-  await button(customPySection, "运行测试").click();
-  await button(learnerTrust, "确认并运行").click();
-  const customDrawer = customPySection.getByRole("region", { name: "本步测试" });
-  await customDrawer.getByText("全部通过 · 2 / 2", { exact: true }).waitFor();
-  assert.ok(await customEditor.isVisible(), "Custom Python editor must stay visible above inline test drawer");
-  await customDrawer.getByText("通过 · test_basic", { exact: true }).waitFor();
-  await customDrawer.getByText("通过 · test_negative", { exact: true }).waitFor();
-  await checkFreshness(customEditor, customDrawer, "def sum_two(a, b):\n    return 0\n", "def sum_two(a, b):\n    return a + b\n", "custom");
-  await page.reload();
-  await button(customPySection, "运行测试").click();
-  await learnerTrust.waitFor();
-  await button(learnerTrust, "确认并运行").click();
-  await customDrawer.getByText("全部通过 · 2 / 2", {exact:true}).waitFor();
-  const completeCustomBtn = customDrawer.getByRole("button", { name: "标记本章完成", exact: true });
-  await completeCustomBtn.waitFor();
-  await customPySection.scrollIntoViewIfNeeded();
+  const customCardSection = page.getByRole("region", { name: "本章自测" });
+  await customCardSection.waitFor();
+  assert.equal(await page.getByRole("region", { name: "Python 代码练习" }).count(), 0);
+  // Verify code-block prompt auto-enables code mode and supports Tab / Shift+Tab 4-space indentation.
+  assert.equal(await button(customCardSection, "等宽 / 代码输入：开").getAttribute("aria-pressed"), "true");
+  const attemptField = customCardSection.getByLabel("我的作答");
+  await attemptField.fill("def sum_two(a, b):\nreturn a + b\n");
+  await attemptField.focus();
+  await attemptField.evaluate((el) => el.setSelectionRange(19, 19));
+  await attemptField.press("Tab");
+  assert.equal(await attemptField.inputValue(), "def sum_two(a, b):\n    return a + b\n");
+  await attemptField.press("Shift+Tab");
+  assert.equal(await attemptField.inputValue(), "def sum_two(a, b):\nreturn a + b\n");
+  await attemptField.press("Tab");
+  assert.equal(await attemptField.inputValue(), "def sum_two(a, b):\n    return a + b\n");
+  await button(customCardSection, "查看参考答案").click();
+  await customCardSection.getByRole("region", { name: "参考答案与判分要点" }).getByText("直接返回两数之和。").waitFor();
+  await customCardSection.scrollIntoViewIfNeeded();
   assert.ok(await viewportFits());
   await page.screenshot({ path: join(screenshots, "p11d-custom-python.png") });
   // P12-C: complete a linked custom chapter and verify its knowledge node is exposed on the graph.
-  await completeCustomBtn.click();
+  await button(page, "标记完成").click();
   await page.locator(".lesson-completed:visible").waitFor();
   await button(page, "知识关系图谱").click();
   await page.getByRole("heading", { name: "知识关系图谱", exact: true }).waitFor();
@@ -2854,7 +2822,7 @@ async function verifyWorkbench(service) {
   await exportDialog.locator(".bundle-export-summary").getByText("Agent 开发", { exact: true }).waitFor();
   await exportDialog.locator(".bundle-export-privacy").getByText(/不包含我的笔记/).waitFor();
   await exportDialog.locator(".bundle-export-course-list").getByText("Python 实战代码课", { exact: true }).waitFor();
-  await exportDialog.locator(".bundle-export-python-note").getByText(/Python 代码自测题/).waitFor();
+  assert.equal(await exportDialog.locator(".bundle-export-python-note").count(), 0);
   await exportDialog.getByLabel("作者署名").fill("P16 验收作者");
   await button(exportDialog, "MIT").click();
   assert.equal(await exportDialog.getByLabel("共享协议", { exact: true }).inputValue(), "MIT");

@@ -28,8 +28,12 @@ jobs:
       - name: Install backend dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --upgrade pip uv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv sync --project backend --locked --python 3.13
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -49,15 +53,22 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test mcp skills/devlearn-creator/scripts/devlearn_pack.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run lint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ratchetRef = if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:PR_BASE_SHA) { $env:PR_BASE_SHA } else { 'HEAD~1' }
-          git cat-file -e "$($ratchetRef):tooling/structure_baseline.json" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            backend/.venv/Scripts/python.exe scripts/check_structure.py --check-ratchet $ratchetRef
-          } else {
-            backend/.venv/Scripts/python.exe scripts/check_structure.py
+          git rev-parse --verify $ratchetRef | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Required ratchet base commit '$ratchetRef' is unavailable (check checkout fetch-depth: 0)."
           }
+          git cat-file -e "$($ratchetRef):tooling/structure_baseline.json"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Required baseline '$($ratchetRef):tooling/structure_baseline.json' is missing."
+          }
+          backend/.venv/Scripts/python.exe scripts/check_structure.py --check-ratchet $ratchetRef
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Agent Worker
@@ -67,9 +78,14 @@ jobs:
       - name: Check OpenAPI schema & TypeScript contract
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           backend/.venv/Scripts/python.exe scripts/export_api.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code frontend/openapi.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter devlearn-web exec openapi-typescript openapi.json -o src/schema.d.ts --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Typecheck & build frontend
         shell: pwsh
@@ -78,11 +94,14 @@ jobs:
       - name: Run offline teaching eval & Node unit tests
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           node test/eval/run_eval.mjs --json-out test-results/eval-offline.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           backend/.venv/Scripts/python.exe test/eval/run_rag_eval.py --check-gates --json-out test-results/rag-eval-offline.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test test/markdown.test.mjs test/markdown-split.test.mjs test/eval/eval.test.mjs test/hash-route.test.mjs test/session.test.mjs test/retry.test.mjs test/teaching-settings.test.mjs test/approval.test.mjs test/author-session.test.mjs test/dev-proxy.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run offline backend pytest suite
         shell: pwsh
