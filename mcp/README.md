@@ -1,6 +1,6 @@
 # DevLearn 只读 MCP Server（零依赖标准库）
 
-`mcp/devlearn_mcp.py` 面向外部编码代理（Claude Code、Codex、Cursor 等），按需经 stdio 启动，只使用 Python 标准库，默认不启用、不新增常驻服务。**当前源码仓库与 `v2.0.0` 起（含候选版）的 Windows 绿色便携包均包含此入口**（`v1.3.0` 旧便携包不含）。请保持目录完整，脚本需要同一版本的 `backend/app/knowledge_search.py` 和 `content/`（源码版需本机 Python 3.13 含 SQLite FTS5；便携包可直接复用内置 `runtime/python/python.exe`）。
+`mcp/devlearn_mcp.py` 面向外部编码代理（Claude Code、Codex、Cursor 等），按需经 stdio 启动，只使用 Python 标准库，默认不启用、不新增常驻服务。**当前源码仓库与 `v2.0.0` 的 Windows 绿色便携包均包含此入口**（`v1.3.0` 旧便携包不含）。请保持目录完整，脚本需要同一版本的 `backend/app/knowledge_search.py` 和 `content/`（源码版需本机 Python 3.13 含 SQLite FTS5；便携包可直接复用内置 `runtime/python/python.exe`）。
 
 ---
 
@@ -18,7 +18,7 @@
 ## 外部 Agent 配置示例
 
 - **源码版**：将 `<DevLearn目录>` 替换为源码仓库所在目录，`python` 替换为 Python 3.13 可执行命令。
-- **Windows 绿色便携包（`v2.0.0` 及候选版起）**：无需本机安装 Python，将 `command` 设为便携包内置 `<便携包DevLearn目录>/runtime/python/python.exe`，并在 `args` 开头加上 `"-I", "-B"`。
+- **Windows 绿色便携包（`v2.0.0`）**：无需本机安装 Python，将 `command` 设为便携包内置 `<便携包DevLearn目录>/runtime/python/python.exe`，并在 `args` 开头加上 `"-I", "-B"`。
 - **数据目录**：默认读取 `DEVLEARN_DATA_DIR`，未设置时使用 `~/.devlearn`（若目标目录尚无 `learning.db`，只读返回内置图谱与教材，不会新建数据库）。要访问其他学习库，在参数末尾加上 `"--data-dir", "<数据目录>"`。
 
 ### 1. 默认公开模式（仅开放教材、知识图谱与学习进度）

@@ -1,9 +1,9 @@
-# P43 终期收尾与 v2.0.0 发布准备
+# P43 终期收尾与 v2.0.0 正式发布
 
-- **阶段状态**　A `用户已签核`，B–C `已复验待用户签核`（D 须另行授权）。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
+- **阶段状态**　A–C `用户已签核`，D `已复验待用户签核`（v2.0.0 已正式发布）。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
 - **起始提交**　`main` 的 `98e812d`。上次正式版为 [v1.3.0](P39_TASKS.md)（标签指向 `1213ed3`，SQLite v14），当前源码为 v15。
 - **目标**　让旧用户能带着进度和个人内容安全升级，遇到问题能退回旧版。让新用户只用下载的便携包和独立创课 Skill 就能完成一次创课、导入、学习和恢复。
-- **授权**　2026-12-26 用户已签核 A，并同时批准实施 B 与 C（含 B2 一并修复旧 `python_code` 题多行纯代码参考答案自动加 Python 代码块围栏的排版改善）。B–C 仅允许产出候选构建与候选 Artifact，禁止创建预发布或正式标签；D 只有在用户签核 A–C 并明确批准正式发布后才可执行。真实模型调用始终另行授权。
+- **授权**　2026-12-26 用户签核 A，批准 B–C（含旧题参考答案排版改善），随后在 B4 补验通过后签核 B、C，明确批准 P43-D 正式发布 v2.0.0、同步 README。真实模型调用仍需另行授权。
 
 ## 1. 现场核对与取舍
 
@@ -57,6 +57,7 @@
 - 2026-12-26　因前序会话额度耗尽，由主会话接手完成 P43-A 独立演练与复验（基线提交 `860d436`，零生产源码改动），A1–A3 全部通过，状态转为 A `已复验待用户签核`、B–C `方案待批准`。
 - 2026-12-26　用户明确签核 P43-A（基线 `f35e575`），同时批准实施 P43-B 与 P43-C，并确认在 B2 一并修复旧 `python_code` 题多行参考答案代码块围栏排版。进入 B–C 实施阶段（严禁打任何发布标签）。
 - 2026-12-26　完成 P43-B1/B2、便携包随附只读 MCP 与双包冒烟接线、C4 文档同步及 10 组桌面端 Edge 回归（提交 `3bd2ac9`，已推 `origin/main`，远程 GitHub Actions CI Run `51931591595` 通过），并基于 `3bd2ac9` 完成 `v2.0.0-rc1` 双候选包纯净度、独立使用、跨包导入升级与便携 MCP 全闭环验收（零标签创建）。状态转为 A `用户已签核`、B–C `已复验待用户签核`。
+- 2026-12-26　用户签核 P43-B 与 P43-C，批准 P43-D 正式发布并修订 README。B4 补验记录为 `03e47c8`，其相对 `3bd2ac9` 的变动仅限文档。发布标签锁定 [已验提交 `3bd2ac9`](https://github.com/byless91/DevLearn/commit/3bd2ac9f238d3af3d0c21018e89cd34121202f15)。
 
 ## 6. P43-B 与 P43-C 独立验收记录（2026-12-26）
 
@@ -126,3 +127,33 @@
   2. `pytest` 仍带既有 `StarletteDeprecationWarning`（按 §1 约定不升级依赖消警）。
 - **未测范围与边界**：本轮仅执行已获批的 P43-A（未修改发布流程与打包脚本、未构建 v2.0.0 候选便携包与独立 Skill ZIP、未跑 B3 全量离线与桌面多场景回归、未跑 B4 独立 Windows 启动器实测、未跑 C 双包闭环、未触发任何真实模型调用或打标签）。
 - **验收建议**：P43-A（A1、A2、A3）全部验收条件已独立验证通过且无阻断项，**建议签核 P43-A**；签核后如确认同时启动 **P43-B 与 P43-C**（或先启动 P43-B），请明确批准范围即可推进实施。
+
+## 7. P43-D 正式发行与复验（2026-12-26）
+
+### 7.1 标签与首轮检查
+
+- 签核 A–C 后，确认远端主分支为 `03e47c8`，本地与远端均无同名标签或 Release。执行 `git tag -a v2.0.0` 指向已验提交 `3bd2ac9`，仅推送该标签。标签对象为 `67c6ad1`。
+- [首次标签构建 #8](https://github.com/byless91/DevLearn/actions/runs/51953563065) 完成离线测试和打包，便携包跨包检查因 `KeyError: 'zoneId'` 停止。上传和发布都未运行。复查 GitHub，原标签存在，Release 接口返回 404，最新版仍为 v1.3.0。
+- 用户确认保留标签，仅修正工作流并全量重跑。按 [ZoneBundlePreview 与 ZoneBundleInstalled](../backend/app/zone_bundles.py) 区分预览的 `manifest.zoneId` 与确认后的 `zoneId`。用 RC1 在隔离目录复跑原检查，修正预览断言后跨包与只读 MCP 均通过。执行者仅修改 [工作流一行](https://github.com/byless91/DevLearn/commit/3b418525fbd77ebdca294965a95e01898b9051e8)。
+- 独立核对 `git diff v2.0.0 3b41852`，差异仅为上述断言和未入包的 `AGENTS.md`、`docs/P43_TASKS.md`、`docs/PHASE_INDEX.md`。应用、课程、Skill、依赖锁与打包脚本完全一致。以 `main@3b41852` 和版本参数 `v2.0.0` 启动[手动发布检查 #9](https://github.com/byless91/DevLearn/actions/runs/51954785254)。手动触发只生成构建产物，不会自动发布。
+
+### 7.2 发布产物与复验
+
+[GitHub Release v2.0.0](https://github.com/byless91/DevLearn/releases/tag/v2.0.0) 于 2026-12-26 21:53（UTC+8）正式发布，Release ID `498465154`。GitHub 的 `latest` 返回 v2.0.0，非草稿、非预发布。原标签未移动。
+
+- **发布检查**　#9 的 lint、结构、生产构建、OpenAPI、离线教学评测与 RAG 门禁通过。Node 测试 81 项通过，`python -m pytest test --ignore=test/test_launcher.py -q` 为 198 通过、2 跳过、1 警告。Skill 独立运行、便携包与 MCP 检查均通过。手动工作流按设计跳过自动发布。
+- **发布前**　核对 Actions 归档 `17914073685` 的提交、字节数及总 SHA-256，校验四项文件名及内容。双包分别与 .sha256 和构建日志一致。隔离复跑通过后，使用 GitHub 发行页选择已有标签并上传四项原始文件。
+- **发布后**　通过公开 Release 接口重新下载两份 ZIP 和对应校验文件，校验 GitHub 发布摘要、大小、ZIP 完整性及校验文件。四项与上传文件逐字节一致。
+
+| 正式附件 | 字节 | SHA-256 |
+|---|---:|---|
+| [DevLearn-v2.0.0-win-x64.zip](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip) · [校验文件](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip.sha256) | 89,024,067 | `5a4f48bd320bde7b1034e0477ef29766c669e956714193e29e0fec431c4d4bcb` |
+| [devlearn-creator-skill-v2.0.0.zip](https://github.com/byless91/DevLearn/releases/download/v2.0.0/devlearn-creator-skill-v2.0.0.zip) · [校验文件](https://github.com/byless91/DevLearn/releases/download/v2.0.0/devlearn-creator-skill-v2.0.0.zip.sha256) | 35,640 | `3c50e5352dd2adcab09bb9f5878f22f3567c3e51f56d09c824ba1a6e58913570` |
+
+与 RC1 对照，正式包内 Python 由 3.13.14 变为 3.13.18，Node 由 24.14.0 变为 24.24.0。除运行时与 pnpm 生成的路径、时间元数据外，换行归一化后应用文件与独立 Skill 内容一致。验收以公开下载件为准。
+
+### 7.3 公开下载件的独立实测
+
+- **双包互通**　复用本机 `test-results/p43c/verify_candidates.py`，在内存中指定正式版本和全新工作目录。独立 Python 以 `-I -S` 运行 Skill 的 `init`、`validate`、`build`、`check-upgrade`，构建两个版本的专区包。便携包用随附 Python、Node 在中文与空格目录启动，系统 PATH 仅保留 Windows 系统路径。离线导师、内置练习、取消导入零写入、确认导入、取消升级、覆盖升级、重启持久化、导出隐私隔离和 MCP 授权边界均通过。证据为本机 `test-results/p43d/dual.log`。
+- **旧库升级与退回**　复用本机 `test-results/p43a/rehearse.py` 的 A1–A3，将新版运行目录切换到正式下载件。用 v1.3.0 正式包生成 v14 库，直接升级与 `--restore --into` 恢复两条路径均迁移到 v15，各重启核对进度、标签、笔记、旧课程和草稿。Edge 检查旧题显示、参考答案代码排版和禁执行，内置练习修正后 2/2 通过。网页备份与 `--backup` 摘要一致，恢复后绑定只读、重建索引后中文检索正常。损坏快照、活库与非空目标均拒绝。用 v1.3.0 恢复升级前快照并启动，原数据一致。证据为本机 `test-results/p43d/upgrade01/evidence.jsonl` 和 `old-course-light-card.png`。
+- **边界与建议**　正式包使用随机本机端口，未重复占用日常 8765。Windows Shell 打开与自动配对实测为 §6.4 的 RC1，两包启动脚本一致。未调用外部付费模型，未做移动端专项。工作流有上游 Action 运行时弃用提示，本次实际运行成功。建议签核 D，后续按真实使用反馈维护。

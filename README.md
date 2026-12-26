@@ -1,17 +1,24 @@
 # DevLearn · 本机工程学习工作台
 
-> **最新版本**：[**v1.3.0**](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（Windows 10/11 桌面端绿色便携包 + 可独立下载的 `devlearn-creator` 外部创课 Skill）· **开源许可**：[MIT](LICENSE)
+[**v2.0.0 正式版**](https://github.com/byless91/DevLearn/releases/tag/v2.0.0) · Windows 10/11 x64 · [MIT 许可](LICENSE)
 
-DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习工作台。它不是通用聊天框，也不是静态文档站——它把**知识关系图谱、知识点微课、阅读与 Python 代码练习、项目读码、懂你进度的 AI 学习导师，以及自编课与专区包分享**放进同一个纯本机运行的工作台里：
+DevLearn 是一个本地优先的个人工程学习工作台。你可以跟着章节读教材、写 Python、对照真实项目提问，也可以把自己的笔记整理成课程和知识图谱。
 
-- **开箱即用，零费用体验**：默认以**离线演示模式**启动，无需注册账号、无需先买 API Key，解压双击即可体验完整学习、练习、图谱与编课闭环。
-- **自带模型，无厂商锁定**：随时在「导师设置」接入自己的 **OpenAI / DeepSeek / Ollama（本机）/ DoCode / 任意 OpenAI 兼容端点**。
-- **本地保存，按需分享**。学习进度、私人笔记和课程保存在本机。使用真实模型时，本轮附带的内容会发给所选服务商。请在发送前检查「本轮附带」。
+- **开始学习**　下载 [Windows 便携包](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip)（[SHA-256](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip.sha256)）。解压后双击 `DevLearn.cmd`，可直接离线开始，无需注册或安装开发环境。
+- **用外部 Agent 创课**　按需下载 [devlearn-creator Skill](https://github.com/byless91/DevLearn/releases/download/v2.0.0/devlearn-creator-skill-v2.0.0.zip)（[SHA-256](https://github.com/byless91/DevLearn/releases/download/v2.0.0/devlearn-creator-skill-v2.0.0.zip.sha256)），需要 Python 3.10+。只学习或在网页编课可跳过。
+- **使用 AI 导师**　默认是离线演示。真实问答需自行连接本机 Ollama 或兼容的模型服务。发送前可在「本轮附带」检查将交给模型的资料。
 
-> **版本口径**：当前最新正式发行版仍为 [**v1.3.0**](https://github.com/byless91/DevLearn/releases/tag/v1.3.0)（SQLite v14，不含新版个人知识库、轻量题卡体系、排队追问和只读 MCP）。下文描述当前源码版及候选构建（SQLite v15）：统一采用通用轻量 Markdown 题卡，随包附带按需启用的只读 `mcp/devlearn_mcp.py`（默认不启用、不暴露私人数据）。首次用源码版或候选版打开旧学习库前，**请务必先在旧版导出备份**；升级至 v15 后若需退回 `v1.3.0` 旧版，请用升级前的旧版备份在旧版中恢复到新空目录（升级后新增的记忆卡片与个人 Wiki 不会自动回到旧版）。
+> **从 v1.3.0 升级前，请先用旧版导出学习库备份。** v2.0.0 首次打开旧库会将数据库结构从 v14 升到 v15。需要回退时，用旧版恢复升级前的备份。详见[升级与回退](#备份恢复与版本升级)。
 
-**按你的目的快速直达：**
-[30 秒安装上手](#快速上手3-步开始) · [学习与练习怎么用](#核心体验) · [制作与分享课程（网页 / 外部 Agent Skill）](#制作与分享课程) · [备份与升级](#备份恢复与版本升级) · [安全与隐私](#安全与隐私边界) · [本地开发与测试](#本地开发与离线验证)
+**v2.0.0 的主要变化**
+
+- 「我的知识库」可以搜索记忆卡片和个人 Wiki。普通提问默认结合相关个人知识，可在「本轮附带」关闭。
+- 导师回答期间可以排队追问或打断改问，在「调用详情」查看耗时、重试和用量。
+- 自编课和导入课统一使用轻量 Markdown 题卡。旧 Python 题保留题目和参考答案，内置 Mini Agent 仍可运行 Python 检查。
+- 外部 Agent 可通过[只读 MCP](mcp/README.md)查询教材、图谱和学习进度。默认不开启，读取个人 Wiki 和活跃卡片需另行授权。
+
+**快速导航**
+[快速上手](#快速上手3-步开始) · [学习与练习](#核心体验) · [制作与分享课程](#制作与分享课程) · [备份与升级](#备份恢复与版本升级) · [安全与隐私](#安全与隐私边界) · [本地开发与测试](#本地开发与离线验证)
 
 ---
 
@@ -21,7 +28,7 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 |---|---|
 | ![课程学习与导师工作台](docs/assets/workbench-study.png) | ![知识关系图谱与学习证据](docs/assets/knowledge-graph.png) |
 
-| 知识点微课「教材 / 我的笔记」直达视图 | v1.3.0 历史界面，源码版已改用轻量题卡 |
+| 知识点微课「教材 / 我的笔记」直达视图 | v1.3.0 历史界面，v2.0.0 已改用轻量题卡 |
 |---|---|
 | ![知识点微课与私人笔记](docs/assets/node-study-notes.png) | ![自编课 AI 编题与双向试跑校验](docs/assets/author-ai-exercise.png) |
 
@@ -46,11 +53,11 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 
 ### 第 1 步：下载并启动（零环境配置，推荐）
 
-无需安装 Python、Node.js、uv、pnpm 或 Git：
+便携包已包含运行环境。升级用户请先[备份学习库](#备份恢复与版本升级)。
 
-1. 前往 [**GitHub Releases (v1.3.0)**](https://github.com/byless91/DevLearn/releases/tag/v1.3.0) 下载 `DevLearn-v1.3.0-win-x64.zip`（可选用同目录 `.sha256` 校验完整性）；
-2. 解压到任意本机 NTFS 目录（支持中文与空格路径，请保持整个 `DevLearn` 目录完整）；
-3. **双击 `DevLearn.cmd`**，几秒后会自动打开浏览器并完成自动配对；用完关闭命令行窗口或按 `Ctrl+C` 即可优雅退出。
+1. 下载 [`DevLearn-v2.0.0-win-x64.zip`](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip)。可用 PowerShell 运行 `Get-FileHash .\DevLearn-v2.0.0-win-x64.zip -Algorithm SHA256`，与[校验文件](https://github.com/byless91/DevLearn/releases/download/v2.0.0/DevLearn-v2.0.0-win-x64.zip.sha256)比对。
+2. 将 ZIP 完整解压到本机 NTFS 磁盘的新空目录，支持带中文和空格的路径。
+3. **双击 `DevLearn.cmd`**，等待浏览器自动打开并配对。使用期间保留命令行窗口，退出时回到该窗口按 `Ctrl+C`。
 
 <details>
 <summary>不自动弹浏览器 / 切换数据目录 / 从源码运行？点此展开</summary>
@@ -68,8 +75,8 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
 ### 第 2 步：开始学习，按需接入自己的 AI 模型
 
 1. **漫游与专注阅读**：左栏在「学习」「知识关系图谱」「课程与内容」间切换；支持拖拽栏宽与快捷键收起/展开侧栏（`Alt+[` / `Alt+]` / `Alt+/`），刷新或下次重开会自动回到上次位置。
-2. **用离线模式先体验**：无需配置即可完整体验 `Mini Agent`、`Vibe Coding 实战入门`、图谱、笔记与编课流程。
-3. **接入真实模型（推荐）**：点击右侧导师栏顶部的「离线演示」打开「导师设置」，任选预设（**OpenAI / DeepSeek / Ollama / DoCode / 自定义兼容端点**），点「测试连接」通过后保存即可在导师与编课助手启用真实模型。
+2. **先试一章**　打开「Mini Agent → 消息与单次调用」，点「打开 loop.py」，按提示补齐第一处 TODO 并运行测试。只想阅读时，可在「课程与内容」选择「Vibe Coding 实战入门」。
+3. **按需配置导师**　在「导师设置」选择 OpenAI、DeepSeek、Ollama、DoCode 或自定义兼容端点，测试连接并保存。使用外部服务可能产生费用。
 
 ### 第 3 步：练习、自检、记笔记
 
@@ -92,15 +99,15 @@ DevLearn 是一个 **Local-First（本地优先）** 的个人工程技术学习
    - **从 Markdown 创建**：粘贴或选择本地 `.md` 文件，离线按 `##` 拆章并预览调整，一键建稿；
    - **新建阅读课**：从空白草稿开始，逐章编写正文与可选轻量 Markdown 自测题卡（支持代码块、填空、简答、选择或留空参考答案的开放思考题，并支持即时预览）；
    - **新建学习专区**：创建新专区后可直接从图谱详情区一步进入建课。
-2. **按需启用 AI 创作辅助（需配置真实模型）**：图谱编辑器「AI 提取节点与关系」、编课页「AI 补目标与关联」、知识点页「AI 起草微课」以及右上角自由问答「问 Agent」（回答可一键复制粘贴进题卡）——均只读取你显式选中的材料，**绝不读取私人笔记**，经人工确认才生效。
+2. **按需启用 AI 创作辅助**　连接模型后，可在图谱编辑器提取节点与关系，在编课页补目标与关联，在知识点页起草微课，也可点「问 Agent」自由提问。编课助手不会自动检索个人知识库。发送前请核对所选材料，生成后再决定是否采用。
 3. **试学、发布与分享**：用章节目录「完善建议」查漏补缺 → 点「试学本章」验收 → 点「发布到本机」→ 在发布成功条直接一步点「导出专区包」下载 `.devlearn-zone.zip`（微课正文需手动勾选才会导出）。后续改稿直接从「编课草稿」原地更新发布，保留已有进度。
 
 ### 路径二：在外部 AI Agent 中独立出包（`devlearn-creator` Skill）
 
 如果你习惯在 **Claude Code、Codex、Cursor、Antigravity** 等外部 Agent 中直接把笔记或开源项目整理成课程，**无需克隆 DevLearn 仓库，也无需安装任何第三方依赖（仅需本机 Python 3.10+）**：
 
-1. **获取 Skill**：前往 [**GitHub Releases (v1.3.0)**](https://github.com/byless91/DevLearn/releases/tag/v1.3.0) 下载 `devlearn-creator-skill-v1.3.0.zip`（或直接复制仓库的 [skills/devlearn-creator/](skills/devlearn-creator/SKILL.md)），解压后把 `devlearn-creator/` 放入你所用 Agent 的 Skills 目录。
-2. **低黑箱白箱出包**：让外部 Agent 按 Skill 内置的契约参考（`references/`）与纯标准库脚本 `scripts/devlearn_pack.py` 走四阶段流程（定纲 → 1 章样章确认 → 确定性校验/题测 → 打包），产出的 `.devlearn-zone.zip` 可直接拖进 DevLearn「课程与内容 → 创建内容 ▾ → 导入已有内容 → 专区包」预览导入（同样支持粘贴公开 GitHub 仓库 URL 导入）。
+1. **安装 Skill**　下载 [`devlearn-creator-skill-v2.0.0.zip`](https://github.com/byless91/DevLearn/releases/download/v2.0.0/devlearn-creator-skill-v2.0.0.zip)，解压后把 `devlearn-creator/` 整个目录放入外部 Agent 的 Skills 目录。也可直接复制[仓库中的 Skill](skills/devlearn-creator/SKILL.md)。
+2. **生成并导入课程**　先让 Agent 提供大纲和一章样章供你确认，再用随附脚本校验并打包。打开「课程与内容 → 创建内容 ▾ → 导入已有内容 → 专区包」，选择生成的 `.devlearn-zone.zip`，核对预览再导入。安装 Skill 的 ZIP 仅供外部 Agent 使用。
 
 <details>
 <summary>查看 devlearn_pack.py 提供的 4 个零依赖白箱命令</summary>
@@ -118,17 +125,17 @@ python -I -S scripts/devlearn_pack.py build ./my-zone ./my-zone-v1.0.0.devlearn-
 
 ### 可选步骤 · 让外部 Agent 根据进度创课
 
-源码版与 `v2.0.0` 起（含候选版）的绿色便携包均包含 [只读 MCP 配置说明](mcp/README.md)（`v1.3.0` 旧便携包不含；默认不启用、不新增服务，未配置 `--allow-personal` 时绝不暴露私人笔记与记忆卡片，且无库时不建库）。可按需限制访问专区，先让外部 Agent 查询进度、找出尚未掌握的前置知识，再用上面的 Skill 制作补缺课程包。请在 DevLearn 预览课程、教材和冲突处理方式，确认后导入。MCP 本身只提供只读查询，外部 Agent 的文件操作和模型服务由其自身配置决定。
+v2.0.0 便携包自带 `mcp/devlearn_mcp.py`。按[只读 MCP 配置说明](mcp/README.md)连接可信客户端，可限定专区，让 Agent 查询进度、找出学习缺口，再用创课 Skill 制作补充课程。默认可查询教材、图谱和进度，只有显式授权后才能读取个人 Wiki 和活跃卡片。课程包仍由你在 DevLearn 中预览、确认导入。外部 Agent 的文件操作和模型服务由其自身配置决定。
 
 ## 备份、恢复与版本升级
 
-- **升级便携包或试用候选版（例如从 `v1.3.0` 升级至新候选版 / 源码版）**：
-  1. 先在旧版「课程与内容 → **数据备份**」一键导出独立 `.db` 学习库备份留底（不含 API 密钥，但包含私人笔记与卡片，勿当作课程包分享）；
-  2. 退出旧版，把新版 ZIP 解压到**一个新的空目录**，双击新目录的 `DevLearn.cmd`——应用会自动读取 `%USERPROFILE%\.devlearn` 中原有的进度、笔记与自编课程并平滑升级（旧版含 Python 题的课程与草稿将自动降级为轻量 Markdown 题卡阅读，保留原题干与参考答案）；
-  3. **退回旧版**：若升级至 v15 后需要退回 `v1.3.0` 旧版，请先退出当前版本，再用升级前留存的旧版 `.db` 备份在旧版中通过 `--restore --into <新空目录>` 恢复（升级后新增的记忆卡片与个人 Wiki 不会自动回到旧版）。
+- **从 v1.3.0 升级到 v2.0.0**
+  1. 在旧版「课程与内容 → 数据备份」导出独立 `.db` 快照，另行保存。快照包含私人数据，请勿用于分享课程。
+  2. 按 `Ctrl+C` 退出旧版，将新版解压到新空目录，双击新版 `DevLearn.cmd`。默认沿用 `%USERPROFILE%\.devlearn`，自定义过 `DEVLEARN_DATA_DIR` 的用户请沿用原设置。启动后核对进度、笔记和草稿。
+  3. **需要退回时**，退出新版，使用 [v1.3.0](https://github.com/byless91/DevLearn/releases/tag/v1.3.0) 的 `--restore` 和 `--into`，将升级前的备份恢复到新空目录，再按下方步骤指定恢复目录启动旧版。保留新版数据目录，旧快照不包含升级后的学习记录、记忆卡片和个人 Wiki。
 - **干净试用而不影响日常数据**：在 PowerShell 指定一个新的空目录再启动：
   ```powershell
-  $env:DEVLEARN_DATA_DIR = (Join-Path $env:TEMP 'DevLearn-独立试用')
+  $env:DEVLEARN_DATA_DIR = Join-Path $env:TEMP ("DevLearn-独立试用-" + [guid]::NewGuid())
   .\DevLearn.cmd
   ```
 - **命令行在线备份与离线恢复**：
@@ -156,7 +163,7 @@ $env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
 .\DevLearn.cmd
 ```
 
-- 源码版支持恢复本命令生成的 `v13`、`v14`、`v15` 独立快照。切勿直接覆盖运行中的原 `learning.db`，恢复后原磁盘绑定自动降为只读。
+- v2.0.0 便携包与源码版可恢复 DevLearn 导出的 v13、v14、v15 独立快照。请勿覆盖运行中的 `learning.db`。恢复后原磁盘绑定降为只读。
 - **备份快照未加密且包含私人笔记与历史代码，请勿当作课程分享包发送他人**（不包含 API 密钥）。
 
 **进阶：本机 NTFS 目录练习（`Mini Agent`）**：普通学习推荐直接使用页面内编辑器与自测。如需在真实磁盘目录里跟写 `loop.py`，可在课程代码视图点「进阶：本机目录练习」，在固定 NTFS 磁盘新建空目录初始化（已有非空目录默认只读），支持 Diff 预览落盘与单步撤销。
@@ -172,7 +179,7 @@ $env:DEVLEARN_DATA_DIR = (Resolve-Path '.\恢复副本').Path
 - **Q：我的私人笔记和 API Key 安全吗？**
   API Key 默认只留在本次服务内存，选择保存后由当前 Windows 账户的 DPAPI 加密存入独立文件。导出的专区包排除私人笔记、记忆卡片和个人进度。真实模型整理 Wiki 时会收到待整理材料，普通提问也可能附带个人知识。只读 MCP 默认提供教材、图谱和进度，需另行授权才允许外部 Agent 读取个人 Wiki 和活跃卡片。
 - **Q：双击 `DevLearn.cmd` 提示 8765 端口被占用怎么办？**
-  通常说明已有一个 DevLearn 窗口在运行；切回原终端按 `Ctrl+C` 停止后再重新启动即可。
+  如果已有 DevLearn 正在运行，直接回到原浏览器页面即可。需要换版本或数据目录时，先在原启动窗口按 `Ctrl+C`，等待退出后再启动。若端口由其他程序使用，请先确认占用来源。
 - **Q：导出的 `.devlearn-zone.zip` 给别人导入后，对方能继续在网页编课草稿里改吗？**
   接收方导入的是**可学习的只读课程快照**（不会在对方生成网页编课草稿）。长期修订请保留你的网页「编课草稿」或本地源目录，改完提高版本号再发布/导出，对方选择「覆盖升级」即可保留学习进度与私人笔记。
 
@@ -200,7 +207,7 @@ $env:DEVLEARN_DEV_PROXY = "1"; .\backend\.venv\Scripts\python.exe -m backend.ser
 pnpm.cmd dev
 
 # 本地打包 Windows 绿色便携版（输出到 dist/，含 .sha256）
-.\scripts\package_portable.ps1 -Version "v1.3.0"
+.\scripts\package_portable.ps1 -Version "v2.0.0"
 ```
 
 在 Windows 终端或重定向日志时，建议使用 UTF-8 输出，避免中文评测报告因系统编码报错。所有自动化测试与 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）默认 **100% 离线运行**（切勿设置 `DEVLEARN_TEST_REAL` 或 `DEVLEARN_EVAL_LIVE`）：
@@ -274,5 +281,5 @@ node test/course_browser.mjs frontend/dist
 
 - **课程制作与外部创课**：[课程与学习专区开发者指南](docs/COURSE_DEVELOPER_GUIDE.md) · [创课样章](docs/CONTENT_AUTHORING.md) · [外部 Agent 创课 Skill（devlearn-creator）](skills/devlearn-creator/SKILL.md)
 - **工程架构与决策**：[架构现状](docs/ARCHITECTURE.md) · [有效决策（D-01 – D-11）](docs/DECISIONS.md)
-- **多 Agent 协作与阶段档案**　[协作规范](AGENTS.md) · [阶段档案总索引](docs/PHASE_INDEX.md) · [v1.3.0 发布记录](docs/P39_TASKS.md) · [个人知识库](docs/P41_TASKS.md) · [教学质量、运行可靠性与知识协作](docs/P42_TASKS.md)
+- **多 Agent 协作与阶段档案**　[协作规范](AGENTS.md) · [阶段档案总索引](docs/PHASE_INDEX.md) · [v2.0.0 发布与升级验收](docs/P43_TASKS.md) · [个人知识库](docs/P41_TASKS.md) · [导师与知识协作](docs/P42_TASKS.md)
 - **开源许可**：[MIT License](LICENSE) — 个人开发维护的开源本地学习工具，欢迎试用与交流。
