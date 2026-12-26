@@ -1403,6 +1403,3 @@ def test_p42_c_observability_metrics_cost_and_redacted_jsonl(tmp_path, monkeypat
     finally:
         server.shutdown()
         server.server_close()
-
-
-

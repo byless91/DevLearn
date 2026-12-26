@@ -132,7 +132,7 @@
 - **D · 授权与可恢复性**。原候选查询先截断再筛专区，可能遗漏允许读取的内容。现先限定专区，再排序和截取。修复了内置节点 `task-decomposition` 被误判为密钥的问题。无库可读内置内容，库损坏、版本不兼容时拒绝查询，修复后同一进程可重试。默认仅查教材、图谱与进度，授权个人内容后才能读取生效卡片和非历史 Wiki。授权范围和客户端转发风险见 MCP 使用说明。
 - **D · 复用**。将分词、FTS5 候选查询与图谱遍历提取到 [knowledge_search.py](../backend/app/knowledge_search.py)，供应用与独立标准库进程共用，避免引入 FastAPI 或复制检索逻辑。只读 MCP 进程不负责打包或导入。
 - **C · 费用与探测**（`d720fa4`）。原先缺一个价格时会把缺失项当作零。现在 `TutorSettingsDialog` 通过 `PricingSettingsSection` 更新契约类型 `Preferences`。后端 `estimate_run_cost` 在有用量且输入输出单价齐全时才估算，允许显式零价格。`TutorThread` 将 `State` 交给 `TutorRunDetails`，缺价显示「—」。[TutorSettingsExtras.tsx](../frontend/src/TutorSettingsExtras.tsx) 单独承接探测和价格控件，避免继续扩大设置弹窗。生产探测仅访问固定本机地址，测试桩端口仅由测试注入。增加 800 ms 整体等待上限，覆盖缓慢分段响应和超时后恢复。
-- **A · Windows CI**（`41122ef`）。[首次远端失败](https://github.com/byless91/DevLearn/actions/runs/51917684065) 定位到 Windows 以 cp1252 输出中文报告，后续 Node 和 Python 测试没有执行。验证任务统一启用 Python UTF-8。结构护栏、检索门禁和退避测试各自隔离 Git 历史、临时学习库和本机 HTTP 桩，便于单独复现。
+- **A · Windows CI**（`41122ef`）。[首次远端失败](https://github.com/byless91/DevLearn/actions/runs/51917684065) 定位到 Windows 以 cp1252 输出中文报告，后续 Node 和 Python 测试没有执行。验证任务统一启用 Python UTF-8。[修复后 Windows CI](https://github.com/byless91/DevLearn/actions/runs/51918207692) 在 `41122ef` 通过，包含 81 项 Node 测试和 197 项 Python 测试，另跳过 2 项真实调用。结构护栏、检索门禁和退避测试各自隔离 Git 历史、临时学习库和本机 HTTP 桩，便于单独复现。
 - **A · 可读评测报告**（`3469280`）。直接将已有汇总输出排成 Markdown 表格，保留 `--json-out` 和失败退出码。重定向时显式使用 UTF-8。模拟 cp1252 并禁用 Python 默认 UTF-8 模式，重新核对中文标题、18 个用例和 6 项指标，确认与原 JSON 一致。`python -m pytest test/test_rag_eval.py -q` 另跑 3 项通过，不重复计数。
 
 ### 独立复验结果
@@ -145,6 +145,8 @@
 | 教学与检索 | `node test/eval/run_eval.mjs --json-out test-results/verify42final/teaching.json` 为 20/20。`python test/eval/run_rag_eval.py --check-gates --json-out test-results/verify42final/rag.json` 为 6/6。固定语料 18 例，Recall@6、MRR、前置误区召回、来源一致率、隔离红线均为 1，无关误注入为 0。结果仅适用于固定语料。 |
 | 桌面复验 | 依据 `frontend-design`（`~/.codex/skills/frontend-design/SKILL.md`）及现行浅色界面。使用 `node test/author_browser.mjs test-results/verify42final/web` 分别串行执行 `--p42-c`、`--p42-b`、`--p41`、`--p40`，均通过。补修前另跑过 `--p38`。复核中文显示、调用详情、单价留空、排队暂停、原生 125% 键盘焦点和横向溢出。截图保存在本机 `test-results/p42-visual/`。 |
 | 创课与导入 | 真实 stdio 子进程查找前置缺口，按结果用确定性样例编写补缺课，调用创课 Skill 的 `init / validate / build`，经 FastAPI 预览、确认导入隔离学习库。核对图谱和章节，再用 MCP 回读新专区及学习进度。 |
+
+阶段基点复查时发现 `71d97af` 在 `test/test_runs.py` 文件末尾引入多余空行，收尾时仅删除尾部空行。入库前复查全阶段 `git diff --check 7834f38`、结构基线、文档相对链接及本批暂存差异隐私扫描。
 
 ### 范围与遗留
 
