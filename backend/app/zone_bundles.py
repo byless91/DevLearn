@@ -52,7 +52,7 @@ from .knowledge_notes import (
     load_default_node_doc,
     note_revision,
 )
-from .memory import sync_pack_docs_fts
+from .memory import sync_pack_docs_fts, unbind_nodes_memory
 from .packs import MAX_PACKS, PackInfo, resource_name
 from .zones import MAX_CUSTOM_ZONES, SLUG_PART_RE, _allocate_zone_id, _existing_ids
 
@@ -1269,11 +1269,7 @@ def _upsert_bundled_course(
                 )
 
 
-def confirm_zone_bundle(
-    manager,
-    body: ZoneBundleConfirmRequest,
-    owner: str,
-) -> ZoneBundleInstalled:
+def confirm_zone_bundle(manager, body: ZoneBundleConfirmRequest, owner: str) -> ZoneBundleInstalled:
     cache = _preview_cache(manager)
     now = time.monotonic()
     pending = cache.get(body.token)
@@ -1295,8 +1291,10 @@ def confirm_zone_bundle(
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            old_node_ids: set[str] = set()
             if body.mode == "upgrade":
-                revision, notes, private, _ = _local_note_state(db, orig_zone_id)
+                revision, notes, private, old_titles = _local_note_state(db, orig_zone_id)
+                old_node_ids = set(old_titles)
                 if revision != pending.zone_revision or notes != pending.note_revisions or private != pending.private_revisions:
                     raise HTTPException(409, "专区、教材或本地笔记在预览后已变化，请重新预览。")
                 if (notes.keys() | private.keys()) - {n.id for n in parsed.zone_doc.nodes}:
@@ -1426,7 +1424,10 @@ def confirm_zone_bundle(
                 Course(snapshot=snapshot_files)
                 prepared_courses.append((final_cid, final_manifest, snapshot_files))
 
+            new_node_ids = {node.id for node in final_zone_doc.nodes}
             if upgraded:
+                if removed_node_ids := old_node_ids - new_node_ids:
+                    unbind_nodes_memory(db, target_zone_id, removed_node_ids)
                 updated = db.execute(
                     "UPDATE custom_zones SET revision=revision+1, document=? WHERE id=?",
                     (final_zone_doc.model_dump_json(), target_zone_id),
@@ -1434,21 +1435,14 @@ def confirm_zone_bundle(
                 if updated.rowcount != 1:
                     raise HTTPException(409, "目标专区在确认前已变化，请重新预览")
                 if old_zone_version and old_zone_version != final_zone_doc.version:
-                    valid_node_ids = {node.id for node in final_zone_doc.nodes}
                     for tag_name, node_id in db.execute(
                         "SELECT name, node_id FROM knowledge_tags WHERE pack_id=? AND pack_version=?",
                         (target_zone_id, old_zone_version),
                     ).fetchall():
-                        if node_id in valid_node_ids:
-                            db.execute(
-                                "INSERT OR IGNORE INTO knowledge_tags VALUES(?,?,?,?)",
-                                (tag_name, target_zone_id, final_zone_doc.version, node_id),
-                            )
+                        if node_id in new_node_ids:
+                            db.execute("INSERT OR IGNORE INTO knowledge_tags VALUES(?,?,?,?)", (tag_name, target_zone_id, final_zone_doc.version, node_id))
             else:
-                db.execute(
-                    "INSERT INTO custom_zones VALUES(?,1,?)",
-                    (target_zone_id, final_zone_doc.model_dump_json()),
-                )
+                db.execute("INSERT INTO custom_zones VALUES(?,1,?)", (target_zone_id, final_zone_doc.model_dump_json()))
 
             written_materials: list[tuple[str, str]] = []
             for node_id, (markdown, resources) in materials.items():
@@ -1474,7 +1468,6 @@ def confirm_zone_bundle(
                 installed_course_ids.append(final_cid)
 
             # Guard against breaking any unbundled course in this zone whose version matches.
-            new_node_ids = {node.id for node in final_zone_doc.nodes}
             for pack_id, raw_snapshot in db.execute(
                 "SELECT id, snapshot FROM installed_packs WHERE kind='project'"
             ).fetchall():

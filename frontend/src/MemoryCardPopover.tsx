@@ -43,11 +43,71 @@ export const MEMORY_KIND_LABELS: Record<MemoryKind, string> = {
   preference: "学习约束",
 };
 
-export const MEMORY_STATUS_LABELS: Record<MemoryStatus, string> = {
-  active: "生效中",
-  resolved: "已掌握",
-  archived: "已归档",
-};
+export function memoryStatusLabel(kind: MemoryKind, status: MemoryStatus): string {
+  if (kind === "misconception") {
+    return status === "active" ? "待纠偏" : status === "resolved" ? "已掌握" : "已归档";
+  }
+  if (kind === "preference") {
+    return status === "active" ? "生效中" : "已停用";
+  }
+  return status === "active" ? "生效中" : status === "resolved" ? "已掌握" : "已归档";
+}
+
+export interface MemoryCardActionSpec {
+  primary?: { label: string; nextStatus: MemoryStatus };
+  archive?: { label: string; nextStatus: MemoryStatus };
+}
+
+export function memoryCardActions(kind: MemoryKind, status: MemoryStatus): MemoryCardActionSpec {
+  if (kind === "misconception") {
+    return {
+      primary: status === "archived"
+        ? undefined
+        : status === "resolved"
+          ? { label: "重新激活", nextStatus: "active" }
+          : { label: "标为已掌握", nextStatus: "resolved" },
+      archive: {
+        label: status === "archived" ? "恢复" : "归档",
+        nextStatus: status === "archived" ? "active" : "archived",
+      },
+    };
+  }
+  if (kind === "preference") {
+    return {
+      primary: status === "active"
+        ? { label: "停用", nextStatus: "archived" }
+        : { label: "启用", nextStatus: "active" },
+    };
+  }
+  return {
+    primary: status === "resolved" ? { label: "重新激活", nextStatus: "active" } : undefined,
+    archive: {
+      label: status === "archived" ? "恢复" : "归档",
+      nextStatus: status === "archived" ? "active" : "archived",
+    },
+  };
+}
+
+function statusOptionsForKind(kind: MemoryKind, current: MemoryStatus): { value: MemoryStatus; label: string }[] {
+  if (kind === "preference") {
+    return [
+      { value: "active", label: "生效中（全局参与导师检索）" },
+      { value: "archived", label: "已停用（暂不参与检索）" },
+    ];
+  }
+  if (kind === "misconception") {
+    return [
+      { value: "active", label: "待纠偏（参与导师检索）" },
+      { value: "resolved", label: "已掌握（仅保留复盘，不再主动注入）" },
+      { value: "archived", label: "已归档（暂不参与检索）" },
+    ];
+  }
+  return [
+    { value: "active", label: "生效中（参与导师检索）" },
+    ...(current === "resolved" ? [{ value: "resolved" as const, label: "已掌握（历史状态）" }] : []),
+    { value: "archived", label: "已归档（暂不参与检索）" },
+  ];
+}
 
 export const MEMORY_SOURCE_LABELS: Record<MemorySource, string> = {
   manual: "手动记录",
@@ -208,6 +268,7 @@ function MemoryCardForm({
     setError("");
     if (next === "preference") {
       setBoundKey("");
+      if (status === "resolved") setStatus("archived");
     } else if (!boundKey && draft.packId && draft.nodeId) {
       setBoundKey(`${draft.packId}::${draft.nodeId}`);
     }
@@ -325,12 +386,12 @@ function MemoryCardForm({
               <select
                 aria-label="卡片状态"
                 disabled={saving}
-                value={status}
+                value={kind === "preference" && status === "resolved" ? "archived" : status}
                 onChange={(event) => setStatus(event.target.value as MemoryStatus)}
               >
-                <option value="active">生效中（参与导师检索）</option>
-                <option value="resolved">已掌握（仅保留复盘，不再主动注入）</option>
-                <option value="archived">已归档（暂不参与检索）</option>
+                {statusOptionsForKind(kind, status).map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
             </label>
           )}

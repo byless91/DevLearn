@@ -108,6 +108,7 @@ const steps = [
 ] as const;
 const MAX_MEMORY_TURNS = 40;
 const MAX_QUESTION_CHARS = 1500;
+const MAX_SELF_TEST_ANSWER_CHARS = 3000;
 const MAX_SELECTION_CHARS = 2048;
 const MAX_REFERENCES = 3;
 const REF_GROUP_ORDER = ["chapter", "node", "project_file"] as const;
@@ -890,14 +891,23 @@ export function Tutor(props: TutorProps) {
     if (transfer && (!practice || !validCheck?.passed || (transfer === "explain" && prediction !== validCheck))) return;
     const submittedDraft = prompt;
     const submittedScope = canonicalScope;
-    const outgoing = isSelfTestReview
-      ? selfTestReview.trim().slice(0, MAX_QUESTION_CHARS)
+    const rawSelfTest = isSelfTestReview ? selfTestReview.trim() : "";
+    if (isSelfTestReview && rawSelfTest.length > MAX_SELF_TEST_ANSWER_CHARS) {
+      fail("当前作答已超过 3,000 字上限，请精简后再请导师点评（已保留你的完整输入）。");
+      return;
+    }
+    const rawQuestion = (overrideQuestion ?? prompt).trim();
+    if (!relation && !transfer && !diagnostic && !isSelfTestReview && rawQuestion.length > MAX_QUESTION_CHARS) {
+      fail("提问内容不能超过 1,500 字，请精简后再发送。");
+      return;
+    }
+    const outgoing = isSelfTestReview ? rawSelfTest
       : transfer === "transfer" ? "换个情境试试，先只出题。"
       : transfer === "explain" ? "查看这道情境题的解释。"
       : step && diagnostic?.level ? step[1] : diagnostic
       ? summary ? `请帮我排查用例「${Array.from(diagnostic.item.name).slice(0, 150).join("")}」，先核对结果差异。`
         : "本轮没有附带测试结果。请告诉我排查还需要哪些信息。"
-      : (overrideQuestion ?? prompt).trim().slice(0, MAX_QUESTION_CHARS);
+      : rawQuestion;
     if (!relation && selectionTooLong) return;
     const outgoingSelection = props.selection;
     if (busy || (!isNode && !props.showingGraph && !props.packVersion) || (!relation && !outgoing)) return;
@@ -1104,8 +1114,9 @@ export function Tutor(props: TutorProps) {
       if (currentState.phase !== "answering" && currentState.phase !== "feedback") return;
       questionRunId = currentState.questionRunId;
       if (action === "node_check_answer") {
-        outgoingAnswer = rawDraft.trim().slice(0, MAX_QUESTION_CHARS);
+        outgoingAnswer = rawDraft.trim();
         if (!outgoingAnswer) return;
+        if (outgoingAnswer.length > MAX_QUESTION_CHARS) { fail("自检作答不能超过 1,500 字，请精简后再提交。", submittedScope); return; }
       }
     }
     selfCheckInFlightRef.current = true;
@@ -1778,30 +1789,18 @@ export function Tutor(props: TutorProps) {
         )}
         <div className="tutor-input-surface">
         <TutorContextBar
-          showingGraph={props.showingGraph}
-          graphContext={props.graphContext}
-          file={props.file}
-          plainReading={props.plainReading}
-          chapterNumber={props.chapterNumber}
-          title={props.title}
-          selection={props.showingGraph ? "" : props.selection}
-          autoCodePath={props.autoCodePath}
-          autoCodeActive={autoCodeActive}
-          onDismissAutoCode={dismissAutoCode}
+          showingGraph={props.showingGraph} graphContext={props.graphContext} file={props.file}
+          plainReading={props.plainReading} chapterNumber={props.chapterNumber} title={props.title}
+          selection={props.showingGraph ? "" : props.selection} autoCodePath={props.autoCodePath}
+          autoCodeActive={autoCodeActive} onDismissAutoCode={dismissAutoCode}
           hasLessonContent={!isNode && !props.showingGraph && Boolean(props.hasLessonContent)}
-          includeLessonContext={attachLesson}
-          onToggleLessonContext={setIncludeLessonContext}
-          testSummary={testSummary}
-          onUseProjectIndex={props.onUseProjectIndex}
-          onDismissTest={() => setIncludeTest(false)}
+          includeLessonContext={attachLesson} onToggleLessonContext={setIncludeLessonContext}
+          usePersonalKnowledge={tutorMemory.usePersonalKnowledge} testSummary={testSummary}
+          onUseProjectIndex={props.onUseProjectIndex} onDismissTest={() => setIncludeTest(false)}
           testPassed={isNode || props.showingGraph ? undefined : validCheck?.passed}
-          nodeContext={props.nodeContext}
-          projectDigest={props.showingGraph ? null : props.projectDigest}
-          includeFullProjectDigest={props.includeFullProjectDigest}
-          references={activeRefs}
-          onRemoveReference={removeReference}
-          boundLocal={boundLocal}
-          actualMode={actualMode}
+          nodeContext={props.nodeContext} projectDigest={props.showingGraph ? null : props.projectDigest}
+          includeFullProjectDigest={props.includeFullProjectDigest} references={activeRefs}
+          onRemoveReference={removeReference} boundLocal={boundLocal} actualMode={actualMode}
           providerLabel={configuredProviderLabel}
         >
           <TutorMemoryContextToggle

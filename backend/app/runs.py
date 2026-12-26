@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .bridge import Worker
 from .context import (
@@ -56,7 +56,7 @@ from .knowledge_notes import (
 )
 from .packs import Packs
 from .project_sources import build_project_context, load_project_digest
-from .retrieval import retrieve_personal_knowledge
+from .retrieval import collect_personal_knowledge_candidates
 from .storage import COMPACTION_LOG_REASONS, History
 from .tutor_settings import (
     SKILL,
@@ -76,6 +76,8 @@ from .workspaces import (
 )
 
 router = APIRouter(prefix="/api/runs")
+MAX_QUESTION_CHARS = 1500
+MAX_SELF_TEST_ANSWER_CHARS = 3000
 
 
 class DiskInput(FileVersion):
@@ -92,7 +94,7 @@ class Start(BaseModel):
     packVersion: str | None = Field(default=None, max_length=32)
     selection: str = Field(default="", max_length=2048)
     version: int = Field(default=1, ge=1)
-    question: str | None = Field(default=None, max_length=1500)
+    question: str | None = Field(default=None, max_length=MAX_SELF_TEST_ANSWER_CHARS)
     exercise: bool = False
     relation: RelationRef | None = None
     disk: DiskInput | None = None
@@ -116,6 +118,13 @@ class Start(BaseModel):
     testSummary: str | None = Field(default=None, max_length=1200)
     practiceState: PracticeState | None = None
 
+    @model_validator(mode="after")
+    def check_question_length(self):
+        limit = MAX_SELF_TEST_ANSWER_CHARS if self.coachAction == "self_test_review" else MAX_QUESTION_CHARS
+        if self.question is not None and len(self.question) > limit:
+            raise ValueError(f"问题或作答内容不能超过 {limit} 字")
+        return self
+
     @field_validator("selfCheckQuestionRunId")
     @classmethod
     def clean_self_check_question_id(cls, value: str | None) -> str | None:
@@ -123,34 +132,23 @@ class Start(BaseModel):
             return None
         if "\0" in value or any(ord(ch) < 32 for ch in value):
             raise ValueError("自检题目标识格式无效")
-        cleaned = value.strip()
-        if not cleaned:
+        if not (cleaned := value.strip()):
             raise ValueError("自检题目标识不能为空白")
         return cleaned
 
     @field_validator("codeContext", "testSummary")
     @classmethod
     def no_null_chars(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if "\0" in value:
+        if value is not None and "\0" in value:
             raise ValueError("上下文文本不能包含空字符")
         return value
 
     @field_validator("codeContextPath")
     @classmethod
     def safe_relative_path(cls, value: str | None) -> str | None:
-        if value is None:
+        if value is None or not (cleaned := value.strip().replace("\\", "/")):
             return None
-        cleaned = value.strip().replace("\\", "/")
-        if not cleaned:
-            return None
-        if (
-            cleaned.startswith("/")
-            or ":" in cleaned
-            or ".." in cleaned.split("/")
-            or any(ord(ch) < 32 for ch in cleaned)
-        ):
+        if cleaned.startswith("/") or ":" in cleaned or ".." in cleaned.split("/") or any(ord(ch) < 32 for ch in cleaned):
             raise ValueError("代码上下文路径必须是安全的相对路径")
         return cleaned
 
@@ -1013,7 +1011,7 @@ class Manager:
             None if (relation is not None or checking or is_node_check)
             else build_learner_context(self, body, course, is_course=is_course_run, pack_id=learner_pack_id)
         )
-        pk_context, pk_hits = None, []
+        pk_candidates: list[tuple] = []
         if body.usePersonalKnowledge and not checking and not is_node_check and relation is None:
             seed_nodes = (
                 [body.node.nodeId] if body.node is not None
@@ -1022,17 +1020,18 @@ class Manager:
                 else (list(step_spec.knowledgeIds) if step_spec else [])
             )
             pk_query = " ".join(p for p in (ctx["question"], run.step_title or "") if p)
-            pk_context, pk_hits = retrieve_personal_knowledge(
+            pk_candidates = collect_personal_knowledge_candidates(
                 self, pack_id=learner_pack_id, seed_node_ids=seed_nodes, query=pk_query,
             )
         (
             referenced_context, learner_context, auto_code, test_summary, exercise_context,
-            lesson_context, node_context, graph_context, pk_context, project_context,
+            lesson_context, node_context, graph_context, pk_context, pk_hits, project_context,
         ) = apply_dynamic_context_budget(
             referenced_context=ctx["referenced_context"], learner_context=learner_context,
-            code_context=auto_code, test_summary=test_summary, exercise_context=exercise_context,
-            lesson_context=lesson_context, node_context=ctx["node_context"],
-            graph_context=ctx["graph_context"], personal_knowledge_context=pk_context, project_context=project_context,
+            code_context=auto_code, code_context_path=auto_code_path or run.context.get("file"),
+            test_summary=test_summary, exercise_context=exercise_context, lesson_context=lesson_context,
+            node_context=ctx["node_context"], graph_context=ctx["graph_context"],
+            personal_knowledge_candidates=pk_candidates, project_context=project_context,
         )
         run.knowledge_hits = [h.model_dump() for h in pk_hits] if (pk_context and pk_hits) else None
         auto_code_path = auto_code_path if auto_code else None

@@ -1446,6 +1446,29 @@ summary { color: var(--muted); cursor: pointer; }
   font-weight: var(--fw-semibold);
   color: var(--detail);
 }
+.self-test-composer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.self-test-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.self-test-count.is-over {
+  color: var(--danger);
+  font-weight: var(--fw-semibold);
+}
+.self-test-limit-alert {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: var(--fs-xs);
+  color: var(--danger);
+  background: var(--danger-surface);
+  border: 1px solid #fecdd3;
+  border-radius: var(--radius-control);
+}
 .self-test-mode-btn {
   padding: 3px 10px;
   font-size: var(--fs-xs);

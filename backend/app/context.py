@@ -16,6 +16,29 @@ _BUDGET_TRUNCATION_MARKER = "\n...（已按上下文预算裁剪）"
 _LESSON_TRUNCATION_MARKER = "\n\n...（正文较长，已按上限裁剪）"
 
 
+def js_len(text: str) -> int:
+    """Return UTF-16 code-unit length matching JavaScript String.prototype.length."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _trim_to_js_budget(text: str, max_js_chars: int, trim_fn=None) -> str:
+    if max_js_chars <= 0 or js_len(text) <= max_js_chars:
+        return "" if max_js_chars <= 0 else text
+    fn = trim_fn or trim_text_to_budget
+    out = fn(text, max_js_chars)
+    while out and js_len(out) > max_js_chars:
+        excess = js_len(out) - max_js_chars
+        out = fn(text, max(0, len(out) - max(1, excess)))
+    return out
+
+
+def _ref_xml_overhead(items: list[dict]) -> int:
+    return 43 + 2 * max(0, len(items) - 1) + sum(
+        js_len(f'<ref kind="{i["kind"]}" id="{i["id"]}" label="{i["label"]}"> [已裁剪]\n\n</ref>')
+        for i in items
+    )
+
+
 def truncate_learner_context(text: str, max_chars: int = MAX_LEARNER_CONTEXT_CHARS) -> str:
     cleaned = text.strip()
     if len(cleaned) <= max_chars:
@@ -150,52 +173,40 @@ def _trim_json_str(text: str, max_json_chars: int) -> str:
 
 
 def _trim_exercise_context(exercise_context: dict, remaining: int) -> dict | None:
-    if len(json.dumps(exercise_context, ensure_ascii=False)) <= remaining:
+    if js_len(json.dumps(exercise_context, ensure_ascii=False)) <= remaining:
         return exercise_context
     if remaining < 64:
         return None
     trimmed = dict(exercise_context)
     for key in ("answer", "prompt"):
-        if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining:
+        if js_len(json.dumps(trimmed, ensure_ascii=False)) <= remaining:
             break
         val = trimmed.get(key)
         if isinstance(val, str) and val:
-            other_len = len(json.dumps({**trimmed, key: ""}, ensure_ascii=False))
+            other_len = js_len(json.dumps({**trimmed, key: ""}, ensure_ascii=False))
             avail = max(0, remaining - other_len)
             if avail >= 24:
                 trimmed[key] = _trim_json_str(val, avail)
             elif key != "prompt":
                 trimmed.pop(key, None)
-    return trimmed if len(json.dumps(trimmed, ensure_ascii=False)) <= remaining else None
+    return trimmed if js_len(json.dumps(trimmed, ensure_ascii=False)) <= remaining else None
 
 
 def _trim_project_context(project_context: dict, remaining: int) -> dict:
-    if len(json.dumps(project_context, ensure_ascii=False)) <= remaining:
+    if js_len(json.dumps(project_context, ensure_ascii=False)) <= remaining:
         return project_context
     is_index_only = bool(project_context.get("indexOnly"))
+    extra = {"indexOnly": True} if is_index_only else {}
     skeleton = {
-        "sourceType": project_context["sourceType"],
-        "sourceRef": project_context["sourceRef"],
-        "tree": "",
-        **({"indexOnly": True} if is_index_only else {}),
+        "sourceType": project_context["sourceType"], "sourceRef": project_context["sourceRef"], "tree": "", **extra,
         "files": [
-            {
-                "path": f["path"],
-                "reason": f["reason"],
-                **({"bytes": f["bytes"]} if "bytes" in f else {}),
-                "content": "",
-            }
+            {"path": f["path"], "reason": f["reason"], **({"bytes": f["bytes"]} if "bytes" in f else {}), "content": ""}
             for f in project_context.get("files", [])
         ],
     }
-    overhead = len(json.dumps(skeleton, ensure_ascii=False))
-    avail = max(0, remaining - overhead)
+    avail = max(0, remaining - js_len(json.dumps(skeleton, ensure_ascii=False)))
     raw_tree = project_context.get("tree", "")
-    raw_tree_jlen = _json_str_len(raw_tree)
-    tree_budget = min(
-        raw_tree_jlen,
-        avail if is_index_only else (max(200, avail // 4) if avail >= 120 else avail),
-    )
+    tree_budget = min(_json_str_len(raw_tree), avail if is_index_only else (max(200, avail // 4) if avail >= 120 else avail))
     trimmed_tree = _trim_json_str(raw_tree, tree_budget) if tree_budget > 0 else ""
     avail = max(0, avail - _json_str_len(trimmed_tree))
     trimmed_files = []
@@ -206,19 +217,8 @@ def _trim_project_context(project_context: dict, remaining: int) -> dict:
             avail = max(0, avail - _json_str_len(kept))
         else:
             kept = ""
-        trimmed_files.append({
-            "path": item["path"],
-            "reason": item["reason"],
-            **({"bytes": item["bytes"]} if "bytes" in item else {}),
-            "content": kept,
-        })
-    return {
-        "sourceType": project_context["sourceType"],
-        "sourceRef": project_context["sourceRef"],
-        "tree": trimmed_tree,
-        **({"indexOnly": True} if is_index_only else {}),
-        "files": trimmed_files,
-    }
+        trimmed_files.append({"path": item["path"], "reason": item["reason"], **({"bytes": item["bytes"]} if "bytes" in item else {}), "content": kept})
+    return {"sourceType": project_context["sourceType"], "sourceRef": project_context["sourceRef"], "tree": trimmed_tree, **extra, "files": trimmed_files}
 
 
 def apply_dynamic_context_budget(
@@ -226,103 +226,126 @@ def apply_dynamic_context_budget(
     referenced_context: list[dict] | None = None,
     learner_context: str | None = None,
     code_context: str | None,
+    code_context_path: str | None = None,
     test_summary: str | None,
     exercise_context: dict | None = None,
     lesson_context: dict | None,
     node_context: dict | None,
     graph_context: dict | None,
     personal_knowledge_context: str | None = None,
+    personal_knowledge_candidates: list[tuple] | None = None,
     project_context: dict | None,
     max_chars: int = MAX_DYNAMIC_CONTEXT_CHARS,
 ) -> tuple[
     list[dict] | None, str | None, str | None, str | None, dict | None,
-    dict | None, dict | None, dict | None, str | None, dict | None,
+    dict | None, dict | None, dict | None, str | None, list, dict | None,
 ]:
-    remaining = max(0, max_chars)
+    remaining, has_block = max(0, max_chars), False
 
     if referenced_context:
-        if sum(len(item["content"]) for item in referenced_context) > remaining:
-            referenced_context = cap_referenced_items(referenced_context, remaining) if remaining >= 64 else None
-        if referenced_context:
-            remaining = max(0, remaining - sum(len(item["content"]) for item in referenced_context))
+        ref_ov = _ref_xml_overhead(referenced_context)
+        avail = remaining - ref_ov
+        if avail < 64:
+            referenced_context = None
+        else:
+            ref_total = sum(js_len(i["content"]) for i in referenced_context)
+            if ref_total > avail:
+                cap_budget = avail
+                referenced_context = cap_referenced_items(referenced_context, cap_budget)
+                while referenced_context and sum(js_len(i["content"]) for i in referenced_context) > avail and cap_budget > 64:
+                    cap_budget = max(64, cap_budget - (sum(js_len(i["content"]) for i in referenced_context) - avail))
+                    referenced_context = cap_referenced_items(referenced_context, cap_budget)
+            if referenced_context:
+                remaining = max(0, remaining - _ref_xml_overhead(referenced_context) - sum(js_len(i["content"]) for i in referenced_context))
+                has_block = True
 
     if learner_context:
-        learner_context = truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS)
-        if len(learner_context) > remaining:
-            learner_context = truncate_learner_context(learner_context, remaining) if remaining >= 32 else None
+        ov = (2 if has_block else 0) + 32
+        avail = remaining - ov
+        learner_context = _trim_to_js_budget(
+            truncate_learner_context(learner_context, MAX_LEARNER_CONTEXT_CHARS), avail, truncate_learner_context
+        ) if avail >= 32 else None
         if learner_context:
-            remaining -= len(learner_context)
+            remaining, has_block = max(0, remaining - ov - js_len(learner_context)), True
 
     if code_context:
-        if len(code_context) > remaining:
-            code_context = trim_text_to_budget(code_context, remaining) if remaining >= 32 else None
+        ov = (2 if has_block else 0) + 55 + (js_len(code_context_path) if code_context_path is not None else 120)
+        avail = remaining - ov
+        code_context = _trim_to_js_budget(code_context, avail) if avail >= 32 else None
         if code_context:
-            remaining -= len(code_context)
+            remaining, has_block = max(0, remaining - ov - js_len(code_context)), True
 
     if test_summary:
-        if len(test_summary) > remaining:
-            test_summary = trim_text_to_budget(test_summary, remaining) if remaining >= 32 else None
+        ov = (2 if has_block else 0) + 45
+        avail = remaining - ov
+        test_summary = _trim_to_js_budget(test_summary, avail) if avail >= 32 else None
         if test_summary:
-            remaining -= len(test_summary)
+            remaining, has_block = max(0, remaining - ov - js_len(test_summary)), True
 
     if exercise_context:
-        exercise_context = _trim_exercise_context(exercise_context, remaining)
+        ov = (2 if has_block else 0) + 39
+        exercise_context = _trim_exercise_context(exercise_context, max(0, remaining - ov))
         if exercise_context:
-            remaining = max(0, remaining - len(json.dumps(exercise_context, ensure_ascii=False)))
+            remaining, has_block = max(0, remaining - ov - js_len(json.dumps(exercise_context, ensure_ascii=False))), True
 
     if lesson_context:
+        hdr = js_len(f'章节：{lesson_context["title"]} ({lesson_context["stepId"]}) [已裁剪]\n\n')
+        ov = (2 if has_block else 0) + 53 + hdr
+        avail = remaining - ov
         md = lesson_context["markdown"]
-        if len(md) > remaining:
-            if remaining >= 64:
-                cropped, _ = crop_markdown(md, remaining)
+        if js_len(md) > avail:
+            if avail >= 64:
+                cropped = _trim_to_js_budget(md, avail, lambda s, n: crop_markdown(s, n)[0])
                 lesson_context = {**lesson_context, "markdown": cropped, "truncated": True}
             else:
                 lesson_context = None
         if lesson_context:
-            remaining -= len(lesson_context["markdown"])
+            remaining, has_block = max(0, remaining - ov - js_len(lesson_context["markdown"])), True
 
     if node_context:
+        ov = (2 if has_block else 0) + 51
+        avail = max(0, remaining - ov)
         serialized = json.dumps(node_context, ensure_ascii=False)
-        if len(serialized) > remaining:
-            base_len = len(json.dumps({**node_context, "markdown": ""}, ensure_ascii=False))
-            md_budget = max(0, remaining - base_len)
-            node_context = {
-                **node_context,
-                "markdown": trim_text_to_budget(node_context["markdown"], md_budget),
-            }
+        if js_len(serialized) > avail:
+            base_len = js_len(json.dumps({**node_context, "markdown": ""}, ensure_ascii=False))
+            node_context = {**node_context, "markdown": _trim_to_js_budget(node_context["markdown"], max(0, avail - base_len))}
             serialized = json.dumps(node_context, ensure_ascii=False)
-        remaining = max(0, remaining - len(serialized))
+        remaining, has_block = max(0, remaining - ov - js_len(serialized)), True
 
     if graph_context:
+        ov = (2 if has_block else 0) + 53
+        avail = max(0, remaining - ov)
         serialized = json.dumps(graph_context, ensure_ascii=False)
-        if len(serialized) > remaining and graph_context.get("neighbors"):
+        if js_len(serialized) > avail and graph_context.get("neighbors"):
             trimmed_neighbors = list(graph_context["neighbors"])
-            while (
-                trimmed_neighbors
-                and len(json.dumps({**graph_context, "neighbors": trimmed_neighbors}, ensure_ascii=False)) > remaining
-            ):
+            while trimmed_neighbors and js_len(json.dumps({**graph_context, "neighbors": trimmed_neighbors}, ensure_ascii=False)) > avail:
                 trimmed_neighbors.pop()
             graph_context = {**graph_context, "neighbors": trimmed_neighbors}
             serialized = json.dumps(graph_context, ensure_ascii=False)
-        remaining = max(0, remaining - len(serialized))
+        remaining, has_block = max(0, remaining - ov - js_len(serialized)), True
 
-    if personal_knowledge_context:
+    pk_hits: list = []
+    pk_ov = (2 if has_block else 0) + 61
+    pk_avail = remaining - pk_ov
+    if personal_knowledge_candidates:
+        from .retrieval import MAX_PERSONAL_KNOWLEDGE_CHARS, fit_personal_knowledge
+        personal_knowledge_context, pk_hits = fit_personal_knowledge(
+            personal_knowledge_candidates, max_chars=min(MAX_PERSONAL_KNOWLEDGE_CHARS, max(0, pk_avail))
+        )
+        if personal_knowledge_context:
+            remaining, has_block = max(0, remaining - pk_ov - js_len(personal_knowledge_context)), True
+    elif personal_knowledge_context:
         cleaned_pk = personal_knowledge_context.strip()
-        if cleaned_pk:
-            if len(cleaned_pk) > remaining:
-                cleaned_pk = trim_text_to_budget(cleaned_pk, remaining) if remaining >= 48 else None
-            personal_knowledge_context = cleaned_pk
-            if personal_knowledge_context:
-                remaining -= len(personal_knowledge_context)
-        else:
-            personal_knowledge_context = None
+        personal_knowledge_context = _trim_to_js_budget(cleaned_pk, pk_avail) if (cleaned_pk and pk_avail >= 48) else None
+        if personal_knowledge_context:
+            remaining, has_block = max(0, remaining - pk_ov - js_len(personal_knowledge_context)), True
 
     if project_context:
-        project_context = _trim_project_context(project_context, remaining)
+        project_context = _trim_project_context(project_context, max(0, remaining - (2 if has_block else 0) - 68))
 
     return (
         referenced_context, learner_context, code_context, test_summary, exercise_context,
-        lesson_context, node_context, graph_context, personal_knowledge_context, project_context,
+        lesson_context, node_context, graph_context, personal_knowledge_context, pk_hits, project_context,
     )
 
 
@@ -477,69 +500,31 @@ def build_graph_context(manager, graph_ref) -> tuple[dict, dict]:
         selected_node = next((n for n in gview.nodes if n.id == graph_ref.nodeId), None)
         if selected_node is None:
             raise HTTPException(404, "该知识点不存在")
-        direct_edges = [
-            e for e in gview.edges if e.source == selected_node.id or e.target == selected_node.id
-        ]
+        direct_edges = [e for e in gview.edges if e.source == selected_node.id or e.target == selected_node.id]
         neighbors = [
-            {
-                "id": e.id,
-                "source": titles.get(e.source, e.source),
-                "label": RELATION_LABELS[e.kind],
-                "target": titles.get(e.target, e.target),
-                "reason": e.reason,
-            }
+            {"id": e.id, "source": titles.get(e.source, e.source), "label": RELATION_LABELS[e.kind],
+             "target": titles.get(e.target, e.target), "reason": e.reason}
             for e in direct_edges[:12]
         ]
     graph_brief = {
-        "packId": gview.packId,
-        "packTitle": gview.title,
+        "packId": gview.packId, "packTitle": gview.title,
         **({"nodeId": selected_node.id, "nodeTitle": selected_node.title} if selected_node else {}),
     }
     graph_context = {
-        "packId": gview.packId,
-        "packTitle": gview.title,
-        "packSummary": gview.summary[:240],
-        **(
-            {
-                "node": {
-                    "id": selected_node.id,
-                    "title": selected_node.title,
-                    "type": selected_node.type,
-                    "summary": selected_node.summary,
-                }
-            }
-            if selected_node
-            else {}
-        ),
+        "packId": gview.packId, "packTitle": gview.title, "packSummary": gview.summary[:240],
+        **({"node": {"id": selected_node.id, "title": selected_node.title, "type": selected_node.type, "summary": selected_node.summary}} if selected_node else {}),
         "neighbors": neighbors,
-        **(
-            {
-                "nodesOverview": [
-                    {"id": n.id, "title": n.title, "type": n.type}
-                    for n in gview.nodes[:20]
-                ]
-            }
-            if not selected_node
-            else {}
-        ),
+        **({"nodesOverview": [{"id": n.id, "title": n.title, "type": n.type} for n in gview.nodes[:20]]} if not selected_node else {}),
     }
     return graph_brief, graph_context
 
 
 def build_node_context(node_view, *, markdown: str) -> tuple[dict, dict]:
     node_brief = {
-        "packId": node_view.packId,
-        "packTitle": node_view.packTitle,
-        "nodeId": node_view.nodeId,
-        "title": node_view.title,
-        "type": node_view.type,
+        "packId": node_view.packId, "packTitle": node_view.packTitle,
+        "nodeId": node_view.nodeId, "title": node_view.title, "type": node_view.type,
     }
-    node_context = {
-        **node_brief,
-        "summary": node_view.summary,
-        "markdown": truncate_utf8(markdown, 8 * 1024),
-    }
-    return node_brief, node_context
+    return node_brief, {**node_brief, "summary": node_view.summary, "markdown": truncate_utf8(markdown, 8 * 1024)}
 
 
 def build_lesson_context(course: Course, step_id: str) -> dict | None:
@@ -547,20 +532,11 @@ def build_lesson_context(course: Course, step_id: str) -> dict | None:
     if not current_lesson or not current_lesson.markdown.strip():
         return None
     cropped_md, was_truncated = crop_markdown(current_lesson.markdown, MAX_LESSON_CONTEXT_CHARS)
-    return {
-        "stepId": current_lesson.id,
-        "title": current_lesson.title,
-        "markdown": cropped_md,
-        "truncated": was_truncated,
-    }
+    return {"stepId": current_lesson.id, "title": current_lesson.title, "markdown": cropped_md, "truncated": was_truncated}
 
 
 def build_exercise_context(step_spec, coach_action: str | None) -> dict | None:
     if step_spec is None or step_spec.exercise is None:
         return None
     ex = step_spec.exercise
-    return {
-        "kind": "short_answer",
-        "prompt": ex.prompt,
-        **({"answer": ex.answer} if coach_action == "self_test_review" and ex.answer else {}),
-    }
+    return {"kind": "short_answer", "prompt": ex.prompt, **({"answer": ex.answer} if coach_action == "self_test_review" and ex.answer else {})}

@@ -13,8 +13,14 @@ from fastapi.testclient import TestClient
 from test_security import BASE
 from test_workspaces import confirm, pair, preview
 
+from backend.app.context import apply_dynamic_context_budget
+from backend.app.contracts import KnowledgeHit
 from backend.app.main import app
-from backend.app.retrieval import retrieve_personal_knowledge, trace_graph_1hop
+from backend.app.retrieval import (
+    fit_personal_knowledge,
+    retrieve_personal_knowledge,
+    trace_graph_1hop,
+)
 from backend.app.runs import Manager
 
 
@@ -719,6 +725,182 @@ def test_p41b_legacy_notes_excluded_from_auto_rag_until_promoted(tmp_path, monke
             assert done_off["status"] == "completed"
             assert "knowledgeHits" not in done_off
             assert "PROMOTED_WIKI_MARKER_41B" not in json.dumps(seen[-1], ensure_ascii=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_p42_r1_wiki_stale_revision_returns_409_and_preserves_append(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        study0 = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        saved0 = client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={
+                "target": "personal",
+                "revision": study0["personal"]["revision"],
+                "markdown": "初始笔记：核对工具白名单。",
+                "resources": [],
+            },
+        )
+        assert saved0.status_code == 200
+        # 1. Start wiki synthesis to capture currentRevision before concurrent append.
+        synth = client.post(
+            "/api/memory/wiki/agent-development/tools/synthesize",
+            json={"mode": "simulated"},
+        )
+        assert synth.status_code == 200
+        done = _poll_wiki_task(client, "agent-development", "tools", synth.json()["runId"])
+        stale_rev = done["result"]["currentRevision"]
+        assert stale_rev == saved0.json()["personal"]["revision"]
+
+        # 2. Append a new tutor excerpt while preview is open.
+        appended = client.post(
+            "/api/knowledge/nodes/agent-development/tools/append",
+            json={"markdown": "新增摘记：不要忘记把 tool_call_id 写回结果消息。"},
+        )
+        assert appended.status_code == 200
+        assert appended.json()["personal"]["revision"] != stale_rev
+
+        # 3. Attempting PUT with stale currentRevision returns 409 & keeps appended excerpt intact.
+        conflict = client.put(
+            "/api/knowledge/nodes/agent-development/tools",
+            json={
+                "target": "personal",
+                "revision": stale_rev,
+                "markdown": "## 核心直觉\n\n过期的 Wiki 整理内容不应覆盖新摘记。",
+                "resources": [],
+            },
+        )
+        assert conflict.status_code == 409
+
+        latest = client.get("/api/knowledge/nodes/agent-development/tools").json()
+        assert "新增摘记：不要忘记把 tool_call_id 写回结果消息。" in latest["personal"]["markdown"]
+        assert "过期的 Wiki 整理内容" not in latest["personal"]["markdown"]
+
+
+def test_p42_r4_dynamic_budget_itemwise_personal_knowledge_consistency(tmp_path, monkeypatch):
+    # 1. Direct unit test on apply_dynamic_context_budget under high & extreme occupancy.
+    candidates = [
+        (
+            KnowledgeHit(
+                kind="card",
+                id=f"c{i}",
+                packId="agent-development",
+                nodeId="tools",
+                title=f"记忆卡片 {i}",
+                cardKind="misconception" if i % 2 == 0 else "insight",
+                status="active",
+                matchReason="本节误区" if i % 2 == 0 else "关联记忆",
+                excerpt=f"摘要内容 {i}",
+            ),
+            f"条目 {i} 的详细说明内容：" + ("细节" * 100),
+        )
+        for i in range(1, 7)
+    ]
+
+    # Tight budget: referenced (5400) + lesson (2050) leaves room for only a subset K of the 6 cards.
+    refs = [{"kind": "chapter", "id": "loop", "label": "章节：Agent Loop", "content": "正" * 5400, "truncated": False}]
+    lesson = {"stepId": "tools", "title": "工具调用", "markdown": "文" * 2050, "truncated": False}
+    _, _, _, _, _, _, _, _, pk_text, pk_hits, _ = apply_dynamic_context_budget(
+        referenced_context=refs,
+        code_context=None,
+        test_summary=None,
+        lesson_context=lesson,
+        node_context=None,
+        graph_context=None,
+        personal_knowledge_candidates=candidates,
+        project_context=None,
+        max_chars=8000,
+    )
+    assert pk_text is not None
+    pk_lines = pk_text.splitlines()
+    assert 1 <= len(pk_hits) < 6
+    assert len(pk_lines) == len(pk_hits)
+    for line, hit in zip(pk_lines, pk_hits):
+        assert hit.title in line
+
+    # Extreme budget: referenced (5800) + lesson (2100) leaves < 61+24 chars -> drops to (None, []).
+    refs_full = [{"kind": "chapter", "id": "loop", "label": "章节：Agent Loop", "content": "正" * 5800, "truncated": False}]
+    lesson_full = {"stepId": "tools", "title": "工具调用", "markdown": "文" * 2100, "truncated": False}
+    _, _, _, _, _, _, _, _, pk_none, pk_empty, _ = apply_dynamic_context_budget(
+        referenced_context=refs_full,
+        code_context=None,
+        test_summary=None,
+        lesson_context=lesson_full,
+        node_context=None,
+        graph_context=None,
+        personal_knowledge_candidates=candidates,
+        project_context=None,
+        max_chars=8000,
+    )
+    assert pk_none is None
+    assert pk_empty == []
+
+    # fit_personal_knowledge handles tiny budget cleanly
+    assert fit_personal_knowledge(candidates, max_chars=20) == (None, [])
+
+    # 2. Full /api/runs + 127.0.0.1 OpenAI stub verifies 1:1 parity between run.knowledgeHits and model <personal_knowledge_context>.
+    profile = tmp_path / "profile-r4"
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(profile))
+    server, port, seen = _start_openai_stub(lambda _body: "已结合个人知识回答。")
+    try:
+        with TestClient(app, base_url=BASE) as client:
+            pair(client)
+            assert client.post(
+                "/api/settings/tutor",
+                json={
+                    "provider": "custom",
+                    "baseUrl": f"http://127.0.0.1:{port}/v1",
+                    "modelId": "stub-p42-r4",
+                    "apiKey": "p42-r4-local-stub-key",
+                },
+            ).status_code == 200
+            for idx in range(1, 7):
+                assert client.post("/api/memory/cards", json={
+                    "kind": "misconception" if idx <= 3 else "insight",
+                    "packId": "agent-development",
+                    "nodeId": "tools",
+                    "title": f"R4高压记忆卡{idx}",
+                    "content": f"R4_CARD_BODY_{idx} " + ("内容详述" * 60),
+                }).status_code == 200
+            # Heavy run with 2 chapter references + lesson + code + test summary.
+            r = client.post("/api/runs", json={
+                "key": str(uuid.uuid4()),
+                "mode": "real",
+                "workspace": "practice-a",
+                "step": "tools",
+                "question": "高压预算下请核对工具调用",
+                "references": [
+                    {"kind": "chapter", "id": "messages"},
+                    {"kind": "chapter", "id": "loop"},
+                ],
+                "codeContext": "def execute_tool(name, arg):\n" + ("    x = 1\n" * 180),
+                "codeContextPath": "starter/tools.py",
+                "testSummary": "本步测试未通过（通过 0/2）；" + ("详情" * 200),
+            })
+            assert r.status_code == 200, r.text
+            done = _poll_run(client, r.json()["runId"])
+            assert done["status"] == "completed"
+            hits = done.get("knowledgeHits") or []
+            sys_msgs = "\n".join(
+                str(m.get("content") or "")
+                for m in seen[-1].get("messages", [])
+                if m.get("role") in ("system", "developer")
+            )
+            if hits:
+                start_tag = "<personal_knowledge_context>\n"
+                end_tag = "\n</personal_knowledge_context>"
+                assert start_tag in sys_msgs and end_tag in sys_msgs
+                inner = sys_msgs.split(start_tag, 1)[1].split(end_tag, 1)[0]
+                assert "已按上下文预算裁剪" not in inner
+                assert len(inner.splitlines()) == len(hits)
+                for h in hits:
+                    assert h["title"] in inner
+            else:
+                assert "<personal_knowledge_context>" not in sys_msgs
     finally:
         server.shutdown()
         server.server_close()

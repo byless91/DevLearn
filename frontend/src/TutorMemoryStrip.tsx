@@ -4,11 +4,14 @@ import { api, errorMessage } from "./api";
 import { chatMarkdownComponents, chatMarkdownElements, markdownRemarkPlugins } from "./markdown";
 import {
   MEMORY_KIND_LABELS,
+  memoryCardActions,
+  memoryStatusLabel,
   type KnowledgeHit,
   type MemoryCardDraft,
   type MemoryCardView,
   type MemoryKind,
   type MemorySource,
+  type MemoryStatus,
 } from "./MemoryCardPopover";
 import type { SaveNoteTarget } from "./TutorThread";
 
@@ -139,19 +142,19 @@ export function TutorKnowledgeHitsBar({
   onOpenNoteTarget?: (target: SaveNoteTarget) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [resolvedIds, setResolvedIds] = useState<Record<string, boolean>>({});
+  const [updatedStatus, setUpdatedStatus] = useState<Record<string, MemoryStatus>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   if (!hits || hits.length === 0) return null;
 
-  async function markResolved(hit: KnowledgeHit) {
+  async function updateHitStatus(hit: KnowledgeHit, nextStatus: MemoryStatus) {
     if (hit.kind !== "card" || busyId) return;
     setBusyId(hit.id);
     setError("");
     try {
-      await api(`/memory/cards/${encodeURIComponent(hit.id)}`, { status: "resolved" }, "PUT");
-      setResolvedIds((prev) => ({ ...prev, [hit.id]: true }));
+      await api(`/memory/cards/${encodeURIComponent(hit.id)}`, { status: nextStatus }, "PUT");
+      setUpdatedStatus((prev) => ({ ...prev, [hit.id]: nextStatus }));
     } catch (cause) {
       setError(errorMessage(cause, "更新卡片状态失败，请重试。"));
     } finally {
@@ -168,13 +171,17 @@ export function TutorKnowledgeHitsBar({
         onClick={() => setOpen((v) => !v)}
       >
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-        <span>本轮参考了你的 {hits.length} 条知识记忆</span>
+        <span>本轮已附带 {hits.length} 条个人知识</span>
       </button>
       {open && (
         <div className="tutor-memory-hits-list">
           {error && <p className="mem-error" role="alert">{error}</p>}
           {hits.map((hit) => {
-            const isResolved = Boolean(resolvedIds[hit.id]) || hit.status === "resolved";
+            const cardKind = hit.kind === "card" ? hit.cardKind : null;
+            const status: MemoryStatus = updatedStatus[hit.id] ?? (hit.status ?? "active");
+            const primaryAction = cardKind && status === "active"
+              ? memoryCardActions(cardKind, status).primary
+              : undefined;
             return (
               <div key={`${hit.kind}:${hit.id}`} className="tutor-memory-hit-item">
                 <div className="tutor-memory-hit-head">
@@ -182,8 +189,10 @@ export function TutorKnowledgeHitsBar({
                     {hit.matchReason}
                   </span>
                   <strong className="tutor-memory-hit-title">{hit.title}</strong>
-                  {hit.kind === "card" && isResolved && (
-                    <span className="mem-status-badge" data-status="resolved">已掌握</span>
+                  {cardKind && status !== "active" && (
+                    <span className="mem-status-badge" data-status={status}>
+                      {memoryStatusLabel(cardKind, status)}
+                    </span>
                   )}
                 </div>
                 <p className="tutor-memory-hit-excerpt">{hit.excerpt}</p>
@@ -201,14 +210,14 @@ export function TutorKnowledgeHitsBar({
                       打开笔记
                     </button>
                   )}
-                  {hit.kind === "card" && hit.status === "active" && !isResolved && (
+                  {primaryAction && (
                     <button
                       type="button"
                       className="mem-btn-sm"
                       disabled={busyId === hit.id}
-                      onClick={() => void markResolved(hit)}
+                      onClick={() => void updateHitStatus(hit, primaryAction.nextStatus)}
                     >
-                      {busyId === hit.id ? "更新中…" : "标为已掌握"}
+                      {busyId === hit.id ? "更新中…" : primaryAction.label}
                     </button>
                   )}
                 </div>

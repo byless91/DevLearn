@@ -4,7 +4,8 @@ import {
   formatMemoryDate,
   MEMORY_KIND_LABELS,
   MEMORY_SOURCE_LABELS,
-  MEMORY_STATUS_LABELS,
+  memoryCardActions,
+  memoryStatusLabel,
   MemoryCardPopover,
   type MemoryCardDraft,
   type MemoryCardView,
@@ -38,8 +39,7 @@ function MemoryCardItem({
   card,
   busyId,
   confirmDeleteId,
-  onToggleStatus,
-  onToggleArchive,
+  onSetStatus,
   onEdit,
   onRequestDelete,
   onConfirmDelete,
@@ -49,8 +49,7 @@ function MemoryCardItem({
   card: MemoryCardView;
   busyId: string | null;
   confirmDeleteId: string | null;
-  onToggleStatus: (card: MemoryCardView) => void;
-  onToggleArchive: (card: MemoryCardView) => void;
+  onSetStatus: (card: MemoryCardView, nextStatus: MemoryStatus) => void;
   onEdit: (card: MemoryCardView) => void;
   onRequestDelete: (id: string) => void;
   onConfirmDelete: (id: string) => void;
@@ -59,12 +58,13 @@ function MemoryCardItem({
 }) {
   const busy = busyId === card.id;
   const confirming = confirmDeleteId === card.id;
+  const actions = memoryCardActions(card.kind, card.status);
   return (
     <article className="mem-card" data-kind={card.kind} data-status={card.status}>
       <div className="mem-card-top">
         <div className="mem-card-badges">
           <span className="mem-badge" data-kind={card.kind}>{MEMORY_KIND_LABELS[card.kind]}</span>
-          <span className="mem-status-badge" data-status={card.status}>{MEMORY_STATUS_LABELS[card.status]}</span>
+          <span className="mem-status-badge" data-status={card.status}>{memoryStatusLabel(card.kind, card.status)}</span>
         </div>
         <small className="mem-card-meta">
           {MEMORY_SOURCE_LABELS[card.source]} · {formatMemoryDate(card.updatedAt)}
@@ -90,15 +90,17 @@ function MemoryCardItem({
           )}
         </div>
         <div className="mem-card-actions" role="group" aria-label={`操作卡片：${card.title}`}>
-          {card.status !== "archived" && (
-            <button type="button" className="mem-btn-sm" disabled={busy} onClick={() => onToggleStatus(card)}>
-              {card.status === "resolved" ? "重新激活" : "标为已掌握"}
+          {actions.primary && (
+            <button type="button" className="mem-btn-sm" disabled={busy} onClick={() => onSetStatus(card, actions.primary!.nextStatus)}>
+              {actions.primary.label}
             </button>
           )}
           <button type="button" className="mem-btn-sm" disabled={busy} onClick={() => onEdit(card)}>编辑</button>
-          <button type="button" className="mem-btn-sm" disabled={busy} onClick={() => onToggleArchive(card)}>
-            {card.status === "archived" ? "恢复" : "归档"}
-          </button>
+          {actions.archive && (
+            <button type="button" className="mem-btn-sm" disabled={busy} onClick={() => onSetStatus(card, actions.archive!.nextStatus)}>
+              {actions.archive.label}
+            </button>
+          )}
           {confirming ? (
             <>
               <button type="button" className="mem-btn-sm is-danger" disabled={busy} onClick={() => onConfirmDelete(card.id)}>
@@ -212,8 +214,8 @@ function MemoryVaultToolbar({
             onChange={(event) => onStatusChange(event.target.value as "" | MemoryStatus)}>
             <option value="">全部状态</option>
             <option value="active">生效中</option>
-            <option value="resolved">已掌握</option>
-            <option value="archived">已归档</option>
+            {filterTab !== "preference" && <option value="resolved">已掌握</option>}
+            <option value="archived">{filterTab === "preference" ? "已停用" : "已归档"}</option>
           </select>
         )}
       </div>
@@ -378,7 +380,10 @@ export function MemoryVault({ activeZone, activeZoneTitle, onOpenNodeNotes }: Me
         onScopeZone={() => { setScope("zone"); if (filterTab === "preference") setFilterTab("all"); }}
         onScopeAll={() => setScope("all")}
         filterTab={filterTab}
-        onSelectTab={(tab) => { setFilterTab(tab); if (tab === "active_misconception") setStatusFilter(""); }}
+        onSelectTab={(tab) => {
+          setFilterTab(tab);
+          if (tab === "active_misconception" || (tab === "preference" && statusFilter === "resolved")) setStatusFilter("");
+        }}
         counts={counts}
         showCards={showCards}
         statusFilter={statusFilter}
@@ -407,8 +412,7 @@ export function MemoryVault({ activeZone, activeZoneTitle, onOpenNodeNotes }: Me
                 card={card}
                 busyId={busyId}
                 confirmDeleteId={confirmDeleteId}
-                onToggleStatus={(c) => void patchCardStatus(c, c.status === "resolved" ? "active" : "resolved")}
-                onToggleArchive={(c) => void patchCardStatus(c, c.status === "archived" ? "active" : "archived")}
+                onSetStatus={(c, next) => void patchCardStatus(c, next)}
                 onEdit={(c) => setDraft({
                   mode: "edit", cardId: c.id, title: c.title, content: c.content, kind: c.kind, status: c.status,
                   source: c.source, packId: c.packId, nodeId: c.nodeId, nodeTitle: c.nodeTitle,

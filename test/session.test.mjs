@@ -2949,3 +2949,60 @@ test("P41-B: onCompactionEnd forwards truncated summary <= 4000 chars and manual
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("P42-0 R4: buildDynamicContextBlocks preserves budgeted personal_knowledge block verbatim without dropping or truncating", () => {
+  const pkLines = [
+    "[卡片·误区｜本节误区] 漏传 tool_call_id：工具返回消息必须带回对应的 tool_call_id。",
+    "[卡片·约束｜学习约束] 偏好先给反例：讲解边界条件前先展示 1 个最小反例。",
+    "[个人Wiki｜前置 Wiki] 消息列表：历史消息顺序决定上下文状态。",
+  ];
+  const pkContent = pkLines.join("\n");
+  // Construct high-occupancy preceding blocks leaving just enough room (with XML + separator overhead) for pkContent.
+  const refBody = "参".repeat(4100);
+  const lessonBody = "教".repeat(2900);
+  const codeBody = "x = 1\n".repeat(40);
+  const cmd = {
+    v: 1,
+    type: "start",
+    runId: "p42-r4-dyn",
+    requestId: "req-p42-r4-dyn",
+    mode: "real",
+    exercise: false,
+    referencedContext: [{ kind: "chapter", id: "loop", label: "章节：Agent Loop", content: refBody, truncated: false }],
+    learnerContext: "本课已完成章节：消息列表",
+    codeContext: codeBody,
+    codeContextPath: "starter/tools.py",
+    testSummary: "本步测试未通过（通过 0/2）",
+    lessonContext: { stepId: "tools", title: "工具调用", markdown: lessonBody, truncated: true },
+    personalKnowledgeContext: pkContent,
+    personalKnowledgeHitCount: pkLines.length,
+    projectContext: {
+      sourceType: "github",
+      sourceRef: "owner/repo",
+      tree: "src/app.py\n".repeat(60),
+      files: [{ path: "src/app.py", reason: "核心入口", content: "def run(): pass\n".repeat(60) }],
+    },
+    context: {
+      project: "mini-agent",
+      workspace: "practice-a",
+      step: "tools",
+      title: "工具调用",
+      objective: "理解工具分发",
+      file: "tools.py",
+      selection: "",
+      version: 1,
+    },
+    question: "工具回填顺序如何验证？",
+  };
+  const blocks = buildDynamicContextBlocks(cmd, MAX_DYNAMIC_CONTEXT_CHARS);
+  assert.ok(blocks.text.length <= MAX_DYNAMIC_CONTEXT_CHARS);
+  assert.ok(blocks.kinds.has("personal_knowledge"));
+  const startTag = "<personal_knowledge_context>\n";
+  const endTag = "\n</personal_knowledge_context>";
+  const startIdx = blocks.text.indexOf(startTag);
+  const endIdx = blocks.text.indexOf(endTag, startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx);
+  const inner = blocks.text.slice(startIdx + startTag.length, endIdx);
+  assert.equal(inner, pkContent);
+  assert.ok(!inner.includes("已按上下文预算裁剪"));
+});

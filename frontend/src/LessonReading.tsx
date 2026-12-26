@@ -414,6 +414,8 @@ function applyCodeTabIndent(
   apply(next);
 }
 
+const MAX_SELF_TEST_ANSWER_CHARS = 3000;
+
 export function SelfTest({
   exercise,
   editorial = false,
@@ -429,7 +431,10 @@ export function SelfTest({
   const [attempt, setAttempt] = useState("");
   const [codeMode, setCodeMode] = useState(() => /```/.test(exercise.prompt));
   const canReview = Boolean(!editorial && onReviewSelfTest);
-  const hasAttempt = Boolean(attempt.trim());
+  const trimmedAttempt = attempt.trim();
+  const trimmedLen = trimmedAttempt.length;
+  const overLimit = trimmedLen > MAX_SELF_TEST_ANSWER_CHARS;
+  const hasAttempt = trimmedLen > 0;
   const hasAnswer = Boolean(exercise.answer?.trim());
   return (
     <section className="self-test" aria-label="本章自测">
@@ -449,21 +454,27 @@ export function SelfTest({
       <div className="self-test-composer">
         <div className="self-test-composer-bar">
           <label htmlFor="self-test-attempt-input">我的作答</label>
-          <button
-            type="button"
-            className="self-test-mode-btn"
-            aria-pressed={codeMode}
-            title="切换为等宽字体并支持 Tab 缩进"
-            onClick={() => setCodeMode((prev) => !prev)}
-          >
-            {codeMode ? "等宽 / 代码输入：开" : "等宽 / 代码输入"}
-          </button>
+          <div className="self-test-composer-meta">
+            <small className={"self-test-count" + (overLimit ? " is-over" : "")}>
+              {trimmedLen.toLocaleString("en-US")} / 3,000 字
+            </small>
+            <button
+              type="button"
+              className="self-test-mode-btn"
+              aria-pressed={codeMode}
+              title="切换为等宽字体并支持 Tab 缩进"
+              onClick={() => setCodeMode((prev) => !prev)}
+            >
+              {codeMode ? "等宽 / 代码输入：开" : "等宽 / 代码输入"}
+            </button>
+          </div>
         </div>
         <textarea
           id="self-test-attempt-input"
           className={codeMode ? "self-test-input is-code" : "self-test-input"}
           rows={codeMode ? 5 : 3}
           spellCheck={!codeMode}
+          aria-invalid={overLimit || undefined}
           placeholder={codeMode ? "输入代码片段、修改方案或排查结论（支持 Tab 缩进）…" : "写下你的思路、判断或改法；也可以跳过继续学习…"}
           value={attempt}
           onKeyDown={(event) => {
@@ -471,15 +482,26 @@ export function SelfTest({
           }}
           onChange={(event) => setAttempt(event.target.value)}
         />
+        {overLimit && (
+          <p className="self-test-limit-alert" role="alert">
+            当前作答已超过 3,000 字上限，请精简后再请导师点评（已保留你的完整输入）。
+          </p>
+        )}
       </div>
       <div className="self-test-actions">
         {canReview && (
           <button
             type="button"
             className="primary self-test-review-btn"
-            disabled={!hasAttempt || tutorBusy}
-            title={hasAttempt ? "将我的作答发给右侧导师点评" : "请先在「我的作答」中输入你的思考"}
-            onClick={() => onReviewSelfTest?.(attempt.trim())}
+            disabled={!hasAttempt || overLimit || tutorBusy}
+            title={
+              overLimit
+                ? "作答超过 3,000 字上限，请精简后再点评"
+                : hasAttempt ? "将我的作答发给右侧导师点评" : "请先在「我的作答」中输入你的思考"
+            }
+            onClick={() => {
+              if (!overLimit && hasAttempt) onReviewSelfTest?.(trimmedAttempt);
+            }}
           >
             {tutorBusy ? "导师回复中…" : "请导师点评"}
           </button>

@@ -1056,6 +1056,7 @@ export interface TutorContextBarProps {
   hasLessonContent?: boolean;
   includeLessonContext?: boolean;
   onToggleLessonContext?: (include: boolean) => void;
+  usePersonalKnowledge?: boolean;
   testSummary?: string;
   testPassed?: boolean;
   nodeContext?: NodeMentorContext;
@@ -1069,32 +1070,11 @@ export interface TutorContextBarProps {
 }
 
 export function TutorContextBar({
-  children,
-  onDismissTest,
-  onUseProjectIndex,
-  showingGraph,
-  graphContext,
-  file,
-  plainReading,
-  chapterNumber,
-  title,
-  selection,
-  autoCodePath,
-  autoCodeActive,
-  onDismissAutoCode,
-  hasLessonContent,
-  includeLessonContext,
-  onToggleLessonContext,
-  testSummary,
-  testPassed,
-  nodeContext,
-  projectDigest,
-  includeFullProjectDigest,
-  references,
-  onRemoveReference,
-  boundLocal,
-  actualMode,
-  providerLabel,
+  children, onDismissTest, onUseProjectIndex, showingGraph, graphContext,
+  file, plainReading, chapterNumber, title, selection, autoCodePath, autoCodeActive, onDismissAutoCode,
+  hasLessonContent, includeLessonContext, onToggleLessonContext, usePersonalKnowledge,
+  testSummary, testPassed, nodeContext, projectDigest, includeFullProjectDigest,
+  references, onRemoveReference, boundLocal, actualMode, providerLabel,
 }: TutorContextBarProps) {
   const trimmed = selection.trim();
   const stepLabel = chapterNumber !== undefined && chapterNumber >= 0
@@ -1110,6 +1090,7 @@ export function TutorContextBar({
       ? (includeFullProjectDigest ? "文档正文" : "文档索引")
       : (includeFullProjectDigest ? "全量源码" : "项目索引")),
     references?.length ? references.length + " 项引用" : null,
+    usePersonalKnowledge && "个人知识库",
   ].filter(Boolean).join("、");
   const summary = (boundLocal ? "本机文件 · " : "") + (attachments || "仅当前步骤信息");
 

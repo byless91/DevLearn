@@ -117,8 +117,8 @@
 
 ## 5. 交付与验收追踪
 
-- **P42-0**：待派发
-- **P42-A**：待派发
+- **P42-0**：已独立复验通过（R1–R6 全部闭合；`ruff` / `pnpm lint` / `check_structure.py --check-ratchet HEAD` / OpenAPI 0 漂移 / `pnpm build` / Eval 18/18 / Node 70/70 / `pytest` 183 passed, 2 skipped / 串行 Edge `--p41` & `--p40` 及 3 张高清截图复核通过）
+- **P42-A**：进行中（已派发）
 - **P42-B**：待派发
 - **P42-C**：待派发
 - **P42-D**：待派发

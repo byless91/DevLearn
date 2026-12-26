@@ -9,10 +9,12 @@ import {
 } from "./AuthorAssistant";
 import {
   MEMORY_KIND_LABELS,
-  MEMORY_STATUS_LABELS,
+  memoryCardActions,
+  memoryStatusLabel,
   MemoryCardPopover,
   type MemoryCardDraft,
   type MemoryCardView,
+  type MemoryStatus,
 } from "./MemoryCardPopover";
 import type { components } from "./schema";
 
@@ -90,7 +92,7 @@ function NodeMemoryCardsBar({
   disabled,
   onToggleExpand,
   onCreate,
-  onToggleStatus,
+  onSetStatus,
   onEdit,
 }: {
   cards: MemoryCardView[];
@@ -100,7 +102,7 @@ function NodeMemoryCardsBar({
   disabled: boolean;
   onToggleExpand: () => void;
   onCreate: () => void;
-  onToggleStatus: (card: MemoryCardView) => void;
+  onSetStatus: (card: MemoryCardView, nextStatus: MemoryStatus) => void;
   onEdit: (card: MemoryCardView) => void;
 }) {
   return (
@@ -124,31 +126,49 @@ function NodeMemoryCardsBar({
           {cards.length === 0 ? (
             <p className="wiki-cards-empty">该知识点下还没有关联记忆卡片，可点击「+ 新增卡片」记录误区或心得。</p>
           ) : (
-            cards.map((card) => (
-              <div key={card.id} className="wiki-mini-card" data-status={card.status}>
-                <div className="wiki-mini-card-main">
-                  <div className="wiki-mini-card-head">
-                    <span className="mem-badge" data-kind={card.kind}>{MEMORY_KIND_LABELS[card.kind]}</span>
-                    <span className="mem-status-badge" data-status={card.status}>{MEMORY_STATUS_LABELS[card.status]}</span>
-                    <strong>{card.title}</strong>
+            cards.map((card) => {
+              const actions = memoryCardActions(card.kind, card.status);
+              const cardBusy = disabled || busyCardId === card.id;
+              return (
+                <div key={card.id} className="wiki-mini-card" data-status={card.status}>
+                  <div className="wiki-mini-card-main">
+                    <div className="wiki-mini-card-head">
+                      <span className="mem-badge" data-kind={card.kind}>{MEMORY_KIND_LABELS[card.kind]}</span>
+                      <span className="mem-status-badge" data-status={card.status}>
+                        {memoryStatusLabel(card.kind, card.status)}
+                      </span>
+                      <strong>{card.title}</strong>
+                    </div>
+                    <p>{card.content}</p>
                   </div>
-                  <p>{card.content}</p>
+                  <div className="wiki-mini-card-actions">
+                    {actions.primary && (
+                      <button
+                        type="button"
+                        className="mem-btn-sm"
+                        disabled={cardBusy}
+                        onClick={() => onSetStatus(card, actions.primary!.nextStatus)}
+                      >
+                        {actions.primary.label}
+                      </button>
+                    )}
+                    <button type="button" className="mem-btn-sm" disabled={disabled} onClick={() => onEdit(card)}>
+                      编辑
+                    </button>
+                    {actions.archive && (
+                      <button
+                        type="button"
+                        className="mem-btn-sm"
+                        disabled={cardBusy}
+                        onClick={() => onSetStatus(card, actions.archive!.nextStatus)}
+                      >
+                        {actions.archive.label}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="wiki-mini-card-actions">
-                  <button
-                    type="button"
-                    className="mem-btn-sm"
-                    disabled={disabled || busyCardId === card.id}
-                    onClick={() => onToggleStatus(card)}
-                  >
-                    {card.status === "resolved" ? "重新激活" : "标为已掌握"}
-                  </button>
-                  <button type="button" className="mem-btn-sm" disabled={disabled} onClick={() => onEdit(card)}>
-                    编辑
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -160,17 +180,23 @@ function WikiDiffPreview({
   beforeMarkdown,
   result,
   replyMeta,
+  stale,
+  running,
   applying,
   applyError,
   onConfirm,
+  onResynthesize,
   onDiscard,
 }: {
   beforeMarkdown: string;
   result: PersonalWikiResult;
   replyMeta?: string;
+  stale: boolean;
+  running: boolean;
   applying: boolean;
   applyError: string;
   onConfirm: () => void;
+  onResynthesize: () => void;
   onDiscard: () => void;
 }) {
   const diffLines = useMemo(
@@ -191,12 +217,20 @@ function WikiDiffPreview({
         </div>
         <div className="wiki-diff-actions">
           <button type="button" disabled={applying} onClick={onDiscard}>放弃预览</button>
-          <button type="button" className="primary" disabled={applying} onClick={onConfirm}>
+          {stale && (
+            <button type="button" disabled={running || applying} onClick={onResynthesize}>
+              {running ? "正在重新整理…" : "重新整理"}
+            </button>
+          )}
+          <button type="button" className="primary" disabled={applying || stale} onClick={onConfirm}>
             {applying ? "正在写入…" : "确认写入我的笔记"}
           </button>
         </div>
       </div>
       <p className="wiki-diff-summary">{result.summary}</p>
+      {stale && (
+        <p className="mem-error" role="alert">整理期间你的笔记已更新，请重新整理，以保留最新内容。</p>
+      )}
       {result.gaps && result.gaps.length > 0 && (
         <ul className="wiki-diff-gaps" aria-label="待补充建议">
           {result.gaps.map((gap) => <li key={gap}>待补充：{gap}</li>)}
@@ -350,10 +384,10 @@ export function PersonalWikiAssist({
     return () => { active = false; };
   }, [settingsVersion]);
 
-  async function toggleCardStatus(card: MemoryCardView) {
+  async function setCardStatus(card: MemoryCardView, nextStatus: MemoryStatus) {
     setBusyCardId(card.id); setError("");
     try {
-      await api(`/memory/cards/${encodeURIComponent(card.id)}`, { status: card.status === "resolved" ? "active" : "resolved" }, "PUT");
+      await api(`/memory/cards/${encodeURIComponent(card.id)}`, { status: nextStatus }, "PUT");
       await loadCards();
     } catch (cause) {
       setError(errorMessage(cause, "更新卡片状态失败，请重试。"));
@@ -393,13 +427,15 @@ export function PersonalWikiAssist({
     }
   }
 
+  const wikiStale = Boolean(result && result.kind === "wiki" && result.currentRevision !== node.personal.revision);
+
   async function confirmWriteWiki() {
-    if (!result || result.kind !== "wiki" || applying) return;
+    if (!result || result.kind !== "wiki" || applying || result.currentRevision !== node.personal.revision) return;
     setApplying(true); setApplyError("");
     try {
       const updated: NodeStudyData = await api(
         `/knowledge/nodes/${encodeURIComponent(node.packId)}/${encodeURIComponent(node.nodeId)}`,
-        { target: "personal", revision: node.personal.revision, markdown: result.markdown, resources: node.personal.resources },
+        { target: "personal", revision: result.currentRevision, markdown: result.markdown, resources: node.personal.resources },
         "PUT",
       );
       setResult(null);
@@ -426,7 +462,7 @@ export function PersonalWikiAssist({
           mode: "create", kind: "insight", title: "", content: "", source: "manual",
           packId: node.packId, nodeId: node.nodeId, nodeTitle: node.title,
         })}
-        onToggleStatus={(c) => void toggleCardStatus(c)}
+        onSetStatus={(c, next) => void setCardStatus(c, next)}
         onEdit={(c) => setDraft({
           mode: "edit", cardId: c.id, title: c.title, content: c.content, kind: c.kind, status: c.status,
           source: c.source, packId: node.packId, nodeId: node.nodeId, nodeTitle: node.title,
@@ -445,7 +481,8 @@ export function PersonalWikiAssist({
       {result && result.kind === "wiki" && (
         <WikiDiffPreview
           beforeMarkdown={node.personal.markdown} result={result} replyMeta={replyMeta}
-          applying={applying} applyError={applyError} onConfirm={() => void confirmWriteWiki()}
+          stale={wikiStale} running={running} applying={applying} applyError={applyError}
+          onConfirm={() => void confirmWriteWiki()} onResynthesize={() => void synthesizeWiki()}
           onDiscard={() => { setResult(null); setApplyError(""); }}
         />
       )}

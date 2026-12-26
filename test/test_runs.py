@@ -1005,3 +1005,68 @@ def test_p27c_reading_self_test_review_injects_answer_internally_guards_422_and_
         ).status_code == 422
 
 
+def test_p42_r3_self_test_review_allows_3000_chars_without_truncation(tmp_path, monkeypatch):
+    from test_workspaces import pair
+
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path / "profile"))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+        sent = []
+        orig_send = app.state.manager.worker.send
+
+        async def spy_send(kind, **extra):
+            if kind == "start":
+                sent.append(extra)
+            return await orig_send(kind, **extra)
+
+        monkeypatch.setattr(app.state.manager.worker, "send", spy_send)
+
+        # 1. self_test_review accepts 2,000-char answer intact with zero truncation.
+        answer_2000 = "先写清本次不做边界并补充可观察检查项：" + ("答" * 1981)
+        assert len(answer_2000) == 2000
+        resp = client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": answer_2000,
+                "coachAction": "self_test_review",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        state, _ = outcome(client, resp.json()["runId"])
+        assert state["status"] == "completed"
+        assert sent[-1]["question"] == answer_2000
+        assert len(sent[-1]["question"]) == 2000
+
+        # 2. self_test_review rejects 3,001 chars with 422.
+        assert client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "超" * 3001,
+                "coachAction": "self_test_review",
+            },
+        ).status_code == 422
+
+        # 3. Ordinary Q&A still enforces 1,500-char limit (1,501 -> 422).
+        assert client.post(
+            "/api/runs",
+            json={
+                "key": str(uuid.uuid4()),
+                "workspace": "practice-a",
+                "project": "vibe-coding-starter",
+                "packVersion": "1.0.0",
+                "step": "spec-first",
+                "question": "问" * 1501,
+            },
+        ).status_code == 422
+
+

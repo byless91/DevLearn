@@ -8742,6 +8742,7 @@ async function verifyP40(service) {
 
   const modeBtn = selfTest.locator(".self-test-mode-btn");
   assert.equal(await modeBtn.getAttribute("aria-pressed"), "true");
+  await selfTest.locator(".self-test-count").getByText("0 / 3,000 字", { exact: true }).waitFor();
   const answerInput = selfTest.getByLabel("我的作答");
   await answerInput.focus();
   await page.keyboard.press("Tab");
@@ -8753,6 +8754,31 @@ async function verifyP40(service) {
   await tutor.getByText(/静态点评不等于代码实际运行验证/).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(shots, "p40-learner-open-card-1440.png") });
+
+  // P42-0 R3: 2,000-char answer sends intact without truncation; 3,100-char answer keeps full input, alerts & disables submit.
+  const longAnswer2000 = "边界排查说明：" + "答".repeat(1993);
+  assert.equal(longAnswer2000.length, 2000);
+  await answerInput.fill(longAnswer2000);
+  await selfTest.locator(".self-test-count").getByText("2,000 / 3,000 字", { exact: true }).waitFor();
+  let capturedSelfTestRun = null;
+  const onSelfTestRun = (req) => {
+    if (req.url().endsWith("/api/runs") && req.method() === "POST") {
+      capturedSelfTestRun = req.postDataJSON();
+    }
+  };
+  page.on("request", onSelfTestRun);
+  await button(selfTest, "请导师点评").click();
+  await tutor.locator('.tutor-turn[data-latest="true"]').getByText(/已完成/).waitFor();
+  page.off("request", onSelfTestRun);
+  assert.equal(capturedSelfTestRun?.coachAction, "self_test_review");
+  assert.equal(capturedSelfTestRun?.question?.length, 2000);
+
+  const overAnswer3100 = "超".repeat(3100);
+  await answerInput.fill(overAnswer3100);
+  assert.equal((await answerInput.inputValue()).length, 3100);
+  await selfTest.locator(".self-test-count.is-over").getByText("3,100 / 3,000 字", { exact: true }).waitFor();
+  await selfTest.getByRole("alert").getByText("当前作答已超过 3,000 字上限，请精简后再请导师点评（已保留你的完整输入）。", { exact: true }).waitFor();
+  assert.equal(await button(selfTest, "请导师点评").isDisabled(), true);
 
   await page.setViewportSize({ width: 1280, height: 800 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -9093,13 +9119,33 @@ async function verifyP41(service) {
     await dialog.getByRole("button", { name: "保存卡片" }).click();
     await dialog.waitFor({ state: "detached" });
     await vault.getByText("偏好先给最小反例").waitFor();
+
+    // P42-0 R5: Verify kind-specific status labels and action semantics across misconception / insight / preference cards.
+    const miscCard = vault.locator(".mem-card").filter({ hasText: "规格遗漏验收条件" });
+    await miscCard.locator(".mem-status-badge").getByText("待纠偏", { exact: true }).waitFor();
+    assert.equal(await miscCard.getByRole("button", { name: "标为已掌握", exact: true }).count(), 1);
+
+    const insightCard = vault.locator(".mem-card").filter({ hasText: "划词摘记：先写验收口径" });
+    await insightCard.locator(".mem-status-badge").getByText("生效中", { exact: true }).waitFor();
+    assert.equal(await insightCard.getByRole("button", { name: "标为已掌握", exact: true }).count(), 0);
+    assert.equal(await insightCard.getByRole("button", { name: "归档", exact: true }).count(), 1);
+
+    const prefCard = vault.locator(".mem-card").filter({ hasText: "偏好先给最小反例" });
+    await prefCard.locator(".mem-status-badge").getByText("生效中", { exact: true }).waitFor();
+    assert.equal(await prefCard.getByRole("button", { name: "标为已掌握", exact: true }).count(), 0);
+    assert.equal(await prefCard.getByRole("button", { name: "归档", exact: true }).count(), 0);
+    await prefCard.getByRole("button", { name: "停用", exact: true }).click();
+    await prefCard.locator(".mem-status-badge").getByText("已停用", { exact: true }).waitFor();
+    await prefCard.getByRole("button", { name: "启用", exact: true }).click();
+    await prefCard.locator(".mem-status-badge").getByText("生效中", { exact: true }).waitFor();
     await page.screenshot({ path: join(shots, "p41-memory-vault-1440.png") });
 
-    // 4. Jump from coding-agent card node chip into NodeStudy "我的笔记" -> AI synthesize Wiki -> verify Diff & zero premature DB write -> confirm write -> reload verify!
+    // 4. Jump from coding-agent card node chip into NodeStudy "我的笔记" -> AI synthesize Wiki -> verify Diff & R1 live staleness -> resynthesize -> confirm write!
     const codingAgentCard = vault.locator(".mem-card").filter({ hasText: "代理前置误区：未锁边界" });
     await codingAgentCard.locator(".mem-node-chip").click();
     await page.getByRole("tab", { name: /我的笔记/, selected: true }).waitFor();
     await page.getByText("关联记忆卡片（1）").waitFor();
+    await page.locator(".wiki-mini-card .mem-status-badge").getByText("待纠偏", { exact: true }).waitFor();
     const beforeNodeState = await page.evaluate(async () =>
       (await fetch("/api/knowledge/nodes/vibe-coding/coding-agent")).json());
 
@@ -9118,6 +9164,22 @@ async function verifyP41(service) {
     await diffPanel.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(shots, "p41-wiki-diff-1440.png") });
 
+    // P42-0 R1: Append a tutor note while Wiki diff preview is open -> preview MUST become stale, alert & disable overwrite!
+    await tutor.getByLabel("调用方式").selectOption("real");
+    await tutor.getByLabel("导师问题").fill("给 coding-agent 补一条边界摘记");
+    await button(tutor, "发送提问").click();
+    const nodeTurn = tutor.locator('.tutor-turn[data-latest="true"]');
+    await nodeTurn.getByText(/已完成/).waitFor();
+    await button(nodeTurn, "存为笔记").click();
+    await nodeTurn.getByText(/已存笔记/).waitFor();
+    await diffPanel.getByRole("alert").getByText("整理期间你的笔记已更新，请重新整理，以保留最新内容。", { exact: true }).waitFor();
+    assert.equal(await button(diffPanel, "确认写入我的笔记").isDisabled(), true);
+
+    // Click "重新整理" to obtain a fresh revision bound to the updated note, then confirm write!
+    await button(diffPanel, "重新整理").click();
+    await diffPanel.getByRole("alert").waitFor({ state: "detached" });
+    assert.equal(await button(diffPanel, "确认写入我的笔记").isDisabled(), false);
+
     await button(diffPanel, "确认写入我的笔记").click();
     await diffPanel.waitFor({ state: "detached" });
     await page.getByText(/已将整理后的个人 Wiki 写入「我的笔记」/).waitFor();
@@ -9129,33 +9191,49 @@ async function verifyP41(service) {
     assert.equal(afterNodeState.markdown, beforeNodeState.markdown);
     assert.match(afterNodeState.personal.markdown, /## 实战备忘/);
 
-    // 5. Return to vibe-coding-starter chapter 1 -> ask real question -> verify RAG citations bar -> mark card resolved -> toggle off usePersonalKnowledge!
+    // 5. Return to vibe-coding-starter chapter 1 -> verify collapsed attachments summary -> ask real question -> verify R4/R5 citations bar!
     await page.goto(service.base + "/#/zone/vibe-coding/course/vibe-coding-starter/spec-first");
     await page.getByRole("heading", { name: "用清晰规格启动 AI 协作", exact: true, level: 1 }).waitFor();
     await tutor.getByLabel("调用方式").selectOption("real");
+    // P42-0 R5: Collapsed "本轮附带" summary must explicitly mention "个人知识库" when toggle is on.
+    const attachmentsSummary = tutor.locator(".tutor-attachments summary");
+    assert.match((await attachmentsSummary.textContent()) ?? "", /本轮附带 · .*个人知识库/);
+
     await tutor.getByLabel("导师问题").fill("给编码代理写规格前最容易漏掉什么？");
     await button(tutor, "发送提问").click();
     const ragTurn = tutor.locator('.tutor-turn[data-latest="true"]');
     await ragTurn.getByText(/已完成/).waitFor();
     const hitsBar = ragTurn.locator(".tutor-memory-hits");
     await hitsBar.waitFor();
-    await hitsBar.locator(".tutor-memory-hits-toggle").click();
+    // P42-0 R4: Citation button uses "本轮已附带 N 条个人知识".
+    const hitsToggle = hitsBar.locator(".tutor-memory-hits-toggle");
+    assert.match((await hitsToggle.textContent()) ?? "", /本轮已附带 \d+ 条个人知识/);
+    await hitsToggle.click();
     await hitsBar.getByText("学习约束").waitFor();
     await hitsBar.getByText(/前置误区|本节误区/).first().waitFor();
+    // P42-0 R5: In TutorKnowledgeHitsBar, preference shows "停用" (never "标为已掌握"); insight shows no "标为已掌握".
+    const prefHit = hitsBar.locator(".tutor-memory-hit-item").filter({ hasText: "偏好先给最小反例" });
+    assert.equal(await prefHit.getByRole("button", { name: "停用", exact: true }).count(), 1);
+    assert.equal(await prefHit.getByRole("button", { name: "标为已掌握", exact: true }).count(), 0);
+    const insightHit = hitsBar.locator(".tutor-memory-hit-item").filter({ hasText: "划词摘记：先写验收口径" });
+    if (await insightHit.count()) {
+      assert.equal(await insightHit.getByRole("button", { name: "标为已掌握", exact: true }).count(), 0);
+    }
     await hitsBar.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(shots, "p41-tutor-rag-1440.png") });
 
-    // Mark first active hit card resolved inline.
-    const resolveBtn = hitsBar.getByRole("button", { name: "标为已掌握" }).first();
+    // Mark first active misconception hit card resolved inline.
+    const resolveBtn = hitsBar.getByRole("button", { name: "标为已掌握", exact: true }).first();
     await resolveBtn.click();
     await hitsBar.getByText("已掌握").first().waitFor();
 
-    // Uncheck "结合我的知识库" -> verify usePersonalKnowledge === false & zero citations bar.
+    // Uncheck "结合我的知识库" -> verify collapsed summary drops "个人知识库", usePersonalKnowledge === false & zero citations bar.
     const pkCheckbox = tutor.getByRole("checkbox", { name: "结合我的知识库" });
     if (!(await pkCheckbox.isVisible())) {
-      await tutor.locator(".tutor-attachments summary").click();
+      await attachmentsSummary.click();
     }
     await pkCheckbox.uncheck();
+    assert.doesNotMatch((await attachmentsSummary.textContent()) ?? "", /个人知识库/);
     let capturedBody = null;
     const reqHandler = (req) => {
       if (req.url().endsWith("/api/runs") && req.method() === "POST") {
@@ -9171,6 +9249,7 @@ async function verifyP41(service) {
     assert.equal(capturedBody?.usePersonalKnowledge, false);
     assert.equal(await noRagTurn.locator(".tutor-memory-hits").count(), 0);
     await pkCheckbox.check();
+    assert.match((await attachmentsSummary.textContent()) ?? "", /个人知识库/);
 
     // 6. Click "整理一下" -> real compaction via 127.0.0.1 stub -> Working Memory Card renders, expands 6 sections, and opens capture dialog!
     await button(tutor, "整理一下").click();

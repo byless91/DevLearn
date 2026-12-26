@@ -8,7 +8,12 @@ from collections.abc import Iterable
 from fastapi import HTTPException
 
 from .author import parse_ai_gaps, parse_ai_json_response
-from .context import build_graph_context, build_node_context, trim_text_to_budget
+from .context import (
+    build_graph_context,
+    build_node_context,
+    js_len,
+    trim_text_to_budget,
+)
 from .contracts import (
     KnowledgeHit,
     canonical_course_scope,
@@ -95,8 +100,8 @@ def _collect_fts_candidates(db: sqlite3.Connection, query: str) -> list[tuple[fl
     return merged
 
 
-def _format_knowledge_context(
-    candidates: list[tuple[KnowledgeHit, str]], *, max_chars: int
+def fit_personal_knowledge(
+    candidates: list[tuple[KnowledgeHit, str]], max_chars: int = MAX_PERSONAL_KNOWLEDGE_CHARS,
 ) -> tuple[str | None, list[KnowledgeHit]]:
     if not candidates or max_chars <= 0:
         return None, []
@@ -106,32 +111,34 @@ def _format_knowledge_context(
     for idx, (hit, raw_body) in enumerate(candidates):
         tag = f"卡片·{_CARD_KIND_LABELS.get(hit.cardKind or '', '记忆')}" if hit.kind == "card" else "个人Wiki"
         header = f"[{tag}｜{hit.matchReason}] {hit.title}："
-        sep = "\n" if lines else ""
-        avail = max_chars - used - len(sep) - len(header)
+        header_len = js_len(header)
+        sep_len = 1 if lines else 0
+        avail = max_chars - used - sep_len - header_len
         if avail < 24:
             break
-        fair_share = max(180, (max_chars - used) // max(1, total - idx) - len(header) - 2)
+        fair_share = max(180, (max_chars - used) // max(1, total - idx) - header_len - 2)
         item_cap = min(avail, 440 if hit.kind == "wiki" else 340, max(fair_share, min(avail, 220)))
         body = _collapse(raw_body, item_cap)
         if not body:
             continue
         entry = header + body
-        if used + len(sep) + len(entry) > max_chars:
-            trim_to = max_chars - used - len(sep) - len(header)
-            if trim_to < 24:
-                break
-            entry = header + _collapse(raw_body, trim_to)
+        while used + sep_len + js_len(entry) > max_chars and len(body) > 24:
+            excess = used + sep_len + js_len(entry) - max_chars
+            body = _collapse(raw_body, max(24, len(body) - max(1, excess)))
+            entry = header + body
+        if used + sep_len + js_len(entry) > max_chars:
+            break
         lines.append(entry)
         kept.append(hit)
-        used += len(sep) + len(entry)
+        used += sep_len + js_len(entry)
     return ("\n".join(lines), kept) if lines else (None, [])
 
 
-def retrieve_personal_knowledge(
+def collect_personal_knowledge_candidates(
     manager, *, pack_id: str | None, seed_node_ids: Iterable[str], query: str,
-    max_chars: int = MAX_PERSONAL_KNOWLEDGE_CHARS, max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
-) -> tuple[str | None, list[KnowledgeHit]]:
-    """Retrieve active memory cards and personal wiki notes via 4-way graph + FTS5 ranking."""
+    max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
+) -> list[tuple[KnowledgeHit, str]]:
+    """Collect ordered active memory cards and personal wiki candidates via 4-way graph + FTS5 ranking."""
     db = manager.history.db
     _, node_titles = _load_catalog_titles(db)
     direct, prereqs, neighbors = trace_graph_1hop(manager, pack_id, seed_node_ids)
@@ -231,7 +238,18 @@ def retrieve_personal_knowledge(
             else:
                 add_wiki(row[0], row[1], row[2], "相关 Wiki")
 
-    return _format_knowledge_context(candidates, max_chars=max_chars)
+    return candidates
+
+
+def retrieve_personal_knowledge(
+    manager, *, pack_id: str | None, seed_node_ids: Iterable[str], query: str,
+    max_chars: int = MAX_PERSONAL_KNOWLEDGE_CHARS, max_hits: int = MAX_PERSONAL_KNOWLEDGE_HITS,
+) -> tuple[str | None, list[KnowledgeHit]]:
+    """Retrieve active memory cards and personal wiki notes via 4-way graph + FTS5 ranking."""
+    candidates = collect_personal_knowledge_candidates(
+        manager, pack_id=pack_id, seed_node_ids=seed_node_ids, query=query, max_hits=max_hits,
+    )
+    return fit_personal_knowledge(candidates, max_chars=max_chars)
 
 
 def build_personal_wiki_input(manager, pack_id: str, node_id: str) -> tuple[dict, int, str]:

@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -731,3 +732,106 @@ def test_p41a_lifecycle_hooks_lossless_unbind_and_zero_export_leak(tmp_path, mon
         assert len(kp_cards_after) == 1
         assert kp_cards_after[0]["id"] == kp_card["id"]
         assert kp_cards_after[0]["packId"] is None and kp_cards_after[0]["nodeId"] is None
+
+
+def test_p42_r2_zone_bundle_upgrade_unbinds_removed_node_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVLEARN_DATA_DIR", str(tmp_path))
+    with TestClient(app, base_url=BASE) as client:
+        pair(client)
+
+        # Create custom zone with nodes A and B (zero notes, zero materials on node B).
+        zone = client.post("/api/zones", json={"title": "升级解绑专区", "summary": "R2 测试专区"}).json()
+        zone_id = zone["packId"]
+        zone = client.put(
+            f"/api/zones/{zone_id}",
+            json={
+                "revision": zone["revision"],
+                "title": "升级解绑专区",
+                "summary": "R2 测试专区",
+                "sources": {},
+                "nodes": [
+                    {"id": "node-a", "title": "保留节点 A", "type": "concept", "summary": "保留节点", "evidence": []},
+                    {"id": "node-b", "title": "待移除节点 B", "type": "concept", "summary": "升级移除", "evidence": []},
+                ],
+                "edges": [],
+            },
+        ).json()
+
+        # Attach 1 memory card ONLY to node B (no material, no personal note on node B).
+        card_b = client.post(
+            CARDS,
+            json={
+                "kind": "misconception",
+                "title": "升级移除节点误区",
+                "content": "R2_UPGRADE_CARD_TOKEN 覆盖升级删除节点后正文必须完整保留。",
+                "packId": zone_id,
+                "nodeId": "node-b",
+            },
+        ).json()
+        assert card_b["nodeId"] == "node-b"
+
+        # Build v2 .devlearn-zone.zip removing node-b (keeping only node-a).
+        graph_v2 = json.dumps(
+            {
+                "title": "升级解绑专区",
+                "version": "1.1.0",
+                "summary": "移除节点 B 后的新版专区",
+                "sources": {},
+                "nodes": [
+                    {"id": "node-a", "title": "保留节点 A", "type": "concept", "summary": "保留节点", "evidence": []},
+                ],
+                "edges": [],
+            },
+            ensure_ascii=False,
+        )
+        files = {"zone/graph.json": graph_v2}
+        checksums = {k: hashlib.sha256(v.encode("utf-8")).hexdigest() for k, v in files.items()}
+        bundle_meta = {
+            "schemaVersion": 1,
+            "bundleId": f"{zone_id}-v110",
+            "zoneId": zone_id,
+            "title": "升级解绑专区",
+            "version": "1.1.0",
+            "summary": "移除节点 B 后的新版专区",
+            "author": "tester",
+            "license": "MIT",
+            "exportedAt": "2026-12-26T00:00:00Z",
+            "tags": ["r2"],
+            "courses": [],
+            "filesSha256": checksums,
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("bundle.json", json.dumps(bundle_meta, ensure_ascii=False))
+            for rel, text in files.items():
+                zf.writestr(rel, text.encode("utf-8"))
+
+        prev = client.post(
+            "/api/zones/bundles/preview/zip",
+            content=buf.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        assert prev.status_code == 200, prev.text
+        conf = client.post(
+            "/api/zones/bundles/confirm",
+            json={"token": prev.json()["token"], "mode": "upgrade", "importMaterials": False},
+        )
+        assert conf.status_code == 200, conf.text
+        assert conf.json()["upgraded"] is True
+
+        # Card content preserved, nodeId unbound (None), packId retained, searchable via FTS5.
+        found = client.get(CARDS, params={"q": "R2_UPGRADE_CARD_TOKEN"}).json()
+        assert len(found) == 1
+        assert found[0]["id"] == card_b["id"]
+        assert found[0]["packId"] == zone_id
+        assert found[0]["nodeId"] is None
+        assert "R2_UPGRADE_CARD_TOKEN" in found[0]["content"]
+
+        # FTS5 metadata must have no orphaned node_id pointer and zero note/material rows for node-b.
+        fts_rows = client.portal.call(
+            lambda: app.state.manager.history.db.execute(
+                "SELECT doc_key, pack_id, node_id FROM knowledge_fts WHERE doc_key=? OR node_id='node-b'",
+                (f"card:{card_b['id']}",),
+            ).fetchall()
+        )
+        assert fts_rows == [(f"card:{card_b['id']}", zone_id, "")]

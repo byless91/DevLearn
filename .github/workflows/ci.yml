@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Python 3.13
         uses: actions/setup-python@v5
@@ -43,10 +45,19 @@ jobs:
 
       - name: Lint & structure guardrails
         shell: pwsh
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           backend/.venv/Scripts/ruff.exe check --config backend/pyproject.toml backend scripts test skills/devlearn-creator/scripts/devlearn_pack.py
           pnpm run lint
-          backend/.venv/Scripts/python.exe scripts/check_structure.py
+          $ratchetRef = if ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $env:PR_BASE_SHA) { $env:PR_BASE_SHA } else { 'HEAD~1' }
+          git cat-file -e "$($ratchetRef):tooling/structure_baseline.json" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            backend/.venv/Scripts/python.exe scripts/check_structure.py --check-ratchet $ratchetRef
+          } else {
+            backend/.venv/Scripts/python.exe scripts/check_structure.py
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Agent Worker
         shell: pwsh

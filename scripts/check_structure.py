@@ -15,6 +15,7 @@ import argparse
 import ast
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -363,6 +364,59 @@ def check_against_baseline(metrics: dict[str, dict], baseline: dict) -> list[str
     return errors
 
 
+def load_baseline_from_ref(ref_or_path: str) -> dict:
+    """Load a structure baseline JSON from either a filesystem path or a Git ref."""
+    candidate = Path(ref_or_path)
+    if candidate.is_file():
+        return json.loads(candidate.read_text(encoding="utf-8"))
+    if not candidate.is_absolute() and (ROOT / candidate).is_file():
+        return json.loads((ROOT / candidate).read_text(encoding="utf-8"))
+    rel_baseline = BASELINE_PATH.relative_to(ROOT).as_posix()
+    proc = subprocess.run(
+        ["git", "show", f"{ref_or_path}:{rel_baseline}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit code {proc.returncode}"
+        raise ValueError(f"Unable to load baseline from '{ref_or_path}': {detail}")
+    return json.loads(proc.stdout)
+
+
+def check_baseline_ratchet(base_baseline: dict, current_baseline: dict) -> list[str]:
+    """Verify current_baseline never relaxes newFileLimits or trackedHotspots vs base_baseline."""
+    errors: list[str] = []
+    base_limits = base_baseline.get("newFileLimits") or {}
+    cur_limits = current_baseline.get("newFileLimits") or {}
+    for key, base_val in sorted(base_limits.items()):
+        if key not in cur_limits:
+            errors.append(f"newFileLimits.{key}: removed from baseline (was {base_val})")
+        elif cur_limits[key] > base_val:
+            errors.append(f"newFileLimits.{key}: relaxed from {base_val} to {cur_limits[key]}")
+
+    base_tracked = base_baseline.get("trackedHotspots") or {}
+    cur_tracked = current_baseline.get("trackedHotspots") or {}
+    for rel in sorted(set(cur_tracked) - set(base_tracked)):
+        errors.append(
+            f"{rel}: newly added to trackedHotspots (not in base baseline); keep new files within newFileLimits"
+        )
+    for rel, cur_entry in sorted(cur_tracked.items()):
+        base_entry = base_tracked.get(rel)
+        if base_entry is None:
+            continue
+        for metric in ("maxLines", "maxFunctionLines", "maxUseState", "maxUseEffect"):
+            if metric not in base_entry:
+                continue
+            if metric not in cur_entry:
+                errors.append(f"{rel}: {metric} removed from trackedHotspots entry (was {base_entry[metric]})")
+            elif cur_entry[metric] > base_entry[metric]:
+                errors.append(f"{rel}: {metric} relaxed from {base_entry[metric]} to {cur_entry[metric]}")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check DevLearn source structure ratchet.")
     parser.add_argument(
@@ -370,34 +424,58 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Write current measurements to tooling/structure_baseline.json",
     )
+    parser.add_argument(
+        "--baseline",
+        default=None,
+        help="Path to the current structure baseline JSON (default: tooling/structure_baseline.json)",
+    )
+    parser.add_argument(
+        "--check-ratchet",
+        metavar="REF_OR_PATH",
+        default=None,
+        help="Verify the current baseline never relaxes limits or adds trackedHotspots compared to a Git ref or JSON path",
+    )
     args = parser.parse_args(argv)
 
     metrics = collect_metrics()
+    baseline_path = Path(args.baseline) if args.baseline else BASELINE_PATH
+    if not baseline_path.is_absolute():
+        baseline_path = ROOT / baseline_path
+
     if args.write_baseline:
-        BASELINE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline = build_baseline(metrics, dict(DEFAULT_NEW_FILE_LIMITS))
-        BASELINE_PATH.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
+        baseline_path.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
         print(
             f"Wrote structure baseline for {len(baseline['trackedHotspots'])} tracked files "
             f"(scanned {len(metrics)} source files)."
         )
         return 0
 
-    if not BASELINE_PATH.exists():
-        print(f"Missing baseline file: {BASELINE_PATH.relative_to(ROOT).as_posix()}", file=sys.stderr)
+    if not baseline_path.exists():
+        print(f"Missing baseline file: {baseline_path}", file=sys.stderr)
         return 2
 
-    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     errors = check_against_baseline(metrics, baseline)
+    if args.check_ratchet:
+        try:
+            base_baseline = load_baseline_from_ref(args.check_ratchet)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"Structure ratchet comparison failed: {exc}", file=sys.stderr)
+            return 2
+        errors.extend(check_baseline_ratchet(base_baseline, baseline))
+
     if errors:
         print("Structure ratchet check failed:", file=sys.stderr)
         for item in errors:
             print(f"  - {item}", file=sys.stderr)
         return 1
 
+    ratchet_note = f", ratchet verified against {args.check_ratchet}" if args.check_ratchet else ""
     print(
         f"Structure check passed ({len(metrics)} files scanned, "
-        f"{len(baseline['trackedHotspots'])} tracked hotspots within baseline)."
+        f"{len(baseline['trackedHotspots'])} tracked hotspots within baseline{ratchet_note})."
     )
     return 0
 
