@@ -1,6 +1,6 @@
 # P43 终期收尾与 v2.0.0 发布准备
 
-- **阶段状态**　A `用户已签核`，B–C `已批准实施`（D 须另行授权）。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
+- **阶段状态**　A `用户已签核`，B–C `已复验待用户签核`（D 须另行授权）。2026-12-26 用户签核 [P42](P42_TASKS.md) 并启动规划。
 - **起始提交**　`main` 的 `98e812d`。上次正式版为 [v1.3.0](P39_TASKS.md)（标签指向 `1213ed3`，SQLite v14），当前源码为 v15。
 - **目标**　让旧用户能带着进度和个人内容安全升级，遇到问题能退回旧版。让新用户只用下载的便携包和独立创课 Skill 就能完成一次创课、导入、学习和恢复。
 - **授权**　2026-12-26 用户已签核 A，并同时批准实施 B 与 C（含 B2 一并修复旧 `python_code` 题多行纯代码参考答案自动加 Python 代码块围栏的排版改善）。B–C 仅允许产出候选构建与候选 Artifact，禁止创建预发布或正式标签；D 只有在用户签核 A–C 并明确批准正式发布后才可执行。真实模型调用始终另行授权。
@@ -56,6 +56,46 @@
 - 2026-12-26　用户限定本轮只完成 P43-A。实施起点 `860d436` 与 P42 验收版 `98e812d` 之间仅改动文档。A 用当前 v15 生产构建验证升级逻辑，正式候选 ZIP 的跨包验收留在 C，未授权 B–D。
 - 2026-12-26　因前序会话额度耗尽，由主会话接手完成 P43-A 独立演练与复验（基线提交 `860d436`，零生产源码改动），A1–A3 全部通过，状态转为 A `已复验待用户签核`、B–C `方案待批准`。
 - 2026-12-26　用户明确签核 P43-A（基线 `f35e575`），同时批准实施 P43-B 与 P43-C，并确认在 B2 一并修复旧 `python_code` 题多行参考答案代码块围栏排版。进入 B–C 实施阶段（严禁打任何发布标签）。
+- 2026-12-26　完成 P43-B1/B2、便携包随附只读 MCP 与双包冒烟接线、C4 文档同步及 10 组桌面端 Edge 回归（提交 `3bd2ac9`，已推 `origin/main`，远程 GitHub Actions CI Run `51931591595` 通过），并基于 `3bd2ac9` 完成 `v2.0.0-rc1` 双候选包纯净度、独立使用、跨包导入升级与便携 MCP 全闭环验收（零标签创建）。状态转为 A `用户已签核`、B–C `已复验待用户签核`。
+
+## 6. P43-B 与 P43-C 独立验收记录（2026-12-26）
+
+- **交付与验证提交**：`3bd2ac9`（`3bd2ac9f238d3af3d0c21018e89cd34121202f15`，`origin/main` 已同步，**未创建任何预发布或正式标签**）。
+- **远程 CI 验证**：[GitHub Actions CI Run 51931591595](https://github.com/byless91/DevLearn/actions/runs/51931591595)（`windows-latest`，`head_sha = 3bd2ac9f...`）**completed / success**。
+
+### 6.1 P43-B 交付与独立验证（B1–B4）
+
+| 验收项 | 实际改动与验证命令 / 内容 | 结果 |
+|---|---|---|
+| **B1 发布流程对齐与安全加固** | 对齐 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 与 [.github/workflows/release.yml](../.github/workflows/release.yml)：均配置 `fetch-depth: 0`、`$ErrorActionPreference = "Stop"` + `$PSNativeCommandUseErrorActionPreference = $true` 与逐条 `$LASTEXITCODE` 检查；`release.yml` 补齐 `ruff`（含 `mcp`）、ESLint、结构棘轮 `--check-ratchet HEAD~1`（核验基准存在不静默跳过）、OpenAPI/TS 契约、离线教学评测、RAG 6 项门禁与 `test/retry.test.mjs`；手动 `inputs.version` 改经 `env: INPUT_VERSION` 读取并严格校验 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 且禁 `..`；发布步骤改为 `github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')`，确保 `workflow_dispatch` 即使选标签也只产出候选 Artifact；全工作流 `run:` 块零 `${{ ... }}` 插值。校验全部 19 段 `pwsh` 与 `scripts/package_portable.ps1` PowerShell AST、3 段嵌入式 Python AST 零语法错误。 | **通过** |
+| **B2 必要整理与旧题排版修复** | 1）按用户确认在 [backend/app/course.py](../backend/app/course.py) 与 [devlearn_pack.py](../skills/devlearn-creator/scripts/devlearn_pack.py) 同步实现旧 `python_code` 题多行纯代码 `answer` 自动套 Python 代码块围栏（保留超长截断保护与非 `python_code` 不包裹语义），在 [test_page_exercises.py](../test/test_page_exercises.py) 新增 6 场景单测并用 `v2.0.0-rc1` 候选便携包恢复旧 v14 备份截得 Edge 效果图 `test-results/p43c/b2-fenced-legacy-answer.png` 核实排版清晰；<br>2）收紧 [structure_baseline.json](../tooling/structure_baseline.json) 7 个热点阈值（零放宽、零新豁免），`scripts/check_structure.py --check-ratchet 98e812d` 通过（67 文件、26 热点全部达标）；修复 [test_structure_guard.py](../test/test_structure_guard.py) 提交前棘轮断言；<br>3）按 D-08 保留既有 Vite 大分块与 Starlette 弃用提示，无无证据重构。 | **通过** |
+| **B3 全量离线后端、Node 与评测门禁** | 依次独立执行：`ruff`（含 `mcp`）、`pnpm run lint`、`check_structure.py --check-ratchet 98e812d`、`pnpm build`、`export_api.py` + `openapi-typescript --check`、`node test/eval/run_eval.mjs --json-out test-results/eval-offline.json`、`test/eval/run_rag_eval.py --check-gates --json-out test-results/rag-eval-offline.json`、Node 全部 10 组单测、`pytest -p no:cacheprovider test --ignore=test/test_launcher.py -q -rs`。 | **全部通过**：离线教学 **20/20**、RAG 门禁 **6/6**、Node **81/81**、Python **198 passed, 2 skipped（显式在线测试）, 0 failed**（较 197 基线 +1） |
+| **B3 隔离构建串行 Edge 桌面回归** | 将 `frontend/dist` 复制至独立隔离目录 `test-results/p43b-web`，严格串行跑完 10 组桌面端 Edge 套件：`pairing_browser.mjs`、`course_browser.mjs`、`author_browser.mjs` 的 `--p40`、`--p41`、`--p42-b`、`--p42-c`、`--p34-a`、`--p34-b`、`--workbench-visual`、`--p23`。复验中捕获 `--workbench-visual` 4 处 P40/P41 演进未同步旧断言（如「结合我的知识库」复选框、轻量题卡文案与导出弹窗），已做精准对齐并复跑全通；覆盖配对、学习、编课、图谱、知识库、自检、读码、恢复、费用、1280/1440 px、原生 125% 与键盘焦点。 | **10/10 通过** |
+| **B4 环境隔离边界** | 严格保留本机 `127.0.0.1:8765` 与日常用户目录，按约定跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`；便携包以随机回环端口与独立 `DEVLEARN_DATA_DIR` 完成完整服务/跨包/MCP 验收，**真实 `8765` 启动器双击、重复启动提示与退出重启记为未测项**（待独立 Windows 环境或用户本地退出日常实例后体验）。 | **按边界执行（启动器单列未测）** |
+
+### 6.2 P43-C 候选双包构建与独立验收（C1–C4）
+
+- **C1 冻结候选（零标签，基于 CI 已通过提交 `3bd2ac9`）**：
+  - `DevLearn-v2.0.0-rc1-win-x64.zip`：`86,286,571` 字节（82.29 MB，17,293 条目），SHA-256 `c5dfd37a92c496049c76fc6333900dda699fe6221987c814b236ca6b00d5b16d`（与 `.sha256` 一致）
+  - `devlearn-creator-skill-v2.0.0-rc1.zip`：`35,490` 字节（4 条目），SHA-256 `c00307b25bd83e38f397007cf36bac1b78de995da68d0a7394e8996529f6bf5d`（与 `.sha256` 一致）
+  - 包内纯净度全扫描（`test-results/p43c/verify_candidates.py`）：`C1_HYGIENE_PASS`——零密钥、零个人数据库、零 `test/` / `test-results/` / `.venv` / `__pycache__` / `pyvenv.cfg` / 构建机绝对路径或开发测试依赖。
+- **C2 独立使用（含中文与空格的新目录 `test-results/p43c/测试 验收 目录`）**：
+  - **独立 Skill**：清空 `PYTHONPATH`，脱离仓库以独立 `python -I -S` 完成 `init → 新增开放思考题（answer 留空）并保留原带答案题卡 → validate --json → build v1 → 稳定 ID 升版 1.1.0 → check-upgrade --json → build v2`（`C2_SKILL_PASS`）。
+  - **便携包零系统 PATH**：将 `PATH` 收窄至 `C:\Windows\System32;C:\Windows`（确认 `which("python")` 与 `which("node")` 均为 `None`、`find_node()` 命中包内 `runtime/node/node.exe`），成功完成配对、`/api/health`、离线导师 `/api/runs` 与内置 `Mini Agent` `/api/exercises/run`（失败→通过）。
+  - **便携包随附只读 MCP**：[scripts/package_portable.ps1](../scripts/package_portable.ps1) 已将 `mcp/devlearn_mcp.py` 与 `mcp/README.md` 纳入便携包（默认不启用、不增常驻进程）。在零系统 PATH 下以 `runtime/python/python.exe -I -B mcp/devlearn_mcp.py` 实测：① 空数据目录完成 `initialize` + `tools/list`（4 工具）且**不建库（空目录保持 0 文件）**；② `--zone http-workshop` 默认拒绝跨区访问、即使传 `includePersonal: true` 也拒绝暴露私人笔记与测试卡片（`personalDataAuthorized: false`）；③ 显式 `--zone http-workshop --allow-personal` 准确命中指定测试卡片、个人笔记与活跃误区（`C2_C3_MCP_PASS`）。
+- **C3 跨包闭环与发布冒烟接线**：
+  - 在 `v2.0.0-rc1` 便携包上将 C2 产出的 `v1` 专区包先 `preview/zip → cancel`（核验 404 未写入），再 `preview/zip → confirm` 导入并验证章节、图谱、微课及开放/有答案两类题卡；完成第 1 章、写私密笔记并创建测试卡片；导出可分享专区包核实零私人笔记/卡片/完成标记泄露；导入稳定 ID `v2` 升级包先取消（保持 `1.0.0`）再确认升级，重启便携服务后核实升级正文生效且原完成进度、私密笔记与记忆卡片全部保留；再用随包 MCP `get_progress` 回读新课已完成进度（`ALL_P43C_DUAL_BUNDLE_CHECKS_PASS`）。
+  - 已将同次 Skill ZIP 跨包取消/导入验证与便携内置 MCP 冒烟接入 [.github/workflows/release.yml](../.github/workflows/release.yml)。
+- **C4 文档口径与链接核验**：已同步 [README.md](../README.md)、[mcp/README.md](../mcp/README.md)、[docs/COURSE_DEVELOPER_GUIDE.md](../docs/COURSE_DEVELOPER_GUIDE.md) 及便携包内 `README-便携版说明.txt`，明确区分 `v1.3.0` 正式旧版与当前源码/候选版，说明备份再升级/退回、轻量题卡、个人知识授权边界，保持最新正式发行版仍指向 `v1.3.0`；35 处站内链接 0 断链，隐私扫描 0 命中。
+
+### 6.3 非阻断提示、未测范围与签核建议
+
+- **非阻断提示**：前端 Vite 构建仍有既有 >500 kB chunk 提示、`pytest` 仍有 `StarletteDeprecationWarning`（按 §1 不扩范围）。
+- **未测范围**：
+  1. 本机保留 `127.0.0.1:8765` 与日常数据，跳过 `test/test_launcher.py`、`test/browser.mjs`、`test/launcher_browser.mjs`（`DevLearn.cmd` 双击真实启动入口、重复启动提示与退出重启未在本机 8765 端口实测）。
+  2. 本机未登录 GitHub CLI，本次 `v2.0.0-rc1` 候选双包在本地以与 `release.yml` 完全同口径的脚本在 `3bd2ac9`（已通过远程 CI `51931591595`）上构建并验完，未远程手动触发 `workflow_dispatch`；后续进入 D 推送 `v2.0.0` 标签时，GitHub Actions `release.yml` 将在干净 `windows-latest` runner 自动重跑全部门禁、打包双包与跨包/MCP 冒烟，并在发布后按 D 要求重新下载正式资产二次校验与复跑关键路径。
+  3. 未执行移动端专项、真实外网模型调用或打任何发布标签。
+- **验收建议**：P43-B（B1–B4）与 P43-C（C1–C4）全部已授权验收条件均已独立验证通过且无阻断缺陷，**建议签核 P43-B 与 P43-C**；签核后如决定正式发行，请单独明确授权执行 **P43-D（基于已验提交创建并推送 `v2.0.0` 标签、跟进 GitHub Actions 发布流水线、重新下载正式双包与 `.sha256` 做二次独立校验和关键路径复跑）**。
 
 ## 5. P43-A 独立演练与验收记录（2026-12-26）
 
